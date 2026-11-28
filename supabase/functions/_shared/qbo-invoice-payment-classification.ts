@@ -34,3 +34,28 @@ export function classifyInvoiceOnlyQboPayment(payment: Payment): Result {
   if (sum !== total) return { ok: false, reason: 'total_mismatch' };
   return { ok: true, allocations: Array.from(totals, ([invoiceId, principalCents]) => ({ invoiceId, principalCents })) };
 }
+
+type LocalAllocation = { qboInvoiceId: string; amount: unknown; convenienceFeeAmount?: unknown };
+type Reconciliation = { status: 'matched' | 'missing' | 'mismatch' | 'unsupported'; differences: { invoiceId: string; expectedPrincipalCents: number; recordedPrincipalCents: number }[] };
+
+/** Compare already scoped/mapped ledger records against provider principal. No mutation. */
+export function compareQboInvoicePayment(payment: Payment, localRows: readonly LocalAllocation[]): Reconciliation {
+  const classified = classifyInvoiceOnlyQboPayment(payment);
+  if (!classified.ok) return { status: 'unsupported', differences: [] };
+  const expected = new Map(classified.allocations.map(row => [row.invoiceId, row.principalCents]));
+  const actual = new Map<string, number>();
+  for (const row of localRows) {
+    const gross = cents(row.amount);
+    const fee = cents(row.convenienceFeeAmount ?? 0);
+    if (typeof row.qboInvoiceId !== 'string' || !row.qboInvoiceId.trim()
+      || gross === null || fee === null || gross <= fee || actual.has(row.qboInvoiceId))
+      return { status: 'unsupported', differences: [] };
+    actual.set(row.qboInvoiceId, gross - fee);
+  }
+  const differences = Array.from(new Set([...expected.keys(), ...actual.keys()])).flatMap(invoiceId => {
+    const expectedPrincipalCents = expected.get(invoiceId) ?? 0;
+    const recordedPrincipalCents = actual.get(invoiceId) ?? 0;
+    return expectedPrincipalCents === recordedPrincipalCents ? [] : [{ invoiceId, expectedPrincipalCents, recordedPrincipalCents }];
+  });
+  return { status: differences.length === 0 ? 'matched' : localRows.length === 0 ? 'missing' : 'mismatch', differences };
+}
