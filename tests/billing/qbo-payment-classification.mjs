@@ -11,3 +11,15 @@ for(const input of [
   {TotalAmt:30,Line:[line(30,'1')]},
 ]) assert.equal(classify(input).ok,false);
 console.log('QuickBooks invoice-only allocation classification checks passed');
+
+import { compareQboInvoicePayment as compare } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const external = payment(30,[line(10,'1'),line(20,'2')]);
+const matching = [{qboInvoiceId:'1',amount:'10.30',convenienceFeeAmount:'0.30'},{qboInvoiceId:'2',amount:'20.60',convenienceFeeAmount:'0.60'}];
+assert.deepEqual(compare(external,matching),{status:'matched',differences:[]});
+assert.deepEqual(compare(external,[]),{status:'missing',differences:[{invoiceId:'1',expectedPrincipalCents:1000,recordedPrincipalCents:0},{invoiceId:'2',expectedPrincipalCents:2000,recordedPrincipalCents:0}]});
+assert.deepEqual(compare(external,[matching[0],{qboInvoiceId:'2',amount:21}]),{status:'mismatch',differences:[{invoiceId:'2',expectedPrincipalCents:2000,recordedPrincipalCents:2100}]});
+assert.equal(compare(external,[...matching,matching[0]]).status,'unsupported');
+assert.equal(compare(external,[{qboInvoiceId:'1',amount:10,convenienceFeeAmount:11}]).status,'unsupported');
+assert.equal(compare(external,[{qboInvoiceId:'3',amount:30}]).status,'mismatch');
+assert.equal(compare(payment(30,[line(30,'1','CreditMemo')]),matching).status,'unsupported');
+console.log('Read-only QBO ledger comparison checks passed');
