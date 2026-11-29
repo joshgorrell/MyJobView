@@ -731,7 +731,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
   useEffect(() => {
     if (proposalId) {
-      loadData();
+      loadData(false);
       loadColumnPreferences();
       loadLaborPhases();
       loadProposalReadiness();
@@ -1311,7 +1311,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
   }
 
-  async function loadData(): Promise<RoomWithItems[]> {
+  async function loadData(recalculate = true): Promise<RoomWithItems[]> {
     try {
       console.log('Loading proposal:', proposalId);
       setLoading(true);
@@ -1398,6 +1398,9 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
       setRooms(roomsWithItems);
       setUnassignedItems(orphaned);
+
+      // Initial hydration is read-only; mutation callbacks retain the existing recalculation path.
+      if (!recalculate) return roomsWithItems;
 
       // Recalculate totals to ensure they're current
       const { error: calcError } = await supabase.rpc('calculate_proposal_totals', {
