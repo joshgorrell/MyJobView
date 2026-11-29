@@ -1,4 +1,4 @@
-import { recordedPaymentBreakdown, buildRecordedBulkReceipt } from '../_shared/recorded-payment-breakdown.ts';
+import { recordedPaymentBreakdown, buildRecordedBulkReceipt, renderRecordedBulkReceipt } from '../_shared/recorded-payment-breakdown.ts';
 import { sendSystemEmail } from '../_shared/system-email.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import { getCompanySettings, wrapInEmailLayout } from '../_shared/emailTemplates.ts';
@@ -60,7 +60,7 @@ Deno.serve(async (req: Request) => {
       if (rowsError || !rows) return reply({ error: 'Receipt selection unavailable' }, 404);
       try {
         const receipt = buildRecordedBulkReceipt(body.paymentIds, rows as unknown as Parameters<typeof buildRecordedBulkReceipt>[1], organizationId, body.contactId);
-        return reply({ previewOnly: true, receipt });
+        return reply({ previewOnly: true, receipt, html: renderRecordedBulkReceipt(receipt) });
       } catch {
         return reply({ error: 'Receipt selection unavailable or inconsistent' }, 400);
       }
