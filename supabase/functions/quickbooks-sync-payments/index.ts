@@ -1,4 +1,4 @@
-import { buildQboInvoicePaymentRow } from '../_shared/qbo-invoice-payment-classification.ts';
+import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
   corsHeaders,
@@ -109,26 +109,27 @@ async function syncPaymentData(
   const qboPaymentId = String(payment.Id);
   try {
     const customerId = payment.CustomerRef?.value;
-    const { data: contact } = await supabase
+    const { data: contact, error: contactError } = await supabase
       .from('contacts')
       .select('id')
       .eq('organization_id', organizationId)
       .eq('qbo_customer_id', customerId)
       .maybeSingle();
 
+    if (contactError) throw contactError;
     if (!contact) {
       await logSyncOperation(supabase, organizationId, 'from_quickbooks', 'sync', 'payment', null, qboPaymentId, 'success', null, { reason: 'Contact not found' });
       return { success: true };
     }
 
+    const classified = classifyInvoiceOnlyQboPayment(payment);
+    if (!classified.ok) throw new Error(`Payment requires allocation review: ${classified.reason}`);
     let linked = 0;
-    for (const line of payment.Line || []) {
-      for (const transaction of line.LinkedTxn || []) {
-        if (transaction.TxnType !== 'Invoice') continue;
-        const qboInvoiceId = String(transaction.TxnId);
-        const amount = Number(line.Amount || 0);
+    for (const allocation of classified.allocations) {
+        const qboInvoiceId = allocation.invoiceId;
+        const amount = allocation.principalCents / 100;
 
-        const { data: invoice } = await supabase
+        const { data: invoice, error: invoiceError } = await supabase
           .from('invoices')
           .select('id')
           .eq('organization_id', organizationId)
@@ -136,6 +137,7 @@ async function syncPaymentData(
           .eq('contact_id', contact.id)
           .maybeSingle();
 
+        if (invoiceError) throw invoiceError;
         if (!invoice) continue;
 
         const { data: existingPayment, error: existingError } = await supabase
@@ -179,7 +181,6 @@ async function syncPaymentData(
         await reconcileInvoiceBalance(supabase, connection, organizationId, invoice.id, qboInvoiceId);
         await processPendingPayment(supabase, organizationId, contact.id, qboInvoiceId, payment, amount);
         linked++;
-      }
     }
 
     await logSyncOperation(supabase, organizationId, 'from_quickbooks', 'sync', 'payment', null, qboPaymentId, 'success', null, { linkedInvoices: linked });
