@@ -1,4 +1,4 @@
-import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation } from '../_shared/qbo-invoice-payment-classification.ts';
+import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
   corsHeaders,
@@ -175,19 +175,13 @@ async function reconcileInvoiceBalance(
   qboInvoiceId: string
 ): Promise<void> {
   const invoiceResult = await qboRequest(supabase, connection, 'GET', `invoice/${qboInvoiceId}?minorversion=40`);
-  if (!invoiceResult.ok || !invoiceResult.data?.Invoice) return;
-
-  const qboInvoice = invoiceResult.data.Invoice;
-  const total = Number(qboInvoice.TotalAmt || 0);
-  const amountDue = Number(qboInvoice.Balance || 0);
-  const amountPaid = Math.max(0, total - amountDue);
-  const status = amountDue <= 0 ? 'paid' : amountPaid > 0 ? 'partial' : 'sent';
-
-  await supabase
-    .from('invoices')
-    .update({ total, amount_paid: amountPaid, amount_due: amountDue, status })
-    .eq('id', invoiceId)
-    .eq('organization_id', organizationId);
+  if (!invoiceResult.ok || !invoiceResult.data?.Invoice) throw new Error('Provider invoice unavailable for reconciliation');
+  const { data: local, error } = await supabase.from('invoices')
+    .select('total, amount_paid, amount_due').eq('id', invoiceId).eq('organization_id', organizationId).maybeSingle();
+  if (error || !local) throw new Error('Local invoice unavailable for reconciliation');
+  const comparison = compareQboInvoiceBalance(invoiceResult.data.Invoice, local);
+  if (comparison !== 'matched') throw new Error(`Invoice balance requires reconciliation review: ${comparison}`);
+  // Ledger-derived balances and local status remain unchanged.
 }
 
 async function processPendingPayment(
