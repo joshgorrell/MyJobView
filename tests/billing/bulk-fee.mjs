@@ -85,7 +85,7 @@ const preview=receiptSource.slice(receiptSource.indexOf('if (body.previewOnly ==
 assert.match(preview,/caller\.auth\.getUser\(\)/);
 assert.match(preview,/\.eq\('organization_id', organizationId\)/);
 assert.match(preview,/buildRecordedBulkReceipt\(body\.paymentIds/);
-assert.match(preview,/return reply\(\{ previewOnly: true, receipt, html: renderRecordedBulkReceipt\(receipt\) \}\)/);
+assert.match(preview,/return reply\(\{ previewOnly: true, receipt, html: renderRecordedBulkReceipt\(receipt, branding\.company_name\) \}\)/);
 assert.doesNotMatch(preview,/sendSystemEmail|SERVICE_ROLE_KEY|\.insert\(|\.update\(/);
 console.log('Combined receipt preview read-only source contract passed');
 
@@ -102,3 +102,10 @@ assert.match(zeroHtml,/&lt;Reference&gt;/);
 assert.match(zeroHtml,/&lt;Invoice&gt;/);
 assert.doesNotMatch(zeroHtml,/<Reference>|<Invoice>/);
 console.log('Combined receipt rendering checks passed');
+
+const branded=renderReceipt(receiptData,' Dealer & Co <North> ');
+assert.match(branded,/<h1>Dealer &amp; Co &lt;North&gt;<\/h1>/);
+assert.doesNotMatch(renderReceipt(receiptData),/<h1>/);
+assert.match(preview,/caller\.from\('company_settings'\)/);
+assert.match(preview,/brandingError \|\| !branding\?\.company_name\?\.trim\(\)/);
+console.log('Dealer-specific preview branding checks passed');
