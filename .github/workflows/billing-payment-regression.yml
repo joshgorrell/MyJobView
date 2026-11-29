@@ -1,0 +1,29 @@
+name: Billing payment regression
+
+on:
+  pull_request:
+    paths:
+      - 'src/lib/bulkPaymentFeeAllocation.ts'
+      - 'src/lib/convenienceFee.ts'
+      - 'src/components/Invoices/**'
+      - 'supabase/functions/_shared/recorded-payment-breakdown.ts'
+      - 'supabase/functions/_shared/qbo-invoice-payment-classification.ts'
+      - 'supabase/functions/send-payment-receipt/**'
+      - 'supabase/functions/quickbooks-sync-payments/**'
+      - 'supabase/functions/quickbooks-payment-webhook/**'
+      - 'tests/billing/**'
+      - '.github/workflows/billing-payment-regression.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs
