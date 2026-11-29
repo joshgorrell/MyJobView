@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { allocateRecordedFee, parsePaymentCents, confirmRecordedFee } from '../../lib/bulkPaymentFeeAllocation';
+import { allocateRecordedFee, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface OpenInvoice {
@@ -54,6 +54,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
   const [showMethodPicker, setShowMethodPicker] = useState(false);
 
   const submittingRef = useRef(false);
+  const [loadedOrganizationId, setLoadedOrganizationId] = useState<string | null>(null);
   const [loadedContactId, setLoadedContactId] = useState<string | null>(null);
   const [recordedGross, setRecordedGross] = useState('');
   const [feeSettings, setFeeSettings] = useState<ConvenienceFeeSettings | null>(null);
@@ -65,6 +66,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       setLoading(true);
       setError('');
       setLoadedContactId(null);
+      setLoadedOrganizationId(null);
       setInvoices([]);
       setAllocations([]);
       setFeeSettings(null);
@@ -98,6 +100,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
         setSendReceipt(Boolean(contact.email));
         setFeeSettings(settingsResult.data as ConvenienceFeeSettings);
         setPaymentProcessor(orgResult.data.payment_processor || null);
+        setLoadedOrganizationId(organizationId);
         setLoadedContactId(contactId);
       } catch (err) {
         if (!cancelled) {
@@ -176,7 +179,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     || !Number.isSafeInteger(totalAllocationCents);
   const allocationExceedsTotal = principalCentsEntered !== null && totalAllocationCents > principalCentsEntered;
   const feeAllocationIncomplete = quotedFee > 0 && principalCentsEntered !== totalAllocationCents;
-  const canSubmit = loadedContactId === contactId && !loading && !invalidCurrency && (quotedFee <= 0 || validGross) && !feeAllocationIncomplete && totalEntered > 0 && totalAllocated > 0 && !hasOverAllocation && !allocationExceedsTotal && !submitting && (paymentMethod !== 'check' || referenceNumber.trim() !== '');
+  const canSubmit = Boolean(loadedOrganizationId) && loadedContactId === contactId && !loading && !invalidCurrency && (quotedFee <= 0 || validGross) && !feeAllocationIncomplete && totalEntered > 0 && totalAllocated > 0 && !hasOverAllocation && !allocationExceedsTotal && !submitting && (paymentMethod !== 'check' || referenceNumber.trim() !== '');
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -188,6 +191,17 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     const rows = allocations.filter(row => (parseFloat(row.allocation) || 0) > 0);
 
     try {
+      // Advisory stale-snapshot check. A future transactional writer must enforce this under locks.
+      const { data: latest, error: latestError } = await supabase.from('invoices')
+        .select('id, amount_due, status')
+        .eq('organization_id', loadedOrganizationId!)
+        .eq('contact_id', contactId)
+        .in('id', rows.map(row => row.id));
+      if (latestError || !latest || !bulkBalancesUnchanged(rows, latest)) {
+        setLoadedContactId(null);
+        throw new Error('Invoice balances or statuses changed. Close and reopen this form before recording payment.');
+      }
+
       const paymentNotes = convenienceFee > 0
         ? `${notes ? notes + '\n\n' : ''}${feeResult.label}: ${formatCurrency(convenienceFee)}`
         : notes || null;
