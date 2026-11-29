@@ -59,3 +59,24 @@ export function compareQboInvoicePayment(payment: Payment, localRows: readonly L
   });
   return { status: differences.length === 0 ? 'matched' : localRows.length === 0 ? 'missing' : 'mismatch', differences };
 }
+
+/** Invoice ledger import payload. Provider accounting principal is not proof of a collected fee. */
+export function buildQboInvoicePaymentRow(input: {
+  organizationId: string; invoiceId: string; qboPaymentId: string; amount: unknown; date: string; reference?: string | null;
+}) {
+  const principal = cents(input.amount);
+  if (!input.organizationId || !input.invoiceId || !input.qboPaymentId || principal === null || principal <= 0
+    || !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error('Invalid QuickBooks invoice payment');
+  return {
+    organization_id: input.organizationId,
+    company_id: input.organizationId,
+    invoice_id: input.invoiceId,
+    qbo_payment_id: input.qboPaymentId,
+    payment_date: input.date,
+    amount: principal / 100,
+    convenience_fee_amount: 0,
+    payment_method: 'qbo_payments',
+    payment_processor: null,
+    reference_number: input.reference ?? null,
+  };
+}
