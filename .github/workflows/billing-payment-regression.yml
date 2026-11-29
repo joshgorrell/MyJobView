@@ -12,6 +12,7 @@ on:
       - 'supabase/functions/quickbooks-sync-payments/**'
       - 'supabase/functions/quickbooks-payment-webhook/**'
       - 'supabase/migrations/20261129100000_qbo_invoice_allocation_unique.sql'
+      - 'supabase/migrations/20261129180000_manual_payment_batch_identity.sql'
       - 'tests/billing/**'
       - '.github/workflows/billing-payment-regression.yml'
 
@@ -28,4 +29,4 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs
+      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs
