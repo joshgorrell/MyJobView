@@ -48,5 +48,14 @@ await db.exec('reset role; drop trigger zz_reject_batch on payments; set role au
 const recovered=await run(next,[allocation(i1,1000,7000),allocation(i2,1000,3000)]);
 assert.equal(recovered.rows.length,2);
 assert.deepEqual((await balances()).map(x=>Number(x.amount_due)),[60,20]);
+// Missing or non-payable invoice facts must fail closed before writing any ledger rows.
+const invalidBatch='00000000-0000-4000-8000-000000000009';
+for(const [status,due] of [[null,60],['sent',null],['draft',60],['void',60],['paid',60],['sent',60.001]]){
+  await db.query('update invoices set status=$1,amount_due=$2 where id=$3',[status,due,i1]);
+  await assert.rejects(run(invalidBatch,[allocation(i1,1000,6000)]),/balance or status changed/);
+}
+await db.query("update invoices set status='partial',amount_due=60 where id=$1",[i1]);
+assert.equal((await db.query('select count(*)::int n from payments where manual_payment_batch_id=$1',[invalidBatch])).rows[0].n,0);
+assert.deepEqual((await balances()).map(x=>Number(x.amount_due)),[60,20]);
 await db.close();
 console.log('Manual payment transaction SQL regression passed');
