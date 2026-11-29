@@ -52,3 +52,10 @@ assert.deepEqual(await ensure(100,async()=>++lookups===1?null:recorded,async()=>
 await assert.rejects(ensure(101,async()=>null,async()=>({id:null,conflict:true})),/reconciliation review/);
 assert.deepEqual(await ensure(100,async()=>null,async()=>({id:'new',conflict:false})),{id:'new',inserted:true});
 console.log('QBO allocation repeat and conflict checks passed');
+
+assert.deepEqual(compare(external,[matching[0]]),{status:'mismatch',differences:[{invoiceId:'2',expectedPrincipalCents:2000,recordedPrincipalCents:0}]});
+const mappedReplay=webhook.slice(webhook.indexOf('const existingPaymentId ='),webhook.indexOf('for (const allocation of classified.allocations)'));
+assert.match(mappedReplay,/compareQboInvoicePayment\(payment, mapped\)/);
+assert.match(mappedReplay,/verification\.status === 'matched' \? 'processed' : 'failed'/);
+assert.match(mappedReplay,/\.eq\('organization_id', connection\.organization_id\)/);
+console.log('Mapped multi-invoice payment verification checks passed');
