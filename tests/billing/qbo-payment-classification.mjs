@@ -40,3 +40,15 @@ assert.match(statusWriter,/\.eq\('organization_id', orgId\)/);
 assert.doesNotMatch(statusWriter,/\.order\(|\.eq\('entity_id'/);
 assert.match(webhook,/recordedEvent\.id, 'failed', 'Processing failed/);
 console.log('Webhook event status ownership source contract checks passed');
+
+import { ensureQboInvoiceAllocation as ensure } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const recorded={id:'row-1',amount:'103.00',convenience_fee_amount:'3.00'};
+let inserts=0;
+assert.deepEqual(await ensure(100,async()=>recorded,async()=>{inserts++;return {id:'new',conflict:false}}),{id:'row-1',inserted:false});
+assert.equal(inserts,0);
+await assert.rejects(ensure(101,async()=>recorded,async()=>{throw Error('must not insert')}),/reconciliation review/);
+let lookups=0;
+assert.deepEqual(await ensure(100,async()=>++lookups===1?null:recorded,async()=>({id:null,conflict:true})),{id:'row-1',inserted:false});
+await assert.rejects(ensure(101,async()=>null,async()=>({id:null,conflict:true})),/reconciliation review/);
+assert.deepEqual(await ensure(100,async()=>null,async()=>({id:'new',conflict:false})),{id:'new',inserted:true});
+console.log('QBO allocation repeat and conflict checks passed');
