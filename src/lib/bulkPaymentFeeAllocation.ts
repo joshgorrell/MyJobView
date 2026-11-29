@@ -50,3 +50,30 @@ export function bulkBalancesUnchanged(requested: readonly RequestedAllocation[],
     return before !== null && now !== null && before === now && allocated !== null && allocated > 0 && allocated <= now;
   });
 }
+
+/** Build invoice-linked rows using the deployed payments schema. */
+export function buildBulkPaymentRows(
+  invoiceIds: readonly string[], principalCents: readonly number[], totalFeeCents: number,
+  details: { organizationId: string; paymentDate: string; paymentMethod: string; referenceNumber: string | null; notes: string | null; paymentProcessor: string | null }
+) {
+  if (!details.organizationId || invoiceIds.length !== principalCents.length
+    || invoiceIds.some(id => !id) || new Set(invoiceIds).size !== invoiceIds.length)
+    throw new Error('Invalid invoice allocation identity');
+  if (!['cash', 'check', 'credit_card', 'bank_transfer'].includes(details.paymentMethod))
+    throw new Error('Invalid manual payment method');
+  if (details.paymentProcessor !== null && !['quickbooks', 'stripe', 'bill_com'].includes(details.paymentProcessor))
+    throw new Error('Invalid payment processor');
+  const fees = allocateRecordedFee(principalCents, totalFeeCents);
+  return invoiceIds.map((invoiceId, index) => ({
+    invoice_id: invoiceId,
+    organization_id: details.organizationId,
+    company_id: details.organizationId,
+    amount: (principalCents[index] + fees[index]) / 100,
+    convenience_fee_amount: fees[index] / 100,
+    payment_date: details.paymentDate,
+    payment_method: details.paymentMethod,
+    reference_number: details.referenceNumber,
+    notes: details.notes,
+    payment_processor: details.paymentProcessor,
+  }));
+}
