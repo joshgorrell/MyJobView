@@ -78,19 +78,20 @@ Deno.serve(async (req: Request) => {
         const entityId = entity.id;
         const eventId = `${realmId}-${entityType}-${entityId}-${entity.lastUpdated || Date.now()}`;
 
-        const { data: existingEvent } = await supabase
+        const { data: existingEvent, error: existingEventError } = await supabase
           .from('qbo_webhook_events')
           .select('id, status')
           .eq('organization_id', connection.organization_id)
           .eq('event_id', eventId)
           .maybeSingle();
 
+        if (existingEventError) throw existingEventError;
         if (existingEvent) {
           console.log('Duplicate event skipped:', eventId);
           continue;
         }
 
-        const { error: insertError } = await supabase
+        const { data: recordedEvent, error: insertError } = await supabase
           .from('qbo_webhook_events')
           .insert({
             organization_id: connection.organization_id,
@@ -100,19 +101,21 @@ Deno.serve(async (req: Request) => {
             event_id: eventId,
             payload: entity,
             status: 'pending',
-          });
+          }).select('id').single();
 
-        if (insertError) {
-          console.error('Failed to record webhook event:', insertError);
-          continue;
-        }
+        if (insertError || !recordedEvent) throw new Error('Failed to record webhook event');
 
-        if (entityType === 'Payment') {
-          await processPaymentEvent(supabase, connection, entityId);
-        } else if (entityType === 'Invoice') {
-          await processInvoiceEvent(supabase, connection, entityId);
-        } else if (entityType === 'Customer') {
-          console.log('Customer event received (no action needed for inbound):', entityId);
+        try {
+          if (entityType === 'Payment') {
+            await processPaymentEvent(supabase, connection, entityId, recordedEvent.id);
+          } else if (entityType === 'Invoice') {
+            await processInvoiceEvent(supabase, connection, entityId, recordedEvent.id);
+          } else {
+            await markEventProcessed(supabase, connection.organization_id, recordedEvent.id, 'processed', 'No inbound action required');
+          }
+        } catch (error) {
+          await markEventProcessed(supabase, connection.organization_id, recordedEvent.id, 'failed', 'Processing failed; reconciliation review required');
+          throw error;
         }
       }
     }
@@ -133,21 +136,22 @@ Deno.serve(async (req: Request) => {
 async function processPaymentEvent(
   supabase: ReturnType<typeof getSupabaseAdmin>,
   connection: any,
-  paymentId: string
+  paymentId: string,
+  eventRowId: string
 ): Promise<void> {
   const startTime = Date.now();
 
   const result = await qboRequest(supabase, connection, 'GET', `payment/${paymentId}?minorversion=40`);
   if (!result.ok || !result.data?.Payment) {
     console.error('Failed to fetch payment from QBO:', result.status);
-    await markEventProcessed(supabase, connection.organization_id, paymentId, 'failed', 'Failed to fetch payment');
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', 'Failed to fetch payment');
     return;
   }
 
   const payment = result.data.Payment;
   const customerId = payment.CustomerRef?.value;
   if (!customerId) {
-    await markEventProcessed(supabase, connection.organization_id, paymentId, 'processed', 'No customer ref');
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'processed', 'No customer ref');
     return;
   }
 
@@ -160,20 +164,20 @@ async function processPaymentEvent(
 
   if (contactError) throw contactError;
   if (!contact) {
-    await markEventProcessed(supabase, connection.organization_id, paymentId, 'processed', 'Contact not found');
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'processed', 'Contact not found');
     return;
   }
 
   const existingPaymentId = await getLocalIdByQboId(supabase, connection.organization_id, 'payment', payment.Id);
   if (existingPaymentId) {
     console.log('Payment already processed (idempotent):', payment.Id);
-    await markEventProcessed(supabase, connection.organization_id, paymentId, 'processed', 'Already processed');
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'processed', 'Already processed');
     return;
   }
 
   const classified = classifyInvoiceOnlyQboPayment(payment);
   if (!classified.ok) {
-    await markEventProcessed(supabase, connection.organization_id, paymentId, 'failed', `Payment requires allocation review: ${classified.reason}`);
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', `Payment requires allocation review: ${classified.reason}`);
     return;
   }
 
@@ -249,7 +253,7 @@ async function processPaymentEvent(
 
   await upsertEntityMapping(supabase, connection.organization_id, 'payment', payment.Id, payment.Id);
   await logSyncOperation(supabase, connection.organization_id, 'from_quickbooks', 'webhook', 'payment', null, payment.Id, 'success', null, null, Date.now() - startTime);
-  await markEventProcessed(supabase, connection.organization_id, paymentId, 'processed', null);
+  await markEventProcessed(supabase, connection.organization_id, eventRowId, 'processed', null);
 }
 
 async function recordInvoicePayment(
@@ -285,12 +289,13 @@ async function recordInvoicePayment(
 async function processInvoiceEvent(
   supabase: ReturnType<typeof getSupabaseAdmin>,
   connection: any,
-  invoiceId: string
+  invoiceId: string,
+  eventRowId: string
 ): Promise<void> {
   const result = await qboRequest(supabase, connection, 'GET', `invoice/${invoiceId}?minorversion=40`);
   if (!result.ok || !result.data?.Invoice) {
     console.error('Failed to fetch invoice from QBO:', result.status);
-    await markEventProcessed(supabase, connection.organization_id, invoiceId, 'failed', 'Failed to fetch invoice');
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', 'Failed to fetch invoice');
     return;
   }
 
@@ -321,33 +326,24 @@ async function processInvoiceEvent(
     await logSyncOperation(supabase, connection.organization_id, 'from_quickbooks', 'webhook', 'invoice', localInvoice.id, invoice.Id, 'success');
   }
 
-  await markEventProcessed(supabase, connection.organization_id, invoiceId, 'processed', null);
+  await markEventProcessed(supabase, connection.organization_id, eventRowId, 'processed', null);
 }
 
 async function markEventProcessed(
   supabase: ReturnType<typeof getSupabaseAdmin>,
   orgId: string,
-  entityId: string,
+  eventRowId: string,
   status: string,
   errorMessage: string | null
 ): Promise<void> {
-  const { data: event } = await supabase
-    .from('qbo_webhook_events')
-    .select('id')
-    .eq('organization_id', orgId)
-    .eq('entity_id', entityId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (!event) return;
-
-  await supabase
+  const { error } = await supabase
     .from('qbo_webhook_events')
     .update({
       status,
       processed_at: new Date().toISOString(),
       error_message: errorMessage,
     })
-    .eq('id', event.id);
+    .eq('id', eventRowId)
+    .eq('organization_id', orgId);
+  if (error) throw error;
 }
