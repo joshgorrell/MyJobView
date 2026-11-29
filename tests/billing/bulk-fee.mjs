@@ -42,3 +42,13 @@ assert.equal(unchanged(request,[fresh[0]]),false);
 assert.equal(unchanged([{...request[0],allocation:'100.01'},request[1]],fresh),false);
 assert.equal(unchanged([],[]),false);
 console.log('Fresh invoice balance preflight checks passed');
+
+import { buildBulkPaymentRows as build } from '../../src/lib/bulkPaymentFeeAllocation.ts';
+const details={organizationId:'org-a',paymentDate:'2026-11-28',paymentMethod:'credit_card',referenceNumber:'ref',notes:null,paymentProcessor:'quickbooks'};
+const rows=build(['invoice-1','invoice-2'],[10000,20000],900,details);
+assert.deepEqual(rows.map(r=>[r.invoice_id,r.amount,r.convenience_fee_amount]),[['invoice-1',103,3],['invoice-2',206,6]]);
+assert.ok(rows.every(r=>r.organization_id==='org-a'&&r.company_id==='org-a'&&!('contact_id' in r)));
+assert.throws(()=>build(['invoice-1','invoice-1'],[10000,20000],900,details));
+assert.throws(()=>build(['invoice-1'],[10000],0,{...details,paymentMethod:'ach'}));
+assert.throws(()=>build(['invoice-1'],[10000],0,{...details,paymentProcessor:'unsupported'}));
+console.log('Bulk payment deployed-schema payload checks passed');
