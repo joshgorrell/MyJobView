@@ -255,7 +255,7 @@ export default function AddItemToAreasModal({
       const updated = [...localRooms, data as ProposalRoom];
       setLocalRooms(updated);
       if (onRoomsUpdate) onRoomsUpdate(updated);
-      setSelectedRooms(new Set([data.id]));
+      setSelectedRooms(previous => new Set([...previous, data.id]));
       setNewAreaName('');
     } catch (err: any) {
       notify('Failed to create area: ' + err.message, { theme: 'violet', tone: 'error' });
@@ -339,10 +339,6 @@ export default function AddItemToAreasModal({
 
   async function handleSave() {
     if (!selectedProduct) { notify('Please select a product', { theme: 'violet', tone: 'warning' }); return; }
-    if (localRooms.length > 0 && selectedRooms.size === 0) {
-      notify('Select the room or area for this item before adding it.', { theme: 'violet', tone: 'warning' });
-      return;
-    }
     if (!form.is_customer_supplied && (!form.cost || form.cost <= 0)) {
       notify('Cost is required. Please enter a unit cost greater than $0 before saving.', { theme: 'violet', tone: 'warning' });
       return;
@@ -647,7 +643,7 @@ export default function AddItemToAreasModal({
                       </div>
                     )}
                   </div>
-                  {localRooms.length > 0 && selectedRooms.size === 0 && <p className="text-xs text-amber-700">Select an area before adding this item.</p>}
+                  {localRooms.length > 0 && selectedRooms.size === 0 && <p className="text-xs text-amber-700">No area selected. This item will appear in Unassigned.</p>}
                 </div>
               </div>
 
@@ -762,7 +758,7 @@ export default function AddItemToAreasModal({
             {selectedProduct && (
               <button
                 onClick={handleSave}
-                disabled={saving || saved || (localRooms.length > 0 && selectedRooms.size === 0)}
+                disabled={saving || saved}
                 className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-sm ${
                   saved ? 'bg-green-600 text-white'
                     : saving ? 'bg-blue-400 text-white cursor-not-allowed'
