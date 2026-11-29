@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { allocateRecordedFee, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface OpenInvoice {
@@ -210,18 +210,15 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       // One insert statement: either all payment rows are recorded or none are.
       // Existing database triggers own invoice balances.
       const principalCents=rows.map(row=>parsePaymentCents(row.allocation)!);
-      const feeCents=allocateRecordedFee(principalCents,Math.round(convenienceFee*100));
-      const {data: recorded, error: paymentError} = await supabase.from('payments').insert(rows.map((row,index)=>({
-        invoice_id: row.id,
-        contact_id: contactId,
-        amount: (principalCents[index]+feeCents[index])/100,
-        convenience_fee_amount: feeCents[index]/100,
-        payment_date: paymentDate,
-        payment_method: paymentMethod,
-        reference_number: referenceNumber || null,
+      const paymentRows = buildBulkPaymentRows(rows.map(row => row.id), principalCents, Math.round(convenienceFee*100), {
+        organizationId: loadedOrganizationId!,
+        paymentDate,
+        paymentMethod,
+        referenceNumber: referenceNumber || null,
         notes: paymentNotes,
-        payment_processor: usesProcessor ? paymentProcessor : null,
-      }))).select('id,invoice_id');
+        paymentProcessor: usesProcessor ? paymentProcessor : null,
+      });
+      const {data: recorded, error: paymentError} = await supabase.from('payments').insert(paymentRows).select('id,invoice_id');
       if(paymentError)throw paymentError;
       const insertedPaymentIds = (recorded??[]).map(p=>p.id);
       const paymentByInvoice = new Map((recorded??[]).map(p=>[p.invoice_id,p.id]));
