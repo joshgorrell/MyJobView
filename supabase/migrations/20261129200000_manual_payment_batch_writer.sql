@@ -48,7 +48,8 @@ BEGIN
     JOIN public.invoices i ON i.id=a.invoice_id AND i.organization_id=v_org AND i.contact_id=p_contact_id
     ORDER BY i.id FOR UPDATE OF i
   LOOP
-    IF v_row.status NOT IN ('submitted','sent','partial','overdue') OR v_row.amount_due*100 <> v_row.expected_due_cents
+    IF v_row.status IS NULL OR v_row.status NOT IN ('submitted','sent','partial','overdue')
+      OR v_row.amount_due IS NULL OR v_row.amount_due*100 <> v_row.expected_due_cents
       OR v_row.amount_due*100 < v_row.principal_cents THEN RAISE EXCEPTION 'Invoice balance or status changed'; END IF;
     v_count := v_count-1;
   END LOOP;
