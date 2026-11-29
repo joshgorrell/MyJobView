@@ -1,4 +1,4 @@
-import { buildQboInvoicePaymentRow } from '../_shared/qbo-invoice-payment-classification.ts';
+import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createHmac } from 'node:crypto';
 import {
   corsHeaders,
@@ -151,13 +151,14 @@ async function processPaymentEvent(
     return;
   }
 
-  const { data: contact } = await supabase
+  const { data: contact, error: contactError } = await supabase
     .from('contacts')
     .select('id')
     .eq('qbo_customer_id', customerId)
     .eq('organization_id', connection.organization_id)
     .maybeSingle();
 
+  if (contactError) throw contactError;
   if (!contact) {
     await markEventProcessed(supabase, connection.organization_id, paymentId, 'processed', 'Contact not found');
     return;
@@ -170,22 +171,25 @@ async function processPaymentEvent(
     return;
   }
 
-  for (const line of payment.Line || []) {
-    if (!line.LinkedTxn) continue;
+  const classified = classifyInvoiceOnlyQboPayment(payment);
+  if (!classified.ok) {
+    await markEventProcessed(supabase, connection.organization_id, paymentId, 'failed', `Payment requires allocation review: ${classified.reason}`);
+    return;
+  }
 
-    for (const linkedTxn of line.LinkedTxn) {
-      if (linkedTxn.TxnType !== 'Invoice') continue;
+  for (const allocation of classified.allocations) {
+      const qboInvoiceId = allocation.invoiceId;
+      const amount = allocation.principalCents / 100;
 
-      const qboInvoiceId = linkedTxn.TxnId;
-      const amount = line.Amount || 0;
-
-      const { data: pendingPayment } = await supabase
+      const { data: pendingPayment, error: pendingError } = await supabase
         .from('pending_payments')
         .select('*')
         .eq('qbo_invoice_id', qboInvoiceId)
+        .eq('organization_id', connection.organization_id)
         .eq('status', 'awaiting_payment')
         .maybeSingle();
 
+      if (pendingError) throw pendingError;
       if (pendingPayment) {
         if (pendingPayment.payment_type === 'vip_subscription') {
           await supabase
@@ -206,13 +210,15 @@ async function processPaymentEvent(
             .from('recurring_subscriptions')
             .update({ status: 'active' })
             .eq('id', pendingPayment.related_id)
+            .eq('organization_id', connection.organization_id)
             .eq('status', 'pending_payment');
 
         } else if (pendingPayment.payment_type === 'security_contract') {
           await supabase
             .from('security_contracts')
             .update({ status: 'active', activated_at: new Date().toISOString() })
-            .eq('id', pendingPayment.related_id);
+            .eq('id', pendingPayment.related_id)
+            .eq('organization_id', connection.organization_id);
 
         } else if (pendingPayment.payment_type === 'invoice') {
           await recordInvoicePayment(supabase, connection.organization_id, contact.id, pendingPayment.related_id, payment, amount);
@@ -221,21 +227,24 @@ async function processPaymentEvent(
         await supabase
           .from('pending_payments')
           .update({ status: 'paid', completed_at: new Date().toISOString() })
-          .eq('id', pendingPayment.id);
+          .eq('id', pendingPayment.id)
+          .eq('organization_id', connection.organization_id)
+          .eq('status', 'awaiting_payment');
 
       } else {
-        const { data: invoice } = await supabase
+        const { data: invoice, error: invoiceError } = await supabase
           .from('invoices')
           .select('id, total, amount_paid')
           .eq('qbo_invoice_id', qboInvoiceId)
           .eq('organization_id', connection.organization_id)
+          .eq('contact_id', contact.id)
           .maybeSingle();
 
+        if (invoiceError) throw invoiceError;
         if (invoice) {
           await recordInvoicePayment(supabase, connection.organization_id, contact.id, invoice.id, payment, amount);
         }
       }
-    }
   }
 
   await upsertEntityMapping(supabase, connection.organization_id, 'payment', payment.Id, payment.Id);
