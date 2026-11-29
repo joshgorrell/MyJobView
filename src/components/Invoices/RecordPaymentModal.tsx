@@ -1,9 +1,10 @@
 import { CompletionDialog } from '../Shared/CompletionDialog';
 import { useCompletion } from '../../hooks/useCompletion';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface RecordPaymentModalProps {
@@ -37,6 +38,9 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const submittingRef = useRef(false);
+  const [loadedInvoice, setLoadedInvoice] = useState<{ id: string; organizationId: string } | null>(null);
+  const [recordedGross, setRecordedGross] = useState('');
   const [feeSettings, setFeeSettings] = useState<ConvenienceFeeSettings | null>(null);
 
   const [paymentProcessor, setPaymentProcessor] = useState<string | null>(null);
@@ -47,66 +51,62 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
   const [customMessage, setCustomMessage] = useState('');
 
   useEffect(() => {
-    loadConvenienceFeeSettings();
-    loadPaymentProcessor();
-    if (!invoice.contact_email) {
-      loadContactEmail();
-    } else {
-      setSendReceipt(true);
-    }
-  }, []);
-
-  async function loadContactEmail() {
-    try {
-      const { data } = await supabase
-        .from('contacts')
-        .select('email')
-        .eq('id', invoice.contact_id)
-        .maybeSingle();
-      if (data?.email) {
-        setContactEmail(data.email);
-        setSendReceipt(true);
+    let cancelled = false;
+    async function loadSettings() {
+      setLoadedInvoice(null);
+      setFeeSettings(null);
+      setPaymentProcessor(null);
+      setContactEmail('');
+      setSendReceipt(false);
+      setRecordedGross('');
+      setAmount(invoice.amount_due.toFixed(2));
+      setError('');
+      try {
+        const { data: selected, error: selectedError } = await supabase.from('invoices')
+          .select('id, organization_id, contact_id').eq('id', invoice.id).maybeSingle();
+        if (selectedError || !selected?.organization_id) throw new Error('Invoice dealer unavailable');
+        const organizationId = selected.organization_id;
+        const [settings, organization, contact] = await Promise.all([
+          supabase.from('company_settings')
+            .select('cc_convenience_fee_enabled, cc_convenience_fee_type, cc_convenience_fee_percentage, cc_convenience_fee_flat_amount, cc_convenience_fee_label')
+            .eq('organization_id', organizationId).maybeSingle(),
+          supabase.from('organizations').select('payment_processor').eq('id', organizationId).maybeSingle(),
+          supabase.from('contacts').select('email').eq('id', selected.contact_id).eq('organization_id', organizationId).maybeSingle(),
+        ]);
+        if (settings.error || organization.error || !settings.data || !organization.data)
+          throw new Error('Dealer payment settings unavailable');
+        if (cancelled) return;
+        setFeeSettings(settings.data as ConvenienceFeeSettings);
+        setPaymentProcessor(organization.data.payment_processor || null);
+        setContactEmail(contact.error ? '' : (contact.data?.email || ''));
+        setSendReceipt(!contact.error && Boolean(contact.data?.email));
+        setLoadedInvoice({ id: invoice.id, organizationId });
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Error loading payment settings:', err);
+          setError('Unable to load dealer payment settings. Close and reopen this form.');
+        }
       }
-    } catch (err) {
-      console.error('Error loading contact email:', err);
     }
-  }
-
-  async function loadPaymentProcessor() {
-    try {
-      const { data } = await supabase
-        .from('organizations')
-        .select('payment_processor')
-        .maybeSingle();
-      if (data) setPaymentProcessor(data.payment_processor || null);
-    } catch (err) {
-      console.error('Error loading payment processor:', err);
-    }
-  }
-
-  async function loadConvenienceFeeSettings() {
-    try {
-      const { data } = await supabase
-        .from('company_settings')
-        .select('cc_convenience_fee_enabled, cc_convenience_fee_type, cc_convenience_fee_percentage, cc_convenience_fee_flat_amount, cc_convenience_fee_label')
-        .maybeSingle();
-      setFeeSettings(data as ConvenienceFeeSettings);
-    } catch (err) {
-      console.error('Error loading convenience fee settings:', err);
-    }
-  }
+    void loadSettings();
+    return () => { cancelled = true; };
+  }, [invoice.id, invoice.amount_due]);
 
   const feeResult = calculateConvenienceFee(parseFloat(amount) || 0, paymentMethod, feeSettings);
-  const convenienceFee = feeResult.feeAmount;
-  const totalWithFee = feeResult.totalWithFee;
+  const quotedFee = feeResult.feeAmount;
+  const principalCents = parsePaymentCents(amount);
+  const confirmedFee = confirmRecordedFee(principalCents, Math.round(quotedFee * 100), recordedGross);
+  const convenienceFee = quotedFee > 0 ? (confirmedFee ?? 0) / 100 : 0;
+  const totalWithFee = (principalCents ?? 0) / 100 + convenienceFee;
   const hasEmail = !!contactEmail;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submittingRef.current || loadedInvoice?.id !== invoice.id) return;
     setError('');
 
     const paymentAmount = parseFloat(amount);
-    if (isNaN(paymentAmount) || paymentAmount <= 0) {
+    if (principalCents === null || principalCents <= 0 || (quotedFee > 0 && confirmedFee === null)) {
       setError('Please enter a valid amount');
       return;
     }
@@ -115,28 +115,34 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
 
     try {
+      const { data: fresh, error: freshError } = await supabase.from('invoices').select('id, amount_due, status')
+        .eq('id', invoice.id).eq('organization_id', loadedInvoice.organizationId).maybeSingle();
+      if (freshError || !fresh || ['paid', 'voided', 'void'].includes(fresh.status)
+        || parsePaymentCents(String(fresh.amount_due)) !== parsePaymentCents(String(invoice.amount_due))) {
+        setLoadedInvoice(null);
+        throw new Error('Invoice balance or status changed. Close and reopen this form before recording.');
+      }
       const paymentNotes = convenienceFee > 0
         ? `${notes ? notes + '\n\n' : ''}${feeResult.label}: ${formatCurrency(convenienceFee)}`
         : notes || null;
 
       const usesProcessor = (paymentMethod === 'credit_card' || paymentMethod === 'bank_transfer') && paymentProcessor;
 
+      const [paymentRow] = buildBulkPaymentRows([invoice.id], [principalCents], Math.round(convenienceFee * 100), {
+        organizationId: loadedInvoice.organizationId,
+        paymentDate,
+        paymentMethod,
+        referenceNumber: referenceNumber || null,
+        notes: paymentNotes,
+        paymentProcessor: usesProcessor ? paymentProcessor : null,
+      });
       const { data: paymentData, error: paymentError } = await supabase
         .from('payments')
-        .insert({
-          invoice_id: invoice.id,
-          contact_id: invoice.contact_id,
-          amount: totalWithFee,
-          convenience_fee_amount: convenienceFee,
-          payment_date: paymentDate,
-          payment_method: paymentMethod,
-          reference_number: referenceNumber || null,
-          notes: paymentNotes,
-          payment_processor: usesProcessor ? paymentProcessor : null,
-        })
+        .insert(paymentRow)
         .select()
         .single();
 
@@ -164,6 +170,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
       console.error('Error recording payment:', err);
       setError(err instanceof Error ? err.message : 'Failed to record payment');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -235,7 +242,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
                   min="0.01"
                   max={invoice.amount_due}
                   value={amount}
-                  onChange={e => setAmount(e.target.value)}
+                  onChange={e => { setRecordedGross(''); setAmount(e.target.value); }}
                   required
                   className="w-full pl-9 pr-4 py-3.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent text-lg font-semibold touch-manipulation"
                   placeholder="0.00"
@@ -245,7 +252,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
               <div className="mt-3">
                 <button
                   type="button"
-                  onClick={() => setAmount(invoice.amount_due.toFixed(2))}
+                  onClick={() => { setRecordedGross(''); setAmount(invoice.amount_due.toFixed(2)); }}
                   className="w-full py-2.5 bg-slate-700 hover:bg-slate-800 active:bg-slate-900 rounded-xl text-sm font-semibold text-white transition-colors touch-manipulation"
                 >
                   Full Amount — {formatCurrency(invoice.amount_due)}
@@ -266,7 +273,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() => setPaymentMethod(opt.value)}
+                      onClick={() => { setRecordedGross(''); setPaymentMethod(opt.value); }}
                       className={`flex items-center gap-2.5 px-3 py-3 rounded-xl border-2 text-sm font-medium transition-all touch-manipulation ${
                         selected
                           ? 'border-blue-500 bg-blue-50 text-blue-700'
@@ -299,7 +306,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
             )}
 
             {/* Convenience fee alert */}
-            {convenienceFee > 0 && (
+            {quotedFee > 0 && (
               <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-sm space-y-2">
                 <p className="font-semibold text-amber-900">{feeResult.label}</p>
                 <div className="flex justify-between text-amber-800">
@@ -308,12 +315,17 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
                 </div>
                 <div className="flex justify-between text-amber-800">
                   <span>Fee ({feeSettings?.cc_convenience_fee_type === 'percentage' ? `${((feeSettings?.cc_convenience_fee_percentage || 0) * 100).toFixed(2)}%` : 'Flat'})</span>
-                  <span>{formatCurrency(convenienceFee)}</span>
+                  <span>{formatCurrency(quotedFee)}</span>
                 </div>
                 <div className="flex justify-between font-bold pt-2 border-t border-amber-300 text-amber-900 text-base">
-                  <span>Total to Charge</span>
-                  <span>{formatCurrency(totalWithFee)}</span>
+                  <span>Estimated total with fee</span>
+                  <span>{formatCurrency(feeResult.totalWithFee)}</span>
                 </div>
+                <label htmlFor="single-recorded-gross" className="block font-medium">Actual total collected, including any fee</label>
+                <input id="single-recorded-gross" type="number" min="0.01" step="0.01" required value={recordedGross}
+                  onChange={e => setRecordedGross(e.target.value)} className="w-full rounded-lg border border-amber-300 px-3 py-2" />
+                <p>Record a fee only if collected on an eligible payment. This form does not charge the customer.</p>
+                {recordedGross !== '' && confirmedFee === null && <p role="alert">Enter the invoice amount or the amount including the configured fee.</p>}
               </div>
             )}
 
@@ -439,13 +451,13 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
             <button
               type="submit"
               form="record-payment-form"
-              disabled={loading}
+              disabled={loading || loadedInvoice?.id !== invoice.id || principalCents === null || principalCents <= 0 || (quotedFee > 0 && confirmedFee === null)}
               className="py-3.5 bg-green-600 text-white rounded-xl font-bold hover:bg-green-700 active:bg-green-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm touch-manipulation"
             >
               {loading
                 ? 'Recording...'
                 : convenienceFee > 0
-                  ? `Charge ${formatCurrency(totalWithFee)}`
+                  ? `Record ${formatCurrency(totalWithFee)}`
                   : 'Record Payment'
               }
             </button>
