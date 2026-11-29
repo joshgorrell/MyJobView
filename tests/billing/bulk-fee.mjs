@@ -61,3 +61,20 @@ assert.equal(card.amount,103);
 assert.equal(card.convenience_fee_amount,3);
 assert.equal(card.organization_id,'org-a');
 assert.ok(!('contact_id' in card));
+
+import { buildRecordedBulkReceipt as receipt } from '../../supabase/functions/_shared/recorded-payment-breakdown.ts';
+const ledger = [
+  {id:'p1',invoice_id:'i1',organization_id:'a',amount:103,convenience_fee_amount:3,payment_method:'credit_card',payment_date:'2026-11-29',reference_number:'ref',invoice:{id:'i1',organization_id:'a',contact_id:'c',invoice_number:'INV1',amount_due:20}},
+  {id:'p2',invoice_id:'i2',organization_id:'a',amount:206,convenience_fee_amount:6,payment_method:'credit_card',payment_date:'2026-11-29',reference_number:'ref',invoice:{id:'i2',organization_id:'a',contact_id:'c',invoice_number:'INV2',amount_due:0}},
+];
+const receiptData=receipt(['p1','p2'],ledger,'a','c');
+assert.deepEqual([receiptData.grossAmount,receiptData.recordedFee,receiptData.appliedAmount],[309,9,300]);
+assert.deepEqual(receiptData.bulkSummary.map(r=>[r.amountApplied,r.newBalance]),[[100,20],[200,0]]);
+assert.throws(()=>receipt(['p1','p2'],[ledger[0]],'a','c'));
+assert.throws(()=>receipt(['p1','p1'],ledger,'a','c'));
+assert.throws(()=>receipt(['p1','p2'],[ledger[0],ledger[0]],'a','c'));
+assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],organization_id:'b'}],'a','c'));
+assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],invoice:{...ledger[1].invoice,contact_id:'other'}}],'a','c'));
+assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],reference_number:'different'}],'a','c'));
+assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],invoice:{...ledger[1].invoice,amount_due:null}}],'a','c'));
+console.log('Combined receipt persisted-row validation checks passed');
