@@ -1,4 +1,4 @@
-import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment } from '../_shared/qbo-invoice-payment-classification.ts';
+import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createHmac } from 'node:crypto';
 import {
   corsHeaders,
@@ -264,25 +264,22 @@ async function recordInvoicePayment(
   payment: any,
   amount: number
 ): Promise<void> {
-  const { data: existingPayment, error: existingError } = await supabase
-    .from('payments')
-    .select('id')
-    .eq('organization_id', orgId)
-    .eq('qbo_payment_id', payment.Id)
-    .eq('invoice_id', invoiceId)
-    .maybeSingle();
-  if (existingError) throw existingError;
-  if (existingPayment) return;
-
   const { data: invoice, error: invoiceError } = await supabase.from('invoices')
     .select('id').eq('id', invoiceId).eq('organization_id', orgId).eq('contact_id', contactId).maybeSingle();
   if (invoiceError || !invoice) throw new Error('Mapped invoice unavailable');
 
-  const { error: insertError } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
-    organizationId: orgId, invoiceId, qboPaymentId: String(payment.Id), amount,
-    date: payment.TxnDate, reference: payment.PaymentRefNum,
-  }));
-  if (insertError) throw insertError;
+  await ensureQboInvoiceAllocation(amount, async () => {
+    const { data, error } = await supabase.from('payments').select('id, amount, convenience_fee_amount')
+      .eq('organization_id', orgId).eq('qbo_payment_id', String(payment.Id)).eq('invoice_id', invoiceId).maybeSingle();
+    if (error) throw error;
+    return data;
+  }, async () => {
+    const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
+      organizationId: orgId, invoiceId, qboPaymentId: String(payment.Id), amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
+    })).select('id').maybeSingle();
+    if (error && error.code !== '23505') throw error;
+    return { id: data?.id ?? null, conflict: error?.code === '23505' };
+  });
   // The existing ledger trigger owns invoice principal and balance.
 }
 
