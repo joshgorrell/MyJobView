@@ -58,9 +58,12 @@ Deno.serve(async (req: Request) => {
         .select('id, invoice_id, organization_id, amount, convenience_fee_amount, payment_method, payment_date, reference_number, invoice:invoices(id, organization_id, contact_id, invoice_number, amount_due)')
         .eq('organization_id', organizationId).in('id', body.paymentIds);
       if (rowsError || !rows) return reply({ error: 'Receipt selection unavailable' }, 404);
+      const { data: branding, error: brandingError } = await caller.from('company_settings')
+        .select('company_name').eq('organization_id', organizationId).maybeSingle();
+      if (brandingError || !branding?.company_name?.trim()) return reply({ error: 'Dealer branding unavailable' }, 403);
       try {
         const receipt = buildRecordedBulkReceipt(body.paymentIds, rows as unknown as Parameters<typeof buildRecordedBulkReceipt>[1], organizationId, body.contactId);
-        return reply({ previewOnly: true, receipt, html: renderRecordedBulkReceipt(receipt) });
+        return reply({ previewOnly: true, receipt, html: renderRecordedBulkReceipt(receipt, branding.company_name) });
       } catch {
         return reply({ error: 'Receipt selection unavailable or inconsistent' }, 400);
       }
