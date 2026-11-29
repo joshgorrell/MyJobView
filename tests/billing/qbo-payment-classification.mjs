@@ -29,3 +29,14 @@ const row=buildRow({organizationId:'dealer-a',invoiceId:'inv-a',qboPaymentId:'12
 assert.deepEqual(row,{organization_id:'dealer-a',company_id:'dealer-a',invoice_id:'inv-a',qbo_payment_id:'123',payment_date:'2026-11-29',amount:100.25,convenience_fee_amount:0,payment_method:'qbo_payments',payment_processor:null,reference_number:null});
 for(const amount of [0,-1,Infinity,'1.001',null])assert.throws(()=>buildRow({organizationId:'dealer-a',invoiceId:'inv-a',qboPaymentId:'123',amount,date:'2026-11-29'}));
 console.log('QuickBooks invoice ledger payload checks passed');
+
+import { readFileSync } from 'node:fs';
+const webhook = readFileSync(new URL('../../supabase/functions/quickbooks-payment-webhook/index.ts',import.meta.url),'utf8');
+assert.match(webhook,/processPaymentEvent\(supabase, connection, entityId, recordedEvent\.id\)/);
+assert.match(webhook,/processInvoiceEvent\(supabase, connection, entityId, recordedEvent\.id\)/);
+const statusWriter=webhook.slice(webhook.indexOf('async function markEventProcessed('));
+assert.match(statusWriter,/\.eq\('id', eventRowId\)/);
+assert.match(statusWriter,/\.eq\('organization_id', orgId\)/);
+assert.doesNotMatch(statusWriter,/\.order\(|\.eq\('entity_id'/);
+assert.match(webhook,/recordedEvent\.id, 'failed', 'Processing failed/);
+console.log('Webhook event status ownership source contract checks passed');
