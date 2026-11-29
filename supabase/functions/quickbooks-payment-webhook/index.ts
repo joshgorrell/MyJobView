@@ -1,4 +1,4 @@
-import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoicePayment } from '../_shared/qbo-invoice-payment-classification.ts';
+import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoicePayment, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createHmac } from 'node:crypto';
 import {
   corsHeaders,
@@ -313,29 +313,21 @@ async function processInvoiceEvent(
   }
 
   const invoice = result.data.Invoice;
-  const { data: localInvoice } = await supabase
+  const { data: localInvoice, error: localError } = await supabase
     .from('invoices')
     .select('id, total, amount_paid, amount_due, status')
     .eq('qbo_invoice_id', invoice.Id)
     .eq('organization_id', connection.organization_id)
     .maybeSingle();
 
+  if (localError) throw localError;
   if (localInvoice) {
-    const balance = parseFloat(invoice.Balance || '0');
-    const total = parseFloat(invoice.TotalAmt || '0');
-    const amountPaid = total - balance;
-    const status = balance <= 0 ? 'paid' : (amountPaid > 0 ? 'partial' : 'sent');
-
-    await supabase
-      .from('invoices')
-      .update({
-        total,
-        amount_paid: amountPaid,
-        amount_due: balance,
-        status,
-      })
-      .eq('id', localInvoice.id);
-
+    const comparison = compareQboInvoiceBalance(invoice, localInvoice);
+    if (comparison !== 'matched') {
+      await logSyncOperation(supabase, connection.organization_id, 'from_quickbooks', 'webhook', 'invoice', localInvoice.id, invoice.Id, 'failed', 'Invoice balance requires reconciliation review');
+      await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', `Invoice balance requires reconciliation review: ${comparison}`);
+      return;
+    }
     await logSyncOperation(supabase, connection.organization_id, 'from_quickbooks', 'webhook', 'invoice', localInvoice.id, invoice.Id, 'success');
   }
 
