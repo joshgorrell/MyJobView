@@ -78,3 +78,13 @@ assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],invoice:{...ledge
 assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],reference_number:'different'}],'a','c'));
 assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],invoice:{...ledger[1].invoice,amount_due:null}}],'a','c'));
 console.log('Combined receipt persisted-row validation checks passed');
+
+import { readFileSync as readSource } from 'node:fs';
+const receiptSource=readSource(new URL('../../supabase/functions/send-payment-receipt/index.ts',import.meta.url),'utf8');
+const preview=receiptSource.slice(receiptSource.indexOf('if (body.previewOnly === true)'),receiptSource.indexOf('const serviceClient ='));
+assert.match(preview,/caller\.auth\.getUser\(\)/);
+assert.match(preview,/\.eq\('organization_id', organizationId\)/);
+assert.match(preview,/buildRecordedBulkReceipt\(body\.paymentIds/);
+assert.match(preview,/return reply\(\{ previewOnly: true, receipt \}\)/);
+assert.doesNotMatch(preview,/sendSystemEmail|SERVICE_ROLE_KEY|\.insert\(|\.update\(/);
+console.log('Combined receipt preview read-only source contract passed');
