@@ -59,3 +59,13 @@ assert.match(mappedReplay,/compareQboInvoicePayment\(payment, mapped\)/);
 assert.match(mappedReplay,/verification\.status === 'matched' \? 'processed' : 'failed'/);
 assert.match(mappedReplay,/\.eq\('organization_id', connection\.organization_id\)/);
 console.log('Mapped multi-invoice payment verification checks passed');
+
+import { compareQboInvoiceBalance as compareBalance } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.equal(compareBalance({TotalAmt:'100.00',Balance:'75.00'},{total:100,amount_due:75,amount_paid:25}),'matched');
+assert.equal(compareBalance({TotalAmt:100,Balance:0},{total:100,amount_due:0,amount_paid:100}),'matched');
+assert.equal(compareBalance({TotalAmt:100,Balance:75},{total:100,amount_due:80,amount_paid:20}),'mismatch');
+assert.equal(compareBalance({TotalAmt:110,Balance:75},{total:100,amount_due:75,amount_paid:25}),'mismatch');
+assert.equal(compareBalance({TotalAmt:100},{total:100,amount_due:0,amount_paid:100}),'unsupported');
+assert.equal(compareBalance({TotalAmt:100,Balance:75},{total:100,amount_due:75,amount_paid:30}),'unsupported');
+assert.equal(compareBalance({TotalAmt:100,Balance:-1},{total:100,amount_due:0,amount_paid:100}),'unsupported');
+console.log('QBO balance snapshot comparison checks passed');
