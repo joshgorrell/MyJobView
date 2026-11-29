@@ -564,6 +564,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [substituteItemId, setSubstituteItemId] = useState<string | null>(null);
   const [substituteSearchQuery, setSubstituteSearchQuery] = useState('');
   const [substituteProducts, setSubstituteProducts] = useState<Product[]>([]);
+  const [columnOrder, setColumnOrder] = useState<string[]>(["description","manufacturer","sku","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"]);
   const [visibleColumns, setVisibleColumns] = useState<Set<string>>(new Set([
     'description', 'manufacturer', 'sku', 'qty', 'cost', 'price',
     'laborPhase', 'laborHrs', 'laborRate', 'laborTotal', 'lineTotal'
@@ -1471,6 +1472,9 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         return;
       }
 
+      const knownColumns = ["description","manufacturer","sku","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"];
+      const savedOrder = Array.isArray(data?.column_settings?.columnOrder) ? data.column_settings.columnOrder : [];
+      setColumnOrder([...new Set<string>([...savedOrder.filter((id: string) => knownColumns.includes(id)), ...knownColumns])]);
       if (data?.column_settings?.visibleColumns) {
         setVisibleColumns(new Set(data.column_settings.visibleColumns));
       }
@@ -1489,7 +1493,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         .upsert({
           user_id: user.id,
           view_name: 'proposal_builder_compact',
-          column_settings: { visibleColumns: Array.from(columns) },
+          column_settings: { visibleColumns: Array.from(columns), columnOrder },
           updated_at: new Date().toISOString()
         }, {
           onConflict: 'user_id,view_name'
@@ -3849,19 +3853,19 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                           />
                         </div>
                       </th>
-                      {visibleColumns.has('manufacturer') && <th className="text-left py-2 px-3 whitespace-nowrap">Manufacturer</th>}
-                      {visibleColumns.has('sku') && <th className="text-left py-2 px-3 whitespace-nowrap">SKU</th>}
-                      {visibleColumns.has('description') && <th className="text-left py-2 px-3">Description</th>}
-                      {visibleColumns.has('qty') && <th className="text-right py-2 px-3 whitespace-nowrap">Qty</th>}
-                      {visibleColumns.has('cost') && <th className="text-right py-2 px-3 whitespace-nowrap">Cost</th>}
-                      {visibleColumns.has('price') && <th className="text-right py-2 px-3 whitespace-nowrap">Price</th>}
-                      {visibleColumns.has('laborPhase') && <th className="text-left py-2 px-3 whitespace-nowrap">Labor Phase</th>}
-                      {visibleColumns.has('laborHrs') && <th className="text-right py-2 px-3 whitespace-nowrap">Labor Hrs</th>}
-                      {visibleColumns.has('laborRate') && <th className="text-right py-2 px-3 whitespace-nowrap">Labor Rate</th>}
-                      {visibleColumns.has('laborTotal') && <th className="text-right py-2 px-3 whitespace-nowrap">Labor Total</th>}
-                      {visibleColumns.has('partsTax') && <th className="text-right py-2 px-3 whitespace-nowrap">Parts Tax</th>}
-                      {visibleColumns.has('laborTax') && <th className="text-right py-2 px-3 whitespace-nowrap">Labor Tax</th>}
-                      {visibleColumns.has('lineTotal') && <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th>}
+                      {columnOrder.filter(id => visibleColumns.has(id)).map(id => <React.Fragment key={id}>{({manufacturer: <th className="text-left py-2 px-3 whitespace-nowrap">Manufacturer</th>,
+sku: <th className="text-left py-2 px-3 whitespace-nowrap">SKU</th>,
+description: <th className="text-left py-2 px-3">Description</th>,
+qty: <th className="text-right py-2 px-3 whitespace-nowrap">Qty</th>,
+cost: <th className="text-right py-2 px-3 whitespace-nowrap">Cost</th>,
+price: <th className="text-right py-2 px-3 whitespace-nowrap">Price</th>,
+laborPhase: <th className="text-left py-2 px-3 whitespace-nowrap">Labor Phase</th>,
+laborHrs: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Hrs</th>,
+laborRate: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Rate</th>,
+laborTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Total</th>,
+partsTax: <th className="text-right py-2 px-3 whitespace-nowrap">Parts Tax</th>,
+laborTax: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Tax</th>,
+lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th>} as Record<string, React.ReactNode>)[id]}</React.Fragment>)}
                       <th className="text-right py-2 px-3 w-24"></th>
                     </tr>
                   </thead>
@@ -4077,12 +4081,11 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                 </div>
                               </td>
 
-                              {visibleColumns.has('manufacturer') && (
+                              {columnOrder.filter(id => visibleColumns.has(id)).map(id => <React.Fragment key={id}>{({manufacturer: (
                                 <td className="py-2 px-3 text-muted whitespace-nowrap overflow-hidden text-ellipsis max-w-[150px]" title={item.products?.manufacturers?.name || '-'} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   {item.products?.manufacturers?.name || '-'}
-                                </td>
-                              )}
-                              {visibleColumns.has('sku') && (
+</td>),
+sku: (
                                 <td
                                   className="py-2 px-3 text-cyan-400 whitespace-nowrap overflow-hidden text-ellipsis max-w-[120px] cursor-pointer hover:bg-elevated hover:text-cyan-300 transition-colors underline"
                                   title={`${item.products?.sku || '-'} (click to edit)`}
@@ -4090,9 +4093,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {item.products?.sku || '-'}
-                                </td>
-                              )}
-                              {visibleColumns.has('description') && (
+</td>),
+description: (
                                 <td
                                   className="py-2 px-3 text-primary whitespace-nowrap overflow-hidden text-ellipsis max-w-[250px] cursor-pointer hover:bg-elevated"
                                   title={isNested ? `Nested under: ${parentItem?.description || 'Unknown'}` : "Click to edit description"}
@@ -4133,9 +4135,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                       )}
                                     </div>
                                   )}
-                                </td>
-                              )}
-                              {visibleColumns.has('qty') && (
+</td>),
+qty: (
                                 <td
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-secondary'}`}
                                   onClick={() => startEditingItem(item.id, 'quantity', item.quantity)}
@@ -4158,9 +4159,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                   ) : (
                                     item.quantity
                                   )}
-                                </td>
-                              )}
-                              {visibleColumns.has('cost') && (
+</td>),
+cost: (
                                 <td
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-muted'}`}
                                   onClick={() => startEditingItem(item.id, 'cost', item.cost || 0)}
@@ -4183,9 +4183,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                   ) : (
                                     formatCurrency(parseFloat(String(item.cost || 0)))
                                   )}
-                                </td>
-                              )}
-                              {visibleColumns.has('price') && (
+</td>),
+price: (
                                 <td
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-secondary'}`}
                                   onClick={() => startEditingItem(item.id, 'unit_price', item.unit_price || 0)}
@@ -4208,9 +4207,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                   ) : (
                                     formatCurrency(parseFloat(String(item.unit_price || 0)))
                                   )}
-                                </td>
-                              )}
-                              {visibleColumns.has('laborPhase') && (
+</td>),
+laborPhase: (
                                 <td
                                   className={`py-2 px-3 whitespace-nowrap ${laborStrike || 'text-muted'}`}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
@@ -4248,9 +4246,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                       ))}
                                     </select>
                                   )}
-                                </td>
-                              )}
-                              {visibleColumns.has('laborHrs') && (
+</td>),
+laborHrs: (
                                 <td
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${laborStrike || 'text-muted'}`}
                                   onClick={() => !isFullRemoval && startEditingItem(item.id, 'labor_hours', item.labor_hours || 0)}
@@ -4273,9 +4270,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                   ) : (
                                     parseFloat(String(item.labor_hours || 0)).toFixed(2)
                                   )}
-                                </td>
-                              )}
-                              {visibleColumns.has('laborRate') && (
+</td>),
+laborRate: (
                                 <td
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${laborStrike || 'text-muted'}`}
                                   onClick={() => !isFullRemoval && startEditingItem(item.id, 'labor_rate', item.labor_rate || 0)}
@@ -4298,24 +4294,20 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                   ) : (
                                     formatCurrency(parseFloat(String(item.labor_rate || 0)))
                                   )}
-                                </td>
-                              )}
-                              {visibleColumns.has('laborTotal') && (
+</td>),
+laborTotal: (
                                 <td className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-secondary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   ${parseFloat(String(item.labor_total || 0)).toFixed(2)}
-                                </td>
-                              )}
-                              {visibleColumns.has('partsTax') && (
+</td>),
+partsTax: (
                                 <td className={`py-2 px-3 text-right whitespace-nowrap ${materialStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   ${calculateItemTax(item, proposal).partsTax.toFixed(2)}
-                                </td>
-                              )}
-                              {visibleColumns.has('laborTax') && (
+</td>),
+laborTax: (
                                 <td className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   ${calculateItemTax(item, proposal).laborTax.toFixed(2)}
-                                </td>
-                              )}
-                              {visibleColumns.has('lineTotal') && (
+</td>),
+lineTotal: (
                                 <td className={`py-2 px-3 text-right font-medium whitespace-nowrap ${isCoRemoved ? 'line-through text-red-400' : 'text-primary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   {isCoRemoved ? (() => {
                                     const materialTotal = parseFloat(String(item.unit_price || 0)) * item.quantity;
@@ -4334,8 +4326,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                                     }
                                     return formatCurrency(displayTotal);
                                   })()}
-                                </td>
-                              )}
+</td>)} as Record<string, React.ReactNode>)[id]}</React.Fragment>)}
                               <td className="py-2 px-3 text-right" style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                 <div className="flex items-center justify-end gap-1">
                                   {isCoRemoved ? (
