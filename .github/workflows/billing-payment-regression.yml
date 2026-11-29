@@ -11,6 +11,7 @@ on:
       - 'supabase/functions/send-payment-receipt/**'
       - 'supabase/functions/quickbooks-sync-payments/**'
       - 'supabase/functions/quickbooks-payment-webhook/**'
+      - 'supabase/migrations/20261129100000_qbo_invoice_allocation_unique.sql'
       - 'tests/billing/**'
       - '.github/workflows/billing-payment-regression.yml'
 
@@ -26,4 +27,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs
+      - run: npm ci
+      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs
