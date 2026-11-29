@@ -1,3 +1,4 @@
+import { buildQboInvoicePaymentRow } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createHmac } from 'node:crypto';
 import {
   corsHeaders,
@@ -250,46 +251,26 @@ async function recordInvoicePayment(
   payment: any,
   amount: number
 ): Promise<void> {
-  const { data: existingPayment } = await supabase
+  const { data: existingPayment, error: existingError } = await supabase
     .from('payments')
     .select('id')
+    .eq('organization_id', orgId)
     .eq('qbo_payment_id', payment.Id)
     .eq('invoice_id', invoiceId)
     .maybeSingle();
+  if (existingError) throw existingError;
+  if (existingPayment) return;
 
-  if (existingPayment) {
-    console.log('Payment already recorded for invoice:', invoiceId);
-    return;
-  }
+  const { data: invoice, error: invoiceError } = await supabase.from('invoices')
+    .select('id').eq('id', invoiceId).eq('organization_id', orgId).eq('contact_id', contactId).maybeSingle();
+  if (invoiceError || !invoice) throw new Error('Mapped invoice unavailable');
 
-  const { data: invoice } = await supabase
-    .from('invoices')
-    .select('id, total, amount_paid')
-    .eq('id', invoiceId)
-    .maybeSingle();
-
-  if (!invoice) return;
-
-  await supabase
-    .from('payments')
-    .insert({
-      invoice_id: invoiceId,
-      contact_id: contactId,
-      amount,
-      payment_date: payment.TxnDate,
-      payment_method: payment.PaymentMethodRef?.name || 'QuickBooks',
-      qbo_payment_id: payment.Id,
-      reference_number: payment.PaymentRefNum,
-    });
-
-  const newAmountPaid = (invoice.amount_paid || 0) + amount;
-  const newAmountDue = invoice.total - newAmountPaid;
-  const newStatus = newAmountDue <= 0 ? 'paid' : 'partial';
-
-  await supabase
-    .from('invoices')
-    .update({ amount_paid: newAmountPaid, amount_due: newAmountDue, status: newStatus })
-    .eq('id', invoiceId);
+  const { error: insertError } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
+    organizationId: orgId, invoiceId, qboPaymentId: String(payment.Id), amount,
+    date: payment.TxnDate, reference: payment.PaymentRefNum,
+  }));
+  if (insertError) throw insertError;
+  // The existing ledger trigger owns invoice principal and balance.
 }
 
 async function processInvoiceEvent(
