@@ -29,3 +29,16 @@ assert.equal(confirm(10000,300,'103.001'),null);
 assert.equal(confirm(null,300,'103'),null);
 assert.equal(confirm(Number.MAX_SAFE_INTEGER,1,'1'),null);
 console.log('Actual collected gross confirmation checks passed');
+
+import { bulkBalancesUnchanged as unchanged } from '../../src/lib/bulkPaymentFeeAllocation.ts';
+const request=[{id:'1',amount_due:100,status:'sent',allocation:'50.00'},{id:'2',amount_due:20,status:'partial',allocation:'20'}];
+const fresh=[{id:'1',amount_due:'100.00',status:'sent'},{id:'2',amount_due:'20.00',status:'partial'}];
+assert.equal(unchanged(request,fresh),true);
+assert.equal(unchanged(request,[...fresh].reverse()),true);
+assert.equal(unchanged(request,[fresh[0],{...fresh[1],amount_due:19.99}]),false);
+assert.equal(unchanged(request,[fresh[0],{...fresh[1],status:'paid'}]),false);
+assert.equal(unchanged(request,[fresh[0],fresh[0]]),false);
+assert.equal(unchanged(request,[fresh[0]]),false);
+assert.equal(unchanged([{...request[0],allocation:'100.01'},request[1]],fresh),false);
+assert.equal(unchanged([],[]),false);
+console.log('Fresh invoice balance preflight checks passed');
