@@ -77,3 +77,42 @@ export function buildBulkPaymentRows(
     payment_processor: details.paymentProcessor,
   }));
 }
+
+type ManualPaymentRow = ReturnType<typeof buildBulkPaymentRows>[number];
+type BatchPaymentRow = ManualPaymentRow & { manual_payment_batch_id: string };
+type PersistedBatchRow = Omit<BatchPaymentRow, 'amount' | 'convenience_fee_amount'> & {
+  id: string; amount: number | string; convenience_fee_amount: number | string;
+};
+
+/** Assign a stable request identity before submitting; never generate a new key for an uncertain retry. */
+export function withManualPaymentBatch(rows: readonly ManualPaymentRow[], batchId: string): BatchPaymentRow[] {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId) || !rows.length
+    || rows.some(row => row.organization_id !== rows[0].organization_id || row.company_id !== rows[0].organization_id)
+    || new Set(rows.map(row => row.invoice_id)).size !== rows.length)
+    throw new Error('Invalid manual payment batch');
+  return rows.map(row => ({ ...row, manual_payment_batch_id: batchId }));
+}
+
+/** Exact recorded request verification, including all allocations; no partial-batch repair. */
+export function compareManualPaymentBatch(expected: readonly BatchPaymentRow[], recorded: readonly PersistedBatchRow[]):
+  { status: 'matched'; paymentIds: string[] } | { status: 'missing' | 'mismatch' } {
+  if (!expected.length || new Set(expected.map(row => row.invoice_id)).size !== expected.length
+    || expected.some(row => parsePaymentCents(String(row.amount)) === null || parsePaymentCents(String(row.convenience_fee_amount)) === null)) return { status: 'mismatch' };
+  if (!recorded.length) return { status: 'missing' };
+  if (expected.length !== recorded.length || new Set(recorded.map(row => row.id)).size !== recorded.length) return { status: 'mismatch' };
+  const byInvoice = new Map(recorded.map(row => [row.invoice_id, row]));
+  if (byInvoice.size !== recorded.length) return { status: 'mismatch' };
+  const paymentIds: string[] = [];
+  for (const row of expected) {
+    const actual = byInvoice.get(row.invoice_id);
+    if (!actual || !actual.id || actual.organization_id !== row.organization_id || actual.company_id !== row.company_id
+      || actual.manual_payment_batch_id !== row.manual_payment_batch_id || actual.payment_date !== row.payment_date
+      || actual.payment_method !== row.payment_method || actual.reference_number !== row.reference_number
+      || actual.notes !== row.notes || actual.payment_processor !== row.payment_processor
+      || parsePaymentCents(String(actual.amount)) !== parsePaymentCents(String(row.amount))
+      || parsePaymentCents(String(actual.convenience_fee_amount)) !== parsePaymentCents(String(row.convenience_fee_amount)))
+      return { status: 'mismatch' };
+    paymentIds.push(actual.id);
+  }
+  return { status: 'matched', paymentIds };
+}
