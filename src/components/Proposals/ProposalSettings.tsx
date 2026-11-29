@@ -55,6 +55,14 @@ interface ProposalSettingsData {
   cover_page_image_url: string | null;
 }
 
+function billingSnapshot(settings: ProposalSettingsData): string {
+  return JSON.stringify([settings.id, settings.deposit_type, settings.deposit_percent, settings.deposit_amount, settings.require_deposit, settings.acceptance_methods, settings.payment_schedule, settings.progress_billing_type, settings.progress_invoice_terms, settings.balance_payment_terms, settings.project_management_percent, settings.system_design_percent, settings.credit_card_fee_percent, settings.misc_parts_percent]);
+}
+
+function taxSnapshot(proposal: any, environment: string, projectType: string): string {
+  return JSON.stringify([proposal.id, environment, projectType, proposal.contact_id, proposal.jobsite_zip]);
+}
+
 interface Contract {
   content?: string | null;
   description?: string | null;
@@ -159,6 +167,8 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
   const [billingAutoSaving, setBillingAutoSaving] = useState(false);
   const billingAutoSaveTimer = useRef<NodeJS.Timeout | null>(null);
   const isAutoSavingRef = useRef(false);
+  const hydratedBilling = useRef<string | null>(null);
+  const hydratedTax = useRef<string | null>(null);
   const [salesOrder, setSalesOrder] = useState<any>(null);
   const [taxSettingsLocked, setTaxSettingsLocked] = useState(false);
   const [showCreateInvoiceModal, setShowCreateInvoiceModal] = useState(false);
@@ -218,6 +228,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
 
           if (error) throw error;
           if (data) {
+            hydratedBilling.current = billingSnapshot(data);
             setSettings(data);
           }
         } catch (error) {
@@ -239,7 +250,9 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
 
   // Auto-save billing configuration
   useEffect(() => {
-    if (!settings?.id) return;
+    if (!settings?.id || hydratedBilling.current === null) return;
+    const snapshot = billingSnapshot(settings);
+    if (snapshot === hydratedBilling.current) return;
 
     // Skip auto-save if we're currently in an auto-save operation
     if (isAutoSavingRef.current) return;
@@ -276,6 +289,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
           .eq('id', settings.id);
 
         if (settingsError) throw settingsError;
+        hydratedBilling.current = snapshot;
 
         // Recalculate proposal totals to update deposit_amount_due
         await supabase.rpc('calculate_proposal_totals', { p_proposal_id: proposalId });
@@ -569,6 +583,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         console.error('Proposal load error:', proposalRes.error);
         setProposalLoadError(proposalRes.error.message);
       } else if (proposalRes.data) {
+        hydratedTax.current = taxSnapshot(proposalRes.data, proposalRes.data.tax_environment || 'residential', proposalRes.data.tax_project_type || 'general_installation_repair');
         setProposal(proposalRes.data);
         setTaxEnvironment(proposalRes.data.tax_environment || 'residential');
         setTaxProjectType(proposalRes.data.tax_project_type || 'general_installation_repair');
@@ -625,6 +640,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
           }
         }
 
+        hydratedBilling.current = billingSnapshot(settingsRes.data);
         setSettings(settingsRes.data);
         setInitialItemsHash(settingsRes.data.proposal_items_hash);
       } else {
@@ -652,6 +668,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
           .single();
 
         if (insertError) throw insertError;
+        hydratedBilling.current = billingSnapshot(newSettings);
         setSettings(newSettings);
       }
 
@@ -865,8 +882,8 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
 
   // Watch for changes in tax environment, project type, contact, or zip code
   useEffect(() => {
-    if (proposal && proposal.id) {
-      // Only update if we have a valid proposal loaded
+    if (proposal && proposal.id && proposal.id === proposalId && !taxSettingsLocked && hydratedTax.current !== null && taxSnapshot(proposal, taxEnvironment, taxProjectType) !== hydratedTax.current) {
+      // Only update after a real change from the hydrated tax inputs
       // Use a small delay to avoid rapid-fire updates
       const timer = setTimeout(() => {
         updateTaxRate();
@@ -874,7 +891,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
 
       return () => clearTimeout(timer);
     }
-  }, [taxEnvironment, taxProjectType, proposal?.contact_id, proposal?.jobsite_zip]);
+  }, [taxEnvironment, taxProjectType, proposal?.contact_id, proposal?.jobsite_zip, proposal?.id, proposalId, taxSettingsLocked]);
 
   async function handleSave(e?: React.MouseEvent) {
     if (e) {
