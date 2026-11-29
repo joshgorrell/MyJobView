@@ -1,4 +1,4 @@
-import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment } from '../_shared/qbo-invoice-payment-classification.ts';
+import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
   corsHeaders,
@@ -140,43 +140,19 @@ async function syncPaymentData(
         if (invoiceError) throw invoiceError;
         if (!invoice) continue;
 
-        const { data: existingPayment, error: existingError } = await supabase
-          .from('payments')
-          .select('id, convenience_fee_amount')
-          .eq('organization_id', organizationId)
-          .eq('invoice_id', invoice.id)
-          .eq('qbo_payment_id', qboPaymentId)
-          .maybeSingle();
-
-        if (existingError) throw existingError;
-        if (existingPayment) {
-          if (Number(existingPayment.convenience_fee_amount) > 0) throw new Error('Fee-bearing payment requires reconciliation review');
-          const { error: updateError } = await supabase
-            .from('payments')
-            .update({
-              amount,
-              payment_date: payment.TxnDate,
-              reference_number: payment.PaymentRefNum,
-            })
-            .eq('id', existingPayment.id)
-            .eq('invoice_id', invoice.id)
-            .eq('organization_id', organizationId);
-          if (updateError) throw updateError;
-        } else {
-          const { data: insertedPayment, error: paymentError } = await supabase
-            .from('payments')
-            .insert(buildQboInvoicePaymentRow({
-              organizationId, invoiceId: invoice.id, qboPaymentId,
-              amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
-            }))
-            .select('id')
-            .maybeSingle();
-
-          if (paymentError) throw paymentError;
-          if (insertedPayment) {
-            await upsertEntityMapping(supabase, organizationId, 'payment', insertedPayment.id, qboPaymentId, payment.SyncToken);
-          }
-        }
+        const recorded = await ensureQboInvoiceAllocation(amount, async () => {
+          const { data, error } = await supabase.from('payments').select('id, amount, convenience_fee_amount')
+            .eq('organization_id', organizationId).eq('invoice_id', invoice.id).eq('qbo_payment_id', qboPaymentId).maybeSingle();
+          if (error) throw error;
+          return data;
+        }, async () => {
+          const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
+            organizationId, invoiceId: invoice.id, qboPaymentId, amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
+          })).select('id').maybeSingle();
+          if (error && error.code !== '23505') throw error;
+          return { id: data?.id ?? null, conflict: error?.code === '23505' };
+        });
+        if (recorded.inserted) await upsertEntityMapping(supabase, organizationId, 'payment', recorded.id, qboPaymentId, payment.SyncToken);
 
         await reconcileInvoiceBalance(supabase, connection, organizationId, invoice.id, qboInvoiceId);
         await processPendingPayment(supabase, organizationId, contact.id, qboInvoiceId, payment, amount);
