@@ -52,3 +52,12 @@ assert.throws(()=>build(['invoice-1','invoice-1'],[10000,20000],900,details));
 assert.throws(()=>build(['invoice-1'],[10000],0,{...details,paymentMethod:'ach'}));
 assert.throws(()=>build(['invoice-1'],[10000],0,{...details,paymentProcessor:'unsupported'}));
 console.log('Bulk payment deployed-schema payload checks passed');
+
+const [single]=build(['invoice-1'],[12345],0,{...details,paymentMethod:'bank_transfer'});
+assert.equal(single.amount,123.45);
+assert.equal(single.convenience_fee_amount,0);
+const [card]=build(['invoice-1'],[10000],300,details);
+assert.equal(card.amount,103);
+assert.equal(card.convenience_fee_amount,3);
+assert.equal(card.organization_id,'org-a');
+assert.ok(!('contact_id' in card));
