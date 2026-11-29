@@ -109,3 +109,16 @@ assert.doesNotMatch(renderReceipt(receiptData),/<h1>/);
 assert.match(preview,/caller\.from\('company_settings'\)/);
 assert.match(preview,/brandingError \|\| !branding\?\.company_name\?\.trim\(\)/);
 console.log('Dealer-specific preview branding checks passed');
+
+import { withManualPaymentBatch as batch, compareManualPaymentBatch as compareBatch } from '../../src/lib/bulkPaymentFeeAllocation.ts';
+const batchRows=batch(rows,'00000000-0000-4000-8000-000000000001');
+const persisted=batchRows.map((row,i)=>({...row,id:'saved-'+i,amount:row.amount.toFixed(2),convenience_fee_amount:row.convenience_fee_amount.toFixed(2)}));
+assert.deepEqual(compareBatch(batchRows,[...persisted].reverse()),{status:'matched',paymentIds:['saved-0','saved-1']});
+assert.deepEqual(compareBatch(batchRows,[]),{status:'missing'});
+assert.deepEqual(compareBatch(batchRows,[persisted[0]]),{status:'mismatch'});
+assert.deepEqual(compareBatch(batchRows,[persisted[0],{...persisted[1],amount:999}]),{status:'mismatch'});
+assert.deepEqual(compareBatch(batchRows,[persisted[0],{...persisted[1],notes:'changed'}]),{status:'mismatch'});
+assert.deepEqual(compareBatch(batchRows,[persisted[0],{...persisted[1],organization_id:'other'}]),{status:'mismatch'});
+assert.deepEqual(compareBatch(batchRows,[persisted[0],{...persisted[1],manual_payment_batch_id:'different'}]),{status:'mismatch'});
+assert.throws(()=>batch(rows,'invalid'));
+console.log('Immutable manual payment batch comparison checks passed');
