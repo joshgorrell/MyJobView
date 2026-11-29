@@ -23,3 +23,9 @@ assert.equal(compare(external,[{qboInvoiceId:'1',amount:10,convenienceFeeAmount:
 assert.equal(compare(external,[{qboInvoiceId:'3',amount:30}]).status,'mismatch');
 assert.equal(compare(payment(30,[line(30,'1','CreditMemo')]),matching).status,'unsupported');
 console.log('Read-only QBO ledger comparison checks passed');
+
+import { buildQboInvoicePaymentRow as buildRow } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const row=buildRow({organizationId:'dealer-a',invoiceId:'inv-a',qboPaymentId:'123',amount:'100.25',date:'2026-11-29'});
+assert.deepEqual(row,{organization_id:'dealer-a',company_id:'dealer-a',invoice_id:'inv-a',qbo_payment_id:'123',payment_date:'2026-11-29',amount:100.25,convenience_fee_amount:0,payment_method:'qbo_payments',payment_processor:null,reference_number:null});
+for(const amount of [0,-1,Infinity,'1.001',null])assert.throws(()=>buildRow({organizationId:'dealer-a',invoiceId:'inv-a',qboPaymentId:'123',amount,date:'2026-11-29'}));
+console.log('QuickBooks invoice ledger payload checks passed');
