@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const source = readFileSync(new URL('../../src/components/Proposals/AddItemToAreasModal.tsx', import.meta.url), 'utf8');
+assert.match(source, /selectedRooms\.size === 0 \? \[null\] : Array\.from\(selectedRooms\)/);
+assert.doesNotMatch(source, /Select the room or area for this item before adding it/);
+assert.match(source, /setSelectedRooms\(previous => new Set\(\[\.\.\.previous, data\.id\]\)\)/);
+assert.match(source, /matchingAreas\.map/);
+assert.match(source, /areaQuery && !exactArea/);
+assert.match(source, /disabled=\{saving \|\| saved \|\| creatingArea\}/);
+console.log('Proposal room picker source contracts passed');
