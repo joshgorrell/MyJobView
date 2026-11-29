@@ -24,3 +24,46 @@ export function recordedBulkPaymentBreakdown(rows: readonly { amount: unknown; c
   }
   return { grossAmount: grossCents / 100, recordedFee: feeCents / 100, appliedAmount: (grossCents - feeCents) / 100 };
 }
+
+type ReceiptLedgerRow = {
+  id: string; invoice_id: string; organization_id: string;
+  amount: unknown; convenience_fee_amount?: unknown;
+  payment_method: string; payment_date: string; reference_number?: string | null;
+  invoice: { id: string; organization_id: string; contact_id: string; invoice_number: string; amount_due: unknown } | null;
+};
+
+/** Prepare a combined receipt only from already authorized, persisted ledger rows. No email side effects. */
+export function buildRecordedBulkReceipt(
+  requestedIds: readonly string[], rows: readonly ReceiptLedgerRow[], organizationId: string, contactId: string
+) {
+  const ids = new Set(requestedIds);
+  if (!organizationId || !contactId || ids.size !== requestedIds.length || !ids.size || ids.size !== rows.length)
+    throw new Error('Invalid receipt payment selection');
+  const invoices = new Set<string>();
+  const first = rows[0];
+  const seen = new Set<string>();
+  const summary = rows.map(row => {
+    if (!ids.has(row.id) || seen.has(row.id) || row.organization_id !== organizationId
+      || !row.invoice || row.invoice.id !== row.invoice_id || row.invoice.organization_id !== organizationId
+      || row.invoice.contact_id !== contactId || invoices.has(row.invoice_id)
+      || row.payment_method !== first.payment_method || row.payment_date !== first.payment_date
+      || (row.reference_number ?? null) !== (first.reference_number ?? null))
+      throw new Error('Receipt rows do not represent one matching customer payment selection');
+    seen.add(row.id);
+    invoices.add(row.invoice_id);
+    const balance = Number(row.invoice.amount_due);
+    if (row.invoice.amount_due == null || !Number.isFinite(balance) || balance < 0
+      || !Number.isSafeInteger(Math.round(balance * 100)) || Math.abs(balance * 100 - Math.round(balance * 100)) > 1e-6)
+      throw new Error('Invalid invoice balance');
+    return {
+      paymentId: row.id, invoiceId: row.invoice_id, invoiceNumber: row.invoice.invoice_number,
+      amountApplied: recordedPaymentBreakdown(row.amount, row.convenience_fee_amount).appliedAmount,
+      newBalance: balance,
+    };
+  });
+  return {
+    ...recordedBulkPaymentBreakdown(rows),
+    paymentMethod: first.payment_method, paymentDate: first.payment_date,
+    referenceNumber: first.reference_number ?? null, bulkSummary: summary,
+  };
+}
