@@ -31,5 +31,22 @@ await db.exec('reset role; set role anon');
 await assert.rejects(run(next,[allocation(i3,1000,9000)]),/permission denied for function/);
 await db.exec('reset role');
 assert.equal((await db.query('select count(*)::int n from payments')).rows[0].n,3);
+// Inject a downstream trigger failure after both invoice updates have taken place.
+await db.exec(`create function reject_batch_fixture() returns trigger language plpgsql as 'begin
+if exists (select 1 from payments where manual_payment_batch_id=new.manual_payment_batch_id and invoice_id<>new.invoice_id) then
+raise exception ''fixture downstream failure''; end if; return new; end';
+create trigger zz_reject_batch after insert on payments for each row execute function reject_batch_fixture();
+set role authenticated;`);
+await db.query("select set_config('test.org',$1,false)",[org]);
+const balances=async()=> (await db.query('select id,amount_due from invoices order by id')).rows;
+const before=await balances();
+await assert.rejects(run(next,[allocation(i1,1000,7000),allocation(i2,1000,3000)]),/fixture downstream failure/);
+assert.deepEqual(await balances(),before);
+assert.equal((await db.query('select count(*)::int n from payments where manual_payment_batch_id=$1',[next])).rows[0].n,0);
+// A corrected retry can record the original request once, with no partial prior writes.
+await db.exec('reset role; drop trigger zz_reject_batch on payments; set role authenticated');
+const recovered=await run(next,[allocation(i1,1000,7000),allocation(i2,1000,3000)]);
+assert.equal(recovered.rows.length,2);
+assert.deepEqual((await balances()).map(x=>Number(x.amount_due)),[60,20]);
 await db.close();
 console.log('Manual payment transaction SQL regression passed');
