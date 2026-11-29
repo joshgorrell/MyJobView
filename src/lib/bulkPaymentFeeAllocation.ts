@@ -32,3 +32,21 @@ export function confirmRecordedFee(principalCents: number | null, quotedFeeCents
   if (gross === principalCents + quotedFeeCents) return quotedFeeCents;
   return null;
 }
+
+type BalanceSnapshot = { id: string; amount_due: number | string; status: string };
+type RequestedAllocation = BalanceSnapshot & { allocation: string };
+
+/** Advisory preflight only: transaction-level row locks remain necessary for atomic concurrency. */
+export function bulkBalancesUnchanged(requested: readonly RequestedAllocation[], fresh: readonly BalanceSnapshot[]): boolean {
+  if (!requested.length || requested.length !== fresh.length) return false;
+  const byId = new Map(fresh.map(row => [row.id, row]));
+  if (byId.size !== fresh.length || new Set(requested.map(row => row.id)).size !== requested.length) return false;
+  return requested.every(row => {
+    const current = byId.get(row.id);
+    if (!current || current.status !== row.status || ['paid', 'voided', 'void'].includes(current.status)) return false;
+    const before = parsePaymentCents(String(row.amount_due));
+    const now = parsePaymentCents(String(current.amount_due));
+    const allocated = parsePaymentCents(row.allocation);
+    return before !== null && now !== null && before === now && allocated !== null && allocated > 0 && allocated <= now;
+  });
+}
