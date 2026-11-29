@@ -95,6 +95,10 @@ export default function AddItemToAreasModal({
       : activeAreaId ? [activeAreaId] : [])
   );
   const [newAreaName, setNewAreaName] = useState('');
+  const [areaPickerOpen, setAreaPickerOpen] = useState(false);
+  const areaQuery = newAreaName.trim().toLowerCase();
+  const matchingAreas = localRooms.filter(room => room.name.toLowerCase().includes(areaQuery));
+  const exactArea = localRooms.find(room => room.name.trim().toLowerCase() === areaQuery);
   const [creatingArea, setCreatingArea] = useState(false);
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
   const [editingAreaName, setEditingAreaName] = useState('');
@@ -242,7 +246,12 @@ export default function AddItemToAreasModal({
   }
 
   async function handleCreateArea() {
-    if (!newAreaName.trim()) return;
+    if (!newAreaName.trim() || creatingArea) return;
+    if (exactArea) {
+      setSelectedRooms(previous => new Set([...previous, exactArea.id]));
+      setNewAreaName('');
+      return;
+    }
     setCreatingArea(true);
     try {
       const { data: prop } = await supabase.from('proposals').select('organization_id').eq('id', proposalId).single();
@@ -255,7 +264,7 @@ export default function AddItemToAreasModal({
       const updated = [...localRooms, data as ProposalRoom];
       setLocalRooms(updated);
       if (onRoomsUpdate) onRoomsUpdate(updated);
-      setSelectedRooms(new Set([data.id]));
+      setSelectedRooms(previous => new Set([...previous, data.id]));
       setNewAreaName('');
     } catch (err: any) {
       notify('Failed to create area: ' + err.message, { theme: 'violet', tone: 'error' });
@@ -339,10 +348,6 @@ export default function AddItemToAreasModal({
 
   async function handleSave() {
     if (!selectedProduct) { notify('Please select a product', { theme: 'violet', tone: 'warning' }); return; }
-    if (localRooms.length > 0 && selectedRooms.size === 0) {
-      notify('Select the room or area for this item before adding it.', { theme: 'violet', tone: 'warning' });
-      return;
-    }
     if (!form.is_customer_supplied && (!form.cost || form.cost <= 0)) {
       notify('Cost is required. Please enter a unit cost greater than $0 before saving.', { theme: 'violet', tone: 'warning' });
       return;
@@ -587,25 +592,26 @@ export default function AddItemToAreasModal({
                   </div>
                 </div>
                 <div className="px-4 pb-4 space-y-3">
-                  {/* Create new area */}
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newAreaName}
-                      onChange={e => setNewAreaName(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter' && newAreaName.trim()) { e.preventDefault(); void handleCreateArea(); } }}
-                      placeholder="Create new area..."
-                      className="flex-1 px-3 py-2 bg-white border border-gray-300 rounded-lg text-gray-900 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                    />
-                    <button type="button" onClick={handleCreateArea} disabled={!newAreaName.trim() || creatingArea} aria-label="Create area"
-                      className="px-3 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg text-white transition-colors">
-                      {creatingArea ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                    </button>
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    {localRooms.filter(room => selectedRooms.has(room.id)).map(room => (
+                      <button key={room.id} type="button" onClick={() => toggleRoom(room.id)} aria-label={`Remove ${room.name}`} className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-1 text-sm text-blue-800 break-words">
+                        {room.name}<X className="w-3 h-3 shrink-0" />
+                      </button>
+                    ))}
                   </div>
-
-                  {/* Area list */}
-                  <div className="space-y-1 max-h-36 overflow-y-auto bg-gray-50 border border-gray-200 rounded-lg p-2">
-                    {localRooms.map(room => {
+                  <input type="search" aria-label="Search or create room" aria-expanded={areaPickerOpen} aria-controls="proposal-room-choices"
+                    value={newAreaName} onFocus={() => setAreaPickerOpen(true)}
+                    onChange={e => { setNewAreaName(e.target.value); setAreaPickerOpen(true); }}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && newAreaName.trim()) { e.preventDefault(); void handleCreateArea(); }
+                      if (e.key === 'Escape') { e.stopPropagation(); setAreaPickerOpen(false); }
+                    }}
+                    placeholder="Search or create room..."
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-gray-900 text-sm"
+                  />
+                  {areaPickerOpen && <div id="proposal-room-choices" className="space-y-1 bg-gray-50 border border-gray-200 rounded-lg p-2">
+                    <button type="button" onClick={() => setAreaPickerOpen(false)} className="text-sm text-blue-700">Done</button>
+                    {matchingAreas.map(room => {
                       const isSelected = selectedRooms.has(room.id);
                       const isActive = room.id === activeAreaId;
                       const existingItems = roomLineItems[room.id];
@@ -641,13 +647,10 @@ export default function AddItemToAreasModal({
                         </div>
                       );
                     })}
-                    {localRooms.length === 0 && (
-                      <div className="text-center py-3 text-gray-400 text-xs">
-                        No areas yet. Create one above, or leave unselected to add without an area.
-                      </div>
-                    )}
-                  </div>
-                  {localRooms.length > 0 && selectedRooms.size === 0 && <p className="text-xs text-amber-700">Select an area before adding this item.</p>}
+                    {areaQuery && !exactArea && <button type="button" disabled={creatingArea} onClick={handleCreateArea} className="w-full text-left px-2 py-3 text-blue-700 font-medium break-words">+ Create “{newAreaName.trim()}”</button>}
+                    {!areaQuery && localRooms.length === 0 && <p className="text-sm text-gray-500">Type a room name to create one.</p>}
+                  </div>}
+                  {localRooms.length > 0 && selectedRooms.size === 0 && <p className="text-xs text-amber-700">No area selected. This item will appear in Unassigned.</p>}
                 </div>
               </div>
 
@@ -762,7 +765,7 @@ export default function AddItemToAreasModal({
             {selectedProduct && (
               <button
                 onClick={handleSave}
-                disabled={saving || saved || (localRooms.length > 0 && selectedRooms.size === 0)}
+                disabled={saving || saved || creatingArea}
                 className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-sm ${
                   saved ? 'bg-green-600 text-white'
                     : saving ? 'bg-blue-400 text-white cursor-not-allowed'
