@@ -1,3 +1,4 @@
+import { buildQboInvoicePaymentRow } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
   corsHeaders,
@@ -132,40 +133,40 @@ async function syncPaymentData(
           .select('id')
           .eq('organization_id', organizationId)
           .eq('qbo_invoice_id', qboInvoiceId)
+          .eq('contact_id', contact.id)
           .maybeSingle();
 
         if (!invoice) continue;
 
-        const { data: existingPayment } = await supabase
+        const { data: existingPayment, error: existingError } = await supabase
           .from('payments')
-          .select('id')
+          .select('id, convenience_fee_amount')
+          .eq('organization_id', organizationId)
           .eq('invoice_id', invoice.id)
           .eq('qbo_payment_id', qboPaymentId)
           .maybeSingle();
 
+        if (existingError) throw existingError;
         if (existingPayment) {
-          await supabase
+          if (Number(existingPayment.convenience_fee_amount) > 0) throw new Error('Fee-bearing payment requires reconciliation review');
+          const { error: updateError } = await supabase
             .from('payments')
             .update({
               amount,
               payment_date: payment.TxnDate,
-              payment_method: payment.PaymentMethodRef?.name || 'QuickBooks',
               reference_number: payment.PaymentRefNum,
             })
             .eq('id', existingPayment.id)
-            .eq('invoice_id', invoice.id);
+            .eq('invoice_id', invoice.id)
+            .eq('organization_id', organizationId);
+          if (updateError) throw updateError;
         } else {
           const { data: insertedPayment, error: paymentError } = await supabase
             .from('payments')
-            .insert({
-              invoice_id: invoice.id,
-              contact_id: contact.id,
-              amount,
-              payment_date: payment.TxnDate,
-              payment_method: payment.PaymentMethodRef?.name || 'QuickBooks',
-              qbo_payment_id: qboPaymentId,
-              reference_number: payment.PaymentRefNum,
-            })
+            .insert(buildQboInvoicePaymentRow({
+              organizationId, invoiceId: invoice.id, qboPaymentId,
+              amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
+            }))
             .select('id')
             .maybeSingle();
 
