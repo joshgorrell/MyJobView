@@ -85,6 +85,20 @@ const preview=receiptSource.slice(receiptSource.indexOf('if (body.previewOnly ==
 assert.match(preview,/caller\.auth\.getUser\(\)/);
 assert.match(preview,/\.eq\('organization_id', organizationId\)/);
 assert.match(preview,/buildRecordedBulkReceipt\(body\.paymentIds/);
-assert.match(preview,/return reply\(\{ previewOnly: true, receipt \}\)/);
+assert.match(preview,/return reply\(\{ previewOnly: true, receipt, html: renderRecordedBulkReceipt\(receipt\) \}\)/);
 assert.doesNotMatch(preview,/sendSystemEmail|SERVICE_ROLE_KEY|\.insert\(|\.update\(/);
 console.log('Combined receipt preview read-only source contract passed');
+
+import { renderRecordedBulkReceipt as renderReceipt } from '../../supabase/functions/_shared/recorded-payment-breakdown.ts';
+const feeHtml=renderReceipt(receiptData);
+assert.match(feeHtml,/Total received<\/th><td>\$309\.00/);
+assert.match(feeHtml,/Included payment fee<\/th><td>\$9\.00/);
+assert.match(feeHtml,/Applied to invoices<\/th><td>\$300\.00/);
+const zeroLedger=ledger.map(row=>({...row,amount:100,convenience_fee_amount:0,payment_method:'bank_transfer',reference_number:'<Reference>',invoice:{...row.invoice,invoice_number:'<Invoice>'}}));
+const zeroHtml=renderReceipt(receipt(['p1','p2'],zeroLedger,'a','c'));
+assert.doesNotMatch(zeroHtml,/Included payment fee/);
+assert.match(zeroHtml,/ACH \/ Bank Transfer/);
+assert.match(zeroHtml,/&lt;Reference&gt;/);
+assert.match(zeroHtml,/&lt;Invoice&gt;/);
+assert.doesNotMatch(zeroHtml,/<Reference>|<Invoice>/);
+console.log('Combined receipt rendering checks passed');
