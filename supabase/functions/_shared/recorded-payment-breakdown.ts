@@ -73,13 +73,13 @@ function escapeReceiptText(value: unknown): string {
 }
 
 /** Render a preview fragment only; no recipient or delivery behavior. */
-export function renderRecordedBulkReceipt(receipt: ReturnType<typeof buildRecordedBulkReceipt>): string {
+export function renderRecordedBulkReceipt(receipt: ReturnType<typeof buildRecordedBulkReceipt>, companyName?: string): string {
   const money = (amount: number) => '$' + amount.toFixed(2);
   const methods: Record<string, string> = { cash: 'Cash', check: 'Check', credit_card: 'Credit Card', bank_transfer: 'ACH / Bank Transfer', ach: 'ACH / Bank Transfer', qbo_payments: 'QuickBooks Payment' };
   const invoiceRows = receipt.bulkSummary.map(row =>
     `<tr><td>#${escapeReceiptText(row.invoiceNumber)}</td><td>${money(row.amountApplied)}</td><td>${money(row.newBalance)}</td></tr>`
   ).join('');
-  return `<h2>Payment receipt</h2><p>Payment date: ${escapeReceiptText(receipt.paymentDate)}</p><p>Payment method: ${escapeReceiptText(methods[receipt.paymentMethod] ?? receipt.paymentMethod)}</p>
+  return `${companyName?.trim() ? `<h1>${escapeReceiptText(companyName.trim())}</h1>` : ''}<h2>Payment receipt</h2><p>Payment date: ${escapeReceiptText(receipt.paymentDate)}</p><p>Payment method: ${escapeReceiptText(methods[receipt.paymentMethod] ?? receipt.paymentMethod)}</p>
     ${receipt.referenceNumber ? `<p>Reference: ${escapeReceiptText(receipt.referenceNumber)}</p>` : ''}
     <table><tbody><tr><th>Total received</th><td>${money(receipt.grossAmount)}</td></tr>
     ${receipt.recordedFee > 0 ? `<tr><th>Included payment fee</th><td>${money(receipt.recordedFee)}</td></tr>` : ''}
