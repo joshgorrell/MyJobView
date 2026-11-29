@@ -1,6 +1,6 @@
 import { CompletionDialog } from '../Shared/CompletionDialog';
 import { useCompletion } from '../../hooks/useCompletion';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
@@ -53,62 +53,64 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
   const [customMessage, setCustomMessage] = useState('');
   const [showMethodPicker, setShowMethodPicker] = useState(false);
 
+  const submittingRef = useRef(false);
+  const [loadedContactId, setLoadedContactId] = useState<string | null>(null);
   const [recordedGross, setRecordedGross] = useState('');
   const [feeSettings, setFeeSettings] = useState<ConvenienceFeeSettings | null>(null);
   const [paymentProcessor, setPaymentProcessor] = useState<string | null>(null);
 
   useEffect(() => {
-    loadData();
-  }, []);
-
-  async function loadData() {
-    setLoading(true);
-    try {
-      const [invoicesResult, contactResult, settingsResult, orgResult] = await Promise.all([
-        supabase
-          .from('invoices')
-          .select('id, invoice_number, invoice_date, due_date, total, amount_paid, amount_due, status')
-          .eq('contact_id', contactId)
-          .not('status', 'in', '("paid","voided")')
-          .order('invoice_date', { ascending: true }),
-        supabase
-          .from('contacts')
-          .select('email')
-          .eq('id', contactId)
-          .maybeSingle(),
-        supabase
-          .from('company_settings')
-          .select('cc_convenience_fee_enabled, cc_convenience_fee_type, cc_convenience_fee_percentage, cc_convenience_fee_flat_amount, cc_convenience_fee_label')
-          .maybeSingle(),
-        supabase
-          .from('organizations')
-          .select('payment_processor')
-          .maybeSingle(),
-      ]);
-
-      const openInvoices = invoicesResult.data || [];
-      setInvoices(openInvoices);
-      setAllocations(openInvoices.map(inv => ({ ...inv, allocation: '' })));
-
-      if (contactResult.data?.email) {
-        setContactEmail(contactResult.data.email);
-        setSendReceipt(true);
-      }
-
-      if (settingsResult.data) {
+    let cancelled = false;
+    async function loadData() {
+      setLoading(true);
+      setError('');
+      setLoadedContactId(null);
+      setInvoices([]);
+      setAllocations([]);
+      setFeeSettings(null);
+      setPaymentProcessor(null);
+      setContactEmail('');
+      setSendReceipt(false);
+      setRecordedGross('');
+      setTotalAmount('');
+      try {
+        const { data: contact, error: contactError } = await supabase
+          .from('contacts').select('email, organization_id').eq('id', contactId).maybeSingle();
+        if (contactError || !contact?.organization_id) throw new Error('Contact dealer unavailable');
+        const organizationId = contact.organization_id;
+        const [invoicesResult, settingsResult, orgResult] = await Promise.all([
+          supabase.from('invoices')
+            .select('id, invoice_number, invoice_date, due_date, total, amount_paid, amount_due, status')
+            .eq('contact_id', contactId).eq('organization_id', organizationId)
+            .not('status', 'in', '("paid","voided")').order('invoice_date', { ascending: true }),
+          supabase.from('company_settings')
+            .select('cc_convenience_fee_enabled, cc_convenience_fee_type, cc_convenience_fee_percentage, cc_convenience_fee_flat_amount, cc_convenience_fee_label')
+            .eq('organization_id', organizationId).maybeSingle(),
+          supabase.from('organizations').select('payment_processor').eq('id', organizationId).maybeSingle(),
+        ]);
+        if (invoicesResult.error || settingsResult.error || orgResult.error || !settingsResult.data || !orgResult.data)
+          throw new Error('Invoice or dealer payment settings unavailable');
+        if (cancelled) return;
+        const openInvoices = invoicesResult.data || [];
+        setInvoices(openInvoices);
+        setAllocations(openInvoices.map(inv => ({ ...inv, allocation: '' })));
+        setContactEmail(contact.email || '');
+        setSendReceipt(Boolean(contact.email));
         setFeeSettings(settingsResult.data as ConvenienceFeeSettings);
+        setPaymentProcessor(orgResult.data.payment_processor || null);
+        setLoadedContactId(contactId);
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Error loading data:', err);
+          setError('Unable to load invoices and dealer payment settings. Close and reopen this form to try again.');
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-
-      if (orgResult.data?.payment_processor) {
-        setPaymentProcessor(orgResult.data.payment_processor);
-      }
-    } catch (err) {
-      console.error('Error loading data:', err);
-      setError('Failed to load open invoices');
-    } finally {
-      setLoading(false);
     }
-  }
+    void loadData();
+    return () => { cancelled = true; };
+  }, [contactId]);
 
   const totalEntered = parseFloat(totalAmount) || 0;
   const totalOutstanding = invoices.reduce((s, inv) => s + inv.amount_due, 0);
@@ -174,11 +176,12 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     || !Number.isSafeInteger(totalAllocationCents);
   const allocationExceedsTotal = principalCentsEntered !== null && totalAllocationCents > principalCentsEntered;
   const feeAllocationIncomplete = quotedFee > 0 && principalCentsEntered !== totalAllocationCents;
-  const canSubmit = !invalidCurrency && (quotedFee <= 0 || validGross) && !feeAllocationIncomplete && totalEntered > 0 && totalAllocated > 0 && !hasOverAllocation && !allocationExceedsTotal && !submitting && (paymentMethod !== 'check' || referenceNumber.trim() !== '');
+  const canSubmit = loadedContactId === contactId && !loading && !invalidCurrency && (quotedFee <= 0 || validGross) && !feeAllocationIncomplete && totalEntered > 0 && totalAllocated > 0 && !hasOverAllocation && !allocationExceedsTotal && !submitting && (paymentMethod !== 'check' || referenceNumber.trim() !== '');
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || submittingRef.current) return;
+    submittingRef.current = true;
     setError('');
     setSubmitting(true);
 
@@ -244,6 +247,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       console.error('Error recording bulk payment:', err);
       setError(err instanceof Error ? err.message : 'Failed to record payment');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -286,6 +290,8 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
               <p className="text-sm text-gray-500">Loading open invoices...</p>
             </div>
           </div>
+        ) : loadedContactId !== contactId ? (
+          <div role="alert" className="flex-1 p-6 text-center text-red-700">{error || 'Dealer payment settings are unavailable.'}</div>
         ) : invoices.length === 0 ? (
           <div className="flex-1 flex items-center justify-center py-16 px-6 text-center">
             <div>
@@ -638,7 +644,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
         )}
 
         {/* Sticky footer tally + actions */}
-        {!loading && invoices.length > 0 && (
+        {!loading && loadedContactId === contactId && invoices.length > 0 && (
           <div className="border-t border-gray-100 bg-white shrink-0">
             {/* Tally bar */}
             <div className="px-5 py-3 bg-gray-50 border-b border-gray-100 grid grid-cols-3 gap-2 text-center">
