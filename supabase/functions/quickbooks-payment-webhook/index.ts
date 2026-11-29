@@ -1,4 +1,4 @@
-import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation } from '../_shared/qbo-invoice-payment-classification.ts';
+import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoicePayment } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createHmac } from 'node:crypto';
 import {
   corsHeaders,
@@ -168,16 +168,32 @@ async function processPaymentEvent(
     return;
   }
 
-  const existingPaymentId = await getLocalIdByQboId(supabase, connection.organization_id, 'payment', payment.Id);
-  if (existingPaymentId) {
-    console.log('Payment already processed (idempotent):', payment.Id);
-    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'processed', 'Already processed');
-    return;
-  }
-
   const classified = classifyInvoiceOnlyQboPayment(payment);
   if (!classified.ok) {
     await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', `Payment requires allocation review: ${classified.reason}`);
+    return;
+  }
+
+  const existingPaymentId = await getLocalIdByQboId(supabase, connection.organization_id, 'payment', payment.Id);
+  if (existingPaymentId) {
+    // A provider mapping alone does not prove that every invoice allocation was recorded.
+    // Do not replay subscription/security side effects automatically.
+    const { data: recorded, error: readError } = await supabase.from('payments')
+      .select('amount, convenience_fee_amount, invoice:invoices(qbo_invoice_id, contact_id, organization_id)')
+      .eq('organization_id', connection.organization_id)
+      .eq('qbo_payment_id', String(payment.Id));
+    if (readError) throw readError;
+    const rows = recorded ?? [];
+    const mapped = rows.map((row: any) => ({
+      qboInvoiceId: row.invoice?.organization_id === connection.organization_id && row.invoice?.contact_id === contact.id
+        ? row.invoice?.qbo_invoice_id : null,
+      amount: row.amount,
+      convenienceFeeAmount: row.convenience_fee_amount,
+    }));
+    const verification = compareQboInvoicePayment(payment, mapped);
+    await markEventProcessed(supabase, connection.organization_id, eventRowId,
+      verification.status === 'matched' ? 'processed' : 'failed',
+      verification.status === 'matched' ? 'Recorded invoice allocations match' : 'Mapped payment requires reconciliation review');
     return;
   }
 
