@@ -80,3 +80,29 @@ export function buildQboInvoicePaymentRow(input: {
     reference_number: input.reference ?? null,
   };
 }
+
+type ExistingInvoiceAllocation = { id: string; amount: unknown; convenience_fee_amount?: unknown };
+/** A repeat is safe only if recorded principal agrees exactly; never rewrite historical fees. */
+export function qboPrincipalMatches(row: ExistingInvoiceAllocation, amount: unknown): boolean {
+  const gross = cents(row.amount);
+  const fee = cents(row.convenience_fee_amount ?? 0);
+  const provider = cents(amount);
+  return gross !== null && fee !== null && provider !== null && provider > 0 && gross > fee && gross - fee === provider;
+}
+
+export async function ensureQboInvoiceAllocation(
+  amount: unknown,
+  lookup: () => Promise<ExistingInvoiceAllocation | null>,
+  insert: () => Promise<{ id: string | null; conflict: boolean }>
+): Promise<{ id: string; inserted: boolean }> {
+  const matching = (row: ExistingInvoiceAllocation | null) => {
+    if (!row || !qboPrincipalMatches(row, amount)) throw new Error('Payment allocation requires reconciliation review');
+    return { id: row.id, inserted: false };
+  };
+  const existing = await lookup();
+  if (existing) return matching(existing);
+  const created = await insert();
+  if (created.conflict) return matching(await lookup());
+  if (!created.id) throw new Error('Payment allocation not recorded');
+  return { id: created.id, inserted: true };
+}
