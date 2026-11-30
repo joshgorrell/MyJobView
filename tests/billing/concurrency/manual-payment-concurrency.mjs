@@ -48,4 +48,16 @@ assert.match(competing.find(x=>x.status==='rejected').reason.message,/Invoice ba
 assert.deepEqual((await sql('select amount_due from invoices order by id;')).split('\n').map(Number),[5,25]);
 assert.equal(await sql('select count(*) from payments;'),'7');
 assert.deepEqual((await sql("select amount_paid::text || ':' || amount_due::text || ':' || status from invoices order by id;")).split('\n').map(line=>{const [paid,due,status]=line.split(':');return [Number(paid),Number(due),status]}),[[95,5,'partial'],[25,25,'partial']]);
+// Existing historical fee-bearing receipts reduce principal only; the cash/check writer
+// must settle the remaining principal without adding another fee.
+const historicalInvoice=id(5);
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${historicalInvoice}','${org}','${contact}',100,100,'submitted');
+insert into payments(organization_id,company_id,invoice_id,amount,convenience_fee_amount,payment_method,payment_date) values ('${org}','${org}','${historicalInvoice}',61.80,1.80,'credit_card','2026-11-29');`);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${historicalInvoice}';`)),40);
+const settle=[allocation(historicalInvoice,4000,4000)];
+const settled=await Promise.all([request(id(17),settle),request(id(17),settle)]);
+assert.equal(settled[0],settled[1]);
+assert.equal(await sql(`select status from invoices where id='${historicalInvoice}';`),'paid');
+assert.deepEqual((await sql(`select amount_paid,amount_due from invoices where id='${historicalInvoice}';`)).split('|').map(Number),[100,0]);
+assert.deepEqual((await sql(`select count(*),sum(amount),sum(convenience_fee_amount) from payments where invoice_id='${historicalInvoice}';`)).split('|').map(Number),[2,101.8,1.8]);
 console.log('Real PostgreSQL concurrency with repository principal accounting trigger passed');
