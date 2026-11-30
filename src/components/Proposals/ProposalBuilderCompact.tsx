@@ -637,6 +637,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [_showPortalDropdown, _setShowPortalDropdown] = useState(false);
   const [previewHideCosts, setPreviewHideCosts] = useState(false);
   const [showPortalPreview, setShowPortalPreview] = useState(false);
+  const [draftPreviewTemplateId, setDraftPreviewTemplateId] = useState<string | null>(null);
   const [showMoreOptionsMenu, setShowMoreOptionsMenu] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showUnlockWarningModal, setShowUnlockWarningModal] = useState(false);
@@ -3155,7 +3156,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <span className="hidden sm:inline">Add</span>
             </button>}
 
-            {proposal && <button type="button" onClick={() => { setPreviewHideCosts(false); setShowPortalPreview(true); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
+            {proposal && <button type="button" onClick={() => { setDraftPreviewTemplateId(null); setPreviewHideCosts(false); setShowPortalPreview(true); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
               <Eye className="w-4 h-4" /><span className="hidden sm:inline">Preview</span>
             </button>}
             {proposal && !presentation.locked && <button type="button" onClick={() => { void loadPdfTemplates(); setShowPdfModal(true); }} className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors" title="Report Template & PDF" aria-label="Report Template & PDF">
@@ -5669,7 +5670,8 @@ lineTotal: (
                 </div>
 
                 {/* Primary Actions */}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {!presentation.locked && selectedTemplateId && <button type="button" onClick={() => { setDraftPreviewTemplateId(selectedTemplateId); setPreviewHideCosts(false); setShowPortalPreview(true); }} className="px-3 py-2 rounded-lg border border-strong text-primary text-sm">Preview Saved Template</button>}
                   <button
                     onClick={() => setShowPdfModal(false)}
                     className="flex-1 sm:flex-initial flex items-center justify-center px-4 py-2 bg-elevated text-primary rounded-lg hover:bg-strong/25 transition-colors text-sm font-medium"
@@ -6482,7 +6484,8 @@ lineTotal: (
           <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 bg-canvas border-b border-subtle shrink-0 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap min-w-0">
               <Eye className={`w-4 h-4 ${proposal?.is_portal_visible ? 'text-green-400' : 'text-blue-400'}`} />
-              <span className="text-sm font-semibold text-primary">Customer Preview</span>
+              <span className="text-sm font-semibold text-primary">{draftPreviewTemplateId ? "Draft template preview" : "Customer Preview"}</span>
+              {draftPreviewTemplateId && <span className="text-xs text-muted">Saved template only — unsaved report options not applied</span>}
               <span className="text-xs text-muted">Read only — customer actions disabled</span>
             </div>
             <span className={`text-xs font-medium px-2.5 py-1 rounded-md border ${presentation.expired ? 'text-orange-400 border-orange-500/30 bg-orange-500/10' : 'text-secondary border-subtle bg-elevated'}`}>
@@ -6523,7 +6526,7 @@ lineTotal: (
               proposalId={proposalId}
               onBack={() => setShowPortalPreview(false)}
               previewMode={true}
-              templateOverrideId={proposal?.report_template_id ?? null}
+              templateOverrideId={draftPreviewTemplateId && !presentation.locked ? draftPreviewTemplateId : proposal?.report_template_id ?? null}
               hideCostsOverride={previewHideCosts}
             /></Suspense>
           </div>
