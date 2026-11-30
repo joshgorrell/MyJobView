@@ -13,7 +13,7 @@ type Settings = { kind: WebsiteWidgetKind; public_id: string; enabled: boolean; 
 function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsites }: { kind: WebsiteWidgetKind; organizationId: string; initial?: Settings; onSaved: (row: Settings) => void; suggestedWebsites:string[] }) {
   const [tab,setTab]=useState('Settings');
   const [saved, setSaved] = useState(initial);
-  const [origins, setOrigins] = useState(initial?.allowed_origins.join('\n') ?? suggestedWebsites.join('\n'));
+  const [origins, setOrigins] = useState(initial?.allowed_origins.length ? initial.allowed_origins.join('\n') : suggestedWebsites.join('\n'));
   const [name, setName] = useState(initial?.branding.name ?? '');
   const [color, setColor] = useState(initial?.branding.color ?? '#2563eb');
   const [inheritColor,setInheritColor]=useState(!initial?.branding.color);
@@ -79,7 +79,8 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
     setBusy(true); setMessage('');
     try {
       const allowed_origins = [...new Set(origins.split(/\s+/).filter(Boolean).map(normalizeDealerWebsite))];
-      if(releaseEnabled&&enabled&&!allowed_origins.length){setMessage('Add your website address before enabling.');return;}
+      const effectiveEnabled=releaseEnabled?enabled:(saved?.enabled??false);
+      if(effectiveEnabled&&!allowed_origins.length){setMessage('Add your website address before enabling.');return;}
       const choices = [...new Set(interests.split('\n').map(v => v.trim()).filter(Boolean))];
       if (kind === 'sales-lead' && (choices.length > 30 || choices.some(v => v.length > 100))) { setMessage('Use up to 30 service choices, each at most 100 characters.'); return; }
       let portalDestination = '';
@@ -102,7 +103,7 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
       if(['service','feedback'].includes(kind)&&(!routingReady||recipients.some(id=>!reps.some(r=>r.id===id)))){setMessage('Check notification recipients before saving.');return;}
       const options = { ...saved?.options, ...(['service','feedback'].includes(kind)?{notification_recipients:recipients}:{}), ...(kind === 'chat' ? {offline_message:offlineMessage.trim().slice(0,300),timezone,opens,closes,weekdays,notification_recipients:recipients,backup_recipients:backupRecipients,escalation_minutes:Number(escalationMinutes)} : {}), ...(kind === 'feedback' ? { review_url: reviewDestination } : {}), ...(kind === 'portal' ? { portal_url: portalDestination } : {}), ...(kind === 'sales-lead' ? { interests: choices, office_id: officeId || null, rep_id: repId || null } : {}) };
       const { data, error } = await supabase.from('website_widget_settings').upsert({
-        organization_id: organizationId, kind, allowed_origins, branding: { name: name.trim(), ...(inheritColor?{}:{color}), theme, showLogo }, options, enabled: releaseEnabled && enabled,
+        organization_id: organizationId, kind, allowed_origins, branding: { name: name.trim(), ...(inheritColor?{}:{color}), theme, showLogo }, options, enabled: effectiveEnabled,
       }, { onConflict: 'organization_id,kind' }).select('kind,public_id,enabled,allowed_origins,branding,options').single();
       if (error) throw error;
       setSaved(data as Settings); onSaved(data as Settings); setMessage(releaseEnabled?'Configuration saved.':'Configuration saved. Activation is not available yet.');
@@ -114,7 +115,7 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
     <p className="text-sm">{saved?.enabled?'Enabled':'Disabled'}</p>{releaseEnabled&&<label className="block"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/> Enable this widget</label>}
     <div role="group" aria-label="Configuration sections" className="flex flex-wrap gap-2 border-b border-subtle pb-3">{['Settings','Appearance','Preview','Install'].map(t=><button key={t} type="button" aria-pressed={tab===t} onClick={()=>setTab(t)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t?'bg-blue-600 text-white':'border border-subtle')}>{t}</button>)}</div>
     <div hidden={tab!=='Settings'} className="space-y-3"><label className="block text-sm">Website addresses
-      <textarea className="block w-full border rounded p-2" value={origins} onChange={e => setOrigins(e.target.value)} placeholder="www.example.com" /><span className="block text-xs text-secondary mt-1">Enter the website where this widget will appear. Add another address on a new line if needed. For your protection, the widget only works on these websites. Include both www and non-www addresses if your site uses both.</span>
+      <textarea className="block w-full border rounded p-2" value={origins} onChange={e => setOrigins(e.target.value)} placeholder="www.example.com" />{suggestedWebsites.length>0&&<button type="button" className="mt-2 text-sm underline" onClick={()=>setOrigins(suggestedWebsites.join('\n'))}>Use default website addresses</button>}<span className="block text-xs text-secondary mt-1">Enter the website where this widget will appear. Add another address on a new line if needed. For your protection, the widget only works on these websites. Include both www and non-www addresses if your site uses both.</span>
     </label>
     </div><div hidden={tab!=='Appearance'} className="space-y-3"><label className="block text-sm">Display name<input className="block w-full border rounded p-2" value={name} onChange={e => setName(e.target.value)} maxLength={100} /></label>
     <label className="block text-sm">Brand color <input type="color" disabled={inheritColor} value={color} onChange={e => setColor(e.target.value)} /></label>
