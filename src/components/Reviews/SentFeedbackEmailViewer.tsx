@@ -3,7 +3,7 @@ import { Eye, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 export type Snapshot = { id: string; recipient: string; subject: string; html_body: string; sent_at: string; is_follow_up: boolean };
-export default function SentFeedbackEmailViewer({ organizationId, sourceId, sourceType = 'satisfaction', original, onClose }: { organizationId: string; sourceId: string; sourceType?: 'satisfaction' | 'google_review' | 'proposal_check'; original?: Snapshot; onClose: () => void }) {
+export default function SentFeedbackEmailViewer({ organizationId, sourceId, sourceType = 'satisfaction', original, onClose }: { organizationId: string; sourceId: string; sourceType?: 'satisfaction' | 'google_review' | 'proposal_check' | 'lost_opportunity'; original?: Snapshot; onClose: () => void }) {
   const [rows, setRows] = useState<Snapshot[]>([]);
   const [selected, setSelected] = useState('');
   const [loading, setLoading] = useState(true);
