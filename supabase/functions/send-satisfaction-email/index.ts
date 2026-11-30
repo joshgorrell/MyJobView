@@ -341,6 +341,20 @@ Deno.serve(async (req: Request) => {
 
     let followUpSentAt: string | undefined;
     let historyWarning: string | undefined;
+    // Provider acceptance is already irreversible. Archive failure must never cause a resend.
+    try {
+      const receipt = await emailResponse.json();
+      if (typeof receipt.id !== 'string' || !receipt.id) throw new Error('Missing provider receipt');
+      const { error: archiveError } = await supabaseAdmin.from('feedback_sent_email_snapshots').insert({
+        organization_id: organizationId, source_type: 'satisfaction', source_id: record.id,
+        recipient: finalCustomerEmail, subject, html_body: emailHtml,
+        provider_message_id: receipt.id, is_follow_up: Boolean(resendRecordId),
+      });
+      if (archiveError && archiveError.code !== '23505') throw archiveError;
+    } catch {
+      console.error('Feedback email accepted but snapshot unavailable', record.id);
+      historyWarning = 'Email sent, but its original content could not be archived.';
+    }
     if (resendRecordId) {
       const { data: updated, error: updateError } = await supabaseAdmin
         .from('customer_satisfaction')
