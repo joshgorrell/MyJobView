@@ -136,3 +136,11 @@ assert.deepEqual(distribute('1.00',[0,0.001,-1,'0.72','0.50']),['','','','0.72',
 assert.deepEqual(distribute('1.001',[1,2]),['','']);
 assert.deepEqual(distribute('100',[0.1,0.2]),['0.10','0.20']);
 console.log('Exact-cent auto allocation checks passed');
+
+import { sumPaymentCents as sum } from '../../src/lib/bulkPaymentFeeAllocation.ts';
+assert.equal(sum([0.1,0.2,'0.03']),33);
+assert.equal(sum([]),0);
+assert.equal(sum(['90071992547409.91','0.01']),null);
+assert.equal(sum(['1.00','0.001']),null);
+assert.equal(sum([0,-1]),null);
+console.log('Exact-cent payment summary checks passed');
