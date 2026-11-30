@@ -38,4 +38,14 @@ assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
 assert.match(race.find(x=>x.status==='rejected').reason.message,/Invoice balance or status changed/);
 assert.equal(await sql('select count(*) from payments;'),'3');
 assert.equal(Number(await sql(`select amount_due from invoices where id='${invoice}';`)),20);
-console.log('Real PostgreSQL concurrent replay and competing balance checks passed');
+// Independent invoices can be paid simultaneously without blocking unrelated work.
+await Promise.all([request(id(13),[allocation(invoice,500,2000)]),request(id(14),[allocation(otherInvoice,500,4000)])]);
+assert.deepEqual((await sql('select amount_due from invoices order by id;')).split('\n').map(Number),[15,35]);
+// Overlapping multi-invoice requests may arrive in reverse order; exactly one can apply.
+const overlap=[allocation(invoice,1000,1500),allocation(otherInvoice,1000,3500)];
+const competing=await Promise.allSettled([request(id(15),overlap),request(id(16),[...overlap].reverse())]);
+assert.equal(competing.filter(x=>x.status==='fulfilled').length,1);
+assert.match(competing.find(x=>x.status==='rejected').reason.message,/Invoice balance or status changed/);
+assert.deepEqual((await sql('select amount_due from invoices order by id;')).split('\n').map(Number),[5,25]);
+assert.equal(await sql('select count(*) from payments;'),'7');
+console.log('Real PostgreSQL concurrent replay, independent payments and overlapping balance checks passed');
