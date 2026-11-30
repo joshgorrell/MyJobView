@@ -62,6 +62,7 @@ try {
       assert.ok(a.x>=0&&a.right<=width,'header containment '+width);
       for(const b of buttons.slice(i+1))assert.ok(a.right<=b.x+.5||b.right<=a.x+.5||a.bottom<=b.y||b.bottom<=a.y,'header overlap '+width);
     }
+    await page.getByRole('navigation',{name:'Feedback sections'}).getByRole('button',{name:'Timelines',exact:true}).click();
     const section=page.getByRole('region',{name:'Job review emails'});await section.waitFor();
     for(const card of await section.locator('article').all()){
       const rect=await card.boundingBox();assert.ok(rect.x>=0&&rect.x+rect.width<=width,'card containment '+width);
@@ -71,8 +72,8 @@ try {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'page overflow '+width);
     const favorite=page.getByRole('navigation',{name:'Bookmarked pages'}).getByRole('button',{name:/Feedback/});
     const favoriteRect=await favorite.boundingBox();assert.ok(favoriteRect.x>=0&&favoriteRect.x+favoriteRect.width<=width,'active favorite visible');
-    for(const label of ['Proposal Check','Lost Opportunities','Job Reviews'])await page.getByRole('navigation',{name:'Feedback sections'}).getByRole('button',{name:label,exact:true}).click();
-    await section.getByRole('button',{name:'Preview example: Job Completion · Day 0'}).click();await page.getByTitle('Email preview').waitFor();await page.getByRole('button',{name:'Close',exact:true}).click();
+    for(const label of ['Proposal Check','Lost Opportunities','Job Reviews','Timelines'])await page.getByRole('navigation',{name:'Feedback sections'}).getByRole('button',{name:label,exact:true}).click();
+    await section.getByRole('button',{name:'Preview example: Job Completion · Day 0'}).click();await page.getByTitle('Email preview').waitFor();await page.getByRole('button',{name:'Close email preview',exact:true}).click();
     await section.locator('article').nth(1).locator('button').first().click();await page.getByRole('heading',{name:'Ask About Their Experience'}).waitFor();
     await page.getByRole('button',{name:'Back to emails',exact:true}).click();
     await page.getByRole('button',{name:'Ask for a Google Review',exact:true}).click();await page.getByRole('heading',{name:'Ask for a Google Review',exact:true}).waitFor();
