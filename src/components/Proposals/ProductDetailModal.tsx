@@ -1,5 +1,5 @@
 import { notify, requestConfirmation } from '../../lib/feedback';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { X, Save, Plus, Trash2, Package } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import ProductDetailPanel, { type ProductDetailPanelData, type LaborPhaseOption, type ClassOption } from '../Products/ProductDetailPanel';
@@ -19,6 +19,12 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
   const [roomId, setRoomId] = useState('');
   const [roomError, setRoomError] = useState(false);
+  const [classError, setClassError] = useState(false);
+  const [creatingChoice, setCreatingChoice] = useState(false);
+  const creatingChoiceRef = useRef(false);
+  const [roomQuery, setRoomQuery] = useState('');
+  const [classQuery, setClassQuery] = useState('');
+  const [openPicker, setOpenPicker] = useState<'room' | 'class' | null>(null);
   const [lineItem, setLineItem] = useState<any>(null);
   const [laborPhases, setLaborPhases] = useState<LaborPhaseOption[]>([]);
   const [classes, setClasses] = useState<ClassOption[]>([]);
@@ -140,6 +146,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
       }
 
       setLaborPhases(phasesRes.data || []);
+      setClassError(!!classesRes.error);
       setClasses(classesRes.data || []);
 
       // Load existing accessories (nested child items)
@@ -340,6 +347,43 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
     }
   }
 
+  async function createChoice(kind: 'room' | 'class') {
+    const name = (kind === 'room' ? roomQuery : classQuery).trim();
+    if (!name || saving || creatingChoiceRef.current || !lineItem || (kind === 'room' ? roomError : classError)) return;
+    const existing = (kind === 'room' ? rooms : classes).find(choice => choice.name.trim().toLowerCase() === name.toLowerCase());
+    if (existing) {
+      if (kind === 'room') setRoomId(existing.id);
+      else handlePanelChange('classId', existing.id);
+      setOpenPicker(null);
+      return;
+    }
+    creatingChoiceRef.current = true;
+    setCreatingChoice(true);
+    try {
+      const { data: proposal, error: proposalError } = await supabase.from('proposals').select('organization_id').eq('id', lineItem.proposal_id).single();
+      if (proposalError || !proposal?.organization_id) throw new Error('Proposal dealer unavailable');
+      if (kind === 'room') {
+        const { data, error } = await supabase.from('proposal_rooms').insert({ proposal_id: lineItem.proposal_id, organization_id: proposal.organization_id, name, sort_order: rooms.length }).select('id,name').single();
+        if (error || !data) throw error || new Error('Room unavailable');
+        setRooms(previous => [...previous, data]);
+        setRoomId(data.id);
+      } else {
+        const { data, error } = await supabase.from('proposal_classes').insert({ organization_id: proposal.organization_id, name, color: '#3B82F6', sort_order: classes.length, is_active: true }).select('id,name,color').single();
+        if (error || !data) throw error || new Error('Class unavailable');
+        setClasses(previous => [...previous, data]);
+        handlePanelChange('classId', data.id);
+      }
+      setOpenPicker(null);
+      setRoomQuery('');
+      setClassQuery('');
+    } catch {
+      notify('Unable to create the ' + kind + '. Check permissions and try again.', { theme: 'violet', tone: 'error' });
+    } finally {
+      creatingChoiceRef.current = false;
+      setCreatingChoice(false);
+    }
+  }
+
   function formatCurrency(value: number) {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
   }
@@ -382,22 +426,27 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
         <div className="min-w-0 p-3 sm:p-4">
           <div className="mb-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="min-w-0">
-            <label htmlFor="proposal-item-room" className="block text-sm font-medium text-gray-700 mb-1">Room / Area</label>
-            <select id="proposal-item-room" value={roomId} onChange={e => setRoomId(e.target.value)} disabled={roomError || saving}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-base text-gray-900 bg-white">
-              <option value="">Unassigned</option>
-              {roomId && !rooms.some(room => room.id === roomId) && <option value={roomId}>Current room</option>}
-              {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
-            </select>
-            {roomError && <p className="text-xs text-red-600 mt-1">Unable to load rooms. Close and reopen the item to retry.</p>}
-            <p className="text-xs text-gray-500 mt-1">Also moves accessories.</p>
+              <label htmlFor="proposal-item-room" className="block text-sm font-medium text-gray-700 mb-1">Room / Area</label>
+              <button type="button" disabled={roomError || saving || creatingChoice} onClick={() => { setRoomQuery(''); setOpenPicker(openPicker === 'room' ? null : 'room'); }} aria-expanded={openPicker === 'room'} className="w-full text-left px-3 py-2 border rounded-lg">{rooms.find(room => room.id === roomId)?.name || (roomId ? 'Current room' : 'Unassigned')}</button>
+              {openPicker === 'room' && <div className="mt-1 border rounded-lg p-2 space-y-1">
+                <input id="proposal-item-room" type="search" autoFocus aria-label="Search or create room" placeholder="Search or create room..." value={roomQuery} disabled={creatingChoice} onChange={e => setRoomQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void createChoice('room'); } }} className="w-full border rounded-lg px-3 py-2" />
+                <button type="button" onClick={() => { setRoomId(''); setOpenPicker(null); }} className="block w-full text-left px-2 py-2">Unassigned</button>
+                {rooms.filter(room => room.name.toLowerCase().includes(roomQuery.trim().toLowerCase())).map(room => <button type="button" key={room.id} disabled={creatingChoice} onClick={() => { setRoomId(room.id); setOpenPicker(null); }} className="block w-full text-left px-2 py-2">{room.name}</button>)}
+                {roomQuery.trim() && !rooms.some(room => room.name.trim().toLowerCase() === roomQuery.trim().toLowerCase()) && <button type="button" disabled={creatingChoice} onClick={() => void createChoice('room')} className="block w-full text-left px-2 py-2 text-blue-700">+ Create “{roomQuery.trim()}”</button>}
+              </div>}
+              {roomError && <p className="text-xs text-red-600 mt-1">Unable to load rooms. Close and reopen the item to retry.</p>}
+              <p className="text-xs text-gray-500 mt-1">Also moves accessories.</p>
             </div>
             <div className="min-w-0">
               <label htmlFor="proposal-item-class" className="block text-sm font-medium text-gray-700 mb-1">Class</label>
-              <select id="proposal-item-class" value={panelData.classId || ""} onChange={e => handlePanelChange("classId", e.target.value || null)} disabled={saving} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-base text-gray-900 bg-white">
-                <option value="">Unassigned</option>
-                {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+              <button type="button" disabled={classError || saving || creatingChoice} onClick={() => { setClassQuery(''); setOpenPicker(openPicker === 'class' ? null : 'class'); }} aria-expanded={openPicker === 'class'} className="w-full text-left px-3 py-2 border rounded-lg">{classes.find(c => c.id === panelData.classId)?.name || (panelData.classId ? 'Current class' : 'Unassigned')}</button>
+              {openPicker === 'class' && <div className="mt-1 border rounded-lg p-2 space-y-1">
+                <input id="proposal-item-class" type="search" autoFocus aria-label="Search or create class" placeholder="Search or create class..." value={classQuery} disabled={creatingChoice} onChange={e => setClassQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void createChoice('class'); } }} className="w-full border rounded-lg px-3 py-2" />
+                <button type="button" onClick={() => { handlePanelChange('classId', null); setOpenPicker(null); }} className="block w-full text-left px-2 py-2">Unassigned</button>
+                {classes.filter(c => c.name.toLowerCase().includes(classQuery.trim().toLowerCase())).map(c => <button type="button" key={c.id} disabled={creatingChoice} onClick={() => { handlePanelChange('classId', c.id); setOpenPicker(null); }} className="block w-full text-left px-2 py-2">{c.name}</button>)}
+                {classQuery.trim() && !classes.some(c => c.name.trim().toLowerCase() === classQuery.trim().toLowerCase()) && <button type="button" disabled={creatingChoice} onClick={() => void createChoice('class')} className="block w-full text-left px-2 py-2 text-blue-700">+ Create “{classQuery.trim()}”</button>}
+              </div>}
+              {classError && <p className="text-xs text-red-600">Unable to load classes.</p>}
             </div>
           </div>
           <ProductDetailPanel
@@ -535,7 +584,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
             </button>
             <button
               onClick={requestSave}
-              disabled={saving || uploadingImage}
+              disabled={saving || uploadingImage || creatingChoice}
               className="flex items-center gap-1.5 px-4 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm font-medium shadow-sm"
             >
               <Save className="w-3.5 h-3.5" />
