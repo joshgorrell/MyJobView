@@ -362,8 +362,8 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
   const totalRevenue = materialTotal + laborTotal;
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-2 sm:p-4">
-      <div role="dialog" aria-modal="true" aria-label="Edit Item Details" className="bg-white rounded-xl shadow-2xl w-full max-w-4xl min-w-0 flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh]">
+    <div className="fixed inset-0 bg-black bg-opacity-50 z-50 overflow-y-auto p-2 sm:p-4">
+      <div role="dialog" aria-modal="true" aria-label="Edit Item Details" className="bg-white rounded-xl shadow-2xl w-full max-w-4xl mx-auto min-w-0 flex flex-col">
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-gray-200 flex items-center justify-between shrink-0">
           <div className="min-w-0">
@@ -379,7 +379,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
         </div>
 
         {/* Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4">
+        <div className="min-w-0 p-3 sm:p-4">
           <div className="mb-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="min-w-0">
             <label htmlFor="proposal-item-room" className="block text-sm font-medium text-gray-700 mb-1">Room / Area</label>
@@ -484,7 +484,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
                 className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded focus:ring-1 focus:ring-blue-500 focus:border-blue-500 mb-2"
                 autoFocus
               />
-              <div className="max-h-48 overflow-y-auto space-y-1">
+              <div className="space-y-1">
                 {accessoryProducts.map((p) => (
                   <div
                     key={p.id}
@@ -513,7 +513,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-gray-200 bg-gray-50 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 shrink-0">
+        <div className="sticky bottom-0 z-10 px-5 py-3 border-t border-gray-200 bg-gray-50 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 shrink-0">
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-4 min-w-0">
             {/* Line total */}
             <div>
@@ -544,7 +544,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
         </div>
       </div>
       {matchingItems && (
-        <div className="absolute inset-0 bg-black/60 flex items-center justify-center p-4 z-10">
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-20">
           <div role="dialog" aria-modal="true" aria-labelledby="item-scope-title" className="w-full max-w-md bg-white rounded-xl shadow-2xl p-5">
             <h3 id="item-scope-title" className="text-base font-bold text-gray-900">Apply changes to which items?</h3>
             <p className="text-sm text-gray-600 mt-2">There are {matchingItems.length - 1} other matching items in this proposal. Apply the item detail changes to just this item or all matching items?</p>
