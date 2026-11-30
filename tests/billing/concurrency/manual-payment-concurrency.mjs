@@ -15,8 +15,8 @@ const sql=(input)=>new Promise((resolve,reject)=>{
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const org=id(1),contact=id(2),invoice=id(3),otherInvoice=id(4);
 await sql(`create role authenticated;
-create table invoices(id uuid primary key,organization_id uuid,contact_id uuid,total numeric not null,amount_paid numeric default 0,amount_due numeric,status text,updated_at timestamptz);
-create table payments(id uuid primary key default gen_random_uuid(),organization_id uuid,company_id uuid,invoice_id uuid not null references invoices(id),amount numeric not null,payment_method text,payment_date date,reference_number text,notes text,qbo_payment_id text,payment_processor text);
+create table invoices(id uuid primary key,organization_id uuid,contact_id uuid,total numeric(10,2) not null,amount_paid numeric(10,2) default 0,amount_due numeric(10,2),status text,updated_at timestamptz);
+create table payments(id uuid primary key default gen_random_uuid(),organization_id uuid,company_id uuid,invoice_id uuid not null references invoices(id),amount numeric(10,2) not null,payment_method text,payment_date date,reference_number text,notes text,qbo_payment_id text,payment_processor text);
 create function get_user_org_id() returns uuid language sql as 'select current_setting(''test.org'')::uuid';
 insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${invoice}','${org}','${contact}',100,100,'sent'),('${otherInvoice}','${org}','${contact}',50,50,'sent');
 grant select,update on invoices to authenticated; grant select,insert on payments to authenticated;
