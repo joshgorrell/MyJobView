@@ -41,6 +41,12 @@ assert.equal(unchanged(request,[fresh[0],fresh[0]]),false);
 assert.equal(unchanged(request,[fresh[0]]),false);
 assert.equal(unchanged([{...request[0],allocation:'100.01'},request[1]],fresh),false);
 assert.equal(unchanged([],[]),false);
+for(const status of ['draft','void','voided','paid','unknown',null]) {
+  assert.equal(unchanged([{...request[0],status}],[{...fresh[0],status}]),false);
+}
+for(const status of ['submitted','sent','partial','overdue']) {
+  assert.equal(unchanged([{...request[0],status}],[{...fresh[0],status}]),true);
+}
 console.log('Fresh invoice balance preflight checks passed');
 
 import { buildBulkPaymentRows as build } from '../../src/lib/bulkPaymentFeeAllocation.ts';
