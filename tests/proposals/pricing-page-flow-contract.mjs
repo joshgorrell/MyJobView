@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const source = readFileSync(new URL('../../src/components/Proposals/ProposalBuilderCompact.tsx', import.meta.url), 'utf8');
+assert.match(source, /id="proposal-pricing-details" ref=\{pricingDetailsRef\}/);
+assert.doesNotMatch(source, /max-h-\[60vh\] overflow-y-auto/);
+assert.match(source, /aria-expanded=\{pricingExpanded\}/);
+assert.match(source, /setPricingExpanded\(value => !value\)/);
+assert.match(source, /fixed bottom-0 left-0 right-0 bg-surface border-t border-subtle/);
+assert.ok(source.indexOf('id="proposal-pricing-details"') < source.indexOf('Footer - Pricing Summary'));
+console.log('Pricing page flow source contracts passed');
