@@ -519,6 +519,10 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [saving, setSaving] = useState(false);
   const [showRevisionManager, setShowRevisionManager] = useState(false);
   const [pricingExpanded, setPricingExpanded] = useState(false);
+  const pricingDetailsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pricingExpanded) pricingDetailsRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
+  }, [pricingExpanded]);
   const [laborHoursExpanded, setLaborHoursExpanded] = useState(false);
   const [addedLaborChoice,setAddedLaborChoice]=useState<((scope:'parts_only'|'parts_and_labor')=>void)|null>(null);
   const [showModifiersModal, setShowModifiersModal] = useState(false);
@@ -2904,7 +2908,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     ? previewTax == null ? '—' : formatCurrency(pricing.total - pricing.taxAmount + previewTax)
     : formatCurrency(pricing.total);
 
-  const containerClass = "min-w-0 w-full flex flex-col bg-canvas";
+  const containerClass = "min-w-0 w-full flex flex-col bg-canvas pb-28";
 
   const containerStyle = {};
 
@@ -4387,42 +4391,9 @@ lineTotal: (
         </div>
       </div>
 
-      {/* Footer - Pricing Summary */}
-      <div className="fixed bottom-0 left-0 right-0 bg-surface border-t border-subtle z-50 pb-safe" style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 0px)' }}>
-        {/* Collapsed View */}
-        {!pricingExpanded && (
-          <button
-            onClick={() => setPricingExpanded(true)}
-            className="w-full px-2 sm:px-4 py-2 flex items-center justify-between hover:bg-elevated transition-colors group"
-          >
-            <div className="flex items-center gap-2 sm:gap-4 text-xs sm:text-sm">
-              <span className="text-muted">Subtotal: <span className="text-primary font-medium">{formatCurrency(pricing.subtotal)}</span></span>
-              <span className="text-muted hidden sm:inline">Tax: <span className="text-primary font-medium">{displayedTax}</span></span>
-              {isCoMode && (() => {
-                const nonModifierItems = coLineItems.filter(c => c.action_type !== 'modify_modifiers');
-                const coDelta = nonModifierItems.reduce((sum, c) => sum + (c.change_amount || 0), 0);
-                const hasModifierAdj = coLineItems.some(r => r.action_type === 'modify_modifiers' && r.modifier_adjustments && r.modifier_adjustments.length > 0);
-                if (coLineItems.length === 0 && !hasModifierAdj) return null;
-                return (
-                  <span className={`font-semibold ${coDelta >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                    CO: {coDelta >= 0 ? '+' : ''}{formatCurrency(coDelta)}
-                    {hasModifierAdj && <span className="ml-1 text-amber-400 text-[10px]">+modifiers</span>}
-                  </span>
-                );
-              })()}
-            </div>
-            <div className="flex items-center gap-2 sm:gap-3">
-              <div className="text-right">
-                <div className="text-cyan-400 text-base sm:text-xl font-bold">{displayedTotal}</div>
-              </div>
-              <ChevronUp className="w-4 h-4 text-muted group-hover:text-primary transition-colors" />
-            </div>
-          </button>
-        )}
-
         {/* Expanded View */}
         {pricingExpanded && (
-          <div className="px-2 sm:px-4 py-3 max-h-[60vh] overflow-y-auto" style={{ WebkitOverflowScrolling: 'touch' }}>
+          <div id="proposal-pricing-details" ref={pricingDetailsRef} className="px-2 sm:px-4 py-3 bg-surface border-t border-subtle scroll-mb-28">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-primary font-semibold text-sm sm:text-base">Pricing Details</h3>
               <div className="flex items-center gap-1 sm:gap-2">
@@ -4648,6 +4619,39 @@ lineTotal: (
             </div>
           </div>
         )}
+
+      {/* Footer - Pricing Summary */}
+      <div className="fixed bottom-0 left-0 right-0 bg-surface border-t border-subtle z-50 pb-safe" style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 0px)' }}>
+        {/* Collapsed View */}
+          <button
+            onClick={() => setPricingExpanded(value => !value)}
+            aria-expanded={pricingExpanded}
+            aria-controls="proposal-pricing-details"
+            className="w-full px-2 sm:px-4 py-2 flex items-center justify-between hover:bg-elevated transition-colors group"
+          >
+            <div className="flex flex-wrap min-w-0 items-center gap-2 sm:gap-4 text-xs sm:text-sm">
+              <span className="text-muted">Subtotal: <span className="text-primary font-medium">{formatCurrency(pricing.subtotal)}</span></span>
+              <span className="text-muted hidden sm:inline">Tax: <span className="text-primary font-medium">{displayedTax}</span></span>
+              {isCoMode && (() => {
+                const nonModifierItems = coLineItems.filter(c => c.action_type !== 'modify_modifiers');
+                const coDelta = nonModifierItems.reduce((sum, c) => sum + (c.change_amount || 0), 0);
+                const hasModifierAdj = coLineItems.some(r => r.action_type === 'modify_modifiers' && r.modifier_adjustments && r.modifier_adjustments.length > 0);
+                if (coLineItems.length === 0 && !hasModifierAdj) return null;
+                return (
+                  <span className={`font-semibold ${coDelta >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                    CO: {coDelta >= 0 ? '+' : ''}{formatCurrency(coDelta)}
+                    {hasModifierAdj && <span className="ml-1 text-amber-400 text-[10px]">+modifiers</span>}
+                  </span>
+                );
+              })()}
+            </div>
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div className="text-right">
+                <div className="text-cyan-400 text-base sm:text-xl font-bold">{displayedTotal}</div>
+              </div>
+              {pricingExpanded ? <ChevronDown className="w-4 h-4 shrink-0 text-muted" /> : <ChevronUp className="w-4 h-4 shrink-0 text-muted" />}
+            </div>
+          </button>
       </div>
 
       {/* CO Removal Scope Modal */}
