@@ -176,6 +176,14 @@ export async function sendLostFeedbackReminders(
           (await proposalAnswered(db, row.proposal_id, org.organization_id)))
       )
         continue;
+      const subject = `Could you tell us why? ${row.title || row.opportunity_name}`;
+      const html = lostFeedbackEmail(
+            request.recipient_name,
+            settings.company_name,
+            row.opportunity_name,
+            url.toString(),
+            settings.company_logo_url,
+          );
       const result = await send({
         method: "POST",
         headers: {
@@ -186,17 +194,20 @@ export async function sendLostFeedbackReminders(
           from: settings.from_address,
           to: request.recipient_email,
           reply_to: settings.reply_to_email,
-          subject: `Could you tell us why? ${row.title || row.opportunity_name}`,
-          html: lostFeedbackEmail(
-            request.recipient_name,
-            settings.company_name,
-            row.opportunity_name,
-            url.toString(),
-            settings.company_logo_url,
-          ),
+          subject,
+          html,
         }),
       });
       if (!result.ok) throw new Error("Feedback reminder delivery failed.");
+      try {
+        const receipt = await result.json();
+        if (typeof receipt.id !== "string" || !receipt.id) throw new Error("Missing provider receipt");
+        const { error } = await db.from("feedback_sent_email_snapshots").insert({
+          organization_id: org.organization_id, source_type: "lost_opportunity", source_id: row.request_id,
+          recipient: request.recipient_email, subject, html_body: html, provider_message_id: receipt.id, is_follow_up: true,
+        });
+        if (error && error.code !== "23505") throw error;
+      } catch { console.error("Lost reminder accepted but archive unavailable", row.request_id); }
       await checked(
         db
           .from("lost_review_details")
