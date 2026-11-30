@@ -70,5 +70,26 @@ await db.exec(`update profiles set organization_id='${b}',is_active=true;set rol
 assert.equal((await db.query('select id from website_chat_conversations')).rows.length,0);
 await assert.rejects(db.query(lsql,[conversation]));
 await assert.rejects(db.query(ssql,[conversation,'123 Test Street']));
+
+await db.exec('reset role');
+await db.exec(`create table notifications(id uuid primary key default gen_random_uuid(),organization_id uuid,user_id uuid,type text,title text,body text,related_id uuid,is_read boolean);
+create schema cron;
+create table cron.job(jobid bigint generated always as identity,jobname text,active boolean default true);
+create function cron.schedule(text,text,text) returns bigint language sql as $insert into cron.job(jobname) values ($1) returning jobid$;
+create function cron.alter_job(job_id bigint,active boolean) returns void language sql as $update cron.job set active=$2 where jobid=$1$;`);
+for(const name of ['20261126011000_website_chat_push_attempts.sql','20261126012000_website_chat_escalation.sql','20261130195000_website_chat_escalation_scheduler.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+name,import.meta.url),'utf8'));
+assert.equal((await db.query("select active from cron.job where jobname='website-chat-escalation'")).rows[0].active,false);
+const backup=crypto.randomUUID(),waiting=crypto.randomUUID(),foreign=crypto.randomUUID();
+await db.query("insert into profiles values ($1,$2,'admin',true,null),($3,$4,'admin',true,null)",[backup,a,foreign,b]);
+await db.query("update website_widget_settings set options=jsonb_build_object('backup_recipients',jsonb_build_array($1::text,$2::text),'escalation_minutes',3) where public_id=$3",[backup,foreign,chat]);
+await db.query("insert into website_chat_conversations(id,organization_id,widget_id,visitor_token_hash,origin) select $1,$2,id,$3,'https://a.example' from website_widget_settings where public_id=$4",[waiting,a,'c'.repeat(64),chat]);
+await db.query("insert into website_chat_messages(conversation_id,organization_id,request_id,sender,body,created_at) values ($1,$2,$3,'visitor','Waiting',now()-interval '4 minutes')",[waiting,a,crypto.randomUUID()]);
+await db.exec('set role authenticated');
+await assert.rejects(db.query('select escalate_unanswered_website_chats(100)'));
+await db.exec('reset role;set role service_role');
+assert.equal((await db.query('select escalate_unanswered_website_chats(100) as n')).rows[0].n,1);
+assert.equal((await db.query('select escalate_unanswered_website_chats(100) as n')).rows[0].n,0);
+await db.exec('reset role');
+assert.deepEqual((await db.query("select user_id from notifications where title='Website chat awaiting reply'")).rows,[{user_id:backup}]);
 }finally{await db.close();}
 console.log('Lead and chat transaction tests passed');
