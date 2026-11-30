@@ -22,6 +22,17 @@ export function parsePaymentCents(input: string): number | null {
   return cents <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(cents) : null;
 }
 
+/** Sum decimal currency without floating-point accumulation or silently rounding malformed money. */
+export function sumPaymentCents(amounts: readonly (number | string)[]): number | null {
+  let total = 0;
+  for (const amount of amounts) {
+    const cents = parsePaymentCents(String(amount));
+    if (cents === null || !Number.isSafeInteger(total + cents)) return null;
+    total += cents;
+  }
+  return total;
+}
+
 /** Allocate a requested amount oldest-first in exact cents, without rounding balances. */
 export function distributePaymentCents(amount: string, balances: readonly (number | string)[]): string[] {
   let remaining = parsePaymentCents(amount) ?? 0;
