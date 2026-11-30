@@ -166,3 +166,10 @@ assert.match(recoverySource,/\.eq\('manual_payment_batch_id', batchId\)/);
 assert.match(recoverySource,/compareManualPaymentBatch\(expectedBatch, persisted \?\? \[\]\)\.status === 'matched'/);
 assert.doesNotMatch(recoverySource,/\.insert\(|\.update\(|\.invoke\(/);
 console.log('Uncertain batch read-only reconciliation source contract passed');
+
+assert.match(bulkSource,/const atomicManual = convenienceFee === 0 && \['cash', 'check'\]\.includes\(paymentMethod\)/);
+assert.match(bulkSource,/supabase\.rpc\('record_manual_invoice_payment_batch'/);
+assert.match(bulkSource,/expected_due_cents: parsePaymentCents\(String\(row\.amount_due\)\)/);
+assert.match(bulkSource,/if \(transactionError\) throw transactionError/);
+assert.match(bulkSource,/atomicManual\s*\? await supabase\.from\('payments'\)\.select\(ledgerFields\)/);
+console.log('Fee-free cash/check transactional integration source contract passed');
