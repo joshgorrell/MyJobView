@@ -424,7 +424,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         setVisibleColumns(new Set(data.column_settings.visibleColumns));
       }
       if (data?.column_settings?.columnOrder) {
-        setColumnOrder(data.column_settings.columnOrder);
+        setColumnOrder([...new Set<string>([...data.column_settings.columnOrder.filter((id: string) => availableColumns.some(c => c.id === id)), ...availableColumns.map(c => c.id)])]);
       } else {
         setColumnOrder(availableColumns.map(col => col.id));
       }
@@ -496,6 +496,16 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
     }
     setVisibleColumns(newVisible);
     saveColumnPreferences(newVisible);
+  }
+
+  function moveColumn(columnId: string, direction: number) {
+    const order = [...new Set([...columnOrder.filter(id => availableColumns.some(c => c.id === id)), ...availableColumns.map(c => c.id)])];
+    const index = order.indexOf(columnId);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= order.length) return;
+    [order[index], order[target]] = [order[target], order[index]];
+    setColumnOrder(order);
+    void saveColumnPreferences(visibleColumns, order);
   }
 
   function handleDragStart(columnId: string) {
@@ -2188,7 +2198,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
             <h2 className="text-lg font-semibold text-gray-900">Column Visibility & Order</h2>
           </div>
           <p className="text-sm text-gray-600 mb-4">
-            Select which columns to display and drag to reorder them. Columns appear in this order in the proposal builder.
+            Select which columns to display and drag or use the arrows to reorder them. Columns appear in this order in the proposal builder.
           </p>
           <div className="space-y-2">
             {(columnOrder.length > 0 ? columnOrder : availableColumns.map(c => c.id))
@@ -2242,6 +2252,10 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                     )}
                   </div>
                 </label>
+                <div className="flex shrink-0 gap-1">
+                  <button type="button" aria-label={`Move ${column!.label} up`} onClick={() => moveColumn(column!.id, -1)} className="min-h-10 min-w-10 rounded border border-gray-300 text-gray-700">↑</button>
+                  <button type="button" aria-label={`Move ${column!.label} down`} onClick={() => moveColumn(column!.id, 1)} className="min-h-10 min-w-10 rounded border border-gray-300 text-gray-700">↓</button>
+                </div>
               </div>
             ))}
           </div>
