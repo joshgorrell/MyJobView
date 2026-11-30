@@ -3828,8 +3828,24 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     )}
                   </button>
                 </div>
-                <div className="max-w-full overflow-x-auto overscroll-x-contain" role="region" aria-label="Proposal line items — scroll horizontally for more columns" tabIndex={0}>
-                <table className="w-full text-xs sm:text-xs">
+                <div className="max-w-full min-w-0" role="region" aria-label="Proposal line items" style={{ containerType: 'inline-size' }}>
+                <style>{`
+                  .proposal-adaptive-grid { table-layout: fixed; overflow-wrap: anywhere; }
+                  .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: normal; min-width: 0; }
+                  .proposal-adaptive-grid input, .proposal-adaptive-grid select { min-width: 0; max-width: 100%; }
+                  @container (max-width: 1199px) {
+                    .proposal-adaptive-grid, .proposal-adaptive-grid tbody, .proposal-adaptive-grid thead { display: block; width: 100%; }
+                    .proposal-adaptive-grid thead tr { display: flex; }
+                    .proposal-adaptive-grid thead th:not(:first-child) { display: none; }
+                    .proposal-adaptive-grid tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); height: auto; }
+                    .proposal-adaptive-grid tbody tr td { display: block; max-width: none; overflow: visible; min-width: 0; padding: 0.5rem; text-align: left; }
+                    .proposal-adaptive-grid tbody tr td[colspan], .proposal-adaptive-grid tbody tr td[data-column="description"] { grid-column: 1 / -1; }
+                    .proposal-adaptive-grid tbody tr td[data-label]::before { content: attr(data-label); display: block; font-size: 10px; opacity: .75; margin-bottom: .25rem; }
+                    .proposal-adaptive-grid tbody tr td:last-child { grid-column: 1 / -1; }
+                    .proposal-adaptive-grid tbody tr td > div { flex-wrap: wrap; }
+                  }
+                `}</style>
+                <table className="proposal-adaptive-grid w-full text-xs sm:text-xs">
                   <thead className="bg-surface text-muted">
                     <tr>
                       <th className="text-center py-2 px-2 w-16">
@@ -4072,11 +4088,11 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                               </td>
 
                               {columnOrder.filter(id => visibleColumns.has(id)).map(id => <React.Fragment key={id}>{({manufacturer: (
-                                <td className="py-2 px-3 text-muted whitespace-nowrap overflow-hidden text-ellipsis max-w-[150px]" title={item.products?.manufacturers?.name || '-'} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="manufacturer" data-label="Manufacturer" className="py-2 px-3 text-muted whitespace-nowrap overflow-hidden text-ellipsis max-w-[150px]" title={item.products?.manufacturers?.name || '-'} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   {item.products?.manufacturers?.name || '-'}
 </td>),
 sku: (
-                                <td
+<td data-column="sku" data-label="SKU"
                                   className="py-2 px-3 text-cyan-400 whitespace-nowrap overflow-hidden text-ellipsis max-w-[120px] cursor-pointer hover:bg-elevated hover:text-cyan-300 transition-colors underline"
                                   title={`${item.products?.sku || '-'} (click to edit)`}
                                   onClick={() => setShowProductDetail(item.id)}
@@ -4085,7 +4101,7 @@ sku: (
                                   {item.products?.sku || '-'}
 </td>),
 description: (
-                                <td
+<td data-column="description" data-label="Description"
                                   className="py-2 px-3 text-primary whitespace-nowrap overflow-hidden text-ellipsis max-w-[250px] cursor-pointer hover:bg-elevated"
                                   title={isNested ? `Nested under: ${parentItem?.description || 'Unknown'}` : "Click to edit description"}
                                   onClick={() => startEditingItem(item.id, 'description', item.description)}
@@ -4127,7 +4143,7 @@ description: (
                                   )}
 </td>),
 qty: (
-                                <td
+<td data-column="qty" data-label="Qty"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-secondary'}`}
                                   onClick={() => startEditingItem(item.id, 'quantity', item.quantity)}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
@@ -4151,7 +4167,7 @@ qty: (
                                   )}
 </td>),
 cost: (
-                                <td
+<td data-column="cost" data-label="Cost"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-muted'}`}
                                   onClick={() => startEditingItem(item.id, 'cost', item.cost || 0)}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
@@ -4175,7 +4191,7 @@ cost: (
                                   )}
 </td>),
 price: (
-                                <td
+<td data-column="price" data-label="Price"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-secondary'}`}
                                   onClick={() => startEditingItem(item.id, 'unit_price', item.unit_price || 0)}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
@@ -4199,7 +4215,7 @@ price: (
                                   )}
 </td>),
 laborPhase: (
-                                <td
+<td data-column="laborPhase" data-label="Labor Phase"
                                   className={`py-2 px-3 whitespace-nowrap ${laborStrike || 'text-muted'}`}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
@@ -4238,7 +4254,7 @@ laborPhase: (
                                   )}
 </td>),
 laborHrs: (
-                                <td
+<td data-column="laborHrs" data-label="Labor Hrs"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${laborStrike || 'text-muted'}`}
                                   onClick={() => !isFullRemoval && startEditingItem(item.id, 'labor_hours', item.labor_hours || 0)}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
@@ -4262,7 +4278,7 @@ laborHrs: (
                                   )}
 </td>),
 laborRate: (
-                                <td
+<td data-column="laborRate" data-label="Labor Rate"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${laborStrike || 'text-muted'}`}
                                   onClick={() => !isFullRemoval && startEditingItem(item.id, 'labor_rate', item.labor_rate || 0)}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
@@ -4286,19 +4302,19 @@ laborRate: (
                                   )}
 </td>),
 laborTotal: (
-                                <td className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-secondary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="laborTotal" data-label="Labor Total" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-secondary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   ${parseFloat(String(item.labor_total || 0)).toFixed(2)}
 </td>),
 partsTax: (
-                                <td className={`py-2 px-3 text-right whitespace-nowrap ${materialStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="partsTax" data-label="Parts Tax" className={`py-2 px-3 text-right whitespace-nowrap ${materialStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   ${calculateItemTax(item, proposal).partsTax.toFixed(2)}
 </td>),
 laborTax: (
-                                <td className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="laborTax" data-label="Labor Tax" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   ${calculateItemTax(item, proposal).laborTax.toFixed(2)}
 </td>),
 lineTotal: (
-                                <td className={`py-2 px-3 text-right font-medium whitespace-nowrap ${isCoRemoved ? 'line-through text-red-400' : 'text-primary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="lineTotal" data-label="Line Total" className={`py-2 px-3 text-right font-medium whitespace-nowrap ${isCoRemoved ? 'line-through text-red-400' : 'text-primary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   {isCoRemoved ? (() => {
                                     const materialTotal = parseFloat(String(item.unit_price || 0)) * item.quantity;
                                     const laborTotal = parseFloat(String(item.labor_total || 0));
