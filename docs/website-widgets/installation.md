@@ -2,8 +2,8 @@
 
 Do not install on a live website until the release is approved.
 
-1. In MJV Admin > Integrations > Website Widgets, configure each desired widget separately.
-2. Enter exact HTTPS website origins (including www or staging subdomains separately). Set routing, appearance and applicable portal or review destination.
+1. In MJV Admin > Integrations > Widgets, configure each desired widget separately.
+2. Confirm the website address prefilled from Company Profile, or enter a different website address. Include both www and non-www addresses if your site uses both. Set routing, appearance and applicable portal or review destination.
 3. Save. Once the platform runtime is released, enable the widget and copy its installation code.
 4. Paste that widget's script into the HTML location where it should appear. Analytics is invisible and should be installed only once per page. No other widget is required.
 5. Publish to a private test site first. Verify mobile and desktop rendering, customer submission, staff receipt, retry behavior and disabled behavior.

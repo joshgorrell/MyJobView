@@ -14,7 +14,12 @@ const placement:Record<WebsiteWidgetKind,string>={
 export function WebsiteInstallationGuide({organizationId,rows}:{organizationId:string;rows:Row[]}){
  const [dealer,setDealer]=useState<{name:string;subdomain:string;logo_url:string|null}|null>(null);
  const [status,setStatus]=useState('');
- useEffect(()=>{let active=true;setDealer(null);void supabase.from('organizations').select('name,subdomain,logo_url').eq('id',organizationId).maybeSingle().then(({data,error})=>{if(active&&!error&&data)setDealer(data);});return()=>{active=false;};},[organizationId]);
+ useEffect(()=>{let active=true;setDealer(null);setStatus('');
+  void Promise.all([
+   supabase.from('organizations').select('name,subdomain').eq('id',organizationId).maybeSingle(),
+   supabase.from('company_settings').select('company_name,company_logo_url').eq('organization_id',organizationId).maybeSingle(),
+  ]).then(([org,company])=>{if(!active)return;if(org.error||!org.data){setStatus('Unable to load your company details. Reopen Widgets to try again.');return;}setDealer({name:company.data?.company_name||org.data.name,subdomain:org.data.subdomain,logo_url:company.data?.company_logo_url||null});}).catch(()=>{if(active)setStatus('Unable to load your company details. Reopen Widgets to try again.');});
+  return()=>{active=false;};},[organizationId]);
  const released=import.meta.env.VITE_WEBSITE_WIDGET_ACTIVATION==='true';
  const entries=rows.map(row=>{let code='';try{code=websiteWidgetEmbed(row.kind,row.public_id,import.meta.env.VITE_WEBSITE_WIDGET_ASSET_ORIGIN||window.location.origin,import.meta.env.VITE_SUPABASE_URL);}catch{}return {...row,code};});
  const instructions=[
@@ -31,7 +36,7 @@ export function WebsiteInstallationGuide({organizationId,rows}:{organizationId:s
   const d=win.document;d.title=(dealer?.name||'Dealer')+' — Website integration guide';
   const add=(tag:string,value:string)=>{const el=d.createElement(tag);el.textContent=value;d.body.appendChild(el);return el;};
   const style=d.createElement('style');style.textContent='body{font:14px system-ui;margin:32px;color:#172033}h1{font-size:26px}h2{font-size:18px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f4f7;padding:12px}section{break-inside:avoid}img{max-width:160px;max-height:70px}';d.head.appendChild(style);
-  if(dealer?.logo_url){try{const url=new URL(dealer.logo_url);if(url.protocol==='https:'&&url.origin===new URL(import.meta.env.VITE_SUPABASE_URL).origin){const img=d.createElement('img');img.src=url.href;img.alt=dealer.name;d.body.appendChild(img);}}catch{}}
+  if(dealer?.logo_url){try{const url=new URL(dealer.logo_url);if(url.protocol==='https:'&&url.origin===new URL(import.meta.env.VITE_SUPABASE_URL).origin&&url.pathname.startsWith('/storage/v1/object/public/company_logo/')&&!url.username&&!url.password&&!url.search&&!url.hash){const img=d.createElement('img');img.src=url.href;img.alt=dealer.name;d.body.appendChild(img);}}catch{}}
   add('h1',(dealer?.name||'Dealer')+' — Website integration guide');
   add('p',released?'Use enabled widgets only.':'Preview only — do not install until activation is released.');
   if(dealer?.subdomain&&/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/.test(dealer.subdomain))add('p','Customer portal: https://'+dealer.subdomain+'.myjobview.com/portal');
