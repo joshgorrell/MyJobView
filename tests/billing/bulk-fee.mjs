@@ -173,3 +173,12 @@ assert.match(bulkSource,/expected_due_cents: parsePaymentCents\(String\(row\.amo
 assert.match(bulkSource,/if \(transactionError\) throw transactionError/);
 assert.match(bulkSource,/atomicManual\s*\? await supabase\.from\('payments'\)\.select\(ledgerFields\)/);
 console.log('Fee-free cash/check transactional integration source contract passed');
+
+import { exceedsAtomicManualAllocationLimit as exceedsLimit } from '../../src/lib/bulkPaymentFeeAllocation.ts';
+assert.equal(exceedsLimit('cash',Array(100).fill('0.01')),false);
+assert.equal(exceedsLimit('check',[...Array(100).fill('0.01'),'0','']),false);
+assert.equal(exceedsLimit('cash',Array(101).fill('0.01')),true);
+assert.equal(exceedsLimit('credit_card',Array(101).fill('0.01')),false);
+assert.match(bulkSource,/!invalidCurrency && !batchTooLarge/);
+assert.match(bulkSource,/Cash and check payments can cover up to 100 invoices/);
+console.log('Cash/check batch limit preflight checks passed');
