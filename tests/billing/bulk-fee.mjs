@@ -151,3 +151,11 @@ assert.deepEqual(confirmed(['i1','i2'],confirmation),new Map([['i1','p1'],['i2',
 for(const records of [null,[],[confirmation[0]],[confirmation[0],confirmation[0]],[confirmation[0],{id:'p1',invoice_id:'i2'}],[confirmation[0],{id:'p2',invoice_id:'other'}]]) assert.equal(confirmed(['i1','i2'],records),null);
 assert.equal(confirmed(['i1','i1'],confirmation),null);
 console.log('Bulk payment response confirmation checks passed');
+
+const bulkSource=readSource(new URL('../../src/components/Invoices/ApplyBulkPaymentModal.tsx',import.meta.url),'utf8');
+assert.match(bulkSource,/batchId = crypto\.randomUUID\(\)/);
+assert.match(bulkSource,/withManualPaymentBatch\(paymentRows, batchId\)/);
+assert.match(bulkSource,/\.insert\(batchRows\)/);
+assert.match(bulkSource,/compareManualPaymentBatch\(batchRows, recorded \?\? \[\]\)/);
+assert.match(bulkSource,/Batch reference: \$\{batchId\}/);
+console.log('Draft manual batch persistence source contract passed');
