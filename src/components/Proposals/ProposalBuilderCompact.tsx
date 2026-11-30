@@ -3155,6 +3155,13 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <span className="hidden sm:inline">Add</span>
             </button>}
 
+            {proposal && <button type="button" onClick={() => { setPreviewHideCosts(false); setShowPortalPreview(true); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
+              <Eye className="w-4 h-4" /><span className="hidden sm:inline">Preview</span>
+            </button>}
+            {proposal && !presentation.locked && <button type="button" onClick={() => { void loadPdfTemplates(); setShowPdfModal(true); }} className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors" title="Report Template & PDF" aria-label="Report Template & PDF">
+              <FileText className="w-4 h-4" />
+            </button>}
+
             {/* Toolbar icon buttons: Filter, Settings, Pop Out */}
             <button
               type="button"
@@ -6361,6 +6368,7 @@ lineTotal: (
             setShowEmailProposalModal(true);
           }}
           onPrintProposal={() => {
+            void loadPdfTemplates();
             setShowSubmissionModal(false);
             setShowPdfModal(true);
           }}
@@ -6387,7 +6395,7 @@ lineTotal: (
           onClose={() => setShowReactivateModal(false)}
           proposalTitle={proposal.title || proposal.proposal_name || ''}
           customerName={proposal.contacts?.company_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ') || ''}
-          onDownloadPdf={() => { setShowReactivateModal(false); setShowPdfModal(true); }}
+          onDownloadPdf={() => { setShowReactivateModal(false); void loadPdfTemplates(); setShowPdfModal(true); }}
           onSuccess={async () => { await loadData(); }}
         /></Suspense>
       )}
