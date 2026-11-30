@@ -148,6 +148,7 @@ function WidgetEditor({ kind, organizationId, initial, onSaved }: { kind: Websit
   </section>;
 }
 export function WebsiteWidgetSettings({ organizationId }: { organizationId: string }) {
+  const [confirmExit,setConfirmExit]=useState(false);
   const [selected,setSelected]=useState<WebsiteWidgetKind|null>(null);
   const [rows, setRows] = useState<Settings[] | null>(null);
   const [error, setError] = useState(false);
@@ -165,7 +166,7 @@ export function WebsiteWidgetSettings({ organizationId }: { organizationId: stri
   return <div className="space-y-4">
     <div><h3 className="text-xl font-semibold">Widgets</h3><p className="text-sm text-secondary">Connect your website to MyJobView. Choose the widgets you want to use.</p></div>
     <WebsiteInstallationGuide organizationId={organizationId} rows={rows}/>
-    {selected ? <><button type="button" className="text-sm border border-subtle rounded-lg px-3 py-2" onClick={()=>{if(window.confirm('Return to widgets? Unsaved changes will be discarded.'))setSelected(null);}}>← All widgets</button><WidgetEditor key={organizationId+selected} kind={selected} organizationId={organizationId} initial={rows.find(r=>r.kind===selected)} onSaved={row=>setRows(old=>[...(old??[]).filter(r=>r.kind!==row.kind),row])}/></> : <>
+    {selected ? <><button type="button" className="text-sm border border-subtle rounded-lg px-3 py-2" onClick={()=>setConfirmExit(true)}>← All widgets</button>{confirmExit&&<div role="alert" className="border border-subtle rounded-lg p-4 space-y-3"><p>Return to widgets? Unsaved changes will be discarded.</p><div className="flex gap-2"><button type="button" className="border rounded px-3 py-2" onClick={()=>setConfirmExit(false)}>Keep editing</button><button type="button" className="bg-blue-600 text-white rounded px-3 py-2" onClick={()=>{setConfirmExit(false);setSelected(null);}}>Discard and return</button></div></div>}<WidgetEditor key={organizationId+selected} kind={selected} organizationId={organizationId} initial={rows.find(r=>r.kind===selected)} onSaved={row=>setRows(old=>[...(old??[]).filter(r=>r.kind!==row.kind),row])}/></> : <>
     <section className="border border-subtle rounded-xl p-4"><h4 className="font-medium">Your websites</h4><p className="text-sm text-secondary">{domains.length} approved websites across your widgets. Manage access in each widget's settings.</p>{domains.map(d=><p key={d} className="text-xs break-all mt-1">{d}</p>)}</section>
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">{websiteWidgetKinds.map(kind=>{const row=rows.find(r=>r.kind===kind);return <section key={kind} className="border border-subtle rounded-xl p-5 flex flex-col gap-3 min-w-0"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">{labels[kind]}</h4><span className={'text-xs '+(row?.enabled?'text-green-500':'text-secondary')}>{row?.enabled?'Enabled':row?'Disabled':'Not configured'}</span></div><p className="text-sm text-secondary flex-1">{descriptions[kind]}</p><div className="border-t border-subtle pt-3"><button type="button" onClick={()=>setSelected(kind)} className="border border-subtle rounded-lg px-3 py-2 text-sm font-medium">Configure &amp; install</button></div></section>;})}</div></>}
   </div>;
