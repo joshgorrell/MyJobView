@@ -128,3 +128,11 @@ assert.deepEqual(compareBatch(batchRows,[persisted[0],{...persisted[1],organizat
 assert.deepEqual(compareBatch(batchRows,[persisted[0],{...persisted[1],manual_payment_batch_id:'different'}]),{status:'mismatch'});
 assert.throws(()=>batch(rows,'invalid'));
 console.log('Immutable manual payment batch comparison checks passed');
+
+import { distributePaymentCents as distribute } from '../../src/lib/bulkPaymentFeeAllocation.ts';
+assert.deepEqual(distribute('0.30',[0.1,0.2,1]),['0.10','0.20','']);
+assert.deepEqual(distribute('10.01',['5.99','4.03','1.00']),['5.99','4.02','']);
+assert.deepEqual(distribute('1.00',[0,0.001,-1,'0.72','0.50']),['','','','0.72','0.28']);
+assert.deepEqual(distribute('1.001',[1,2]),['','']);
+assert.deepEqual(distribute('100',[0.1,0.2]),['0.10','0.20']);
+console.log('Exact-cent auto allocation checks passed');
