@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface OpenInvoice {
@@ -129,20 +129,10 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
   const convenienceFee = quotedFee > 0 ? (confirmedFeeCents ?? 0) / 100 : 0;
 
   const autoDistribute = useCallback((amount: string) => {
-    const total = parseFloat(amount) || 0;
-    if (total <= 0) {
-      setAllocations(prev => prev.map(row => ({ ...row, allocation: '' })));
-      return;
-    }
-    let remaining = total;
-    setAllocations(prev =>
-      prev.map(row => {
-        if (remaining <= 0) return { ...row, allocation: '' };
-        const apply = Math.min(remaining, row.amount_due);
-        remaining -= apply;
-        return { ...row, allocation: apply > 0 ? apply.toFixed(2) : '' };
-      })
-    );
+    setAllocations(prev => {
+      const amounts = distributePaymentCents(amount, prev.map(row => row.amount_due));
+      return prev.map((row, index) => ({ ...row, allocation: amounts[index] }));
+    });
   }, []);
 
   function handleTotalAmountChange(val: string) {
