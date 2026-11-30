@@ -271,7 +271,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
   function pendingChanges() {
     if (!panelData || !initialPanelData) return {};
     const changes = proposalItemChanges(initialPanelData, panelData);
-    if (roomId !== (lineItem.room_id || '')) changes.room_id = roomId;
+    if (roomId !== (lineItem.room_id || '')) changes.room_id = roomId || null;
     return changes;
   }
 
@@ -279,7 +279,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
     if (!panelData || saving) return;
     const changes = pendingChanges();
     if (!Object.keys(changes).length && !newImage) { onSaved(); return; }
-    if ('room_id' in changes && !rooms.some(room => room.id === roomId)) {
+    if ('room_id' in changes && roomId && !rooms.some(room => room.id === roomId)) {
       notify('Select a valid proposal room before saving', { theme: 'violet', tone: 'warning' });
       return;
     }
@@ -326,7 +326,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
       }
       if ('room_id' in changes) {
         const { error } = await supabase.from('proposal_line_items')
-          .update({ room_id: roomId }).eq('proposal_id', lineItem.proposal_id)
+          .update({ room_id: changes.room_id }).eq('proposal_id', lineItem.proposal_id)
           .eq('parent_item_id', lineItemId);
         if (error) throw error;
       }
@@ -385,7 +385,8 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
             <label htmlFor="proposal-item-room" className="block text-sm font-medium text-gray-700 mb-1">Room / Area</label>
             <select id="proposal-item-room" value={roomId} onChange={e => setRoomId(e.target.value)} disabled={roomError || saving}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-base text-gray-900 bg-white">
-              {!rooms.some(room => room.id === roomId) && <option value={roomId}>{roomId ? 'Current room' : 'Select room'}</option>}
+              <option value="">Unassigned</option>
+              {roomId && !rooms.some(room => room.id === roomId) && <option value={roomId}>Current room</option>}
               {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
             </select>
             {roomError && <p className="text-xs text-red-600 mt-1">Unable to load rooms. Close and reopen the item to retry.</p>}
@@ -394,7 +395,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
             <div className="min-w-0">
               <label htmlFor="proposal-item-class" className="block text-sm font-medium text-gray-700 mb-1">Class</label>
               <select id="proposal-item-class" value={panelData.classId || ""} onChange={e => handlePanelChange("classId", e.target.value || null)} disabled={saving} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-base text-gray-900 bg-white">
-                <option value="">None</option>
+                <option value="">Unassigned</option>
                 {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
