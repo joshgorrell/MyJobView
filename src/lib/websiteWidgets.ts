@@ -33,3 +33,13 @@ export function normalizeDealerWebsite(value: string): string {
   const trimmed=value.trim();
   return normalizeWebsiteOrigin(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)?trimmed:'https://'+trimmed);
 }
+
+// Expand only conventional .com/.net/.org apex and www pairs; other hosts stay exact.
+// Runtime checks continue to use explicitly stored HTTPS origins.
+export function dealerWebsiteOrigins(value: string): string[] {
+ const origin=normalizeDealerWebsite(value);
+ const url=new URL(origin);
+ if(url.port || !/^(?:www\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:com|net|org)$/.test(url.hostname))return [origin];
+ const host=url.hostname.replace(/^www\./,'');
+ return [origin,'https://'+(url.hostname===host?'www.'+host:host)];
+}

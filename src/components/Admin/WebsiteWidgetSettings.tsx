@@ -2,7 +2,7 @@ import { WebsiteInstallationGuide } from './WebsiteInstallationGuide';
 import { WebsiteAnalyticsSummary } from './WebsiteAnalyticsSummary';
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
-import { normalizeWebsiteOrigin, normalizeDealerWebsite, websiteWidgetKinds, websiteWidgetEmbed, type WebsiteWidgetKind } from '../../lib/websiteWidgets';
+import { normalizeWebsiteOrigin, normalizeDealerWebsite, dealerWebsiteOrigins, websiteWidgetKinds, websiteWidgetEmbed, type WebsiteWidgetKind } from '../../lib/websiteWidgets';
 
 const labels: Record<WebsiteWidgetKind, string> = {
   'sales-lead': 'Sales Leads', chat: 'Live Chat', service: 'Service Requests',
@@ -78,7 +78,7 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
   async function save() {
     setBusy(true); setMessage('');
     try {
-      const allowed_origins = [...new Set(origins.split(/\s+/).filter(Boolean).map(normalizeDealerWebsite))];
+      const allowed_origins = [...new Set(origins.split(/\s+/).filter(Boolean).flatMap(dealerWebsiteOrigins))];
       const effectiveEnabled=releaseEnabled?enabled:(saved?.enabled??false);
       if(effectiveEnabled&&!allowed_origins.length){setMessage('Add your website address before enabling.');return;}
       const choices = [...new Set(interests.split('\n').map(v => v.trim()).filter(Boolean))];
@@ -115,7 +115,7 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
     <p className="text-sm">{saved?.enabled?'Enabled':'Disabled'}</p>{releaseEnabled&&<label className="block"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/> Enable this widget</label>}
     <div role="group" aria-label="Configuration sections" className="flex flex-wrap gap-2 border-b border-subtle pb-3">{['Settings','Appearance','Preview','Install'].map(t=><button key={t} type="button" aria-pressed={tab===t} onClick={()=>setTab(t)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t?'bg-blue-600 text-white':'border border-subtle')}>{t}</button>)}</div>
     <div hidden={tab!=='Settings'} className="space-y-3"><label className="block text-sm">Website addresses
-      <textarea className="block w-full border rounded p-2" value={origins} onChange={e => setOrigins(e.target.value)} placeholder="www.example.com" /><span className="block text-xs text-secondary mt-1">Enter the website where this widget will appear. Add another address on a new line if needed. For your protection, the widget only works on these websites. Include both www and non-www addresses if your site uses both.</span>
+      <textarea className="block w-full border rounded p-2" value={origins} onChange={e => setOrigins(e.target.value)} placeholder="www.example.com" /><span className="block text-xs text-secondary mt-1">Enter the website where this widget will appear. Add another address on a new line if needed. For your protection, the widget only works on these websites. For standard .com, .net and .org websites, both www and non-www versions are included automatically.</span>
     </label>
     </div><div hidden={tab!=='Appearance'} className="space-y-3"><label className="block text-sm">Display name<input className="block w-full border rounded p-2" value={name} onChange={e => setName(e.target.value)} maxLength={100} /></label>
     <label className="block text-sm">Brand color <input type="color" disabled={inheritColor} value={color} onChange={e => setColor(e.target.value)} /></label>

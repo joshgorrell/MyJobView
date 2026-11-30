@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 const source = await readFile(new URL('../../src/lib/websiteWidgets.ts', import.meta.url), 'utf8');
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { websiteWidgetKinds, websiteWidgetEmbed, websiteWidgetAllowed, normalizeWebsiteOrigin, normalizeDealerWebsite } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+const { websiteWidgetKinds, websiteWidgetEmbed, websiteWidgetAllowed, normalizeWebsiteOrigin, normalizeDealerWebsite, dealerWebsiteOrigins } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
 const snippets = websiteWidgetKinds.map((kind, i) => websiteWidgetEmbed(kind, 'public_widget_id_' + i, 'https://widgets.example.com', 'https://api.example.com'));
 assert.equal(new Set(snippets).size, 6);
 for (const [i, kind] of websiteWidgetKinds.entries()) assert.ok(snippets[i].includes('/website-widgets/' + kind + '.js'));
@@ -24,3 +24,8 @@ assert.equal(normalizeDealerWebsite('https://example.com/'),'https://example.com
 assert.throws(()=>normalizeDealerWebsite('http://example.com'));
 assert.throws(()=>normalizeDealerWebsite('example.com/private'));
 assert.equal(websiteWidgetAllowed(config,'example.com'),false);
+
+assert.deepEqual(dealerWebsiteOrigins('example.com'),['https://example.com','https://www.example.com']);
+assert.deepEqual(dealerWebsiteOrigins('www.example.com'),['https://www.example.com','https://example.com']);
+for(const host of ['test.example.com','example.co.uk','example.com:444','www.example.github.io'])assert.deepEqual(dealerWebsiteOrigins(host),['https://'+host]);
+assert.throws(()=>dealerWebsiteOrigins('http://example.com'));
