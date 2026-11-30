@@ -91,5 +91,12 @@ assert.equal((await db.query('select escalate_unanswered_website_chats(100) as n
 assert.equal((await db.query('select escalate_unanswered_website_chats(100) as n')).rows[0].n,0);
 await db.exec('reset role');
 assert.deepEqual((await db.query("select user_id from notifications where title='Website chat awaiting reply'")).rows,[{user_id:backup}]);
+await db.exec(await readFile(new URL('../../supabase/migrations/20261130211000_website_chat_backup_push_queue.sql',import.meta.url),'utf8'));
+await db.exec('set role authenticated');
+await assert.rejects(db.query('select * from claim_website_chat_backup_push(100)'));
+await db.exec('reset role;set role service_role');
+assert.deepEqual((await db.query('select * from claim_website_chat_backup_push(100)')).rows,[{organization_id:a,conversation_id:waiting,user_id:backup}]);
+assert.equal((await db.query('select * from claim_website_chat_backup_push(100)')).rows.length,0);
+await db.exec('reset role');
 }finally{await db.close();}
 console.log('Lead and chat transaction tests passed');
