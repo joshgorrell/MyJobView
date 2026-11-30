@@ -118,7 +118,7 @@ export default function ReviewsView() {
     else window.history.pushState(window.history.state, '', nextUrl);
   }, []);
   const [requests, setRequests] = useState<ReviewRequest[]>([]);
-  const [sentEmailSource, setSentEmailSource] = useState<string | null>(null);
+  const [sentEmailSource, setSentEmailSource] = useState<{id:string;type:'satisfaction'|'google_review'} | null>(null);
   const [satisfactionHistory, setSatisfactionHistory] = useState<SatisfactionRecord[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contactsLoading, setContactsLoading] = useState(false);
@@ -1395,6 +1395,7 @@ export default function ReviewsView() {
                             {isFollowUpDue ? 'Send Follow-up' : 'Resend'}
                           </button>
                         )}
+                        {isAdmin && profile?.organization_id && request.method === 'email' && <button type="button" onClick={() => setSentEmailSource({id:request.id,type:'google_review'})} className="flex min-h-11 items-center gap-1 text-xs font-medium text-cyan-300"><Eye className="h-4 w-4"/>View Email</button>}
                         <button
                           onClick={() => deleteReviewRequest(request.id)}
                           className="flex items-center gap-1 min-h-11 px-3 py-2 text-xs font-medium text-red-400 hover:text-red-300 hover:bg-red-900/20 rounded transition-colors"
@@ -1485,7 +1486,7 @@ export default function ReviewsView() {
                       </td>
                       <td data-label="Actions" className="min-w-0 px-0 py-2 lg:px-6 lg:py-4 break-words text-sm text-gray-300 before:mb-1 before:block before:text-xs before:font-medium before:text-gray-400 before:content-[attr(data-label)] lg:before:hidden">
                         <div className="flex flex-col gap-1">
-                          {isAdmin && profile?.organization_id && <button type="button" onClick={() => setSentEmailSource(record.id)} className="flex min-h-11 items-center gap-1 text-xs font-medium text-cyan-300"><Eye className="h-4 w-4"/>View Email</button>}
+                          {isAdmin && profile?.organization_id && <button type="button" onClick={() => setSentEmailSource({id:record.id,type:'satisfaction'})} className="flex min-h-11 items-center gap-1 text-xs font-medium text-cyan-300"><Eye className="h-4 w-4"/>View Email</button>}
                           {isAdmin && record.comment && (
                             <span className="text-gray-400 max-w-[140px] truncate block text-xs" title={record.comment}>
                               "{record.comment}"
@@ -1537,7 +1538,7 @@ export default function ReviewsView() {
         </div>
       )}
 
-      {sentEmailSource && isAdmin && profile?.organization_id && <SentFeedbackEmailViewer key={profile.organization_id + ':' + sentEmailSource} organizationId={profile.organization_id} sourceId={sentEmailSource} onClose={() => setSentEmailSource(null)} />}
+      {sentEmailSource && isAdmin && profile?.organization_id && <SentFeedbackEmailViewer key={profile.organization_id + ':' + sentEmailSource.type + ':' + sentEmailSource.id} organizationId={profile.organization_id} sourceId={sentEmailSource.id} sourceType={sentEmailSource.type} onClose={() => setSentEmailSource(null)} />}
       {/* Email Preview Modal */}
       {showPreview && previewData && (
         <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-2 sm:p-4">
