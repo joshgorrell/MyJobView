@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface OpenInvoice {
@@ -84,7 +84,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
           supabase.from('invoices')
             .select('id, invoice_number, invoice_date, due_date, total, amount_paid, amount_due, status')
             .eq('contact_id', contactId).eq('organization_id', organizationId)
-            .not('status', 'in', '("paid","voided")').order('invoice_date', { ascending: true }),
+            .in('status', [...PAYABLE_INVOICE_STATUSES]).gt('amount_due', 0).order('invoice_date', { ascending: true }),
           supabase.from('company_settings')
             .select('cc_convenience_fee_enabled, cc_convenience_fee_type, cc_convenience_fee_percentage, cc_convenience_fee_flat_amount, cc_convenience_fee_label')
             .eq('organization_id', organizationId).maybeSingle(),
