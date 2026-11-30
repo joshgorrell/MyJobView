@@ -627,7 +627,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
   };
   const [showReactivateModal, setShowReactivateModal] = useState(false);
-  const [activeSettingsTab, setActiveSettingsTab] = useState<ValidationSection['name']>('details');
+  const [activeSettingsTab, setActiveSettingsTab] = useState<ValidationSection['name'] | 'visibility'>('details');
   const [newTemplateName, setNewTemplateName] = useState('');
   const [newTemplateDescription, setNewTemplateDescription] = useState('');
   const [newTemplateIsPersonal, setNewTemplateIsPersonal] = useState(true);
@@ -3162,6 +3162,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <FileText className="w-4 h-4" />
             </button>}
 
+            <button type="button" onClick={() => { setActiveSettingsTab("visibility"); setShowSettings(true); }} className="flex h-10 shrink-0 items-center gap-1.5 px-2 text-muted hover:text-primary hover:bg-elevated rounded-lg" aria-label="Customize columns" title="Customize columns"><Layers className="w-4 h-4" /><span className="hidden sm:inline text-sm">Columns</span></button>
             {/* Toolbar icon buttons: Filter, Settings, Pop Out */}
             <button
               type="button"
