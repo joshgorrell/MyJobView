@@ -31,3 +31,26 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs
+
+  concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: billing-ci-only
+          POSTGRES_DB: billing_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node tests/billing/concurrency/manual-payment-concurrency.mjs
+        env:
+          BILLING_TEST_CONTAINER: ${{ job.services.postgres.id }}
