@@ -144,3 +144,10 @@ assert.equal(sum(['90071992547409.91','0.01']),null);
 assert.equal(sum(['1.00','0.001']),null);
 assert.equal(sum([0,-1]),null);
 console.log('Exact-cent payment summary checks passed');
+
+import { confirmedPaymentIds as confirmed } from '../../src/lib/bulkPaymentFeeAllocation.ts';
+const confirmation=[{id:'p1',invoice_id:'i1'},{id:'p2',invoice_id:'i2'}];
+assert.deepEqual(confirmed(['i1','i2'],confirmation),new Map([['i1','p1'],['i2','p2']]));
+for(const records of [null,[],[confirmation[0]],[confirmation[0],confirmation[0]],[confirmation[0],{id:'p1',invoice_id:'i2'}],[confirmation[0],{id:'p2',invoice_id:'other'}]]) assert.equal(confirmed(['i1','i2'],records),null);
+assert.equal(confirmed(['i1','i1'],confirmation),null);
+console.log('Bulk payment response confirmation checks passed');
