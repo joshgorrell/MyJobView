@@ -8,7 +8,7 @@ import FeedbackInbox from '../Reviews/FeedbackInbox';
 import FeedbackTimelines from '../Reviews/FeedbackTimelines';
 import LostOpportunityReviews from '../Reviews/LostOpportunityReviews';
 import { CustomerSatisfactionDashboard } from './CustomerSatisfactionDashboard';
-import { ReviewStatsRow, type StatItem } from '../Reviews/ReviewStats';
+import { type StatItem } from '../Reviews/ReviewStats';
 
 const jobReviewEmails = [
   { type: 'manual', title: 'Job Review & Private Feedback', description: 'After a completed job or one-time work order. Ask how we did; Good or Excellent invites a 5-star Google review.' },
@@ -826,6 +826,7 @@ export default function ReviewsView() {
 
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700 pb-2 sm:pb-3">
         <div className="flex items-center gap-2"><MessageSquare className="h-5 w-5 text-cyan-300" /><h1 className="text-xl font-bold text-white">Feedback</h1></div>
+        {activeTab === 'dashboard' && canManageCustomerFeedback && <button type="button" onClick={() => { setGoogleOnlyMode(false); setLifecycleType('manual'); setSendMethod('satisfaction'); setActiveTab('send'); }} className="ml-auto min-h-11 rounded-lg border border-gray-600 px-3 text-sm font-semibold text-white hover:bg-gray-800">Request feedback</button>}
         {canRequestGoogleReviews && <button type="button" onClick={() => { setGoogleOnlyMode(true); setSendMethod('email'); setActiveTab('send'); }} className="inline-flex min-h-11 max-w-full items-center justify-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-gray-950 hover:bg-amber-300 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm"><Star className="h-4 w-4" />Ask for a Google Review</button>}
       </header>
 
@@ -849,7 +850,7 @@ export default function ReviewsView() {
 
       {activeTab === 'inbox' && <FeedbackInbox onNavigate={tab => setActiveTab(tab)} canJob={canViewCustomerFeedback} canProposal={canManageCustomerFeedback} canLost={canViewLostOpportunities} />}
 
-      {(activeTab === 'dashboard' || (activeTab === 'send' && !googleOnlyMode)) && canManageCustomerFeedback && (
+      {((activeTab === 'timelines' && isAdmin) || (activeTab === 'send' && !googleOnlyMode)) && canManageCustomerFeedback && (
         <section aria-label="Job review emails" className="grid gap-1.5 sm:grid-cols-2 sm:gap-2 xl:grid-cols-5">
           {jobReviewEmails.map(email => <article key={email.type} className={`relative min-w-0 rounded-xl border bg-gray-800 ${activeTab === 'send' && lifecycleType === email.type ? 'border-amber-400' : 'border-gray-700'}`}>
             <button type="button" onClick={() => { setLifecycleType(email.type); setGoogleOnlyMode(false); setSendMethod('satisfaction'); setEditedSubject(''); setPersonalNote(''); setActiveTab('send'); }} className="h-full min-h-14 min-w-0 w-full rounded-xl px-3 py-2 pr-12 text-left sm:min-h-16 sm:p-3 sm:pr-12 hover:bg-gray-700/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400">
@@ -1190,7 +1191,7 @@ export default function ReviewsView() {
           { label: 'Click Rate', value: `${stats.clickRate.toFixed(0)}%`, sublabel: `${stats.linksClicked} clicked Google link`, icon: TrendingUp, iconColor: 'text-amber-400' },
           { label: 'Reviews Confirmed', value: stats.reviewsCompleted, sublabel: `${stats.conversionRate.toFixed(0)}% conversion`, icon: CheckCircle, iconColor: 'text-green-400' },
         ];
-        return <div className="space-y-2"><h3 className="text-base font-semibold text-white">Google Review Activity</h3><ReviewStatsRow stats={googleStats} /><p className="text-xs text-gray-400">Email opens and Google link clicks do not confirm that a public review was posted.</p></div>;
+        return <div className="space-y-2 rounded-xl border border-gray-700 bg-gray-800 p-3"><h3 className="text-sm font-semibold text-white">Google Review Activity</h3><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{googleStats.map(stat => <div key={stat.label} className="min-w-0"><p className="text-xs text-gray-400">{stat.label}</p><p className="text-xl font-semibold text-white">{stat.value}</p><p className="text-xs text-gray-400">{stat.sublabel}</p></div>)}</div><p className="text-xs text-gray-400">Email opens and Google link clicks do not confirm that a public review was posted.</p></div>;
       })()}
 
       {(activeTab === 'dashboard' || activeTab === 'send') && canViewCustomerFeedback && reviewChampions.length > 0 && (
