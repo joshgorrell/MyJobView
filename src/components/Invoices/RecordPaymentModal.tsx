@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, exceedsPaymentRowLimit } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface RecordPaymentModalProps {
@@ -98,6 +98,8 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
   const confirmedFee = confirmRecordedFee(principalCents, Math.round(quotedFee * 100), recordedGross);
   const convenienceFee = quotedFee > 0 ? (confirmedFee ?? 0) / 100 : 0;
   const totalWithFee = (principalCents ?? 0) / 100 + convenienceFee;
+  const rowTooLarge = principalCents !== null && principalCents > 0
+    && exceedsPaymentRowLimit([principalCents], Math.round(convenienceFee * 100));
   const hasEmail = !!contactEmail;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -108,6 +110,10 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
     const paymentAmount = parseFloat(amount);
     if (principalCents === null || principalCents <= 0 || (quotedFee > 0 && confirmedFee === null)) {
       setError('Please enter a valid amount');
+      return;
+    }
+    if (rowTooLarge) {
+      setError('Payment including any collected fee exceeds the supported amount for an invoice.');
       return;
     }
     if (paymentAmount > invoice.amount_due) {
@@ -207,6 +213,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
         <form id="record-payment-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain">
           <div className="px-5 py-4 space-y-5">
 
+            {rowTooLarge && <p role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">Payment including any collected fee exceeds the supported amount for an invoice.</p>}
             {error && (
               <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">{error}</div>
             )}
@@ -451,7 +458,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
             <button
               type="submit"
               form="record-payment-form"
-              disabled={loading || loadedInvoice?.id !== invoice.id || principalCents === null || principalCents <= 0 || (quotedFee > 0 && confirmedFee === null)}
+              disabled={loading || rowTooLarge || loadedInvoice?.id !== invoice.id || principalCents === null || principalCents <= 0 || (quotedFee > 0 && confirmedFee === null)}
               className="py-3.5 bg-green-600 text-white rounded-xl font-bold hover:bg-green-700 active:bg-green-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm touch-manipulation"
             >
               {loading
