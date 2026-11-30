@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents, sumPaymentCents, confirmedPaymentIds, withManualPaymentBatch, compareManualPaymentBatch, exceedsAtomicManualAllocationLimit } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents, sumPaymentCents, confirmedPaymentIds, withManualPaymentBatch, compareManualPaymentBatch, exceedsAtomicManualAllocationLimit, paymentAllocationPreview } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface OpenInvoice {
@@ -162,8 +162,8 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
   }
 
   const hasOverAllocation = allocations.some(row => {
-    const alloc = parseFloat(row.allocation) || 0;
-    return alloc < 0 || alloc > row.amount_due;
+    const preview = paymentAllocationPreview(row.amount_due, row.allocation);
+    return !preview || preview.excess > 0;
   });
 
   const invalidCurrency = principalCentsEntered === null || totalAllocationCents === null || outstandingCents === null;
@@ -179,7 +179,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     setError('');
     setSubmitting(true);
 
-    const rows = allocations.filter(row => (parseFloat(row.allocation) || 0) > 0);
+    const rows = allocations.filter(row => (parsePaymentCents(row.allocation) ?? 0) > 0);
 
     let writeAttempted = false;
     let batchId: string | null = null;
@@ -244,9 +244,9 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
           paymentId: paymentByInvoice.get(row.id),
           invoiceId: row.id,
           invoiceNumber: row.invoice_number,
-          amountApplied: parseFloat(row.allocation),
+          amountApplied: parsePaymentCents(row.allocation)! / 100,
           previousAmountDue: row.amount_due,
-          newBalance: Math.max(0, row.amount_due - parseFloat(row.allocation)),
+          newBalance: paymentAllocationPreview(row.amount_due, row.allocation)!.remaining / 100,
         }));
 
         try {
@@ -538,9 +538,10 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
                   </div>
                   <div className="divide-y divide-gray-100">
                     {allocations.map((row, idx) => {
-                      const alloc = parseFloat(row.allocation) || 0;
-                      const newBalance = Math.max(0, row.amount_due - alloc);
-                      const overAllocated = alloc > row.amount_due;
+                      const preview = paymentAllocationPreview(row.amount_due, row.allocation);
+                      const alloc = (preview?.applied ?? 0) / 100;
+                      const newBalance = (preview?.remaining ?? 0) / 100;
+                      const overAllocated = (preview?.excess ?? 0) > 0;
                       return (
                         <div key={row.id} className={`px-4 py-3 ${overAllocated ? 'bg-red-50' : idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}>
                           {/* Mobile layout */}
@@ -576,7 +577,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
                             </div>
                             {overAllocated && (
                               <p className="text-xs text-red-600 font-medium flex items-center gap-1">
-                                <AlertCircle className="w-3 h-3" /> Exceeds amount due by {formatCurrency(alloc - row.amount_due)}
+                                <AlertCircle className="w-3 h-3" /> Exceeds amount due by {formatCurrency((preview?.excess ?? 0) / 100)}
                               </p>
                             )}
                             {alloc > 0 && !overAllocated && (
