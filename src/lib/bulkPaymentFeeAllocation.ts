@@ -160,3 +160,11 @@ export function confirmedPaymentIds(invoiceIds: readonly string[], recorded: rea
   }
   return result;
 }
+
+export const MAX_ATOMIC_MANUAL_ALLOCATIONS = 100;
+
+/** Count only positive cent allocations; the transaction must not exceed its supported batch size. */
+export function exceedsAtomicManualAllocationLimit(method: string, allocations: readonly string[]): boolean {
+  return ['cash', 'check'].includes(method)
+    && allocations.filter(value => (parsePaymentCents(value) ?? 0) > 0).length > MAX_ATOMIC_MANUAL_ALLOCATIONS;
+}
