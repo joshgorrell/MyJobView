@@ -3,7 +3,7 @@ import { Eye, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 type Snapshot = { id: string; recipient: string; subject: string; html_body: string; sent_at: string; is_follow_up: boolean };
-export default function SentFeedbackEmailViewer({ organizationId, sourceId, onClose }: { organizationId: string; sourceId: string; onClose: () => void }) {
+export default function SentFeedbackEmailViewer({ organizationId, sourceId, sourceType = 'satisfaction', onClose }: { organizationId: string; sourceId: string; sourceType?: 'satisfaction' | 'google_review'; onClose: () => void }) {
   const [rows, setRows] = useState<Snapshot[]>([]);
   const [selected, setSelected] = useState('');
   const [loading, setLoading] = useState(true);
@@ -12,7 +12,7 @@ export default function SentFeedbackEmailViewer({ organizationId, sourceId, onCl
     let current = true;
     void (async () => {
       try {
-        const result = await supabase.from('feedback_sent_email_snapshots').select('id,recipient,subject,html_body,sent_at,is_follow_up').eq('organization_id', organizationId).eq('source_type','satisfaction').eq('source_id',sourceId).order('sent_at',{ascending:false});
+        const result = await supabase.from('feedback_sent_email_snapshots').select('id,recipient,subject,html_body,sent_at,is_follow_up').eq('organization_id', organizationId).eq('source_type',sourceType).eq('source_id',sourceId).order('sent_at',{ascending:false});
         if (!current) return;
         if (result.error) throw result.error;
         const records = (result.data || []) as Snapshot[];
@@ -21,7 +21,7 @@ export default function SentFeedbackEmailViewer({ organizationId, sourceId, onCl
       finally { if (current) setLoading(false); }
     })();
     return () => { current = false; };
-  }, [organizationId, sourceId]);
+  }, [organizationId, sourceId, sourceType]);
   const email = rows.find(row => row.id === selected);
   // Parse inertly and remove navigation, remote resources and active content before rendering.
   const safeHtml = (html: string) => {

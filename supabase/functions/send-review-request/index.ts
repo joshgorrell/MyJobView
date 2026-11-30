@@ -230,7 +230,7 @@ Deno.serve(async (req: Request) => {
       throw new Error('Email service is not configured: RESEND_API_KEY is missing.');
     }
 
-    const { error: insertError } = await supabaseAdmin
+    const { data: reviewRecord, error: insertError } = await supabaseAdmin
       .from('review_requests')
       .insert({
         contact_id: contactId || null,
@@ -241,7 +241,7 @@ Deno.serve(async (req: Request) => {
         request_type: 'customer_review',
         open_token: openToken,
         auto_followup_enabled: true,
-      });
+      }).select('id,organization_id').single();
 
     if (insertError) {
       console.error('Failed to insert review_requests row:', insertError);
@@ -267,6 +267,19 @@ Deno.serve(async (req: Request) => {
       console.error('Email send failed:', errorText);
       throw new Error('Failed to send email');
     }
+
+    // Archive only after provider acceptance and verified tenant ownership.
+    try {
+      const receipt = await response.json();
+      const { data: sender } = await supabaseAdmin.from('profiles').select('organization_id').eq('id',user.id).maybeSingle();
+      if (reviewRecord?.id && sender?.organization_id && reviewRecord.organization_id === sender.organization_id && typeof receipt.id === 'string' && receipt.id) {
+        const { error: archiveError } = await supabaseAdmin.from('feedback_sent_email_snapshots').insert({
+          organization_id: sender.organization_id, source_type: 'google_review', source_id: reviewRecord.id,
+          recipient: recipientEmail, subject, html_body: emailHtml, provider_message_id: receipt.id,
+        });
+        if (archiveError && archiveError.code !== '23505') throw archiveError;
+      } else console.warn('Google review email accepted without verified archive identity');
+    } catch { console.error('Google review email accepted but archive unavailable'); }
 
     return new Response(
       JSON.stringify({
