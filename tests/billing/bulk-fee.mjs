@@ -57,6 +57,10 @@ assert.ok(rows.every(r=>r.organization_id==='org-a'&&r.company_id==='org-a'&&!('
 assert.throws(()=>build(['invoice-1','invoice-1'],[10000,20000],900,details));
 assert.throws(()=>build(['invoice-1'],[10000],0,{...details,paymentMethod:'ach'}));
 assert.throws(()=>build(['invoice-1'],[10000],0,{...details,paymentProcessor:'unsupported'}));
+assert.equal(build(['invoice-1'],[9999999999],0,details)[0].amount,99999999.99);
+assert.throws(()=>build(['invoice-1'],[9999999999],1,details),/exceeds the supported amount/);
+assert.throws(()=>build(['invoice-1'],[10000000000],0,details),/exceeds the supported amount/);
+assert.equal(build(['invoice-1','invoice-2'],[9999999999,9999999999],0,details).length,2);
 console.log('Bulk payment deployed-schema payload checks passed');
 
 const [single]=build(['invoice-1'],[12345],0,{...details,paymentMethod:'bank_transfer'});
