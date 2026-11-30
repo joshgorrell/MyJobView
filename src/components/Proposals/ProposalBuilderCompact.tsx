@@ -487,6 +487,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const canManageCompanyTemplates = ['admin', 'owner', 'super_admin'].includes(profile?.role || '');
   const [proposal, setProposal] = useState<any>(null);
   const [proposalSettings, setProposalSettings] = useState<any>(null);
+  const [builderClasses, setBuilderClasses] = useState<{ id: string; name: string }[]>([]);
   const [rooms, setRooms] = useState<RoomWithItems[]>([]);
   const [unassignedItems, setUnassignedItems] = useState<(ProposalLineItem & { products?: Product })[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1351,6 +1352,10 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         console.error('Error loading proposal settings:', settingsError);
       }
       setProposalSettings(settingsRes);
+      if (settingsRes?.show_classes_in_builder) {
+        const { data: choices } = await supabase.from('proposal_classes').select('id, name').order('name');
+        setBuilderClasses(choices || []);
+      } else setBuilderClasses([]);
 
       const { data: roomsRes, error: roomsError } = await supabase
         .from('proposal_rooms')
@@ -3917,6 +3922,13 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                       .map(room => {
                         // Calculate top-level items for this room in table view
                         const topLevelItems = room.line_items.filter(item => !item.parent_item_id);
+                        const groupClasses = !!proposalSettings?.show_classes_in_builder && room.line_items.some(item => item.class_id);
+                        const classKey = (item: typeof room.line_items[number]) => {
+                          // Accessories follow their parent class, retaining their existing order.
+                          const parent = item.parent_item_id ? room.line_items.find(row => row.id === item.parent_item_id) : undefined;
+                          return (parent || item).class_id || '';
+                        };
+                        const classLabel = (id: string) => id ? builderClasses.find(option => option.id === id)?.name || 'Class' : 'Unassigned Class';
 
                         return (
                       <React.Fragment key={room.id}>
@@ -3999,8 +4011,15 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
 
                               return passedFilter;
                             })
-                            .sort((a, b) => a.sort_order - b.sort_order)
-                            .map((item: any) => {
+                            .sort((a, b) => {
+                              if (groupClasses) {
+                                const left = classKey(a), right = classKey(b);
+                                if (left !== right) return !left ? -1 : !right ? 1 : classLabel(left).localeCompare(classLabel(right)) || left.localeCompare(right);
+                              }
+                              return a.sort_order - b.sort_order;
+                            })
+                            .map((item: any, index, orderedItems) => {
+                              const showClassHeader = groupClasses && (index === 0 || classKey(item) !== classKey(orderedItems[index - 1]));
                               const isNested = !!item.parent_item_id;
                               const hasChildren = room.line_items.some(li => li.parent_item_id === item.id);
                               const isCollapsed = collapsedParents.has(item.id);
@@ -4017,6 +4036,8 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                               const laborStrike = isFullRemoval ? 'line-through text-red-400' : '';
 
                               return (
+                            <React.Fragment key={item.id}>
+                            {showClassHeader && <tr><td colSpan={visibleColumns.size + 2} className="px-3 py-2 text-xs font-semibold text-muted bg-elevated/40">{classLabel(classKey(item))}</td></tr>}
                             <tr
                               key={item.id}
                               className={`border-t border-subtle hover:bg-surface/50 transition-colors relative ${isNested ? 'h-9 bg-elevated/40' : 'h-10'} ${
@@ -4376,6 +4397,7 @@ lineTotal: (
                                 </div>
                               </td>
                             </tr>
+                            </React.Fragment>
                               );
                             })
                         )}
