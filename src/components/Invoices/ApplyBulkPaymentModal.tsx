@@ -215,8 +215,24 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       const batchRows = withManualPaymentBatch(paymentRows, batchId);
       expectedBatch = batchRows;
       writeAttempted = true;
-      const {data: recorded, error: paymentError} = await supabase.from('payments').insert(batchRows)
-        .select('id,invoice_id,organization_id,company_id,manual_payment_batch_id,amount,convenience_fee_amount,payment_date,payment_method,reference_number,notes,payment_processor');
+      const ledgerFields = 'id,invoice_id,organization_id,company_id,manual_payment_batch_id,amount,convenience_fee_amount,payment_date,payment_method,reference_number,notes,payment_processor';
+      // Draft staging integration: cash/check only; processor-backed methods retain existing recording path.
+      const atomicManual = convenienceFee === 0 && ['cash', 'check'].includes(paymentMethod);
+      if (atomicManual) {
+        const { error: transactionError } = await supabase.rpc('record_manual_invoice_payment_batch', {
+          p_batch_id: batchId,
+          p_contact_id: contactId,
+          p_method: paymentMethod,
+          p_date: paymentDate,
+          p_reference: referenceNumber || null,
+          p_notes: paymentNotes,
+          p_allocations: rows.map((row, index) => ({ invoice_id: row.id, principal_cents: principalCents[index], expected_due_cents: parsePaymentCents(String(row.amount_due)) })),
+        });
+        if (transactionError) throw transactionError;
+      }
+      const {data: recorded, error: paymentError} = atomicManual
+        ? await supabase.from('payments').select(ledgerFields).eq('organization_id', loadedOrganizationId!).eq('manual_payment_batch_id', batchId)
+        : await supabase.from('payments').insert(batchRows).select(ledgerFields);
       if(paymentError)throw paymentError;
       if (compareManualPaymentBatch(batchRows, recorded ?? []).status !== 'matched') throw new Error('Payment batch confirmation incomplete');
       const paymentByInvoice = confirmedPaymentIds(rows.map(row => row.id), recorded);
