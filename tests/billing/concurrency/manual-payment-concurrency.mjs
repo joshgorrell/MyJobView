@@ -61,9 +61,9 @@ assert.equal(await sql(`select status from invoices where id='${historicalInvoic
 assert.deepEqual((await sql(`select amount_paid,amount_due from invoices where id='${historicalInvoice}';`)).split('|').map(Number),[100,0]);
 assert.deepEqual((await sql(`select count(*),sum(amount),sum(convenience_fee_amount) from payments where invoice_id='${historicalInvoice}';`)).split('|').map(Number),[2,101.8,1.8]);
 // Simulate an accounting integration failure after the principal trigger runs.
-await sql(`create function fixture_accounting_failure() returns trigger language plpgsql as $begin
+await sql(`create function fixture_accounting_failure() returns trigger language plpgsql as $fixture$begin
 if new.manual_payment_batch_id='${id(18)}' and new.invoice_id='${otherInvoice}' then
-raise exception 'fixture accounting failure'; end if; return new; end$;
+raise exception 'fixture accounting failure'; end if; return new; end$fixture$;
 create trigger zz_fixture_accounting_failure after insert on payments for each row execute function fixture_accounting_failure();`);
 const beforeRetry=[allocation(invoice,500,500),allocation(otherInvoice,500,2500)];
 await assert.rejects(request(id(18),beforeRetry),/fixture accounting failure/);
