@@ -92,6 +92,26 @@ function CurrencyField({ value, onChange, disabled, className }: { value: number
   />;
 }
 
+export function ProposalClassPicker({ classes, value, onChange, disabled }: { classes: ClassOption[]; value: string | null; onChange: (value: string | null) => void; disabled?: boolean }) {
+  const [classQuery, setClassQuery] = useState('');
+  const [classPickerOpen, setClassPickerOpen] = useState(false);
+  const classChoices = classes.filter(option => option.name.toLowerCase().includes(classQuery.trim().toLowerCase()));
+  return (
+    <fieldset disabled={disabled} className="min-w-0">
+              <label className="block text-xs text-gray-500 mb-0.5">Class</label>
+              <button type="button" aria-expanded={classPickerOpen} onClick={() => { setClassPickerOpen(open => !open); setClassQuery(''); }} className="w-full text-left px-3 py-2 border border-gray-300 rounded text-sm text-gray-900 bg-white break-words">
+                {classes.find(option => option.id === value)?.name || (value ? 'Selected class' : 'Unassigned Class')}
+              </button>
+              {classPickerOpen && <div className="mt-1 border border-gray-200 rounded p-2 space-y-1">
+                <input type="search" aria-label="Search classes" value={classQuery} onChange={event => setClassQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setClassPickerOpen(false); } }} className="w-full min-w-0 border border-gray-300 rounded px-2 py-2 text-sm" placeholder="Search classes..." />
+                <button type="button" onClick={() => { onChange(null); setClassPickerOpen(false); }} className="w-full text-left px-2 py-2 text-sm text-gray-900">Unassigned Class</button>
+                {classChoices.map(option => <button key={option.id} type="button" aria-pressed={value === option.id} onClick={() => { onChange(option.id); setClassPickerOpen(false); }} className="w-full text-left px-2 py-2 text-sm text-gray-900 break-words hover:bg-blue-50">{option.name}</button>)}
+                {classChoices.length === 0 && <p className="text-xs text-gray-500">No matching classes.</p>}
+              </div>}
+            </fieldset>
+  );
+}
+
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   if (!value && value !== 0) return null;
   return (
@@ -117,9 +137,6 @@ export default function ProductDetailPanel({
   onChange,
 }: ProductDetailPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [classQuery, setClassQuery] = useState('');
-  const [classPickerOpen, setClassPickerOpen] = useState(false);
-  const classChoices = classes.filter(option => option.name.toLowerCase().includes(classQuery.trim().toLowerCase()));
 
   const materialTotal = data.isCustomerSupplied ? 0 : data.unitPrice * data.quantity;
   const laborTotal = (data.laborHours || 0) * data.quantity * (data.laborRate || 0);
@@ -487,18 +504,7 @@ export default function ProductDetailPanel({
         {/* Edit-only options */}
         {isEdit && (
           <div className="flex flex-col gap-2 flex-1 lg:flex-none">
-            {showClassField && <div>
-              <label className="block text-xs text-gray-500 mb-0.5">Class</label>
-              <button type="button" aria-expanded={classPickerOpen} onClick={() => { setClassPickerOpen(open => !open); setClassQuery(''); }} className="w-full text-left px-3 py-2 border border-gray-300 rounded text-sm text-gray-900 bg-white break-words">
-                {classes.find(option => option.id === data.classId)?.name || (data.classId ? 'Selected class' : 'Unassigned Class')}
-              </button>
-              {classPickerOpen && <div className="mt-1 border border-gray-200 rounded p-2 space-y-1">
-                <input type="search" aria-label="Search classes" value={classQuery} onChange={event => setClassQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setClassPickerOpen(false); } }} className="w-full min-w-0 border border-gray-300 rounded px-2 py-2 text-sm" placeholder="Search classes..." />
-                <button type="button" onClick={() => { onChange?.('classId', null); setClassPickerOpen(false); }} className="w-full text-left px-2 py-2 text-sm text-gray-900">Unassigned Class</button>
-                {classChoices.map(option => <button key={option.id} type="button" aria-pressed={data.classId === option.id} onClick={() => { onChange?.('classId', option.id); setClassPickerOpen(false); }} className="w-full text-left px-2 py-2 text-sm text-gray-900 break-words hover:bg-blue-50">{option.name}</button>)}
-                {classChoices.length === 0 && <p className="text-xs text-gray-500">No matching classes.</p>}
-              </div>}
-            </div>}
+            {showClassField && <ProposalClassPicker classes={classes} value={data.classId} onChange={value => onChange?.('classId', value)} />}
 
             <div className="space-y-1.5">
               <label className="flex items-center gap-1.5 cursor-pointer select-none">
