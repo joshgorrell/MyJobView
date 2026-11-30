@@ -612,5 +612,18 @@ console.log(
  assert.equal((await ledgerDb.query('SELECT * FROM email_templates WHERE organization_id=$1',[id(150)])).rows.length,7);
  assert.equal((await ledgerDb.query("SELECT subject FROM email_templates WHERE organization_id=$1 AND template_type='feedback_proposal_check'",[id(1)])).rows[0].subject,'Custom subject');
  assert.equal((await ledgerDb.query('SELECT * FROM feedback_timeline_events WHERE organization_id=$1',[id(150)])).rows.length,0);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261130214500_feedback_proposal_viewed_transition.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ INSERT INTO proposals(id,organization_id,status) VALUES('${id(160)}','${id(1)}','draft');
+ UPDATE proposals SET status='sent',sent_at='2026-11-30T12:00Z' WHERE id='${id(160)}';
+ UPDATE proposals SET status='viewed' WHERE id='${id(160)}';
+ UPDATE proposals SET status='sent' WHERE id='${id(160)}';
+ `);
+ const publicationRows=async()=>(await ledgerDb.query("SELECT occurrence_key,cancelled_at FROM feedback_timeline_events WHERE source_id=$1 AND timeline_key='proposal_check'",[id(160)])).rows;
+ assert.equal((await publicationRows()).length,1);
+ assert.equal((await publicationRows())[0].cancelled_at,null,'Viewed to sent without republication preserves event');
+ await ledgerDb.exec(`UPDATE proposals SET status='viewed' WHERE id='${id(160)}'; UPDATE proposals SET status='sent',sent_at='2026-11-30T13:00Z' WHERE id='${id(160)}';`);
+ assert.equal((await publicationRows()).length,2);
+ assert.equal((await publicationRows()).filter(row=>row.cancelled_at===null).length,1,'Actual republication replaces event');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
