@@ -569,7 +569,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [substituteItemId, setSubstituteItemId] = useState<string | null>(null);
   const [substituteSearchQuery, setSubstituteSearchQuery] = useState('');
   const [substituteProducts, setSubstituteProducts] = useState<Product[]>([]);
-  const [columnOrder, setColumnOrder] = useState<string[]>(["description","manufacturer","sku","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"]);
+  const [columnOrder, setColumnOrder] = useState<string[]>(["sku","description","manufacturer","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"]);
   const [visibleColumns, setVisibleColumns] = useState<Set<string>>(new Set([
     'description', 'manufacturer', 'sku', 'qty', 'cost', 'price',
     'laborPhase', 'laborHrs', 'laborRate', 'laborTotal', 'lineTotal'
@@ -1484,7 +1484,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         return;
       }
 
-      const knownColumns = ["description","manufacturer","sku","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"];
+      const knownColumns = ["sku","description","manufacturer","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"];
       const savedOrder = Array.isArray(data?.column_settings?.columnOrder) ? data.column_settings.columnOrder : [];
       setColumnOrder([...new Set<string>([...savedOrder.filter((id: string) => knownColumns.includes(id)), ...knownColumns])]);
       if (data?.column_settings?.visibleColumns) {
@@ -3845,6 +3845,12 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                   .proposal-adaptive-grid { table-layout: fixed; overflow-wrap: anywhere; }
                   .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: normal; min-width: 0; }
                   .proposal-adaptive-grid input, .proposal-adaptive-grid select { min-width: 0; max-width: 100%; }
+                  @container (min-width: 1200px) {
+                    .proposal-adaptive-grid th[data-column="description"] { width: 25%; }
+                    .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
+                    .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: nowrap; padding-left: .4rem; padding-right: .4rem; overflow: hidden; text-overflow: ellipsis; }
+                    .proposal-adaptive-grid .proposal-description-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+                  }
                   @container (max-width: 1199px) {
                     .proposal-adaptive-grid, .proposal-adaptive-grid tbody, .proposal-adaptive-grid thead { display: block; width: 100%; }
                     .proposal-adaptive-grid thead tr { display: flex; }
@@ -3872,8 +3878,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                         </div>
                       </th>
                       {columnOrder.filter(id => visibleColumns.has(id)).map(id => <React.Fragment key={id}>{({manufacturer: <th className="text-left py-2 px-3 whitespace-nowrap">Manufacturer</th>,
-sku: <th className="text-left py-2 px-3 whitespace-nowrap">SKU</th>,
-description: <th className="text-left py-2 px-3">Description</th>,
+sku: <th data-column="sku" className="text-left py-2 px-2 whitespace-nowrap">Model</th>,
+description: <th data-column="description" className="text-left py-2 px-2">Description</th>,
 qty: <th className="text-right py-2 px-3 whitespace-nowrap">Qty</th>,
 cost: <th className="text-right py-2 px-3 whitespace-nowrap">Cost</th>,
 price: <th className="text-right py-2 px-3 whitespace-nowrap">Price</th>,
@@ -4120,18 +4126,18 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                   {item.products?.manufacturers?.name || '-'}
 </td>),
 sku: (
-<td data-column="sku" data-label="SKU"
+<td data-column="sku" data-label="Model"
                                   className="py-2 px-3 text-cyan-400 whitespace-nowrap overflow-hidden text-ellipsis max-w-[120px] cursor-pointer hover:bg-elevated hover:text-cyan-300 transition-colors underline"
-                                  title={`${item.products?.sku || '-'} (click to edit)`}
+                                  title={`${item.products?.manufacturer_model_number || item.products?.sku || '-'} (click to edit)`}
                                   onClick={() => setShowProductDetail(item.id)}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
-                                  {item.products?.sku || '-'}
+                                  {item.products?.manufacturer_model_number || item.products?.sku || '-'}
 </td>),
 description: (
 <td data-column="description" data-label="Description"
                                   className="py-2 px-3 text-primary whitespace-nowrap overflow-hidden text-ellipsis max-w-[250px] cursor-pointer hover:bg-elevated"
-                                  title={isNested ? `Nested under: ${parentItem?.description || 'Unknown'}` : "Click to edit description"}
+                                  title={isNested ? `${item.description} — Nested under: ${parentItem?.description || 'Unknown'}` : item.description}
                                   onClick={() => startEditingItem(item.id, 'description', item.description)}
                                   style={{ paddingLeft: isNested ? '2.5rem' : undefined }}
                                 >
@@ -4149,8 +4155,8 @@ description: (
                                       autoFocus
                                     />
                                   ) : (
-                                    <div className="flex items-center gap-2">
-                                      <span className={`${materialStrike}`}>
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <span className={`min-w-0 proposal-description-text ${materialStrike}`}>
                                         {isNested && !isCoRemoved && <span className="text-emerald-400 font-semibold mr-2" aria-hidden="true">↳</span>}
                                         {item.description}
                                       </span>

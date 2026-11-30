@@ -186,9 +186,9 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
   const [loadingReportRooms, setLoadingReportRooms] = useState(false);
 
   const availableColumns = [
+    { id: 'sku', label: 'Model' },
     { id: 'description', label: 'Description', alwaysVisible: true },
     { id: 'manufacturer', label: 'Manufacturer' },
-    { id: 'sku', label: 'SKU' },
     { id: 'qty', label: 'Qty', alwaysVisible: true },
     { id: 'cost', label: 'Cost' },
     { id: 'price', label: 'Price', alwaysVisible: true },
