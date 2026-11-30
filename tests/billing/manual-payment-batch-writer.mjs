@@ -67,5 +67,11 @@ assert.equal(check.rows.length,1);
 assert.deepEqual((await methodRun('check','check-123')).rows,check.rows);
 await assert.rejects(methodRun('check','check-456'),/requires review/);
 assert.deepEqual((await balances()).map(x=>Number(x.amount_due)),[50,20]);
+// Reject malformed or oversized requests before any ledger change.
+for(const rows of [[],[allocation(i1,0,5000)],[allocation(i1,-1,5000)],[allocation(i1,5001,5000)],[allocation(i1,100,9007199254740992)],[allocation(i1,9007199254740991,9007199254740991),allocation(i2,1,2000)],[allocation(i1,100,5000),allocation(i1,100,5000)],Array.from({length:101},()=>allocation(i1,100,5000))]){
+  await assert.rejects(run(invalidBatch,rows),/Invalid allocation/);
+}
+assert.equal((await db.query('select count(*)::int n from payments where manual_payment_batch_id=$1',[invalidBatch])).rows[0].n,0);
+assert.deepEqual((await balances()).map(x=>Number(x.amount_due)),[50,20]);
 await db.close();
 console.log('Manual payment transaction SQL regression passed');
