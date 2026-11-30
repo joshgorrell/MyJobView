@@ -2031,8 +2031,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </div>
             )}
 
-            {/* COLUMNS/VISIBILITY TAB */}
-            {activeTab === 'visibility' && (
+            {activeTab === 'contract' && (
               <section className="mb-6 rounded-xl border border-blue-200 bg-blue-50 p-5">
                 <h2 className="text-lg font-semibold text-gray-900">Proposal Approval &amp; Viewing Window</h2>
                 <p className="mt-1 text-sm text-gray-600">One dealer-wide deadline controls both customer approval and access to the proposal's single shared link. The window restarts each time a proposal is submitted again. Existing submitted proposals keep their current deadline.</p>
@@ -2053,7 +2052,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                 {dealerApprovalMessage && <p role="status" className="mt-2 text-sm text-gray-700">{dealerApprovalMessage}</p>}
               </section>
             )}
-            {activeTab === 'visibility' && (
+            {activeTab === 'areas' && (
               <div className="space-y-8">
                 {/* Class Visibility Settings */}
                 <div>
@@ -2178,6 +2177,10 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                   </div>
                 </div>
 
+              </div>
+            )}
+            {activeTab === 'visibility' && (
+              <div className="space-y-4">
                 {/* Column Visibility */}
                 <div>
           <div className="flex items-center gap-2 mb-6">
