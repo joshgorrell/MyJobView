@@ -57,5 +57,15 @@ for(const [status,due] of [[null,60],['sent',null],['draft',60],['void',60],['pa
 await db.query("update invoices set status='partial',amount_due=60 where id=$1",[i1]);
 assert.equal((await db.query('select count(*)::int n from payments where manual_payment_batch_id=$1',[invalidBatch])).rows[0].n,0);
 assert.deepEqual((await balances()).map(x=>Number(x.amount_due)),[60,20]);
+// The fee-free writer is deliberately limited to cash and checks until merchant validation.
+const checkBatch='00000000-0000-4000-8000-000000000010';
+const methodRun=(method,ref)=>db.query("select * from record_manual_invoice_payment_batch($1,$2,$3,'2026-11-29',$4,null,$5::jsonb)",[checkBatch,contact,method,ref,JSON.stringify([allocation(i1,1000,6000)])]);
+for(const method of ['credit_card','bank_transfer','ach',null]) await assert.rejects(methodRun(method,'ref'),/Invalid manual payment request/);
+for(const ref of [null,'','   ']) await assert.rejects(methodRun('check',ref),/Invalid manual payment request/);
+const check=await methodRun('check','check-123');
+assert.equal(check.rows.length,1);
+assert.deepEqual((await methodRun('check','check-123')).rows,check.rows);
+await assert.rejects(methodRun('check','check-456'),/requires review/);
+assert.deepEqual((await balances()).map(x=>Number(x.amount_due)),[50,20]);
 await db.close();
 console.log('Manual payment transaction SQL regression passed');
