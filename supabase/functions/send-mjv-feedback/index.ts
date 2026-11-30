@@ -258,7 +258,7 @@ Deno.serve(async (req: Request) => {
       },
       body: JSON.stringify({
         from: fromAddress,
-        to: ['MJV@ksav.com'],
+        to: ['MJV@ksav.com', 'josh@ksav.com'],
         reply_to: payload.userEmail || undefined,
         subject,
         html: buildEmail({ ...payload, message }),
