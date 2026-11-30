@@ -24,7 +24,7 @@ export function WebsiteInstallationGuide({organizationId,rows}:{organizationId:s
  const entries=rows.map(row=>{let code='';try{code=websiteWidgetEmbed(row.kind,row.public_id,import.meta.env.VITE_WEBSITE_WIDGET_ASSET_ORIGIN||window.location.origin,import.meta.env.VITE_SUPABASE_URL);}catch{}return {...row,code};});
  const instructions=[
  'In MJV, open Admin → Integrations → Widgets. Configure branding, routing and notification recipients as applicable.',
- 'Enter your website address in Settings, for example www.example.com. Add both www and non-www addresses if your site uses both. Save and enable only the widgets you intend to install.',
+ 'Enter your website address in Settings, for example www.example.com. Standard .com, .net and .org websites automatically include both www and non-www versions. Save and enable only the widgets you intend to install.',
  'Paste the complete script into a custom HTML or code block at the desired placement. Do not paste it into a plain text block. Install each selected widget only once per page.',
  'WordPress: use a Custom HTML block or an administrator-approved code injection plugin. Wix: use supported custom code or an HTML embed only if its actual execution origin is approved. Squarespace: use a Code block or Code Injection. GoDaddy: use an HTML section where supported. Custom sites: paste into the page HTML. Platform plans and iframe restrictions vary; if scripts are stripped or sandboxed, ask your web developer for direct script hosting.',
  'Publish to an approved test website first. Check desktop and mobile, submit labeled test inquiries, confirm staff receipt and chat replies, and verify portal login and analytics. Never use real customer information for testing.',
