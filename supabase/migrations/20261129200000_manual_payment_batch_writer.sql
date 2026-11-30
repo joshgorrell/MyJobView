@@ -21,7 +21,8 @@ BEGIN
     SELECT 1 FROM jsonb_to_recordset(p_allocations) AS a(invoice_id uuid, principal_cents bigint, expected_due_cents bigint)
     WHERE a.invoice_id IS NULL OR a.principal_cents IS NULL OR a.expected_due_cents IS NULL
       OR a.principal_cents <= 0 OR a.expected_due_cents < a.principal_cents
-      OR a.expected_due_cents > 9007199254740991
+      -- Deployed invoices.amount_due and payments.amount are numeric(10,2).
+      OR a.expected_due_cents > 9999999999
   ) OR (SELECT sum(a.principal_cents) FROM jsonb_to_recordset(p_allocations) AS a(principal_cents bigint)) > 9007199254740991
     OR (SELECT count(DISTINCT a.invoice_id) FROM jsonb_to_recordset(p_allocations) AS a(invoice_id uuid)) <> v_count THEN
     RAISE EXCEPTION 'Invalid allocation';
