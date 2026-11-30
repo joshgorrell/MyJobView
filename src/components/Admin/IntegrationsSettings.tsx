@@ -490,7 +490,7 @@ export function IntegrationsSettings() {
             { id: 'google_maps', label: 'Google Maps', icon: Map, used: !!originalSettings.google_maps_api_key?.trim(), status: 'API key saved' },
             { id: 'techsafe', label: 'Techsafe', icon: ShieldCheck, used: techsafeConnected, status: 'Active connection registered' },
             { id: 'vendors', label: 'Vendors', icon: PackageSearch, used: false, status: 'Not connected' },
-            { id: 'website_widgets', label: 'Website Widgets', icon: ExternalLink, used: false, status: 'Preview' },
+            { id: 'website_widgets', label: 'Widgets', icon: ExternalLink, used: false, status: 'Preview' },
             { id: 'ringcentral', label: 'RingCentral', icon: MessageSquare, used: ringcentralConnected, status: 'Connected' },
             { id: 'twilio', label: 'Twilio SMS', icon: MessageSquare,
               used: !!(originalSettings.twilio_account_sid?.trim() && originalSettings.twilio_phone_number?.trim() && originalSettings.has_twilio_auth_token), status: 'SMS credentials saved' },

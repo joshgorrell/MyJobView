@@ -8,8 +8,10 @@ const labels: Record<WebsiteWidgetKind, string> = {
   'sales-lead': 'Sales Leads', chat: 'Live Chat', service: 'Service Requests',
   feedback: 'Customer Feedback', portal: 'Customer Portal', analytics: 'Conversion Analytics',
 };
+const descriptions:Record<WebsiteWidgetKind,string>={'sales-lead':'Capture new customers directly into Pipeline.',chat:'Talk to website visitors from MJV.',service:'Let customers request service online.',feedback:'Collect customer feedback and reviews.',portal:'Give customers access to their account.',analytics:'Track website activity and conversions.'};
 type Settings = { kind: WebsiteWidgetKind; public_id: string; enabled: boolean; allowed_origins: string[]; branding: { name?: string; color?: string; theme?: string; showLogo?: boolean }; options?: { interests?: string[]; [key: string]: unknown } };
 function WidgetEditor({ kind, organizationId, initial, onSaved }: { kind: WebsiteWidgetKind; organizationId: string; initial?: Settings; onSaved: (row: Settings) => void }) {
+  const [tab,setTab]=useState('Settings');
   const [saved, setSaved] = useState(initial);
   const [origins, setOrigins] = useState(initial?.allowed_origins.join('\n') ?? '');
   const [name, setName] = useState(initial?.branding.name ?? '');
@@ -110,14 +112,16 @@ function WidgetEditor({ kind, organizationId, initial, onSaved }: { kind: Websit
   return <section className="border rounded-lg p-4 space-y-3 min-w-0">
     <h4 className="font-semibold">{labels[kind]}</h4>
     <p className="text-sm">{saved?.enabled?'Enabled':'Disabled'}</p>{releaseEnabled&&<label className="block"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/> Enable this widget</label>}
-    <label className="block text-sm">Approved website origins (one per line)
+    <div role="group" aria-label="Configuration sections" className="flex flex-wrap gap-2 border-b border-subtle pb-3">{['Settings','Appearance','Preview','Install'].map(t=><button key={t} type="button" aria-pressed={tab===t} onClick={()=>setTab(t)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t?'bg-blue-600 text-white':'border border-subtle')}>{t}</button>)}</div>
+    <div hidden={tab!=='Settings'} className="space-y-3"><label className="block text-sm">Approved website origins (one per line)
       <textarea className="block w-full border rounded p-2" value={origins} onChange={e => setOrigins(e.target.value)} placeholder="https://example.com" />
     </label>
-    <label className="block text-sm">Display name<input className="block w-full border rounded p-2" value={name} onChange={e => setName(e.target.value)} maxLength={100} /></label>
+    </div><div hidden={tab!=='Appearance'} className="space-y-3"><label className="block text-sm">Display name<input className="block w-full border rounded p-2" value={name} onChange={e => setName(e.target.value)} maxLength={100} /></label>
     <label className="block text-sm">Brand color <input type="color" disabled={inheritColor} value={color} onChange={e => setColor(e.target.value)} /></label>
     <label className="block text-sm"><input type="checkbox" checked={inheritColor} onChange={e=>setInheritColor(e.target.checked)}/> Use dealer brand color</label>
     <label className="block text-sm"><input type="checkbox" checked={showLogo} onChange={e=>setShowLogo(e.target.checked)}/> Show dealer logo on forms</label>
     <label className="block text-sm">Appearance<select className="block w-full border rounded p-2" value={theme} onChange={e=>setTheme(e.target.value)}><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Match visitor preference</option></select></label>
+    </div><div hidden={tab!=='Settings'} className="space-y-3">
     {kind === 'sales-lead' && <label className="block text-sm">Services offered (one per line)<textarea className="block w-full border rounded p-2" value={interests} onChange={e => setInterests(e.target.value)} placeholder="Home Theater" /><span className="text-xs">Customers can select multiple services. Leave blank to allow free text.</span></label>}
     {kind === 'chat' && <label className="block text-sm">Response expectation<textarea className="block w-full border rounded p-2" maxLength={300} value={offlineMessage} onChange={e=>setOfflineMessage(e.target.value)} /><span className="text-xs">Shown to visitors without promising an immediate response.</span></label>}
     {kind==='chat'&&<div className="space-y-2"><label>Time zone<input className="block w-full border rounded p-2" value={timezone} onChange={e=>setTimezone(e.target.value)}/></label><div className="flex flex-wrap gap-2">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=><label key={d}><input type="checkbox" checked={weekdays.includes(i)} onChange={e=>setWeekdays(old=>e.target.checked?[...old,i]:old.filter(v=>v!==i))}/>{d}</label>)}</div><label>Opens <input type="time" value={opens} onChange={e=>setOpens(e.target.value)}/></label><label>Closes <input type="time" value={closes} onChange={e=>setCloses(e.target.value)}/></label><fieldset><legend>New chat notifications (default: administrators)</legend>{reps.map(r=><label key={r.id} className="block"><input type="checkbox" checked={recipients.includes(r.id)} onChange={e=>setRecipients(old=>e.target.checked?[...old,r.id]:old.filter(v=>v!==r.id))}/>{r.full_name}</label>)}</fieldset></div>}
@@ -131,8 +135,8 @@ function WidgetEditor({ kind, organizationId, initial, onSaved }: { kind: Websit
       <label className="block text-sm">Assigned representative<select className="block w-full border rounded p-2" disabled={!routingReady} value={repId} onChange={e => setRepId(e.target.value)}><option value="">Unassigned — shared Pipeline</option>{reps.map(r => <option key={r.id} value={r.id}>{r.full_name}</option>)}</select></label>
     </div>}
     {kind === 'analytics' && saved && <WebsiteAnalyticsSummary publicId={saved.public_id} organizationId={organizationId} />}
-    <div className="border rounded p-3" aria-label="Branding preview" style={{background:theme==='dark'?'#171b23':'#ffffff',color:theme==='dark'?'#ffffff':'#172033'}}><strong>{name || 'Your company'}</strong><div className="mt-2 inline-block rounded px-3 py-2 text-white" style={{ backgroundColor: color }}>{labels[kind]}</div></div>
-    <button type="button" disabled={busy} onClick={() => void save()} className="border rounded px-3 py-2">Save configuration</button>
+    </div><div hidden={tab!=='Preview'}><p className="text-sm text-secondary">Branding preview only. Test the actual widget on your approved website.</p><div className="border rounded p-3" aria-label="Branding preview" style={{background:theme==='dark'?'#171b23':'#ffffff',color:theme==='dark'?'#ffffff':'#172033'}}><strong>{name || 'Your company'}</strong><div className="mt-2 inline-block rounded px-3 py-2 text-white" style={{ backgroundColor: color }}>{labels[kind]}</div></div>
+    </div><div hidden={tab!=='Install'} className="space-y-3"><p className="text-sm text-secondary">Save configuration, copy the embed code and install on your approved website.</p>
     {saved && <button type="button" className="border rounded px-3 py-2 ml-2" onClick={async () => {
       try { const snippet=websiteWidgetEmbed(kind, saved.public_id, import.meta.env.VITE_WEBSITE_WIDGET_ASSET_ORIGIN || window.location.origin, import.meta.env.VITE_SUPABASE_URL);setCode(snippet);await navigator.clipboard.writeText(snippet); setMessage(releaseEnabled&&saved.enabled?'Installation code copied.':'Preview code copied. Do not install until runtime is released.'); }
       catch { setMessage('Unable to copy preview code.'); }
@@ -140,10 +144,11 @@ function WidgetEditor({ kind, organizationId, initial, onSaved }: { kind: Websit
     {code&&<label className="block text-sm">Installation HTML<textarea readOnly className="block w-full border rounded p-2 font-mono text-xs" value={code} onFocus={e=>e.target.select()}/></label>}
     <button type="button" disabled={checking} onClick={()=>void checkConnection()} className="border rounded px-3 py-2">{checking?'Checking…':'Check connection'}</button>
     {health.length>0&&<ul aria-live="polite" className="text-sm space-y-1">{health.map((item,i)=><li key={i}>{item}</li>)}</ul>}
-    <p role="status" className="text-sm">{message}</p>
+    </div><div className="border-t border-subtle pt-3"><button type="button" disabled={busy} onClick={()=>void save()} className="bg-blue-600 text-white rounded-lg px-4 py-2">{busy?'Saving…':'Save configuration'}</button><p role="status" className="text-sm">{message}</p></div>
   </section>;
 }
 export function WebsiteWidgetSettings({ organizationId }: { organizationId: string }) {
+  const [selected,setSelected]=useState<WebsiteWidgetKind|null>(null);
   const [rows, setRows] = useState<Settings[] | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -156,9 +161,12 @@ export function WebsiteWidgetSettings({ organizationId }: { organizationId: stri
   }, [organizationId]);
   if (error) return <p role="alert">Website widget settings are unavailable.</p>;
   if (!rows) return <p role="status">Loading website widgets…</p>;
-  return <div className="space-y-4"><h3 className="text-lg font-semibold">Website Widgets</h3>
-    <p className="text-sm">Configure each widget independently. Save your approved website origins and configure each widget before installation.</p>
+  const domains=[...new Set(rows.flatMap(r=>r.allowed_origins))];
+  return <div className="space-y-4">
+    <div><h3 className="text-xl font-semibold">Widgets</h3><p className="text-sm text-secondary">Connect your website to MyJobView. Choose the widgets you want to use.</p></div>
     <WebsiteInstallationGuide organizationId={organizationId} rows={rows}/>
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">{websiteWidgetKinds.map(kind => <WidgetEditor key={organizationId + kind} kind={kind} organizationId={organizationId} initial={rows.find(row => row.kind === kind)} onSaved={row=>setRows(old=>[...(old??[]).filter(r=>r.kind!==row.kind),row])} />)}</div>
+    {selected ? <><button type="button" className="text-sm border border-subtle rounded-lg px-3 py-2" onClick={()=>{if(window.confirm('Return to widgets? Unsaved changes will be discarded.'))setSelected(null);}}>← All widgets</button><WidgetEditor key={organizationId+selected} kind={selected} organizationId={organizationId} initial={rows.find(r=>r.kind===selected)} onSaved={row=>setRows(old=>[...(old??[]).filter(r=>r.kind!==row.kind),row])}/></> : <>
+    <section className="border border-subtle rounded-xl p-4"><h4 className="font-medium">Your websites</h4><p className="text-sm text-secondary">{domains.length} approved websites across your widgets. Manage access in each widget's settings.</p>{domains.map(d=><p key={d} className="text-xs break-all mt-1">{d}</p>)}</section>
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">{websiteWidgetKinds.map(kind=>{const row=rows.find(r=>r.kind===kind);return <section key={kind} className="border border-subtle rounded-xl p-5 flex flex-col gap-3 min-w-0"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">{labels[kind]}</h4><span className={'text-xs '+(row?.enabled?'text-green-500':'text-secondary')}>{row?.enabled?'Enabled':row?'Disabled':'Not configured'}</span></div><p className="text-sm text-secondary flex-1">{descriptions[kind]}</p><div className="border-t border-subtle pt-3"><button type="button" onClick={()=>setSelected(kind)} className="border border-subtle rounded-lg px-3 py-2 text-sm font-medium">Configure &amp; install</button></div></section>;})}</div></>}
   </div>;
 }
