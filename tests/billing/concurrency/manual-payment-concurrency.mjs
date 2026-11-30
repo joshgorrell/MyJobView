@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {spawn} from 'node:child_process';
+
+// Only a disposable GitHub Actions service container; never connect to a configured database.
+const container=process.env.BILLING_TEST_CONTAINER;
+if(process.env.GITHUB_ACTIONS!=='true'||!container||! /^[a-f0-9]{12,64}$/.test(container))throw Error('Disposable billing CI postgres container required');
+const sql=(input)=>new Promise((resolve,reject)=>{
+ const child=spawn('docker',['exec','-i',container,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d','billing_test'],{stdio:['pipe','pipe','pipe']});
+ let out='',err='';
+ child.stdout.on('data',data=>out+=data);child.stderr.on('data',data=>err+=data);
+ child.on('error',reject);child.on('close',code=>code===0?resolve(out.trim()):reject(Error(err)));
+ child.stdin.end(input);
+});
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const org=id(1),contact=id(2),invoice=id(3),otherInvoice=id(4);
+await sql(`create role authenticated;
+create table invoices(id uuid primary key,organization_id uuid,contact_id uuid,amount_due numeric,status text);
+create table payments(id uuid primary key default gen_random_uuid(),organization_id uuid,company_id uuid,invoice_id uuid,amount numeric,convenience_fee_amount numeric,payment_method text,payment_date date,reference_number text,notes text,qbo_payment_id text,payment_processor text);
+create function get_user_org_id() returns uuid language sql as 'select current_setting(''test.org'')::uuid';
+create function pay_balance() returns trigger language plpgsql as 'begin update invoices set amount_due=amount_due-new.amount where id=new.invoice_id; return new; end';
+create trigger pay after insert on payments for each row execute function pay_balance();
+insert into invoices values ('${invoice}','${org}','${contact}',100,'sent'),('${otherInvoice}','${org}','${contact}',50,'sent');
+grant select,update on invoices to authenticated; grant select,insert on payments to authenticated;
+alter table invoices enable row level security; alter table payments enable row level security;
+create policy own_invoices on invoices for all to authenticated using (organization_id=get_user_org_id()) with check (organization_id=get_user_org_id());
+create policy own_payments on payments for all to authenticated using (organization_id=get_user_org_id()) with check (organization_id=get_user_org_id());`);
+for(const name of ['20261129180000_manual_payment_batch_identity.sql','20261129200000_manual_payment_batch_writer.sql'])await sql(readFileSync(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+const request=(batch,rows)=>sql(`set statement_timeout='15s'; set role authenticated; set test.org='${org}'; select payment_id from record_manual_invoice_payment_batch('${batch}','${contact}','cash','2026-11-30',null,null,'${JSON.stringify(rows)}'::jsonb) order by invoice_id;`);
+const allocation=(invoice_id,principal_cents,expected_due_cents)=>({invoice_id,principal_cents,expected_due_cents});
+const same=[allocation(invoice,3000,10000),allocation(otherInvoice,1000,5000)];
+const repeat=await Promise.all([request(id(10),same),request(id(10),[...same].reverse())]);
+assert.equal(repeat[0],repeat[1]);
+assert.equal(await sql('select count(*) from payments;'),'2');
+assert.deepEqual((await sql('select amount_due from invoices order by id;')).split('\n').map(Number),[70,40]); 
+const race=await Promise.allSettled([request(id(11),[allocation(invoice,5000,7000)]),request(id(12),[allocation(invoice,5000,7000)])]);
+assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
+assert.match(race.find(x=>x.status==='rejected').reason.message,/Invoice balance or status changed/);
+assert.equal(await sql('select count(*) from payments;'),'3');
+assert.equal(Number(await sql(`select amount_due from invoices where id='${invoice}';`)),20);
+console.log('Real PostgreSQL concurrent replay and competing balance checks passed');
