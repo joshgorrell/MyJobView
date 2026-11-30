@@ -1,4 +1,4 @@
--- Draft #1286. Fee-free manual recording only; do not deploy before staging validation.
+-- Draft #1286. Fee-free cash/check manual recording only; do not deploy before staging validation.
 -- Caller remains subject to existing invoice/payment RLS and privileges.
 CREATE OR REPLACE FUNCTION public.record_manual_invoice_payment_batch(
   p_batch_id uuid, p_contact_id uuid, p_method text, p_date date,
@@ -11,7 +11,7 @@ DECLARE
   v_row record;
 BEGIN
   IF v_org IS NULL OR p_batch_id IS NULL OR p_contact_id IS NULL OR p_date IS NULL
-     OR p_method IS NULL OR p_method NOT IN ('cash','check','credit_card','bank_transfer')
+     OR p_method IS NULL OR p_method NOT IN ('cash','check')
      OR (p_method='check' AND nullif(btrim(p_reference),'') IS NULL)
      OR p_allocations IS NULL OR jsonb_typeof(p_allocations) <> 'array' THEN
     RAISE EXCEPTION 'Invalid manual payment request';
