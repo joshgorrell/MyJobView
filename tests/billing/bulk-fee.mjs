@@ -198,3 +198,10 @@ assert.equal(allocationPreview(0.291,'0.01'),null);
 assert.equal(allocationPreview(0.29,'-0.01'),null);
 assert.doesNotMatch(bulkSource,/parseFloat\(row\.allocation\)/);
 console.log('Exact-cent individual allocation preview checks passed');
+
+assert.match(bulkSource,/const \{ error: receiptError \} = await supabase\.functions\.invoke/);
+assert.match(bulkSource,/if \(receiptError\) throw receiptError/);
+assert.match(bulkSource,/Payment recorded\. Receipt delivery could not be confirmed/);
+assert.match(bulkSource,/Payment recorded and verified\. No receipt was sent during recovery/);
+assert.match(bulkSource,/if \(savedNotice\) return/);
+console.log('Recorded payment receipt outcome separation checks passed');
