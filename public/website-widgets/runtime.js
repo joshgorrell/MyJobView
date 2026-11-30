@@ -64,15 +64,31 @@ export async function mountWidget({ kind, id, endpoint, script }) {
       link.style.backgroundColor=theme.color;link.style.color=theme.ink;root.append(link);script.after(host);return;
     }
     if(!['sales-lead','service','feedback','chat'].includes(kind) || typeof config.turnstileSiteKey !== 'string' || !config.turnstileSiteKey) return;
+    const host=renderForm(kind,config,endpoint,id,container=>botToken(container,config.turnstileSiteKey,kind==='chat'?'website_chat':kind==='feedback'?'website_feedback':kind==='service'?'website_service':'website_lead'));
+    script.after(host);
+  } catch { mounted.delete(key); }
+}
+
+function renderForm(kind,config,endpoint,id,getBotToken){
+ const theme=palette(config.branding);
     const host = document.createElement('div');
     const root = host.attachShadow({ mode: 'open' });
     const style=document.createElement('style');
     style.textContent=':host{display:block;color:#172033;font:16px system-ui,sans-serif}form{box-sizing:border-box;max-width:560px;margin:auto;padding:20px;background:white;border:1px solid #d7dce4;border-radius:12px;display:grid;gap:14px}h2{margin:0;font-size:1.4rem}label{display:grid;gap:5px}input,select,textarea,button{box-sizing:border-box;font:inherit;padding:10px;border:1px solid #aab3c0;border-radius:6px;width:100%;min-width:0}input[type=checkbox]{width:auto;justify-self:start}button{background:#172033;color:white;cursor:pointer}button:disabled{opacity:.6}p{margin:0;overflow-wrap:anywhere}';
     style.textContent+=`:host{color:${theme.dark?'#f1f5f9':'#172033'}}form{background:${theme.dark?'#171b23':'#ffffff'};border-color:${theme.dark?'#475569':'#d7dce4'}}input,select,textarea{background:${theme.dark?'#252b36':'#ffffff'};color:inherit}button{background:${theme.color};color:${theme.ink}}:focus-visible{outline:2px solid ${theme.color};outline-offset:2px}`;
     root.append(style);
-    (kind==='chat'?mountChat:kind==='feedback'?mountFeedbackForm:kind==='service'?mountServiceForm:mountLeadForm)(root,{...config,getBotToken:container=>botToken(container,config.turnstileSiteKey,kind==='chat'?'website_chat':kind==='feedback'?'website_feedback':kind==='service'?'website_service':'website_lead')},endpoint,id);
+    (kind==='chat'?mountChat:kind==='feedback'?mountFeedbackForm:kind==='service'?mountServiceForm:mountLeadForm)(root,{...config,getBotToken:getBotToken},endpoint,id);
     const form=root.querySelector('form');
     if(form&&config.branding?.logoUrl){try{const u=new URL(config.branding.logoUrl);if(u.protocol==='https:'&&!u.username&&!u.password){const img=document.createElement('img');img.src=u.href;img.alt=config.branding.name||'Dealer logo';img.referrerPolicy='no-referrer';img.style.cssText='max-width:160px;max-height:64px;object-fit:contain;justify-self:start';img.onerror=()=>img.remove();form.prepend(img);}}catch{}}
-    script.after(host);
-  } catch { mounted.delete(key); }
+
+ return host;
+}
+export function renderWidgetPreview(kind,config){
+ if(kind==='portal'){
+ const theme=palette(config.branding),host=document.createElement('div'),root=host.attachShadow({mode:'open'}),link=document.createElement('span');
+ link.textContent='Customer portal';link.style.cssText='display:inline-block;padding:12px 18px;border-radius:8px;font:600 16px system-ui,sans-serif;text-decoration:underline';link.style.backgroundColor=theme.color;link.style.color=theme.ink;root.append(link);return host;
+ }
+ if(!['sales-lead','service','feedback','chat'].includes(kind))throw Error('No visual widget');
+ const host=renderForm(kind,config,'https://preview.invalid','preview',()=>Promise.reject(Error('Preview only')));
+ host.inert=true;host.shadowRoot.addEventListener('submit',event=>{event.preventDefault();event.stopImmediatePropagation();},true);return host;
 }

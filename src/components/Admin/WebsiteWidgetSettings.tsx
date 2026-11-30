@@ -1,6 +1,6 @@
 import { WebsiteInstallationGuide } from './WebsiteInstallationGuide';
 import { WebsiteAnalyticsSummary } from './WebsiteAnalyticsSummary';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { normalizeWebsiteOrigin, normalizeDealerWebsite, dealerWebsiteOrigins, websiteWidgetKinds, websiteWidgetEmbed, type WebsiteWidgetKind } from '../../lib/websiteWidgets';
 
@@ -11,6 +11,10 @@ const labels: Record<WebsiteWidgetKind, string> = {
 const descriptions:Record<WebsiteWidgetKind,string>={'sales-lead':'Capture new customers directly into Pipeline.',chat:'Talk to website visitors from MJV.',service:'Let customers request service online.',feedback:'Collect customer feedback and reviews.',portal:'Give customers access to their account.',analytics:'Track website activity and conversions.'};
 type Settings = { kind: WebsiteWidgetKind; public_id: string; enabled: boolean; allowed_origins: string[]; branding: { name?: string; color?: string; theme?: string; showLogo?: boolean }; options?: { interests?: string[]; [key: string]: unknown } };
 function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsites }: { kind: WebsiteWidgetKind; organizationId: string; initial?: Settings; onSaved: (row: Settings) => void; suggestedWebsites:string[] }) {
+  const previewRef=useRef<HTMLDivElement>(null);
+  const [company,setCompany]=useState<{company_name?:string;company_logo_url?:string;print_accent_color?:string}>({});
+  const [previewError,setPreviewError]=useState(false);
+  useEffect(()=>{let cancelled=false;void supabase.from('company_settings').select('company_name,company_logo_url,print_accent_color').eq('organization_id',organizationId).maybeSingle().then(({data,error})=>{if(!cancelled&&!error&&data)setCompany(data);});return()=>{cancelled=true;};},[organizationId]);
   const [tab,setTab]=useState('Settings');
   const [saved, setSaved] = useState(initial);
   const [origins, setOrigins] = useState(initial?.allowed_origins.length ? initial.allowed_origins.join('\n') : suggestedWebsites.join('\n'));
@@ -48,6 +52,18 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
     });
     return () => { cancelled = true; };
   }, [kind, organizationId]);
+  useEffect(()=>{
+    if(tab!=='Design'||kind==='analytics')return;
+    let cancelled=false;const target=previewRef.current;setPreviewError(false);
+    const moduleUrl='/website-widgets/runtime.js';
+    let logoUrl:string|undefined;
+    try{const u=new URL(company.company_logo_url||'');if(u.origin===new URL(import.meta.env.VITE_SUPABASE_URL).origin&&u.pathname.startsWith('/storage/v1/object/public/company_logo/')&&!u.username&&!u.password&&!u.search&&!u.hash)logoUrl=u.href;}catch{/* no logo */}
+    void import(/* @vite-ignore */ moduleUrl).then(runtime=>{
+      if(cancelled||!target)return;
+      target.replaceChildren(runtime.renderWidgetPreview(kind,{branding:{name:name.trim()||company.company_name||'Your company',color:inheritColor?company.print_accent_color:color,theme,logoUrl:showLogo?logoUrl:undefined},interests:[...new Set(interests.split('\n').map(v=>v.trim()).filter(Boolean))].slice(0,30),offlineMessage,reviewUrl}));
+    }).catch(()=>{if(!cancelled)setPreviewError(true);});
+    return()=>{cancelled=true;target?.replaceChildren();};
+  },[tab,kind,company,name,color,inheritColor,theme,showLogo,interests,offlineMessage,reviewUrl]);
   const releaseEnabled = import.meta.env.VITE_WEBSITE_WIDGET_ACTIVATION === 'true';
   const [enabled,setEnabled]=useState(initial?.enabled??false);
   const [busy, setBusy] = useState(false);
@@ -113,16 +129,16 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
   return <section className="border rounded-lg p-4 space-y-3 min-w-0">
     <h4 className="font-semibold">{labels[kind]}</h4>
     <p className="text-sm">{saved?.enabled?'Enabled':'Disabled'}</p>{releaseEnabled&&<label className="block"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/> Enable this widget</label>}
-    <div role="group" aria-label="Configuration sections" className="flex flex-wrap gap-2 border-b border-subtle pb-3">{['Settings','Appearance','Preview','Install'].map(t=><button key={t} type="button" aria-pressed={tab===t} onClick={()=>setTab(t)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t?'bg-blue-600 text-white':'border border-subtle')}>{t}</button>)}</div>
+    <div role="group" aria-label="Configuration sections" className="flex flex-wrap gap-2 border-b border-subtle pb-3">{(kind==='analytics'?['Settings','Install']:['Settings','Design','Install']).map(t=><button key={t} type="button" aria-pressed={tab===t} onClick={()=>setTab(t)} className={'rounded-lg px-4 py-2 text-sm '+(tab===t?'bg-blue-600 text-white':'border border-subtle')}>{t}</button>)}</div>
     <div hidden={tab!=='Settings'} className="space-y-3"><label className="block text-sm">Website addresses
       <textarea className="block w-full border rounded p-2" value={origins} onChange={e => setOrigins(e.target.value)} placeholder="www.example.com" /><span className="block text-xs text-secondary mt-1">Enter the website where this widget will appear. Add another address on a new line if needed. For your protection, the widget only works on these websites. For standard .com, .net and .org websites, both www and non-www versions are included automatically.</span>
     </label>
-    </div><div hidden={tab!=='Appearance'} className="space-y-3"><label className="block text-sm">Display name<input className="block w-full border rounded p-2" value={name} onChange={e => setName(e.target.value)} maxLength={100} /></label>
-    <label className="block text-sm">Brand color <input type="color" disabled={inheritColor} value={color} onChange={e => setColor(e.target.value)} /></label>
-    <label className="block text-sm"><input type="checkbox" checked={inheritColor} onChange={e=>setInheritColor(e.target.checked)}/> Use dealer brand color</label>
-    <label className="block text-sm"><input type="checkbox" checked={showLogo} onChange={e=>setShowLogo(e.target.checked)}/> Show dealer logo on forms</label>
-    <label className="block text-sm">Appearance<select className="block w-full border rounded p-2" value={theme} onChange={e=>setTheme(e.target.value)}><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Match visitor preference</option></select></label>
-    </div><div hidden={tab!=='Settings'} className="space-y-3">
+    </div><div hidden={tab!=='Design'} className="grid grid-cols-1 lg:grid-cols-2 gap-4"><div className="space-y-3 min-w-0"><h5 className="font-semibold">Customize your widget</h5><p className="text-sm text-secondary">Uses your company branding by default.</p><label className="block text-sm">Company name shown to visitors<input className="block w-full border rounded p-2" value={name} onChange={e => setName(e.target.value)} maxLength={100} /></label>
+    <label className="block text-sm">Button color <input type="color" disabled={inheritColor} value={color} onChange={e => setColor(e.target.value)} /></label>
+    <label className="block text-sm"><input type="checkbox" checked={inheritColor} onChange={e=>setInheritColor(e.target.checked)}/> Use company brand color</label>
+    <label className="block text-sm"><input type="checkbox" checked={showLogo} onChange={e=>setShowLogo(e.target.checked)}/> Show company logo on forms</label>
+    <label className="block text-sm">Form style<select className="block w-full border rounded p-2" value={theme} onChange={e=>setTheme(e.target.value)}><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Match visitor preference</option></select></label>
+    </div><div className="min-w-0 space-y-2"><h5 className="font-semibold">Customer-facing preview</h5><p className="text-xs text-secondary">Updates as you edit. Preview only — no submissions are sent.</p>{previewError&&<p role="alert">Preview unavailable. Try reopening Design.</p>}<div ref={previewRef}/></div></div><div hidden={tab!=='Settings'} className="space-y-3">
     {kind === 'sales-lead' && <label className="block text-sm">Services offered (one per line)<textarea className="block w-full border rounded p-2" value={interests} onChange={e => setInterests(e.target.value)} placeholder="Home Theater" /><span className="text-xs">Customers can select multiple services. Leave blank to allow free text.</span></label>}
     {kind === 'chat' && <label className="block text-sm">Response expectation<textarea className="block w-full border rounded p-2" maxLength={300} value={offlineMessage} onChange={e=>setOfflineMessage(e.target.value)} /><span className="text-xs">Shown to visitors without promising an immediate response.</span></label>}
     {kind==='chat'&&<div className="space-y-2"><label>Time zone<input className="block w-full border rounded p-2" value={timezone} onChange={e=>setTimezone(e.target.value)}/></label><div className="flex flex-wrap gap-2">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=><label key={d}><input type="checkbox" checked={weekdays.includes(i)} onChange={e=>setWeekdays(old=>e.target.checked?[...old,i]:old.filter(v=>v!==i))}/>{d}</label>)}</div><label>Opens <input type="time" value={opens} onChange={e=>setOpens(e.target.value)}/></label><label>Closes <input type="time" value={closes} onChange={e=>setCloses(e.target.value)}/></label><fieldset><legend>New chat notifications (default: administrators)</legend>{reps.map(r=><label key={r.id} className="block"><input type="checkbox" checked={recipients.includes(r.id)} onChange={e=>setRecipients(old=>e.target.checked?[...old,r.id]:old.filter(v=>v!==r.id))}/>{r.full_name}</label>)}</fieldset></div>}
@@ -136,7 +152,6 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
       <label className="block text-sm">Assigned representative<select className="block w-full border rounded p-2" disabled={!routingReady} value={repId} onChange={e => setRepId(e.target.value)}><option value="">Unassigned — shared Pipeline</option>{reps.map(r => <option key={r.id} value={r.id}>{r.full_name}</option>)}</select></label>
     </div>}
     {kind === 'analytics' && saved && <WebsiteAnalyticsSummary publicId={saved.public_id} organizationId={organizationId} />}
-    </div><div hidden={tab!=='Preview'}><p className="text-sm text-secondary">Branding preview only. Test the actual widget on your approved website.</p><div className="border rounded p-3" aria-label="Branding preview" style={{background:theme==='dark'?'#171b23':'#ffffff',color:theme==='dark'?'#ffffff':'#172033'}}><strong>{name || 'Your company'}</strong><div className="mt-2 inline-block rounded px-3 py-2 text-white" style={{ backgroundColor: color }}>{labels[kind]}</div></div>
     </div><div hidden={tab!=='Install'} className="space-y-3"><p className="text-sm text-secondary">Save configuration, copy the embed code and install on your approved website.</p>
     {saved && <button type="button" className="border rounded px-3 py-2 ml-2" onClick={async () => {
       try { const snippet=websiteWidgetEmbed(kind, saved.public_id, import.meta.env.VITE_WEBSITE_WIDGET_ASSET_ORIGIN || window.location.origin, import.meta.env.VITE_SUPABASE_URL);setCode(snippet);await navigator.clipboard.writeText(snippet); setMessage(releaseEnabled&&saved.enabled?'Installation code copied.':'Preview code copied. Do not install until runtime is released.'); }
