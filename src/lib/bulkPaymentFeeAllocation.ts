@@ -168,3 +168,11 @@ export function exceedsAtomicManualAllocationLimit(method: string, allocations: 
   return ['cash', 'check'].includes(method)
     && allocations.filter(value => (parsePaymentCents(value) ?? 0) > 0).length > MAX_ATOMIC_MANUAL_ALLOCATIONS;
 }
+
+/** Exact-cent allocation preview; null indicates an invalid amount or balance. */
+export function paymentAllocationPreview(balance: number | string, allocation: string) {
+  const due = parsePaymentCents(String(balance));
+  const applied = parsePaymentCents(allocation.trim() === '' ? '0' : allocation);
+  if (due === null || applied === null) return null;
+  return { due, applied, remaining: Math.max(0, due - applied), excess: Math.max(0, applied - due) };
+}
