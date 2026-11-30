@@ -182,6 +182,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
 
     let writeAttempted = false;
     let batchId: string | null = null;
+    let expectedBatch: ReturnType<typeof withManualPaymentBatch> | null = null;
     try {
       // Advisory stale-snapshot check. A future transactional writer must enforce this under locks.
       const { data: latest, error: latestError } = await supabase.from('invoices')
@@ -212,6 +213,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       });
       batchId = crypto.randomUUID();
       const batchRows = withManualPaymentBatch(paymentRows, batchId);
+      expectedBatch = batchRows;
       writeAttempted = true;
       const {data: recorded, error: paymentError} = await supabase.from('payments').insert(batchRows)
         .select('id,invoice_id,organization_id,company_id,manual_payment_batch_id,amount,convenience_fee_amount,payment_date,payment_method,reference_number,notes,payment_processor');
@@ -254,6 +256,22 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     } catch (err) {
       console.error('Error recording bulk payment:', err);
       if (writeAttempted) {
+        // An ambiguous response is not evidence of failure. Reconcile read-only by the original batch identity.
+        if (batchId && expectedBatch && loadedOrganizationId) {
+          try {
+            const { data: persisted, error: reconciliationError } = await supabase.from('payments')
+              .select('id,invoice_id,organization_id,company_id,manual_payment_batch_id,amount,convenience_fee_amount,payment_date,payment_method,reference_number,notes,payment_processor')
+              .eq('organization_id', loadedOrganizationId)
+              .eq('manual_payment_batch_id', batchId);
+            if (!reconciliationError && compareManualPaymentBatch(expectedBatch, persisted ?? []).status === 'matched') {
+              // Do not resend receipts during recovery; staff can review the recorded payment.
+              completion.complete();
+              return;
+            }
+          } catch (reconciliationError) {
+            console.error('Error checking recorded payment batch:', reconciliationError);
+          }
+        }
         setLoadedContactId(null);
         setError(`Payment confirmation unavailable. Review the payment history before recording this payment again. Batch reference: ${batchId}`);
       } else {
