@@ -48,6 +48,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [contactEmail, setContactEmail] = useState('');
   const [sendReceipt, setSendReceipt] = useState(false);
   const [customMessage, setCustomMessage] = useState('');
@@ -65,6 +66,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     async function loadData() {
       setLoading(true);
       setError('');
+      setSavedNotice(null);
       setLoadedContactId(null);
       setLoadedOrganizationId(null);
       setInvoices([]);
@@ -250,7 +252,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
         }));
 
         try {
-          await supabase.functions.invoke('send-payment-receipt', {
+          const { error: receiptError } = await supabase.functions.invoke('send-payment-receipt', {
             body: {
               bulkMode: true,
               contactId,
@@ -264,8 +266,11 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
               customMessage: customMessage.trim() || undefined,
             },
           });
+          if (receiptError) throw receiptError;
         } catch (emailErr) {
           console.error('Error sending bulk receipt:', emailErr);
+          setSavedNotice('Payment recorded. Receipt delivery could not be confirmed. Review payment history before attempting to resend the receipt.');
+          return;
         }
       }
 
@@ -282,7 +287,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
               .eq('manual_payment_batch_id', batchId);
             if (!reconciliationError && compareManualPaymentBatch(expectedBatch, persisted ?? []).status === 'matched') {
               // Do not resend receipts during recovery; staff can review the recorded payment.
-              completion.complete();
+              setSavedNotice('Payment recorded and verified. No receipt was sent during recovery. Review payment history if a receipt is needed.');
               return;
             }
           } catch (reconciliationError) {
@@ -306,6 +311,16 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
 
   const selectedMethod = METHOD_OPTIONS.find(m => m.value === paymentMethod);
   const SelectedIcon = selectedMethod?.icon || DollarSign;
+
+  if (savedNotice) return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+      <div role="dialog" aria-modal="true" aria-label="Payment recorded" className="w-full max-w-md bg-white rounded-2xl p-6 shadow-xl">
+        <h2 className="text-lg font-bold text-gray-900">Payment recorded</h2>
+        <p role="status" className="mt-3 text-sm text-gray-700">{savedNotice}</p>
+        <button type="button" onClick={completion.finish} className="mt-5 w-full rounded-xl bg-green-600 text-white py-3 font-semibold">Continue</button>
+      </div>
+    </div>
+  );
 
   if (completion.completed) return <CompletionDialog title="Payment applied!" theme="emerald" kind="payment" onContinue={completion.finish} />;
 
