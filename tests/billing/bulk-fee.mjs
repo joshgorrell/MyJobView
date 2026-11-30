@@ -182,3 +182,9 @@ assert.equal(exceedsLimit('credit_card',Array(101).fill('0.01')),false);
 assert.match(bulkSource,/!invalidCurrency && !batchTooLarge/);
 assert.match(bulkSource,/Cash and check payments can cover up to 100 invoices/);
 console.log('Cash/check batch limit preflight checks passed');
+
+assert.match(bulkSource,/function requestClose\(\) \{\s*if \(!submittingRef.current\) onClose\(\);/);
+assert.match(bulkSource,/if \(e.target === e.currentTarget\) requestClose\(\)/);
+assert.doesNotMatch(bulkSource,/onClick=\{onClose\}/);
+assert.match(bulkSource,/<fieldset disabled=\{submitting\}/);
+console.log('Payment modal pending write interaction guard checks passed');
