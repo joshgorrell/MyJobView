@@ -22,6 +22,18 @@ export function parsePaymentCents(input: string): number | null {
   return cents <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(cents) : null;
 }
 
+/** Allocate a requested amount oldest-first in exact cents, without rounding balances. */
+export function distributePaymentCents(amount: string, balances: readonly (number | string)[]): string[] {
+  let remaining = parsePaymentCents(amount) ?? 0;
+  return balances.map(balance => {
+    const due = parsePaymentCents(String(balance));
+    if (due === null || due <= 0 || remaining <= 0) return '';
+    const applied = Math.min(due, remaining);
+    remaining -= applied;
+    return `${Math.floor(applied / 100)}.${String(applied % 100).padStart(2, '0')}`;
+  });
+}
+
 /** A configured quote is not a collected fee. Only a matching actual gross can confirm it. */
 export function confirmRecordedFee(principalCents: number | null, quotedFeeCents: number, grossInput: string): number | null {
   if (principalCents === null || !Number.isSafeInteger(principalCents) || principalCents <= 0
