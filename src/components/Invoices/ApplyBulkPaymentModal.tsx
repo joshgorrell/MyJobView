@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents, sumPaymentCents, confirmedPaymentIds, withManualPaymentBatch, compareManualPaymentBatch } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents, sumPaymentCents, confirmedPaymentIds, withManualPaymentBatch, compareManualPaymentBatch, exceedsAtomicManualAllocationLimit } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface OpenInvoice {
@@ -169,7 +169,8 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
   const invalidCurrency = principalCentsEntered === null || totalAllocationCents === null || outstandingCents === null;
   const allocationExceedsTotal = principalCentsEntered !== null && totalAllocationCents !== null && totalAllocationCents > principalCentsEntered;
   const feeAllocationIncomplete = quotedFee > 0 && principalCentsEntered !== totalAllocationCents;
-  const canSubmit = Boolean(loadedOrganizationId) && loadedContactId === contactId && !loading && !invalidCurrency && (quotedFee <= 0 || validGross) && !feeAllocationIncomplete && totalEntered > 0 && totalAllocated > 0 && !hasOverAllocation && !allocationExceedsTotal && !submitting && (paymentMethod !== 'check' || referenceNumber.trim() !== '');
+  const batchTooLarge = exceedsAtomicManualAllocationLimit(paymentMethod, allocations.map(row => row.allocation));
+  const canSubmit = Boolean(loadedOrganizationId) && loadedContactId === contactId && !loading && !invalidCurrency && !batchTooLarge && (quotedFee <= 0 || validGross) && !feeAllocationIncomplete && totalEntered > 0 && totalAllocated > 0 && !hasOverAllocation && !allocationExceedsTotal && !submitting && (paymentMethod !== 'check' || referenceNumber.trim() !== '');
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -424,6 +425,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
                 </div>
               )}
 
+              {batchTooLarge && <p role="alert" className="text-sm text-red-700">Cash and check payments can cover up to 100 invoices in one batch. Reduce the number of selected invoices before recording.</p>}
               {feeAllocationIncomplete && <p role="alert" className="text-sm text-amber-900">Allocate the entire payment before recording a total confirmed against the configured fee.</p>}
               {/* Payment method */}
               <div>
