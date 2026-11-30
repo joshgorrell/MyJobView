@@ -625,5 +625,19 @@ console.log(
  await ledgerDb.exec(`UPDATE proposals SET status='viewed' WHERE id='${id(160)}'; UPDATE proposals SET status='sent',sent_at='2026-11-30T13:00Z' WHERE id='${id(160)}';`);
  assert.equal((await publicationRows()).length,2);
  assert.equal((await publicationRows()).filter(row=>row.cancelled_at===null).length,1,'Actual republication replaces event');
+ await ledgerDb.exec(`
+ ALTER TABLE proposal_check_emails ADD COLUMN sent_at timestamptz, ADD COLUMN created_at timestamptz DEFAULT now();
+ ALTER TABLE lost_review_details ADD COLUMN delivery_status text;
+ INSERT INTO proposals(id,organization_id,status) VALUES('${id(170)}','${id(1)}','sent');
+ INSERT INTO proposal_check_emails(id,organization_id,proposal_id,status,sent_at) VALUES('${id(171)}','${id(1)}','${id(170)}','sent','2026-11-30T12:00Z');
+ `);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261130215000_feedback_proposal_legacy_guard.sql', import.meta.url),'utf8'));
+ const duplicateGuard=async(key,at='2026-11-30T11:00Z')=>(await ledgerDb.query('SELECT public.feedback_proposal_suppression($1,$2,$3,$4) AS reason',[id(1),id(170),key,at])).rows[0].reason;
+ assert.equal(await duplicateGuard('proposal_check'),'legacy_proposal_check_exists');
+ assert.equal(await duplicateGuard('proposal_check','2026-11-30T13:00Z'),null);
+ await ledgerDb.exec(`UPDATE proposal_check_emails SET status='failed' WHERE id='${id(171)}'`);
+ assert.equal(await duplicateGuard('proposal_check'),null);
+ await ledgerDb.exec(`UPDATE proposals SET status='declined' WHERE id='${id(170)}'; INSERT INTO lost_review_details(organization_id,proposal_id,delivery_status) VALUES('${id(1)}','${id(170)}','sent')`);
+ assert.equal(await duplicateGuard('lost_opportunity'),'legacy_lost_review_exists');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
