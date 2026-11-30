@@ -4137,7 +4137,7 @@ sku: (
 description: (
 <td data-column="description" data-label="Description"
                                   className="py-2 px-3 text-primary whitespace-nowrap overflow-hidden text-ellipsis max-w-[250px] cursor-pointer hover:bg-elevated"
-                                  title={item.description}
+                                  title={isNested ? `${item.description} — Nested under: ${parentItem?.description || 'Unknown'}` : item.description}
                                   onClick={() => startEditingItem(item.id, 'description', item.description)}
                                   style={{ paddingLeft: isNested ? '2.5rem' : undefined }}
                                 >
