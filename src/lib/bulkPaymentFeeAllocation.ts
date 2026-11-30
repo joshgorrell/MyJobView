@@ -145,3 +145,18 @@ export function compareManualPaymentBatch(expected: readonly BatchPaymentRow[], 
   }
   return { status: 'matched', paymentIds };
 }
+
+/** An incomplete insert response is not proof that no payment was written. */
+export function confirmedPaymentIds(invoiceIds: readonly string[], recorded: readonly {id: string; invoice_id: string}[] | null): Map<string,string> | null {
+  if (!recorded || !invoiceIds.length || recorded.length !== invoiceIds.length
+    || new Set(invoiceIds).size !== invoiceIds.length) return null;
+  const expected = new Set(invoiceIds);
+  const result = new Map<string,string>();
+  const ids = new Set<string>();
+  for (const row of recorded) {
+    if (!row.id || !expected.has(row.invoice_id) || result.has(row.invoice_id) || ids.has(row.id)) return null;
+    result.set(row.invoice_id,row.id);
+    ids.add(row.id);
+  }
+  return result;
+}
