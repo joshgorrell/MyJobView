@@ -188,3 +188,13 @@ assert.match(bulkSource,/if \(e.target === e.currentTarget\) requestClose\(\)/);
 assert.doesNotMatch(bulkSource,/onClick=\{onClose\}/);
 assert.match(bulkSource,/<fieldset disabled=\{submitting\}/);
 console.log('Payment modal pending write interaction guard checks passed');
+
+import { paymentAllocationPreview as allocationPreview } from '../../src/lib/bulkPaymentFeeAllocation.ts';
+assert.deepEqual(allocationPreview('0.30','0.10'),{due:30,applied:10,remaining:20,excess:0});
+assert.deepEqual(allocationPreview(0.29,'0.29'),{due:29,applied:29,remaining:0,excess:0});
+assert.deepEqual(allocationPreview(0.29,'0.30'),{due:29,applied:30,remaining:0,excess:1});
+assert.deepEqual(allocationPreview(0.29,''),{due:29,applied:0,remaining:29,excess:0});
+assert.equal(allocationPreview(0.291,'0.01'),null);
+assert.equal(allocationPreview(0.29,'-0.01'),null);
+assert.doesNotMatch(bulkSource,/parseFloat\(row\.allocation\)/);
+console.log('Exact-cent individual allocation preview checks passed');
