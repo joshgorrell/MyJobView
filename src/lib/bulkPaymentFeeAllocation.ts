@@ -80,6 +80,19 @@ export function bulkBalancesUnchanged(requested: readonly RequestedAllocation[],
   });
 }
 
+export const MAX_PAYMENT_ROW_CENTS = 9999999999;
+
+/** Check the same proportional gross allocation used by the persisted ledger rows. */
+export function exceedsPaymentRowLimit(principalCents: readonly number[], feeCents: number): boolean {
+  if (!principalCents.length) return false;
+  try {
+    const fees = allocateRecordedFee(principalCents, feeCents);
+    return principalCents.some((principal, index) => principal + fees[index] > MAX_PAYMENT_ROW_CENTS);
+  } catch {
+    return true;
+  }
+}
+
 /** Build invoice-linked rows using the deployed payments schema. */
 export function buildBulkPaymentRows(
   invoiceIds: readonly string[], principalCents: readonly number[], totalFeeCents: number,
@@ -94,7 +107,7 @@ export function buildBulkPaymentRows(
     throw new Error('Invalid payment processor');
   const fees = allocateRecordedFee(principalCents, totalFeeCents);
   // payments.amount is numeric(10,2); validate each gross row, not just the batch sum.
-  if (principalCents.some((principal, index) => principal + fees[index] > 9999999999))
+  if (principalCents.some((principal, index) => principal + fees[index] > MAX_PAYMENT_ROW_CENTS))
     throw new Error('Payment including fee exceeds the supported amount for an invoice');
   return invoiceIds.map((invoiceId, index) => ({
     invoice_id: invoiceId,
