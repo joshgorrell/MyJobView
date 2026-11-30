@@ -72,6 +72,26 @@ function formatCurrency(value: number): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
 }
 
+function CurrencyField({ value, onChange, disabled, className }: { value: number; onChange: (value: number) => void; disabled?: boolean; className: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return <input
+    type="text"
+    inputMode="decimal"
+    value={draft ?? new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value || 0)}
+    disabled={disabled}
+    onFocus={() => setDraft(String(value || 0))}
+    onChange={event => {
+      const next = event.target.value.replace(/,/g, '');
+      if (!/^-?\d*\.?\d*$/.test(next)) return;
+      setDraft(next);
+      const parsed = Number(next);
+      if (Number.isFinite(parsed)) onChange(parsed);
+    }}
+    onBlur={() => { if (draft === '') onChange(0); setDraft(null); }}
+    className={className + ' text-right tabular-nums'}
+  />;
+}
+
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   if (!value && value !== 0) return null;
   return (
@@ -309,15 +329,7 @@ export default function ProductDetailPanel({
               {isEdit ? (
                 <div className="relative">
                   <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 text-xs">$</span>
-                  <input
-                    type="number"
-                    value={data.isCustomerSupplied ? 0 : (data.cost || '')}
-                    step="0.01"
-                    placeholder="0.00"
-                    disabled={data.isCustomerSupplied}
-                    onChange={(e) => onChange?.('cost', parseFloat(e.target.value) || 0)}
-                    className="w-full pl-5 pr-2 py-1 text-xs border border-blue-300 rounded focus:ring-1 focus:ring-blue-500 text-gray-900 bg-white disabled:bg-gray-100 disabled:text-gray-400"
-                  />
+                  <CurrencyField value={data.isCustomerSupplied ? 0 : data.cost || 0} disabled={data.isCustomerSupplied} onChange={value => onChange?.('cost', value)} className="w-full pl-5 pr-2 py-1 text-xs border border-blue-300 rounded focus:ring-1 focus:ring-blue-500 text-gray-900 bg-white disabled:bg-gray-100 disabled:text-gray-400" />
                 </div>
               ) : (
                 <span className="text-base font-semibold text-gray-900">{formatCurrency(data.isCustomerSupplied ? 0 : data.cost)}</span>
@@ -328,14 +340,7 @@ export default function ProductDetailPanel({
               {isEdit ? (
                 <div className="relative">
                   <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 text-xs">$</span>
-                  <input
-                    type="number"
-                    value={data.isCustomerSupplied ? 0 : data.unitPrice}
-                    step="0.01"
-                    disabled={data.isCustomerSupplied}
-                    onChange={(e) => onChange?.('unitPrice', parseFloat(e.target.value) || 0)}
-                    className="w-full pl-5 pr-2 py-1 text-xs border border-blue-300 rounded focus:ring-1 focus:ring-blue-500 text-gray-900 bg-white disabled:bg-gray-100 disabled:text-gray-400"
-                  />
+                  <CurrencyField value={data.isCustomerSupplied ? 0 : data.unitPrice || 0} disabled={data.isCustomerSupplied} onChange={value => onChange?.('unitPrice', value)} className="w-full pl-5 pr-2 py-1 text-xs border border-blue-300 rounded focus:ring-1 focus:ring-blue-500 text-gray-900 bg-white disabled:bg-gray-100 disabled:text-gray-400" />
                 </div>
               ) : (
                 <span className="text-base font-semibold text-gray-900">{formatCurrency(data.isCustomerSupplied ? 0 : data.unitPrice)}</span>
@@ -376,14 +381,7 @@ export default function ProductDetailPanel({
               {isEdit ? (
                 <div className="relative">
                   <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 text-xs">$</span>
-                  <input
-                    type="number"
-                    value={data.laborRate || ''}
-                    step="0.01"
-                    placeholder="0"
-                    onChange={(e) => onChange?.('laborRate', parseFloat(e.target.value) || 0)}
-                    className="w-full pl-5 pr-2 py-1 text-xs border border-orange-300 rounded focus:ring-1 focus:ring-orange-400 text-gray-900 bg-white"
-                  />
+                  <CurrencyField value={data.laborRate || 0} onChange={value => onChange?.('laborRate', value)} className="w-full pl-5 pr-2 py-1 text-xs border border-orange-300 rounded focus:ring-1 focus:ring-orange-400 text-gray-900 bg-white" />
                 </div>
               ) : (
                 <span className="text-base font-semibold text-gray-900">{formatCurrency(data.laborRate)}/hr</span>
