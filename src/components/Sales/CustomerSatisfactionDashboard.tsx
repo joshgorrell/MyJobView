@@ -194,39 +194,39 @@ export function CustomerSatisfactionDashboard() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-2 sm:gap-4">
-        <div className="bg-gray-800 min-w-0 rounded-xl p-3 sm:p-5 border border-gray-700">
+        <div className="bg-gray-800 min-w-0 rounded-xl p-3 border border-gray-700">
           <div className="flex items-center justify-between mb-2">
             <span className="text-gray-400 text-sm">Feedback Requests</span>
             <Users className="w-5 h-5 text-gray-500" />
           </div>
-          <div className="text-3xl font-bold text-white">{totalSent}</div>
+          <div className="text-2xl font-bold text-white">{totalSent}</div>
           <div className="text-xs text-gray-500 mt-1">{totalResponded} responded</div>
         </div>
 
-        <div className="bg-gray-800 min-w-0 rounded-xl p-3 sm:p-5 border border-gray-700">
+        <div className="bg-gray-800 min-w-0 rounded-xl p-3 border border-gray-700">
           <div className="flex items-center justify-between mb-2">
             <span className="text-gray-400 text-sm">Response Rate</span>
             <TrendingUp className="w-5 h-5 text-blue-400" />
           </div>
-          <div className="text-3xl font-bold text-white">{responseRate}%</div>
+          <div className="text-2xl font-bold text-white">{responseRate}%</div>
           <div className="text-xs text-gray-500 mt-1">{totalResponded} of {totalSent}</div>
         </div>
 
-        <div className="bg-gray-800 min-w-0 rounded-xl p-3 sm:p-5 border border-gray-700">
+        <div className="bg-gray-800 min-w-0 rounded-xl p-3 border border-gray-700">
           <div className="flex items-center justify-between mb-2">
             <span className="text-gray-400 text-sm">Satisfaction Score</span>
             <CheckCircle className="w-5 h-5 text-green-400" />
           </div>
-          <div className={`text-3xl font-bold ${scoreColor(overallScore)}`}>{overallScore}%</div>
-          <div className="text-xs text-gray-500 mt-1">from customer responses</div>
+          <div className={`text-2xl font-bold ${totalResponded ? scoreColor(overallScore) : 'text-gray-400'}`}>{totalResponded ? `${overallScore}%` : '—'}</div>
+          <div className="text-xs text-gray-500 mt-1">{totalResponded ? 'from customer responses' : 'No responses yet'}</div>
         </div>
 
-        <div className="bg-gray-800 min-w-0 rounded-xl p-3 sm:p-5 border border-gray-700">
+        <div className="bg-gray-800 min-w-0 rounded-xl p-3 border border-gray-700">
           <div className="flex items-center justify-between mb-2">
             <span className="text-gray-400 text-sm">Needs Attention</span>
             <AlertCircle className="w-5 h-5 text-red-400" />
           </div>
-          <div className="text-3xl font-bold text-red-400">{counts.okay + counts.needs_attention}</div>
+          <div className={`text-2xl font-bold ${needsAttentionRecords.length ? 'text-red-400' : 'text-green-400'}`}>{needsAttentionRecords.length}</div>
           <div className="text-xs text-gray-500 mt-1">open customer follow-up</div>
         </div>
       </div>
