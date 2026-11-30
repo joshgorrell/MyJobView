@@ -300,6 +300,10 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     }
   }
 
+  function requestClose() {
+    if (!submittingRef.current) onClose();
+  }
+
   const selectedMethod = METHOD_OPTIONS.find(m => m.value === paymentMethod);
   const SelectedIcon = selectedMethod?.icon || DollarSign;
 
@@ -308,7 +312,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
   return (
     <div
       className="fixed inset-0 bg-black/60 z-50 flex flex-col justify-end sm:items-center sm:justify-center sm:p-4"
-      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={e => { if (e.target === e.currentTarget) requestClose(); }}
     >
       <div className="bg-white w-full sm:max-w-2xl sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col max-h-[94vh] sm:max-h-[92vh]">
 
@@ -324,7 +328,9 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={requestClose}
+            disabled={submitting}
+            aria-label="Close payment form"
             className="w-9 h-9 flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-full transition-colors touch-manipulation"
           >
             <X className="w-5 h-5" />
@@ -350,7 +356,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
           </div>
         ) : (
           <form id="bulk-payment-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain">
-            <div className="px-5 py-5 space-y-6">
+            <fieldset disabled={submitting} className="min-w-0 px-5 py-5 space-y-6">
 
               {error && (
                 <div className="flex items-start gap-2.5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
@@ -689,7 +695,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
 
               )}
               <div className="h-2" />
-            </div>
+            </fieldset>
           </form>
         )}
 
@@ -725,7 +731,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={requestClose}
                   disabled={submitting}
                   className="py-3.5 border-2 border-gray-300 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 active:bg-gray-100 transition-colors disabled:opacity-50 text-sm touch-manipulation"
                 >
