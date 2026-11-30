@@ -737,6 +737,16 @@ Deno.serve(async (req) => {
             { error: "Customer feedback has just been recorded." },
             409,
           );
+        const resendHtml = buildInvitationEmail(
+              settings,
+              {
+                contact_name: request.recipient_name,
+                email: request.recipient_email,
+              },
+              detail.opportunity_name,
+              detail.title,
+              url,
+            );
         const result = await sendSystemEmail({
           method: "POST",
           headers: {
@@ -749,16 +759,7 @@ Deno.serve(async (req) => {
             to: request.recipient_email,
             reply_to: settings.reply_to_email || settings.company_email,
             subject: detail.title,
-            html: buildInvitationEmail(
-              settings,
-              {
-                contact_name: request.recipient_name,
-                email: request.recipient_email,
-              },
-              detail.opportunity_name,
-              detail.title,
-              url,
-            ),
+            html: resendHtml,
           }),
         });
         if (!result.ok)
@@ -766,6 +767,16 @@ Deno.serve(async (req) => {
             { error: "Survey resend failed. Please try again." },
             502,
           );
+        try {
+          const receipt = await result.json();
+          if (typeof receipt.id !== "string" || !receipt.id) throw new Error("Missing provider receipt");
+          const { error } = await admin.from("feedback_sent_email_snapshots").insert({
+            organization_id: org, source_type: "lost_opportunity", source_id: detail.request_id,
+            recipient: request.recipient_email, subject: detail.title, html_body: resendHtml,
+            provider_message_id: receipt.id, is_follow_up: true,
+          });
+          if (error && error.code !== "23505") throw error;
+        } catch { console.error("Lost resend accepted but archive unavailable", detail.request_id); }
         await checked(
           await admin
             .from("lost_review_details")
