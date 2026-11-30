@@ -33,6 +33,12 @@ export function confirmRecordedFee(principalCents: number | null, quotedFeeCents
   return null;
 }
 
+export const PAYABLE_INVOICE_STATUSES = ['submitted', 'sent', 'partial', 'overdue'] as const;
+
+export function isPayableInvoiceStatus(status: unknown): boolean {
+  return PAYABLE_INVOICE_STATUSES.some(value => value === status);
+}
+
 type BalanceSnapshot = { id: string; amount_due: number | string; status: string };
 type RequestedAllocation = BalanceSnapshot & { allocation: string };
 
@@ -43,7 +49,7 @@ export function bulkBalancesUnchanged(requested: readonly RequestedAllocation[],
   if (byId.size !== fresh.length || new Set(requested.map(row => row.id)).size !== requested.length) return false;
   return requested.every(row => {
     const current = byId.get(row.id);
-    if (!current || current.status !== row.status || ['paid', 'voided', 'void'].includes(current.status)) return false;
+    if (!current || current.status !== row.status || !isPayableInvoiceStatus(current.status)) return false;
     const before = parsePaymentCents(String(row.amount_due));
     const now = parsePaymentCents(String(current.amount_due));
     const allocated = parsePaymentCents(row.allocation);
