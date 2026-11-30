@@ -3,7 +3,7 @@ import { Eye, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 export type Snapshot = { id: string; recipient: string; subject: string; html_body: string; sent_at: string; is_follow_up: boolean };
-export default function SentFeedbackEmailViewer({ organizationId, sourceId, sourceType = 'satisfaction', original, onClose }: { organizationId: string; sourceId: string; sourceType?: 'satisfaction' | 'google_review' | 'proposal_check' | 'lost_opportunity'; original?: Snapshot; onClose: () => void }) {
+export default function SentFeedbackEmailViewer({ organizationId, sourceId, sourceType = 'satisfaction', original, snapshotId, onClose }: { organizationId: string; sourceId: string; sourceType?: 'satisfaction' | 'google_review' | 'proposal_check' | 'lost_opportunity' | 'timeline'; snapshotId?: string; original?: Snapshot; onClose: () => void }) {
   const [rows, setRows] = useState<Snapshot[]>([]);
   const [selected, setSelected] = useState('');
   const [loading, setLoading] = useState(true);
@@ -12,7 +12,9 @@ export default function SentFeedbackEmailViewer({ organizationId, sourceId, sour
     let current = true;
     void (async () => {
       try {
-        const result = await supabase.from('feedback_sent_email_snapshots').select('id,recipient,subject,html_body,sent_at,is_follow_up').eq('organization_id', organizationId).eq('source_type',sourceType).eq('source_id',sourceId).order('sent_at',{ascending:false});
+        let query = supabase.from('feedback_sent_email_snapshots').select('id,recipient,subject,html_body,sent_at,is_follow_up').eq('organization_id', organizationId).eq('source_type',sourceType);
+        query = snapshotId ? query.eq('id',snapshotId) : query.eq('source_id',sourceId);
+        const result = await query.order('sent_at',{ascending:false});
         if (!current) return;
         if (result.error) { if (!original) throw result.error; setError(true); }
         const records = (result.data || []) as Snapshot[];
@@ -22,19 +24,21 @@ export default function SentFeedbackEmailViewer({ organizationId, sourceId, sour
       finally { if (current) setLoading(false); }
     })();
     return () => { current = false; };
-  }, [organizationId, sourceId, sourceType, original]);
+  }, [organizationId, sourceId, sourceType, original, snapshotId]);
   const email = rows.find(row => row.id === selected);
   // Parse inertly and remove navigation, remote resources and active content before rendering.
   const safeHtml = (html: string) => {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    doc.querySelectorAll('script,iframe,frame,object,embed,link,meta,base,form,input,button,svg,math,video,audio,source,img,style').forEach(node => node.remove());
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const doc = template.content;
+    doc.querySelectorAll('script,iframe,frame,object,embed,link,meta,base,form,input,button,svg,math,video,audio,source,img,style,template').forEach(node => node.remove());
     doc.querySelectorAll('*').forEach(node => {
       for (const attr of Array.from(node.attributes)) {
         if (/^on/i.test(attr.name) || /^(href|src|srcset|action|formaction|background|ping|poster|xlink:href)$/i.test(attr.name)) node.removeAttribute(attr.name);
         if (attr.name === 'style' && /url\s*\(|@import|\\/i.test(attr.value)) node.removeAttribute('style');
       }
     });
-    return '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"></head><body>'+doc.body.innerHTML+'</body></html>';
+    return '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"></head><body>'+template.innerHTML+'</body></html>';
   };
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" role="dialog" aria-modal="true" aria-label="Original sent email" onKeyDown={e => { if(e.key==='Escape') onClose(); }}>
     <section className="flex max-h-[90vh] w-full max-w-3xl flex-col gap-3 overflow-auto rounded-xl border border-gray-700 bg-gray-900 p-4">
