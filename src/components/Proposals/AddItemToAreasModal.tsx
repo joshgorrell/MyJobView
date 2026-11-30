@@ -469,8 +469,8 @@ export default function AddItemToAreasModal({
   } : null;
 
   const modal = (
-    <div className="theme-workspace fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-5xl flex flex-col" style={{ maxHeight: '92vh' }}>
+    <div className="theme-workspace fixed inset-0 bg-black/50 z-[60] overflow-y-auto p-2 sm:p-4">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-5xl mx-auto min-w-0 flex flex-col">
 
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-gray-200 flex items-center justify-between shrink-0">
@@ -491,7 +491,7 @@ export default function AddItemToAreasModal({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="min-w-0 p-3 sm:p-4">
           {/* Step 1: Product Selection */}
           {!selectedProduct ? (
             <div className="space-y-4">
@@ -522,7 +522,7 @@ export default function AddItemToAreasModal({
                 </button>
               )}
 
-              <div className="border border-gray-200 rounded-lg max-h-96 overflow-y-auto bg-white">
+              <div className="border border-gray-200 rounded-lg bg-white">
                 {loading ? (
                   <div className="p-8 text-center text-gray-400 text-sm">Loading products...</div>
                 ) : filteredProducts.length === 0 ? (
@@ -743,13 +743,13 @@ export default function AddItemToAreasModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-gray-200 bg-gray-50 flex items-center justify-between gap-4 shrink-0">
+        <div className="sticky bottom-0 z-10 px-3 sm:px-5 py-3 border-t border-gray-200 bg-gray-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-4">
             {selectedProduct && (
               <div>
-                <div className="text-xs text-gray-500 uppercase tracking-wide">Line Total</div>
+                <div className="text-xs text-gray-500 uppercase tracking-wide">{selectedRooms.size > 1 ? `Total for ${selectedRooms.size} areas` : 'Line Total'}</div>
                 <div className="text-xl font-bold text-gray-900">
-                  {formatCurrency((form.is_customer_supplied ? laborTotalCalc : totalRevenue) + accessoriesTotal)}
+                  {formatCurrency(((form.is_customer_supplied ? laborTotalCalc : totalRevenue) + accessoriesTotal) * Math.max(1, selectedRooms.size))}
                 </div>
               </div>
             )}
