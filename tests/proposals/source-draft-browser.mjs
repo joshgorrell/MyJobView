@@ -23,7 +23,7 @@ const server = createServer(async (req, res) => {
 });
 try {
   await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import View from './src/components/Proposals/ProposalsView';import Modal from './src/components/Proposals/CreateProposalModal';createRoot(document.getElementById('root')).render(location.search.includes('direct')?<Modal onClose={()=>{}} onCreated={()=>{}}/>:<View/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(directory,'app.js'),plugins:[{name:'fixtures',setup(b){
-    b.onResolve({filter:/lib\/supabase$|contexts\/AuthContext$/},()=>({path:'data',namespace:'fixture'}));
+    b.onResolve({filter:/(?:^|\/)supabase$|contexts\/AuthContext$/},()=>({path:'data',namespace:'fixture'}));
     b.onResolve({filter:/\/ProposalsList$/},()=>({path:'list',namespace:'fixture'}));
     b.onResolve({filter:/\/CustomerLocationSelector$/},()=>({path:'locations',namespace:'fixture'}));
     b.onResolve({filter:/\/taxCalculations$/},()=>({path:'tax',namespace:'fixture'}));

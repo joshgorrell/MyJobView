@@ -69,6 +69,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
   const [taxProjectType, setTaxProjectType] = useState<string>(prefill?.taxProjectType || savedDraft?.taxProjectType || 'general_installation_repair');
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
+  const searchRequestRef = useRef(0);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [updatingZip, setUpdatingZip] = useState(false);
   const [taxRate, setTaxRate] = useState<number | null>(null);
@@ -107,10 +108,13 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
   ];
 
   const runSearch = useCallback(async (query: string) => {
-    setLoading(true);
+    const request = ++searchRequestRef.current;
+    const q = query.trim();
+    setSearchResults([]);
     setSearchError('');
+    if (!q) { setLoading(false); return; }
+    setLoading(true);
     try {
-      const q = query.trim();
       let contactQuery = supabase
         .from('contacts')
         .select('id, contact_name, company_name, email, phone, zip_code')
@@ -130,7 +134,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
           `contact_name.ilike.%${q}%,company_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
         );
         leadQuery = leadQuery.or(
-          `contact_name.ilike.%${q}%,company_name.ilike.%${q}%,email.ilike.%${q}%`
+          `contact_name.ilike.%${q}%,company_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`
         );
       }
 
@@ -164,13 +168,21 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
         })),
       ];
 
-      setSearchResults(results);
+      if (request === searchRequestRef.current) setSearchResults(results.sort((a, b) => {
+        const rank = (result: SearchResult) => [result.contact_name, result.company_name, result.email, result.phone].reduce((best, value) => {
+          const v = value?.toLowerCase() || '';
+          const term = q.toLowerCase();
+          return Math.min(best, v === term ? 0 : v.startsWith(term) ? 1 : v.includes(term) ? 2 : 3);
+        }, 3);
+        return rank(a) - rank(b) || a.contact_name.localeCompare(b.contact_name);
+      }));
     } catch (err) {
       console.error('Search error:', err);
+      if (request !== searchRequestRef.current) return;
       setSearchResults([]);
       setSearchError('Unable to search Contacts and Leads. Please try again.');
     } finally {
-      setLoading(false);
+      if (request === searchRequestRef.current) setLoading(false);
     }
   }, []);
 
@@ -179,8 +191,6 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
       loadContact(contactId);
     } else if (initialLeadId) {
       loadLeadById(initialLeadId);
-    } else {
-      runSearch(searchQuery);
     }
     if (profile?.role === 'admin' || (profile as any)?.can_edit_contact_assignments) {
       loadSalesReps();
@@ -191,7 +201,11 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
   }, [contactId, initialLeadId, profile]);
 
   useEffect(() => {
-    if (selectedResult) return;
+    ++searchRequestRef.current;
+    setSearchResults([]);
+    setSearchError('');
+    if (selectedResult || !searchQuery.trim()) { setLoading(false); return; }
+    setLoading(true);
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
     searchDebounceRef.current = setTimeout(() => {
       runSearch(searchQuery);
@@ -777,7 +791,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
                   />
                 </div>
 
-                <div className="space-y-1 border border-gray-700 rounded-lg p-2">
+                {searchQuery.trim() && <div className="space-y-1 border border-gray-700 rounded-lg p-2">
                   {loading ? (
                     <div className="flex items-center justify-center gap-2 text-gray-400 py-4 text-sm">
                       <div className="animate-spin rounded-full h-4 w-4 border-2 border-gray-500 border-t-white"></div>
@@ -788,7 +802,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
                   ) : searchResults.length === 0 ? (
                     <div className="text-center text-gray-400 py-4 text-sm">No contacts or leads found</div>
                   ) : (
-                    searchResults.map(result => (
+                    searchResults.slice(0, 4).map(result => (
                       <button
                         key={`${result.source}-${result.id}`}
                         onClick={() => {
@@ -798,7 +812,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
                           setZipCode(result.zip_code || '');
                           if (result.zip_code) lookupTaxRate(result.zip_code);
                         }}
-                        className="w-full text-left p-3 bg-gray-900 hover:bg-gray-750 rounded-lg transition-colors"
+                        className="w-full text-left px-2 py-1.5 bg-gray-900 hover:bg-gray-750 rounded-lg transition-colors"
                       >
                         <div className="flex items-center gap-2">
                           {result.source === 'lead' && (
@@ -809,20 +823,17 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
                           )}
                           <div className="min-w-0">
                             <div className="font-semibold text-white truncate">{result.contact_name}</div>
-                            {result.company_name && (
+                            {result.company_name && result.company_name !== result.contact_name && (
                               <div className="text-sm text-gray-400 truncate">{result.company_name}</div>
                             )}
-                            {result.email && (
-                              <div className="text-sm text-gray-400 truncate">{result.email}</div>
-                            )}
-                            {result.phone && <div className="text-sm text-gray-400 truncate">{result.phone}</div>}
-                            {result.zip_code && <div className="text-xs text-gray-500">ZIP: {result.zip_code}</div>}
+                            <div className="text-xs text-gray-400 truncate">{[result.email, result.phone, result.zip_code].filter(Boolean).join(" · ")}</div>
                           </div>
                         </div>
                       </button>
                     ))
                   )}
-                </div>
+                  {searchResults.length > 4 && <p className="text-xs text-gray-400 px-2">More matches available. Keep typing to narrow results.</p>}
+                </div>}
               </>
             )}
           </div>
