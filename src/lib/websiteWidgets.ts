@@ -27,3 +27,9 @@ export function websiteWidgetAllowed(config: { enabled: boolean; allowedOrigins:
     });
   } catch { return false; }
 }
+
+// Dealer-facing input only; runtime origin validation remains strict.
+export function normalizeDealerWebsite(value: string): string {
+  const trimmed=value.trim();
+  return normalizeWebsiteOrigin(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)?trimmed:'https://'+trimmed);
+}
