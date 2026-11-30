@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 const source = await readFile(new URL('../../src/lib/websiteWidgets.ts', import.meta.url), 'utf8');
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { websiteWidgetKinds, websiteWidgetEmbed, websiteWidgetAllowed, normalizeWebsiteOrigin } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+const { websiteWidgetKinds, websiteWidgetEmbed, websiteWidgetAllowed, normalizeWebsiteOrigin, normalizeDealerWebsite } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
 const snippets = websiteWidgetKinds.map((kind, i) => websiteWidgetEmbed(kind, 'public_widget_id_' + i, 'https://widgets.example.com', 'https://api.example.com'));
 assert.equal(new Set(snippets).size, 6);
 for (const [i, kind] of websiteWidgetKinds.entries()) assert.ok(snippets[i].includes('/website-widgets/' + kind + '.js'));
@@ -18,3 +18,9 @@ console.log('Website widget foundation checks passed');
 
 for (const snippet of snippets) assert.ok(snippet.includes('data-config="https://api.example.com/functions/v1/website-widget-config"'));
 for (const kind of websiteWidgetKinds) { const entry = await readFile(new URL('../../public/website-widgets/' + kind + '.js', import.meta.url), 'utf8'); assert.ok(entry.includes("'" + kind + "'")); assert.ok(entry.includes('runtime.js')); }
+
+assert.equal(normalizeDealerWebsite('www.example.com'),'https://www.example.com');
+assert.equal(normalizeDealerWebsite('https://example.com/'),'https://example.com');
+assert.throws(()=>normalizeDealerWebsite('http://example.com'));
+assert.throws(()=>normalizeDealerWebsite('example.com/private'));
+assert.equal(websiteWidgetAllowed(config,'example.com'),false);
