@@ -5,6 +5,7 @@ import { useToast } from '../Shared/Toast';
 import { Star, Mail, Users, ExternalLink, Send, Check, FileText, Eye, X, Search, UserPlus, RefreshCw, MessageSquare, Trash2, Loader2, CheckCircle, Lock, TrendingUp } from 'lucide-react';
 import ProposalFollowUps from '../Reviews/ProposalFollowUps';
 import FeedbackInbox from '../Reviews/FeedbackInbox';
+import SentFeedbackEmailViewer from '../Reviews/SentFeedbackEmailViewer';
 import FeedbackTimelines from '../Reviews/FeedbackTimelines';
 import LostOpportunityReviews from '../Reviews/LostOpportunityReviews';
 import { CustomerSatisfactionDashboard } from './CustomerSatisfactionDashboard';
@@ -117,6 +118,7 @@ export default function ReviewsView() {
     else window.history.pushState(window.history.state, '', nextUrl);
   }, []);
   const [requests, setRequests] = useState<ReviewRequest[]>([]);
+  const [sentEmailSource, setSentEmailSource] = useState<string | null>(null);
   const [satisfactionHistory, setSatisfactionHistory] = useState<SatisfactionRecord[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contactsLoading, setContactsLoading] = useState(false);
@@ -1483,6 +1485,7 @@ export default function ReviewsView() {
                       </td>
                       <td data-label="Actions" className="min-w-0 px-0 py-2 lg:px-6 lg:py-4 break-words text-sm text-gray-300 before:mb-1 before:block before:text-xs before:font-medium before:text-gray-400 before:content-[attr(data-label)] lg:before:hidden">
                         <div className="flex flex-col gap-1">
+                          {isAdmin && profile?.organization_id && <button type="button" onClick={() => setSentEmailSource(record.id)} className="flex min-h-11 items-center gap-1 text-xs font-medium text-cyan-300"><Eye className="h-4 w-4"/>View Email</button>}
                           {isAdmin && record.comment && (
                             <span className="text-gray-400 max-w-[140px] truncate block text-xs" title={record.comment}>
                               "{record.comment}"
@@ -1534,6 +1537,7 @@ export default function ReviewsView() {
         </div>
       )}
 
+      {sentEmailSource && isAdmin && profile?.organization_id && <SentFeedbackEmailViewer key={profile.organization_id + ':' + sentEmailSource} organizationId={profile.organization_id} sourceId={sentEmailSource} onClose={() => setSentEmailSource(null)} />}
       {/* Email Preview Modal */}
       {showPreview && previewData && (
         <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-2 sm:p-4">
