@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents, sumPaymentCents, confirmedPaymentIds } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents, sumPaymentCents, confirmedPaymentIds, withManualPaymentBatch, compareManualPaymentBatch } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface OpenInvoice {
@@ -181,6 +181,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     const rows = allocations.filter(row => (parseFloat(row.allocation) || 0) > 0);
 
     let writeAttempted = false;
+    let batchId: string | null = null;
     try {
       // Advisory stale-snapshot check. A future transactional writer must enforce this under locks.
       const { data: latest, error: latestError } = await supabase.from('invoices')
@@ -209,9 +210,13 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
         notes: paymentNotes,
         paymentProcessor: usesProcessor ? paymentProcessor : null,
       });
+      batchId = crypto.randomUUID();
+      const batchRows = withManualPaymentBatch(paymentRows, batchId);
       writeAttempted = true;
-      const {data: recorded, error: paymentError} = await supabase.from('payments').insert(paymentRows).select('id,invoice_id');
+      const {data: recorded, error: paymentError} = await supabase.from('payments').insert(batchRows)
+        .select('id,invoice_id,organization_id,company_id,manual_payment_batch_id,amount,convenience_fee_amount,payment_date,payment_method,reference_number,notes,payment_processor');
       if(paymentError)throw paymentError;
+      if (compareManualPaymentBatch(batchRows, recorded ?? []).status !== 'matched') throw new Error('Payment batch confirmation incomplete');
       const paymentByInvoice = confirmedPaymentIds(rows.map(row => row.id), recorded);
       if (!paymentByInvoice) throw new Error('Payment confirmation incomplete');
 
@@ -250,7 +255,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       console.error('Error recording bulk payment:', err);
       if (writeAttempted) {
         setLoadedContactId(null);
-        setError('Payment confirmation unavailable. Review the payment history before recording this payment again.');
+        setError(`Payment confirmation unavailable. Review the payment history before recording this payment again. Batch reference: ${batchId}`);
       } else {
         setError(err instanceof Error ? err.message : 'Failed to record payment');
       }
