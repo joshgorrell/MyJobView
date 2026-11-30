@@ -669,6 +669,7 @@ export default function AddItemToAreasModal({
               {panelData && (
                 <ProductDetailPanel
                   mode="edit"
+                  compactDescription
                   data={panelData}
                   laborPhases={laborPhases}
                   classes={classes}
