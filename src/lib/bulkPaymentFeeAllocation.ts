@@ -93,6 +93,9 @@ export function buildBulkPaymentRows(
   if (details.paymentProcessor !== null && !['quickbooks', 'stripe', 'bill_com'].includes(details.paymentProcessor))
     throw new Error('Invalid payment processor');
   const fees = allocateRecordedFee(principalCents, totalFeeCents);
+  // payments.amount is numeric(10,2); validate each gross row, not just the batch sum.
+  if (principalCents.some((principal, index) => principal + fees[index] > 9999999999))
+    throw new Error('Payment including fee exceeds the supported amount for an invoice');
   return invoiceIds.map((invoiceId, index) => ({
     invoice_id: invoiceId,
     organization_id: details.organizationId,
