@@ -3365,7 +3365,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       )}
 
       {/* Main Content: Sidebar + Items */}
-      <div className="flex relative items-start min-w-0">
+      <div className="flex flex-col md:flex-row relative items-start min-w-0">
         {/* Floating Edge Arrow (when sidebar collapsed) — desktop only */}
         {sidebarCollapsed && !isMobile && (
           <button
@@ -3583,25 +3583,9 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
           </div>
         )}
 
-        {/* ── MOBILE BOTTOM SHEET (below md) ── */}
-        {isMobile && (
-          <>
-            {/* Backdrop */}
-            <div
-              className={`fixed inset-0 bg-black/60 z-40 transition-opacity duration-300 ${!sidebarCollapsed ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
-              onClick={() => setSidebarCollapsed(true)}
-            />
-
-            {/* Bottom Sheet Panel */}
-            <div
-              className={`fixed bottom-0 left-0 right-0 z-50 bg-surface rounded-t-2xl shadow-2xl flex flex-col transition-transform duration-300 ease-out ${!sidebarCollapsed ? 'translate-y-0' : 'translate-y-full'}`}
-              style={{ maxHeight: '78vh', paddingBottom: 'env(safe-area-inset-bottom)' }}
-            >
-              {/* Drag Handle */}
-              <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
-                <div className="w-10 h-1 bg-gray-600 rounded-full" />
-              </div>
-
+        {/* Mobile areas use the main page flow, not an independent sheet. */}
+        {isMobile && !sidebarCollapsed && (
+          <section className="w-full min-w-0 bg-surface border-b border-subtle rounded-lg" aria-label="Proposal areas">
               {/* Sheet Header */}
               <div className="flex items-center justify-between px-5 py-3 border-b border-subtle flex-shrink-0">
                 <h2 className="text-primary font-semibold text-base">Areas</h2>
@@ -3634,8 +3618,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 </button>
               </div>
 
-              {/* Areas List — Mobile, scrollable */}
-              <div className="flex-1 overflow-y-auto">
+              {/* Areas List — Mobile page flow */}
+              <div className="min-w-0">
                 {unassignedItems.filter(i => isCoMode || !i.is_hidden).length > 0 && (() => {
                   const visibleUnassigned = unassignedItems.filter(i => isCoMode || !i.is_hidden);
                   const isActive = liveAreaIds.has('__unassigned__');
@@ -3808,12 +3792,11 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                   </div>
                 )}
               </div>
-            </div>
-          </>
+          </section>
         )}
 
         {/* Line Items Area */}
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 w-full flex flex-col min-w-0">
             {rooms.length === 0 && unassignedItems.filter(i => isCoMode || !i.is_hidden).length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-center p-8">
                 <Package className="w-16 h-16 text-gray-600 mb-4" />
