@@ -31,3 +31,18 @@ Intuit's surcharge documentation expressly lists Apple Pay, debit and prepaid ca
 - [Intuit: native online invoice surcharge](https://quickbooks.intuit.com/learn-support/en-us/help-article/process-credit-card-payments/add-surcharge-customer-invoice-payments-quickbooks/L6Sg9UWf9_US_en_US) (updated Nov 20, 2026).
 - [Intuit: ACH convenience fee](https://quickbooks.intuit.com/learn-support/en-us/help-article/refund-payments/let-customers-pay-invoices-ach-bank-payment-fee/L2pPurNTw_US_en_US).
 - [Intuit: Apple Pay invoice FAQ](https://quickbooks.intuit.com/learn-support/en-us/help-article/receive-payments/frequently-asked-questions-apple-pay-quickbooks/L1yOQUp7l_US_en_US).
+
+## Accounting release evidence — November 30, 2026
+
+Read-only production metadata inspection (no customer records, no payment writes) confirms the existing invoice/payment trigger chain extends beyond principal accounting. The disposable PostgreSQL 17 regression successfully exercises the repository principal trigger, concurrent replay/overlap, historical fee settlement, and rollback/recovery. It does **not** certify the full deployed trigger chain.
+
+| Existing downstream responsibility | Required isolated staging evidence |
+|---|---|
+| Invoice principal and payment status | Exact principal, fee, balance and paid/partial transitions; concurrent retry and rollback |
+| Employee rewards and sales credits | One eligible accrual only; fee excluded; no extra accrual on retry |
+| Commission updates | Correct principal attribution across allocations; no fee commission or duplicated commission |
+| Deposit completion and status monitoring | Deposit transitions once; preserve project and security-cycle behavior; no duplicate notifications |
+| Tax snapshot and finalization | Existing tax and contract guards preserved; no accidental finalization |
+| Flow events and deposit notification triggers | Inspect isolated outbox only with outbound delivery disabled; no live communications |
+
+The connected non-default development branches currently report migration failures; neither is a validated billing staging environment. Do not repurpose unrelated branches or deploy to production to obtain evidence. A fresh isolated migration-ready environment with synthetic fixtures and outbound transport disabled is required. Merchant eligibility and QuickBooks settlement reconciliation remain independent mandatory gates.
