@@ -21,7 +21,9 @@ BEGIN
     SELECT 1 FROM jsonb_to_recordset(p_allocations) AS a(invoice_id uuid, principal_cents bigint, expected_due_cents bigint)
     WHERE a.invoice_id IS NULL OR a.principal_cents IS NULL OR a.expected_due_cents IS NULL
       OR a.principal_cents <= 0 OR a.expected_due_cents < a.principal_cents
-  ) OR (SELECT count(DISTINCT a.invoice_id) FROM jsonb_to_recordset(p_allocations) AS a(invoice_id uuid)) <> v_count THEN
+      OR a.expected_due_cents > 9007199254740991
+  ) OR (SELECT sum(a.principal_cents) FROM jsonb_to_recordset(p_allocations) AS a(principal_cents bigint)) > 9007199254740991
+    OR (SELECT count(DISTINCT a.invoice_id) FROM jsonb_to_recordset(p_allocations) AS a(invoice_id uuid)) <> v_count THEN
     RAISE EXCEPTION 'Invalid allocation';
   END IF;
   -- Serialize identical dealer/batch requests, including concurrent retries.
