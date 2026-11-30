@@ -624,6 +624,15 @@ Deno.serve(async (req) => {
             "Email could not be delivered. The failed request is recorded in Reviews.",
         }, 502);
       }
+      try {
+        const receipt = await result.json();
+        if (typeof receipt.id !== "string" || !receipt.id) throw new Error("Missing provider receipt");
+        const { error } = await admin.from("feedback_sent_email_snapshots").insert({
+          organization_id: org, source_type: "lost_opportunity", source_id: request.id,
+          recipient: contact.email, subject: b.title, html_body: trackedHtml, provider_message_id: receipt.id,
+        });
+        if (error && error.code !== "23505") throw error;
+      } catch { console.error("Lost invitation accepted but archive unavailable", request.id); }
       return json({ success: true, request_id: request.id });
     }
     const detail = await checked(
