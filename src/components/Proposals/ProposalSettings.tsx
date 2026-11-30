@@ -1393,16 +1393,11 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
           {/* Tabs */}
           <div className="bg-white rounded-t-lg border-b border-gray-200">
             <div
-              className="flex gap-1 px-2 pt-2 overflow-x-auto scrollbar-hide lg:grid lg:grid-cols-6 lg:overflow-visible lg:gap-2 lg:pb-2"
-              style={{
-                WebkitOverflowScrolling: 'touch',
-                scrollbarWidth: 'none',
-                msOverflowStyle: 'none'
-              } as React.CSSProperties}
+              className="grid grid-cols-2 min-[400px]:grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 p-2"
             >
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('details'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center flex items-center gap-2 ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1 ${
                   activeTab === 'details'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1423,7 +1418,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('scope'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center flex items-center gap-2 ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1 ${
                   activeTab === 'scope'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1445,7 +1440,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('contract'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center flex items-center gap-2 ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1 ${
                   activeTab === 'contract'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1466,7 +1461,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('billing'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center flex items-center gap-2 ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1 ${
                   activeTab === 'billing'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1487,7 +1482,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('tax'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center flex items-center gap-2 ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1 ${
                   activeTab === 'tax'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1508,7 +1503,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('fees'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center flex items-center gap-2 ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1 ${
                   activeTab === 'fees'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1530,7 +1525,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('visibility'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center ${
                   activeTab === 'visibility'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1540,7 +1535,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('areas'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center ${
                   activeTab === 'areas'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1550,7 +1545,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('coverpage'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center ${
                   activeTab === 'coverpage'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1561,7 +1556,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('recordings'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center flex items-center gap-1.5 ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1.5 ${
                   activeTab === 'recordings'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1578,7 +1573,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('template'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center flex items-center gap-1.5 ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1.5 ${
                   activeTab === 'template'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1589,7 +1584,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </button>
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('reports'); }}
-                className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-nowrap text-sm sm:text-base flex-shrink-0 lg:flex-shrink lg:min-w-0 lg:justify-center flex items-center gap-1.5 ${
+                className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1.5 ${
                   activeTab === 'reports'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -1971,63 +1966,63 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
             <p className="text-xs text-gray-600 mb-4">
               Quick reference guide for what gets taxed based on environment and project type
             </p>
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-200 border border-gray-200 rounded-lg text-sm">
+            <div className="min-w-0">
+              <table className="w-full table-fixed break-words divide-y divide-gray-200 border border-gray-200 rounded-lg text-xs sm:text-sm">
                 <thead className="bg-gray-50">
                   <tr>
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Environment</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase">Project Type</th>
-                    <th className="px-4 py-3 text-center text-xs font-semibold text-gray-700 uppercase">Parts</th>
-                    <th className="px-4 py-3 text-center text-xs font-semibold text-gray-700 uppercase">Labor</th>
+                    <th className="px-1 sm:px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase">Environment</th>
+                    <th className="px-1 sm:px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase">Project Type</th>
+                    <th className="px-1 sm:px-3 py-2 text-center text-xs font-semibold text-gray-700 uppercase">Parts</th>
+                    <th className="px-1 sm:px-3 py-2 text-center text-xs font-semibold text-gray-700 uppercase">Labor</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 bg-white">
                   <tr className="hover:bg-gray-50">
-                    <td className="px-4 py-3 text-gray-900">Residential</td>
-                    <td className="px-4 py-3 text-gray-700">Original Construction</td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
-                    <td className="px-4 py-3 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-900">Residential</td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-700">Original Construction</td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
                   </tr>
                   <tr className="hover:bg-gray-50">
-                    <td className="px-4 py-3 text-gray-900">Residential</td>
-                    <td className="px-4 py-3 text-gray-700">Remodel</td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
-                    <td className="px-4 py-3 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-900">Residential</td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-700">Remodel</td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
                   </tr>
                   <tr className="hover:bg-gray-50">
-                    <td className="px-4 py-3 text-gray-900">Residential</td>
-                    <td className="px-4 py-3 text-gray-700">General Installation/Repair or Retail</td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-900">Residential</td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-700">General Installation/Repair or Retail</td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
                   </tr>
                   <tr className="hover:bg-gray-50">
-                    <td className="px-4 py-3 text-gray-900">Commercial</td>
-                    <td className="px-4 py-3 text-gray-700">Original Construction</td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
-                    <td className="px-4 py-3 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-900">Commercial</td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-700">Original Construction</td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
                   </tr>
                   <tr className="hover:bg-gray-50">
-                    <td className="px-4 py-3 text-gray-900">Commercial</td>
-                    <td className="px-4 py-3 text-gray-700">Remodel</td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-900">Commercial</td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-700">Remodel</td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
                   </tr>
                   <tr className="hover:bg-gray-50">
-                    <td className="px-4 py-3 text-gray-900">Commercial</td>
-                    <td className="px-4 py-3 text-gray-700">General Installation/Repair or Retail</td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-900">Commercial</td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-700">General Installation/Repair or Retail</td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
                   </tr>
                   <tr className="hover:bg-gray-50 bg-blue-50">
-                    <td className="px-4 py-3 text-gray-900 font-medium" rowSpan={2}>Any</td>
-                    <td className="px-4 py-3 text-gray-700">Maintenance / Membership</td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
-                    <td className="px-4 py-3 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-900 font-medium" rowSpan={2}>Any</td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-700">Maintenance / Membership</td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><CheckCircle className="w-4 h-4 text-green-600 mx-auto" /></td>
                   </tr>
                   <tr className="hover:bg-gray-50 bg-yellow-50">
-                    <td className="px-4 py-3 text-gray-700">Exempt / Design / Monitoring</td>
-                    <td className="px-4 py-3 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
-                    <td className="px-4 py-3 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-gray-700">Exempt / Design / Monitoring</td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
+                    <td className="px-1 sm:px-3 py-2 text-center"><XCircle className="w-4 h-4 text-red-600 mx-auto" /></td>
                   </tr>
                 </tbody>
               </table>
