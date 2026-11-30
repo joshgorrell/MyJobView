@@ -181,12 +181,24 @@ export default function AddItemToAreasModal({
     if (data) setMasterProduct(data as MasterProductFull);
   }
 
+  const modelSearchRank = (p: Product) => {
+    const q = searchQuery.trim().toLowerCase();
+    const model = String((p as any).manufacturer_model_number || '').trim().toLowerCase();
+    const sku = String(p.sku || '').trim().toLowerCase();
+    if (!q) return 0;
+    if (model === q) return 0;
+    if (model.startsWith(q)) return 1;
+    if (model.includes(q)) return 2;
+    if (sku === q) return 3;
+    if (sku.includes(q)) return 4;
+    return 5;
+  };
   const filteredProducts = products.filter(p => {
     if (selectedCategory && p.categoryName !== selectedCategory) return false;
     if (selectedSubcategory && p.subcategoryName !== selectedSubcategory) return false;
     if (selectedVendor && p.vendorName !== selectedVendor) return false;
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.trim().toLowerCase();
     return (
       p.sku?.toLowerCase().includes(q) ||
       (p as any).manufacturer_model_number?.toLowerCase().includes(q) ||
@@ -195,7 +207,7 @@ export default function AddItemToAreasModal({
       p.categoryName.toLowerCase().includes(q) || p.subcategoryName.toLowerCase().includes(q) ||
       p.vendorName.toLowerCase().includes(q)
     );
-  });
+  }).sort((a, b) => modelSearchRank(a) - modelSearchRank(b));
 
   function handleProductSelect(product: Product) {
     setSelectedProduct(product);
@@ -540,18 +552,17 @@ export default function AddItemToAreasModal({
                       >
                         <Package className="w-4 h-4 text-blue-500 flex-shrink-0 mt-0.5" />
                         <div className="flex-1 min-w-0">
-                          <div className="font-medium text-gray-900 text-sm">{product.name}</div><ProductStatusNotice product={product} />
+                          <div className="font-semibold text-gray-900 text-base break-words">{(product as any).manufacturer_model_number || product.sku || product.name}</div>
+                          {((product as any).manufacturer_model_number || product.sku) && <div className="text-sm text-gray-700 break-words">{product.name}</div>}<ProductStatusNotice product={product} />
                           {(product.categoryName || product.subcategoryName || product.vendorName) && <div className="text-xs text-blue-700 mt-0.5">
                             {[product.categoryName, product.subcategoryName, product.vendorName].filter(Boolean).join(' · ')}
                           </div>}
-                          <div className="text-xs text-gray-500 mt-0.5 font-mono">
-                            {[(product as any).manufacturer_model_number && `Model: ${(product as any).manufacturer_model_number}`, product.sku && `SKU: ${product.sku}`].filter(Boolean).join(' · ')}
-                          </div>
-                          {product.description && <div className="text-xs text-gray-500 mt-1 line-clamp-2">{product.description}</div>}
+                          {(product as any).manufacturer_model_number && product.sku && product.sku.trim().toLowerCase() !== String((product as any).manufacturer_model_number).trim().toLowerCase() && <div className="text-xs text-gray-500 mt-0.5 break-words">SKU: {product.sku}</div>}
+                          {product.description && product.description !== product.name && <div className="text-xs text-gray-500 mt-1 line-clamp-2">{product.description}</div>}
                         </div>
                         <div className="text-right flex-shrink-0">
                           <div className="text-gray-900 font-medium text-sm">
-                            ${(product.unit_price || (product as any).our_price || 0).toFixed(2)}
+                            {formatCurrency(product.unit_price || (product as any).our_price || 0)}
                           </div>
                           <div className="text-xs text-gray-400">per {product.unit || 'ea'}</div>
                         </div>
