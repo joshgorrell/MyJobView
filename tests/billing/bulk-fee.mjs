@@ -159,3 +159,10 @@ assert.match(bulkSource,/\.insert\(batchRows\)/);
 assert.match(bulkSource,/compareManualPaymentBatch\(batchRows, recorded \?\? \[\]\)/);
 assert.match(bulkSource,/Batch reference: \$\{batchId\}/);
 console.log('Draft manual batch persistence source contract passed');
+
+const recoverySource=bulkSource.slice(bulkSource.indexOf('// An ambiguous response'),bulkSource.indexOf('setLoadedContactId(null);',bulkSource.indexOf('// An ambiguous response')));
+assert.match(recoverySource,/\.eq\('organization_id', loadedOrganizationId\)/);
+assert.match(recoverySource,/\.eq\('manual_payment_batch_id', batchId\)/);
+assert.match(recoverySource,/compareManualPaymentBatch\(expectedBatch, persisted \?\? \[\]\)\.status === 'matched'/);
+assert.doesNotMatch(recoverySource,/\.insert\(|\.update\(|\.invoke\(/);
+console.log('Uncertain batch read-only reconciliation source contract passed');
