@@ -150,13 +150,20 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
 export function WebsiteWidgetSettings({ organizationId }: { organizationId: string }) {
   const [confirmExit,setConfirmExit]=useState(false);
   const [selected,setSelected]=useState<WebsiteWidgetKind|null>(null);
+  const [profileWebsite,setProfileWebsite]=useState('');
   const [rows, setRows] = useState<Settings[] | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    setRows(null); setError(false);
-    void supabase.from('website_widget_settings').select('kind,public_id,enabled,allowed_origins,branding,options').eq('organization_id', organizationId).then(({ data, error }) => {
-      if (!cancelled) { setError(!!error); if (!error) setRows(data as Settings[]); }
+    setRows(null); setError(false); setProfileWebsite('');
+    void Promise.all([
+      supabase.from('website_widget_settings').select('kind,public_id,enabled,allowed_origins,branding,options').eq('organization_id', organizationId),
+      supabase.from('company_settings').select('website').eq('organization_id',organizationId).maybeSingle(),
+    ]).then(([{data,error},company])=>{
+      if(cancelled)return;
+      setError(!!error);
+      if(!company.error&&company.data?.website){try{setProfileWebsite(normalizeDealerWebsite(company.data.website));}catch{/* Invalid profile address must be corrected or entered manually. */}}
+      if(!error)setRows(data as Settings[]);
     });
     return () => { cancelled = true; };
   }, [organizationId]);
@@ -166,8 +173,8 @@ export function WebsiteWidgetSettings({ organizationId }: { organizationId: stri
   return <div className="space-y-4">
     <div><h3 className="text-xl font-semibold">Widgets</h3><p className="text-sm text-secondary">Connect your website to MyJobView. Choose the widgets you want to use.</p></div>
     <WebsiteInstallationGuide organizationId={organizationId} rows={rows}/>
-    {selected ? <><button type="button" className="text-sm border border-subtle rounded-lg px-3 py-2" onClick={()=>setConfirmExit(true)}>← All widgets</button>{confirmExit&&<div role="alert" className="border border-subtle rounded-lg p-4 space-y-3"><p>Return to widgets? Unsaved changes will be discarded.</p><div className="flex gap-2"><button type="button" className="border rounded px-3 py-2" onClick={()=>setConfirmExit(false)}>Keep editing</button><button type="button" className="bg-blue-600 text-white rounded px-3 py-2" onClick={()=>{setConfirmExit(false);setSelected(null);}}>Discard and return</button></div></div>}<WidgetEditor key={organizationId+selected} kind={selected} organizationId={organizationId} suggestedWebsites={domains} initial={rows.find(r=>r.kind===selected)} onSaved={row=>setRows(old=>[...(old??[]).filter(r=>r.kind!==row.kind),row])}/></> : <>
-    <section className="border border-subtle rounded-xl p-4"><h4 className="font-medium">Your websites</h4><p className="text-sm text-secondary">{domains.length} approved websites across your widgets. New widgets start with these addresses. You can choose different websites for each widget.</p>{domains.map(d=><p key={d} className="text-xs break-all mt-1">{d}</p>)}</section>
+    {selected ? <><button type="button" className="text-sm border border-subtle rounded-lg px-3 py-2" onClick={()=>setConfirmExit(true)}>← All widgets</button>{confirmExit&&<div role="alert" className="border border-subtle rounded-lg p-4 space-y-3"><p>Return to widgets? Unsaved changes will be discarded.</p><div className="flex gap-2"><button type="button" className="border rounded px-3 py-2" onClick={()=>setConfirmExit(false)}>Keep editing</button><button type="button" className="bg-blue-600 text-white rounded px-3 py-2" onClick={()=>{setConfirmExit(false);setSelected(null);}}>Discard and return</button></div></div>}<WidgetEditor key={organizationId+selected} kind={selected} organizationId={organizationId} suggestedWebsites={profileWebsite?[profileWebsite]:domains} initial={rows.find(r=>r.kind===selected)} onSaved={row=>setRows(old=>[...(old??[]).filter(r=>r.kind!==row.kind),row])}/></> : <>
+    <section className="border border-subtle rounded-xl p-4"><h4 className="font-medium">Your websites</h4><p className="text-sm text-secondary">{domains.length} approved websites across your widgets. New widgets use your Company Profile website by default. You can choose different websites for each widget.</p>{profileWebsite&&<p className="text-sm mt-1">Company Profile: {profileWebsite}</p>}{domains.map(d=><p key={d} className="text-xs break-all mt-1">{d}</p>)}</section>
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">{websiteWidgetKinds.map(kind=>{const row=rows.find(r=>r.kind===kind);return <section key={kind} className="border border-subtle rounded-xl p-5 flex flex-col gap-3 min-w-0"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">{labels[kind]}</h4><span className={'text-xs '+(row?.enabled?'text-green-500':'text-secondary')}>{row?.enabled?'Enabled':row?'Disabled':'Not configured'}</span></div><p className="text-sm text-secondary flex-1">{descriptions[kind]}</p><div className="border-t border-subtle pt-3"><button type="button" onClick={()=>setSelected(kind)} className="border border-subtle rounded-lg px-3 py-2 text-sm font-medium">Configure &amp; install</button></div></section>;})}</div></>}
   </div>;
 }
