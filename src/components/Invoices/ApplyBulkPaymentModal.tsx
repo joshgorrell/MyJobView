@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents, sumPaymentCents } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents, sumPaymentCents, confirmedPaymentIds } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface OpenInvoice {
@@ -180,6 +180,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
 
     const rows = allocations.filter(row => (parseFloat(row.allocation) || 0) > 0);
 
+    let writeAttempted = false;
     try {
       // Advisory stale-snapshot check. A future transactional writer must enforce this under locks.
       const { data: latest, error: latestError } = await supabase.from('invoices')
@@ -208,12 +209,13 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
         notes: paymentNotes,
         paymentProcessor: usesProcessor ? paymentProcessor : null,
       });
+      writeAttempted = true;
       const {data: recorded, error: paymentError} = await supabase.from('payments').insert(paymentRows).select('id,invoice_id');
       if(paymentError)throw paymentError;
-      const insertedPaymentIds = (recorded??[]).map(p=>p.id);
-      const paymentByInvoice = new Map((recorded??[]).map(p=>[p.invoice_id,p.id]));
+      const paymentByInvoice = confirmedPaymentIds(rows.map(row => row.id), recorded);
+      if (!paymentByInvoice) throw new Error('Payment confirmation incomplete');
 
-      if (convenienceFee === 0 && sendReceipt && contactEmail && insertedPaymentIds.length === rows.length && rows.every(row=>paymentByInvoice.has(row.id))) {
+      if (convenienceFee === 0 && sendReceipt && contactEmail) {
         const bulkSummary = rows.map(row => ({
           paymentId: paymentByInvoice.get(row.id),
           invoiceId: row.id,
@@ -246,7 +248,12 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       completion.complete();
     } catch (err) {
       console.error('Error recording bulk payment:', err);
-      setError(err instanceof Error ? err.message : 'Failed to record payment');
+      if (writeAttempted) {
+        setLoadedContactId(null);
+        setError('Payment confirmation unavailable. Review the payment history before recording this payment again.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to record payment');
+      }
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
