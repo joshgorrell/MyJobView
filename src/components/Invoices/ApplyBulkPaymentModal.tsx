@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, ChevronDown, ChevronUp, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, bulkBalancesUnchanged, PAYABLE_INVOICE_STATUSES, distributePaymentCents, sumPaymentCents } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface OpenInvoice {
@@ -115,15 +115,17 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     return () => { cancelled = true; };
   }, [contactId]);
 
-  const totalEntered = parseFloat(totalAmount) || 0;
-  const totalOutstanding = invoices.reduce((s, inv) => s + inv.amount_due, 0);
-  const totalAllocated = allocations.reduce((s, row) => s + (parseFloat(row.allocation) || 0), 0);
-  const remaining = totalEntered - totalAllocated;
+  const principalCentsEntered = parsePaymentCents(totalAmount);
+  const outstandingCents = sumPaymentCents(invoices.map(inv => inv.amount_due));
+  const totalAllocationCents = sumPaymentCents(allocations.map(row => row.allocation.trim() === '' ? '0' : row.allocation));
+  const totalEntered = (principalCentsEntered ?? 0) / 100;
+  const totalOutstanding = (outstandingCents ?? 0) / 100;
+  const totalAllocated = (totalAllocationCents ?? 0) / 100;
+  const remaining = ((principalCentsEntered ?? 0) - (totalAllocationCents ?? 0)) / 100;
 
   const feeResult = calculateConvenienceFee(totalEntered, paymentMethod, feeSettings);
   // A configured fee is only a quote, not evidence of a collected fee.
   const quotedFee = feeResult.feeAmount;
-  const principalCentsEntered = parsePaymentCents(totalAmount);
   const confirmedFeeCents = confirmRecordedFee(principalCentsEntered, Math.round(quotedFee * 100), recordedGross);
   const validGross = confirmedFeeCents !== null;
   const convenienceFee = quotedFee > 0 ? (confirmedFeeCents ?? 0) / 100 : 0;
@@ -142,6 +144,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
   }
 
   function handleFillAll() {
+    if (outstandingCents === null) return;
     const val = totalOutstanding.toFixed(2);
     setRecordedGross('');
     setTotalAmount(val);
@@ -163,11 +166,8 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     return alloc < 0 || alloc > row.amount_due;
   });
 
-  const allocationCents = allocations.map(row => row.allocation.trim() === '' ? 0 : parsePaymentCents(row.allocation));
-  const totalAllocationCents = allocationCents.reduce<number>((sum, cents) => sum + (cents ?? 0), 0);
-  const invalidCurrency = principalCentsEntered === null || allocationCents.some(cents => cents === null)
-    || !Number.isSafeInteger(totalAllocationCents);
-  const allocationExceedsTotal = principalCentsEntered !== null && totalAllocationCents > principalCentsEntered;
+  const invalidCurrency = principalCentsEntered === null || totalAllocationCents === null || outstandingCents === null;
+  const allocationExceedsTotal = principalCentsEntered !== null && totalAllocationCents !== null && totalAllocationCents > principalCentsEntered;
   const feeAllocationIncomplete = quotedFee > 0 && principalCentsEntered !== totalAllocationCents;
   const canSubmit = Boolean(loadedOrganizationId) && loadedContactId === contactId && !loading && !invalidCurrency && (quotedFee <= 0 || validGross) && !feeAllocationIncomplete && totalEntered > 0 && totalAllocated > 0 && !hasOverAllocation && !allocationExceedsTotal && !submitting && (paymentMethod !== 'check' || referenceNumber.trim() !== '');
 
@@ -346,6 +346,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
                 <button
                   type="button"
                   onClick={handleFillAll}
+                  disabled={outstandingCents === null}
                   className="mt-2.5 w-full py-2.5 bg-slate-700 hover:bg-slate-800 active:bg-slate-900 rounded-xl text-sm font-semibold text-white transition-colors touch-manipulation"
                 >
                   Pay All Open — {formatCurrency(totalOutstanding)}
