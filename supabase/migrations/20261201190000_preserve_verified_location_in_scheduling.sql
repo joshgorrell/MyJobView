@@ -23,23 +23,25 @@ END $$;
 REVOKE ALL ON FUNCTION public.create_combined_work_orders(uuid,uuid[],uuid[],date,time,time,numeric,text,text,boolean) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.create_combined_work_orders(uuid,uuid[],uuid[],date,time,time,numeric,text,text,boolean) TO authenticated;
 
-CREATE OR REPLACE FUNCTION public.create_scheduled_work_order_copy(p_source_id uuid,p_request_id uuid,p_tech_id uuid,p_date date,p_start time,p_end time)
+DROP FUNCTION IF EXISTS public.create_scheduled_work_order_copy(uuid,uuid,uuid,date,time,time);
+CREATE OR REPLACE FUNCTION public.create_scheduled_work_order_copy(p_source_id uuid,p_request_id uuid,p_tech_id uuid,p_date date,p_start time,p_end time,p_estimated_hours numeric DEFAULT NULL,p_description text DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
 DECLARE source public.work_orders; group_id uuid; result jsonb; tasks jsonb;
 BEGIN
  IF auth.uid() IS NULL OR p_request_id IS NULL THEN RAISE EXCEPTION 'Authentication and retry key required'; END IF;
  SELECT * INTO source FROM public.work_orders WHERE id=p_source_id AND organization_id=public.get_user_org_id() FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Source work order not found'; END IF;
+ IF p_estimated_hours IS NOT NULL AND p_estimated_hours<=0 THEN RAISE EXCEPTION 'Estimated hours must be positive'; END IF;
  SELECT jsonb_agg(jsonb_build_object('project_task_id',t.project_task_id,'title',t.title,'description',t.description,'estimated_hours',t.estimated_hours,'visit_instructions',t.visit_instructions) ORDER BY t.sort_order)
  INTO tasks FROM public.work_order_tasks t LEFT JOIN public.project_tasks pt ON pt.id=t.project_task_id
  WHERE t.work_order_id=source.id AND t.status<>'completed' AND (t.project_task_id IS NULL OR pt.status='open');
  group_id:=coalesce(source.work_order_group_id,gen_random_uuid());
- result:=public.create_work_order_assignments(p_request_id,jsonb_build_array(jsonb_build_object('service_location_verified',true,'work_order',to_jsonb(source)||jsonb_build_object('company_id',source.organization_id,'assigned_to',p_tech_id,'start_date',p_date,'start_time',p_start,'end_time',p_end,'work_order_group_id',group_id,'is_recurring_parent',false,'recurrence_rule',NULL),'tasks',coalesce(tasks,'[]'))),NULL);
+ result:=public.create_work_order_assignments(p_request_id,jsonb_build_array(jsonb_build_object('service_location_verified',true,'work_order',to_jsonb(source)||jsonb_build_object('company_id',source.organization_id,'estimated_hours',coalesce(p_estimated_hours,source.estimated_hours),'description',coalesce(p_description,source.description),'assigned_to',p_tech_id,'start_date',p_date,'start_time',p_start,'end_time',p_end,'work_order_group_id',group_id,'is_recurring_parent',false,'recurrence_rule',NULL),'tasks',coalesce(tasks,'[]'))),NULL);
  UPDATE public.work_orders SET work_order_group_id=group_id WHERE id=source.id;
  RETURN result;
 END $$;
-REVOKE ALL ON FUNCTION public.create_scheduled_work_order_copy(uuid,uuid,uuid,date,time,time) FROM PUBLIC,anon;
-GRANT EXECUTE ON FUNCTION public.create_scheduled_work_order_copy(uuid,uuid,uuid,date,time,time) TO authenticated;
+REVOKE ALL ON FUNCTION public.create_scheduled_work_order_copy(uuid,uuid,uuid,date,time,time,numeric,text) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.create_scheduled_work_order_copy(uuid,uuid,uuid,date,time,time,numeric,text) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.split_scheduled_work_order(p_source_id uuid,p_request_id uuid,p_split_type text,p_reason text,p_parts jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
