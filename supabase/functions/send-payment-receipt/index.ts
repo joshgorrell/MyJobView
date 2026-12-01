@@ -56,7 +56,7 @@ Deno.serve(async (req: Request) => {
       if (profileError || !profile?.organization_id) return reply({ error: 'Dealer context unavailable' }, 403);
       const organizationId = profile.organization_id;
       const { data: rows, error: rowsError } = await caller.from('payments')
-        .select('id, invoice_id, organization_id, amount, convenience_fee_amount, payment_method, payment_date, reference_number, invoice:invoices(id, organization_id, contact_id, invoice_number, amount_due)')
+        .select('id, invoice_id, organization_id, amount, convenience_fee_amount, payment_method, payment_date, reference_number, manual_payment_batch_id, invoice:invoices(id, organization_id, contact_id, invoice_number, amount_due)')
         .eq('organization_id', organizationId).in('id', body.paymentIds);
       if (rowsError || !rows) return reply({ error: 'Receipt selection unavailable' }, 404);
       const { data: branding, error: brandingError } = await caller.from('company_settings')
