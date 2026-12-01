@@ -8,6 +8,18 @@ function dayNumber(value: string): number {
   return ms / 86400000;
 }
 
+/** Latest due date that can reach any configured stage on the preview date. */
+export function latestReminderDueDate(asOf: string, offsets: readonly number[]): string | null {
+  const asOfDay = dayNumber(asOf);
+  if (offsets.length === 0) return null;
+  if (offsets.some(offset => !Number.isSafeInteger(offset) || Math.abs(offset) > 365)) {
+    throw new Error('Invalid reminder offset');
+  }
+  const cutoff = new Date((asOfDay - Math.min(...offsets)) * 86400000).toISOString().slice(0, 10);
+  dayNumber(cutoff);
+  return cutoff;
+}
+
 export interface BillingPreviewInvoice {
   id: string;
   dueDate: string | null;
