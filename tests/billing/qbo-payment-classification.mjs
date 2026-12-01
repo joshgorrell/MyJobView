@@ -85,3 +85,13 @@ assert.match(syncPreflight,/\.eq\('contact_id', contact.id\)/);
 assert.doesNotMatch(syncPreflight,/\.insert\(|\.update\(|ensureQboInvoiceAllocation/);
 assert.match(webhook,/if \(!invoice\) throw new Error\('Payment invoice mapping requires reconciliation review'\)/);
 console.log('QBO invoice mapping preflight and incomplete import checks passed');
+
+import { validQboPaymentIdentity as validIdentity } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.equal(validIdentity('123','2024-02-29'),true);
+assert.equal(validIdentity(123,'2026-12-01'),true);
+for(const id of [null,undefined,'','  ',' 123',{},0,1.2]) assert.equal(validIdentity(id,'2026-12-01'),false);
+for(const date of ['2026-02-29','2026-04-31','2026-13-01','0000-01-01','2026-1-1',null]) assert.equal(validIdentity('123',date),false);
+assert.throws(()=>buildRow({organizationId:'a',invoiceId:'i',qboPaymentId:'123',amount:1,date:'2026-02-29'}));
+assert.match(webhook,/if \(!validQboPaymentIdentity\(payment.Id, payment.TxnDate\)\)/);
+assert.match(syncSource,/if \(!validQboPaymentIdentity\(payment.Id, payment.TxnDate\)\)/);
+console.log('QBO payment identity and calendar date checks passed');
