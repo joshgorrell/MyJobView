@@ -174,3 +174,16 @@ assert.equal(priceLine({quantity:2,include_labor:true,package_unit_price:0,labor
 assert.equal(priceLine({quantity:2,include_labor:false,package_unit_price:347.5,labor_hours:1.5,package_labor_rate:100,product:master}),695);
 assert.equal(master.our_price,400);assert.equal(master.default_labor_hours,2);
 console.log('Package-specific pricing and per-unit labor totals preserve master values.');
+
+const packageRowsSource=await readFile('src/components/Proposals/packageProposalRows.ts','utf8');
+const packageRowsAst=ts.createSourceFile('packageProposalRows.ts',packageRowsSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
+const rowsContext=vm.createContext({exports:{}});
+vm.runInContext(handler('buildPackageProposalRows',packageRowsAst),rowsContext);
+const buildRows=rowsContext.buildPackageProposalRows ?? rowsContext.exports.buildPackageProposalRows;
+const configuredPackage={is_active:true,package_price:995,items:[{quantity:2,include_labor:true,package_unit_price:347.5,package_labor_hours:1.5,package_labor_rate:100,package_labor_phase_id:'trim',product:{id:'speaker',is_active:true,our_price:400,cost:150,default_labor_hours:2,labor_phases:{default_price:150},unit:'ea',name:'Speaker',is_taxable:true}}]};
+const packageRows=buildRows(configuredPackage,'proposal',['room-a','room-b','room-a'],'class');
+assert.equal(packageRows.length,2);for(const row of packageRows){assert.equal(row.unit_price,347.5);assert.equal(row.labor_hours,1.5);assert.equal(row.labor_rate,100);assert.equal(row.labor_phase_id,'trim');assert.equal(row.line_total+row.labor_total,995);assert.equal(row.class_id,'class');assert.equal(row.cost,150);}
+assert.equal(buildRows(configuredPackage,'proposal',[],null)[0].room_id,null);
+assert.throws(()=>buildRows({...configuredPackage,package_price:1095},'proposal',[],null),/saved total/);
+assert.equal(configuredPackage.items[0].product.our_price,400);
+console.log('Configured package snapshots expand per selected room without repricing; mismatched legacy totals rejected.');
