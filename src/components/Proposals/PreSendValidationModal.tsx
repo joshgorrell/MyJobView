@@ -83,11 +83,11 @@ export function PreSendValidationModal({
   }, [proposalId, profile?.id, organizationId]);
 
   async function loadTemplates() {
-    const [{data: proposal}, {data: available, error}] = await Promise.all([
+    const [{data: proposal, error: proposalError}, {data: available, error}] = await Promise.all([
       supabase.from('proposals').select('report_template_id,include_promise_page,report_display_overrides').eq('id', proposalId).maybeSingle(),
       supabase.from('proposal_report_templates').select('*').or(`is_personal.eq.false,created_by.eq.${profile?.id}`).order('name'),
     ]);
-    if (error) { setSubmissionError('Unable to load proposal templates.'); return; }
+    if (error || proposalError || !proposal) { setSubmissionError('Unable to load proposal templates.'); return; }
     setIncludePromisePage(proposal?.include_promise_page ?? true);
     setTemplateOverrides(proposal?.report_display_overrides || {});
     const choices = available || [];
@@ -129,6 +129,9 @@ export function PreSendValidationModal({
     const tab = window.open('', '_blank');
     if (!tab) { setSubmissionError('Allow popups to preview the proposal.'); return; }
     tab.document.title = 'Proposal Preview | MyJobView';
+    const base = tab.document.createElement('base');
+    base.href = window.location.origin + '/';
+    tab.document.head.appendChild(base);
     tab.document.body.style.margin = '0';
     tab.document.body.style.background = '#0b1724';
     document.querySelectorAll('link[rel="stylesheet"], style').forEach(node => tab.document.head.appendChild(node.cloneNode(true)));

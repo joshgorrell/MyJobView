@@ -140,6 +140,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // Saved promise preference is authoritative for customers and for staff without an explicit preview override.
+    if (!resolved.can_customize || typeof displayOptions?.includePromisePage !== 'boolean') {
+      options.includePromisePage = proposal.include_promise_page ?? true;
+    }
+
     console.log('Proposal fetched successfully:', proposal.proposal_number);
 
     // Fetch contact info separately
