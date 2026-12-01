@@ -9,7 +9,9 @@ import { formatCurrency } from '../../lib/utils';
 import { Product, ProposalRoom } from '../../lib/types';
 import SinglePageProductForm from '../Products/SinglePageProductForm';
 import ProductSelector from './ProductSelector';
-import ProductDetailPanel, { type ProductDetailPanelData } from '../Products/ProductDetailPanel';
+import { loadSearchPackages, matchesPackageSearch, type ProductPackage } from './InlineProductSearch';
+import { buildPackageProposalRows } from './packageProposalRows';
+import ProductDetailPanel, { ProposalClassPicker, type ProductDetailPanelData } from '../Products/ProductDetailPanel';
 import { CatalogTaxonomyFilters, catalogTaxonomy, type CatalogTaxonomy } from '../Products/CatalogTaxonomyFilters';
 import ConfirmModal from '../ui/ConfirmModal';
 import { createProposalClass } from './proposalClasses';
@@ -74,7 +76,7 @@ export default function AddItemToAreasModal({
   onItemsAdded,
   onRoomsUpdate,
 }: AddItemToAreasModalProps) {
-  const { profile } = useAuth();
+  const { profile, companySettings } = useAuth();
   const canEditProducts = profile?.can_edit_products ?? false;
 
   const [products, setProducts] = useState<(Product & CatalogTaxonomy)[]>([]);
@@ -84,6 +86,15 @@ export default function AddItemToAreasModal({
   const [selectedSubcategory, setSelectedSubcategory] = useState('');
   const [selectedVendor, setSelectedVendor] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [packages, setPackages] = useState<ProductPackage[]>([]);
+  const [selectedPackage, setSelectedPackage] = useState<ProductPackage | null>(null);
+  const [packageClass, setPackageClass] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setPackages([]);
+    if (companySettings?.id) void loadSearchPackages(companySettings.id).then(rows => { if (active) setPackages(rows); }).catch(error => { if (active) notify('Packages could not be loaded.', { theme: 'violet', tone: 'error' }); console.error(error); });
+    return () => { active = false; };
+  }, [companySettings?.id]);
 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -224,7 +235,10 @@ export default function AddItemToAreasModal({
     );
   }).sort((a, b) => modelSearchRank(a) - modelSearchRank(b));
 
+  const filteredPackages = selectedCategory || selectedSubcategory || selectedVendor ? [] : packages.filter(pkg => matchesPackageSearch(pkg, searchQuery));
+
   function handleProductSelect(product: Product) {
+    setSelectedPackage(null);
     setSelectedProduct(product);
     const basePrice = product.unit_price || (product as any).our_price || 0;
     const phase = product.labor_phase_id
@@ -450,6 +464,20 @@ export default function AddItemToAreasModal({
     }
   }
 
+  async function handleSavePackage() {
+    if (!selectedPackage || saving || saved) return;
+    setSaving(true);
+    try {
+      const rows = buildPackageProposalRows(selectedPackage, proposalId, Array.from(selectedRooms), packageClass);
+      const { error } = await supabase.from('proposal_line_items').insert(rows);
+      if (error) throw error;
+      setSaved(true);
+      setTimeout(onItemsAdded, 600);
+    } catch (error: any) {
+      notify('Failed to add package: ' + error.message, { theme: 'violet', tone: 'error' });
+    } finally { setSaving(false); }
+  }
+
   // Live financials
   const lineTotal = form.is_customer_supplied ? 0 : form.quantity * form.unit_price;
   const laborTotalCalc = (form.labor_hours || 0) * form.quantity * (form.labor_rate || 0);
@@ -513,7 +541,7 @@ export default function AddItemToAreasModal({
             <div>
               <h2 className="text-base font-bold text-gray-900 leading-tight">Add Item to Proposal</h2>
               <p className="text-xs text-gray-500 mt-0.5">
-                {selectedProduct ? 'Configure item details and pricing' : 'Search for a product or create a new one'}
+                {selectedPackage ? 'Review saved package details' : selectedProduct ? 'Configure item details and pricing' : 'Search products and packages or create a product'}
               </p>
             </div>
           </div>
@@ -525,17 +553,17 @@ export default function AddItemToAreasModal({
         {/* Content */}
         <div className="min-w-0 p-3 sm:p-4">
           {/* Step 1: Product Selection */}
-          {!selectedProduct ? (
+          {!selectedProduct && !selectedPackage ? (
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1.5">Search Products</label>
+                <label className="block text-xs font-medium text-gray-500 mb-1.5">Search Products &amp; Packages</label>
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    placeholder="Search model #, speaker type, name, SKU..."
+                    placeholder="Search model #, product, package, SKU..."
                     className="w-full pl-10 pr-4 py-2 bg-white border border-gray-300 rounded-lg text-gray-900 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
                     autoFocus
                   />
@@ -554,6 +582,13 @@ export default function AddItemToAreasModal({
                 </button>
               )}
 
+              {filteredPackages.length > 0 && <div className="border border-gray-200 rounded-lg bg-white divide-y divide-gray-100">
+                {filteredPackages.map(pkg => <button key={pkg.id} type="button" onClick={() => { setSelectedPackage(pkg); setPackageClass(null); }} className="w-full p-3 text-left flex items-start gap-3 hover:bg-blue-50">
+                  <Package className="w-4 h-4 text-amber-600 shrink-0 mt-1" />
+                  <div className="min-w-0 flex-1"><div className="font-semibold text-gray-900 break-words">{pkg.package_name}</div><div className="text-xs text-gray-500">Package · {pkg.package_sku || ''} {pkg.items?.length} items</div></div>
+                  <span className="text-sm font-medium text-gray-900 shrink-0">{formatCurrency(Number(pkg.package_price ?? 0))}</span>
+                </button>)}
+              </div>}
               <div className="border border-gray-200 rounded-lg bg-white">
                 {loading ? (
                   <div className="p-8 text-center text-gray-400 text-sm">Loading products...</div>
@@ -596,7 +631,7 @@ export default function AddItemToAreasModal({
             <div className="space-y-4">
               {/* Back to search */}
               <button
-                onClick={() => { setSelectedProduct(null); setMasterProduct(null); setPendingAccessories([]); }}
+                onClick={() => { setSelectedProduct(null); setSelectedPackage(null); setMasterProduct(null); setPendingAccessories([]); }}
                 className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-700 font-medium transition-colors"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />Back to Search
@@ -685,6 +720,13 @@ export default function AddItemToAreasModal({
                 </div>
               </div>
 
+              {selectedPackage && <section className="rounded-lg border border-gray-200 p-4 space-y-3">
+                <h3 className="font-semibold text-gray-900">{selectedPackage.package_name}</h3>
+                <p className="text-xs text-gray-500">Saved package pricing and labor will be copied as configured, once per selected area.</p>
+                <ProposalClassPicker classes={classes} value={packageClass} onChange={setPackageClass} onCreateClass={profile?.role === 'admin' ? handleCreateClass : undefined} />
+                {selectedPackage.items?.map(item => <div key={item.id} className="border-t border-gray-200 py-2 text-sm text-gray-900"><div className="font-medium break-words">{item.product?.manufacturer_model_number || item.product?.sku || item.product?.name}</div><div>{item.quantity} × {formatCurrency(Number(item.package_unit_price ?? item.product?.our_price ?? 0))}</div>{item.include_labor && <div className="text-xs text-gray-500">Labor: {item.package_labor_hours ?? item.product?.default_labor_hours ?? 0}h per unit × {formatCurrency(Number(item.package_labor_rate ?? item.product?.labor_phases?.default_price ?? 0))}/hr</div>}</div>)}
+              </section>}
+
               {/* Product Detail Panel — same component as Edit Item Details */}
               {panelData && (
                 <ProductDetailPanel
@@ -699,7 +741,7 @@ export default function AddItemToAreasModal({
               )}
 
               {/* Customer Supplied Banner */}
-              {form.is_customer_supplied && (
+              {selectedProduct && form.is_customer_supplied && (
                 <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
                   <Package className="w-4 h-4 text-amber-500 flex-shrink-0" />
                   <p className="text-xs text-amber-700 font-medium">
@@ -709,7 +751,7 @@ export default function AddItemToAreasModal({
               )}
 
               {/* Accessories Section */}
-              <div className="border border-gray-200 rounded-lg overflow-hidden">
+              {selectedProduct && <div className="border border-gray-200 rounded-lg overflow-hidden">
                 <div className="flex items-center justify-between px-4 py-2.5 bg-gray-50 border-b border-gray-200">
                   <div>
                     <h3 className="text-sm font-semibold text-gray-900">Accessories &amp; Add-ons</h3>
@@ -769,7 +811,7 @@ export default function AddItemToAreasModal({
                     </div>
                   )}
                 </div>
-              </div>
+              </div>}
 
             </div>
           )}
@@ -778,6 +820,7 @@ export default function AddItemToAreasModal({
         {/* Footer */}
         <div className="sticky bottom-0 z-10 px-3 sm:px-5 py-3 border-t border-gray-200 bg-gray-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-4">
+            {selectedPackage && <div><div className="text-xs text-gray-500 uppercase tracking-wide">Package total</div><div className="text-xl font-bold text-gray-900">{formatCurrency(Number(selectedPackage.package_price ?? 0) * Math.max(1, selectedRooms.size))}</div></div>}
             {selectedProduct && (
               <div>
                 <div className="text-xs text-gray-500 uppercase tracking-wide">{selectedRooms.size > 1 ? `Total for ${selectedRooms.size} areas` : 'Line Total'}</div>
@@ -795,9 +838,9 @@ export default function AddItemToAreasModal({
             >
               Cancel
             </button>
-            {selectedProduct && (
+            {(selectedProduct || selectedPackage) && (
               <button
-                onClick={handleSave}
+                onClick={selectedPackage ? handleSavePackage : handleSave}
                 disabled={saving || saved || creatingArea}
                 className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-sm ${
                   saved ? 'bg-green-600 text-white'
