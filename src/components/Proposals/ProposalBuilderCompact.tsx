@@ -3827,18 +3827,18 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             ) : (
               <div style={{ paddingBottom: 'calc(6rem + env(safe-area-inset-bottom))' }}>
                 {/* Collapse/Expand All Button */}
-                <div className="bg-canvas border-b border-subtle px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-secondary" role="group" aria-label="Group proposal items">
-                    <label className="flex items-center gap-1.5"><input type="checkbox" checked={groupByRoom} onChange={e => setGroupByRoom(e.target.checked)} />By Room</label>
-                    <label className="flex items-center gap-1.5"><input type="checkbox" checked={groupByClass} onChange={e => setGroupByClass(e.target.checked)} />By Class</label>
+                <div className="bg-canvas border-b border-subtle px-2 sm:px-3 py-1 sm:py-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+                  <div className="flex flex-wrap items-center gap-1 sm:gap-3 text-xs text-secondary" role="group" aria-label="Group proposal items">
+                    <label className="flex items-center gap-1.5 px-2 py-2 sm:p-0 rounded"><input type="checkbox" checked={groupByRoom} onChange={e => setGroupByRoom(e.target.checked)} />By Room</label>
+                    <label className="flex items-center gap-1.5 px-2 py-2 sm:p-0 rounded"><input type="checkbox" checked={groupByClass} onChange={e => setGroupByClass(e.target.checked)} />By Class</label>
                   </div>
-                  <div className="text-xs text-muted">
+                  <div className="hidden sm:block text-xs text-muted">
                     {rooms.length > 0 ? `${rooms.length} ${rooms.length === 1 ? 'Area' : 'Areas'}` : 'Unassigned Items'}
                   </div>
                   <button
                     disabled={!groupByRoom}
                     onClick={() => expandedRooms.size === 0 ? expandAllRooms() : collapseAllRooms()}
-                    className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 px-2 py-1 rounded hover:bg-elevated transition-colors"
+                    className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 px-2 py-2 sm:py-1 rounded hover:bg-elevated transition-colors"
                     title={expandedRooms.size === 0 ? 'Expand All Areas' : 'Collapse All Areas'}
                   >
                     {expandedRooms.size === 0 ? (
@@ -3987,10 +3987,13 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         <tr className={`bg-surface/50 border-t-2 border-subtle cursor-pointer hover:bg-surface/70 transition-colors ${room.id === '__unassigned__' ? 'border-amber-700/40' : ''}`}>
                           <td colSpan={visibleColumns.size + 2} className="py-3 px-3">
                             <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
+                              <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                                 <button
                                   onClick={() => toggleRoomExpanded(room.id)}
-                                  className="p-1 hover:bg-elevated rounded transition-colors"
+                                  type="button"
+                                  aria-expanded={room.id === '__unassigned__' || expandedRooms.has(room.id)}
+                                  disabled={room.id === '__unassigned__'}
+                                  className="p-2 sm:p-1 shrink-0 hover:bg-elevated rounded transition-colors disabled:opacity-60"
                                   title={expandedRooms.has(room.id) ? 'Collapse Area' : 'Expand Area'}
                                 >
                                   {expandedRooms.has(room.id) ? (
@@ -4000,14 +4003,14 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                   )}
                                 </button>
                                 <h3
-                                  className={`text-sm font-semibold ${room.id === '__unassigned__' ? 'text-amber-400' : 'text-blue-400'}`}
-                                  onClick={() => toggleRoomExpanded(room.id)}
+                                  className={`min-w-0 break-words text-sm font-semibold ${room.id === '__unassigned__' ? 'text-amber-400' : 'text-blue-400'}`}
+                                  onClick={() => { if (room.id !== '__unassigned__') toggleRoomExpanded(room.id); }}
                                 >
                                   {room.name}
                                 </h3>
 
                                 {room.id !== '__unassigned__' && room.description && room.show_scope && (
-                                  <span className="text-xs text-muted italic">
+                                  <span className="hidden sm:inline text-xs text-muted italic">
                                     {room.description}
                                   </span>
                                 )}
@@ -4033,10 +4036,10 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                 </button>
                                 )}
                                 {room.id === '__unassigned__' && (
-                                  <span className="text-xs text-amber-600 italic">No area assigned</span>
+                                  <span className="hidden sm:inline text-xs text-amber-600 italic">No area assigned</span>
                                 )}
                               </div>
-                              <span className="text-xs text-muted">
+                              <span className="shrink-0 text-right text-xs text-muted">
                                 {topLevelItems.length} items
                                 {room.line_items.length > topLevelItems.length && (
                                   <span className="text-gray-600"> ({room.line_items.length - topLevelItems.length} nested)</span>
