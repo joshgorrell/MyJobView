@@ -268,7 +268,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
         if (!active) return;
         setLoadingLocations(false);
         if (error) {
-          setLocationError('Unable to load saved sites. You can still enter the job address.');
+          setLocationError('Unable to load saved sites. Reopen this form to retry.');
           return;
         }
         const next = (data || []) as CustomerLocation[];
@@ -297,7 +297,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
     setFormData(prev => ({
       ...prev,
       customer_location_id: site?.id || null,
-      job_location_address: site?.street_address || (site ? '' : originalContact?.street_address || ''),
+      job_location_address: site ? [site.street_address, site.address_line_2].filter(Boolean).join(', ') : originalContact?.street_address || '',
       job_location_city: site?.city || (site ? '' : originalContact?.city || ''),
       job_location_state: site?.state || (site ? '' : originalContact?.state || ''),
       job_location_zip: site?.zip_code || (site ? '' : originalContact?.zip_code || ''),
@@ -1070,8 +1070,8 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
                       className="w-full min-w-0 px-3 py-2.5 bg-surface border border-strong rounded-lg text-base text-primary">
                       {formData.customer_location_id && !locations.some(site => site.id === formData.customer_location_id) && <option value={formData.customer_location_id}>Current request site</option>}
                       {!isEditMode && requestType === 'service' && <option value="__choose__" disabled>Select service location (required)</option>}
-                      <option value="">Customer address{!locations.some(site => site.is_default) ? ' (Default)' : ''}</option>
-                      {locations.map(site => <option key={site.id} value={site.id}>{site.name}{site.is_default ? ' (Default)' : ''}</option>)}
+                      <option value="">Customer address (Default)</option>
+                      {locations.map(site => <option key={site.id} value={site.id}>{site.name} — {site.street_address}, {site.city}</option>)}
                     </select>
                   ) : <p className="text-sm font-medium text-secondary py-3">Customer address</p>}
                 </div>
