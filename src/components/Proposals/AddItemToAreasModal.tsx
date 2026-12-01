@@ -1,6 +1,6 @@
 import { notify } from '../../lib/feedback';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createWorkspacePortal as createPortal } from '../ui/workspacePortal';
 import { X, Package, Plus, Check, Loader2, Copy, ArrowLeft, Search, Pencil } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -96,6 +96,7 @@ export default function AddItemToAreasModal({
     return () => { active = false; };
   }, [companySettings?.id]);
 
+  const packageSaveLock = useRef(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [masterProduct, setMasterProduct] = useState<MasterProductFull | null>(null);
@@ -465,7 +466,8 @@ export default function AddItemToAreasModal({
   }
 
   async function handleSavePackage() {
-    if (!selectedPackage || saving || saved) return;
+    if (!selectedPackage || packageSaveLock.current || saving || saved) return;
+    packageSaveLock.current = true;
     setSaving(true);
     try {
       const rows = buildPackageProposalRows(selectedPackage, proposalId, Array.from(selectedRooms), packageClass);
@@ -474,6 +476,7 @@ export default function AddItemToAreasModal({
       setSaved(true);
       setTimeout(onItemsAdded, 600);
     } catch (error: any) {
+      packageSaveLock.current = false;
       notify('Failed to add package: ' + error.message, { theme: 'violet', tone: 'error' });
     } finally { setSaving(false); }
   }
