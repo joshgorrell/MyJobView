@@ -49,6 +49,10 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [previewSelection, setPreviewSelection] = useState<{ contactId: string; paymentIds: string[] } | null>(null);
+  const [receiptPreview, setReceiptPreview] = useState<{ selection: NonNullable<typeof previewSelection>; html: string } | null>(null);
+  const [previewError, setPreviewError] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [contactEmail, setContactEmail] = useState('');
   const [sendReceipt, setSendReceipt] = useState(false);
   const [customMessage, setCustomMessage] = useState('');
@@ -67,6 +71,9 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       setLoading(true);
       setError('');
       setSavedNotice(null);
+      setPreviewSelection(null);
+      setReceiptPreview(null);
+      setPreviewError('');
       setLoadedContactId(null);
       setLoadedOrganizationId(null);
       setInvoices([]);
@@ -245,6 +252,12 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       const paymentByInvoice = confirmedPaymentIds(rows.map(row => row.id), recorded);
       if (!paymentByInvoice) throw new Error('Payment confirmation incomplete');
 
+      if (convenienceFee > 0) {
+        setPreviewSelection({ contactId, paymentIds: [...paymentByInvoice.values()] });
+        setSavedNotice('Payment recorded. You can preview the combined receipt. Receipt delivery for fee-bearing payments remains unavailable.');
+        return;
+      }
+
       if (convenienceFee === 0 && sendReceipt && contactEmail) {
         const bulkSummary = rows.map(row => ({
           paymentId: paymentByInvoice.get(row.id),
@@ -315,6 +328,23 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
     }
   }
 
+  async function loadReceiptPreview() {
+    if (!previewSelection || previewSelection.contactId !== contactId || previewLoading) return;
+    setPreviewLoading(true);
+    setPreviewError('');
+    try {
+      const { data, error: previewFailure } = await supabase.functions.invoke('send-payment-receipt', {
+        body: { bulkMode: true, previewOnly: true, contactId: previewSelection.contactId, paymentIds: previewSelection.paymentIds },
+      });
+      if (previewFailure || data?.previewOnly !== true || typeof data.html !== 'string') throw new Error('Preview unavailable');
+      setReceiptPreview({ selection: previewSelection, html: data.html });
+    } catch {
+      setPreviewError('Receipt preview unavailable. The payment is already recorded; review payment history before trying again.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
   function requestClose() {
     if (!submittingRef.current) onClose();
   }
@@ -327,6 +357,15 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       <div role="dialog" aria-modal="true" aria-label="Payment recorded" className="w-full max-w-md bg-white rounded-2xl p-6 shadow-xl">
         <h2 className="text-lg font-bold text-gray-900">Payment recorded</h2>
         <p role="status" className="mt-3 text-sm text-gray-700">{savedNotice}</p>
+        {previewSelection?.contactId === contactId && (
+          <div className="mt-4 space-y-3">
+            <button type="button" disabled={previewLoading} onClick={loadReceiptPreview} className="w-full rounded-xl border border-gray-300 py-2 font-semibold">
+              {previewLoading ? 'Loading preview…' : 'Preview receipt (no email)'}
+            </button>
+            {previewError && <p role="alert" className="text-sm text-red-700">{previewError}</p>}
+            {receiptPreview && receiptPreview.selection === previewSelection && <iframe title="Recorded payment receipt preview" sandbox="" referrerPolicy="no-referrer" srcDoc={receiptPreview.html} className="w-full h-64 border rounded-lg" />}
+          </div>
+        )}
         <button type="button" onClick={completion.finish} className="mt-5 w-full rounded-xl bg-green-600 text-white py-3 font-semibold">Continue</button>
       </div>
     </div>
