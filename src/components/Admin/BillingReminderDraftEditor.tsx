@@ -1,17 +1,22 @@
-import { composeBillingDraftPreview, draftPreviewBalanceCents } from '../../lib/billingDraftPreview';
+import { composeBillingDraftPreview, draftPreviewBalanceCents, describeDraftPreviewContacts } from '../../lib/billingDraftPreview';
 import { formatDateInTimezone } from '../../lib/timezoneUtils';
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { BILLING_TEMPLATE_DEFAULTS, validateBillingTemplates, renderBillingTemplatePreview, type BillingTemplate } from '../../lib/billingReminderTemplates';
 
 export function BillingReminderDraftEditor({ organizationId }: { organizationId: string }) {
+  return <BillingReminderDraftEditorScoped key={organizationId} organizationId={organizationId}/>;
+}
+
+function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: string }) {
+  const [contactReadiness,setContactReadiness]=useState<ReturnType<typeof describeDraftPreviewContacts>>(new Map());
   const [templates,setTemplates]=useState<BillingTemplate[]>([]);
   const [days,setDays]=useState(7);
   const [accountPreview,setAccountPreview]=useState<ReturnType<typeof composeBillingDraftPreview>|null>(null);
   const [previewBusy,setPreviewBusy]=useState(false);
   const [pendingContacts,setPendingContacts]=useState<string[]>([]);
   async function previewAccounts(){
-    setAccountPreview(null);setPendingContacts([]);setError('');setPreviewBusy(true);
+    setAccountPreview(null);setPendingContacts([]);setContactReadiness(new Map());setError('');setPreviewBusy(true);
     try{
       validateBillingTemplates(templates);
       const {data,error,count}=await supabase.from('invoices').select('id,organization_id,contact_id,due_date,status,amount_due,portal_visible,security_billing_cycle_id',{count:'exact'}).eq('organization_id',organizationId).eq('portal_visible',true).in('status',['submitted','sent','partial','overdue']).gt('amount_due',0).is('security_billing_cycle_id',null).order('id').limit(101);
@@ -24,6 +29,9 @@ export function BillingReminderDraftEditor({ organizationId }: { organizationId:
 
       const contacts=[...new Set((data??[]).map(i=>i.contact_id).filter((id):id is string=>Boolean(id)))];
       if(contacts.length){
+        const {data:contactRows,error:contactError}=await supabase.from('contacts').select('id,organization_id,email').eq('organization_id',organizationId).in('id',contacts);
+        if(contactError)throw new Error('Contact information unavailable. Cannot preview accounts.');
+        setContactReadiness(describeDraftPreviewContacts(organizationId,contacts,contactRows??[]));
         const {data:pending,error:pendingError,count:pendingCount}=await supabase.from('pending_payments')
           .select('contact_id',{count:'exact'}).eq('organization_id',organizationId).eq('payment_type','invoice')
           .eq('status','awaiting_payment').in('contact_id',contacts).limit(1001);
@@ -91,7 +99,7 @@ export function BillingReminderDraftEditor({ organizationId }: { organizationId:
       {accountPreview&&<div className="rounded border p-3 space-y-2">
         <p className="font-medium">Illustrative candidates: {accountPreview.length} accounts</p>
         <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Payment settlement, disputes, prior reminders are not yet verified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
-        {accountPreview.map(a=><div key={a.contactId} className="border-t py-2 text-sm">{a.invoices.length} invoice(s) · {new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(a.balanceCents/100)} · Stage {a.stage} · {pendingContacts.includes(a.contactId)?'Pending payment — hold':'History unavailable — hold'}</div>)}
+        {accountPreview.map(a=><div key={a.contactId} className="border-t py-2 text-sm">{a.invoices.length} invoice(s) · {new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(a.balanceCents/100)} · Stage {a.stage} · {pendingContacts.includes(a.contactId)?'Pending payment — hold':contactReadiness.get(a.contactId)==='missing-email'?'Missing email — hold':contactReadiness.get(a.contactId)!=='email-on-file'?'Contact unavailable — hold':'History unavailable — hold'}</div>)}
       </div>}
       {message&&<p role="status" className="text-green-700">{message}</p>}
     </fieldset>}

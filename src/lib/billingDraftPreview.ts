@@ -29,3 +29,15 @@ export function draftPreviewBalanceCents(value: unknown): number {
   if (cents > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Invalid invoice balance');
   return Number(cents);
 }
+
+/** A preview contact snapshot is descriptive only; never authorizes delivery. */
+export function describeDraftPreviewContacts(organizationId: string, contactIds: readonly string[], rows: readonly {id:string; organization_id:string; email:string|null}[]) {
+  const expected = new Set(contactIds);
+  const descriptions = new Map<string, 'email-on-file' | 'missing-email' | 'contact-unavailable'>();
+  for (const row of rows) {
+    if (row.organization_id !== organizationId || !expected.has(row.id) || descriptions.has(row.id)) throw new Error('Invalid preview contact scope');
+    descriptions.set(row.id, row.email?.trim() ? 'email-on-file' : 'missing-email');
+  }
+  for (const id of expected) if (!descriptions.has(id)) descriptions.set(id, 'contact-unavailable');
+  return descriptions;
+}
