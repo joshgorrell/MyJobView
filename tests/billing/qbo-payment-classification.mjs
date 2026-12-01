@@ -100,3 +100,9 @@ const pendingSync=syncSource.slice(syncSource.indexOf('async function processPen
 assert.match(pendingSync,/\.from\('pending_payments'\)\s*\.select\('\*'\)\s*\.eq\('organization_id', organizationId\)/);
 assert.match(pendingSync,/if \(pendingError\) throw pendingError/);
 console.log('Dealer-scoped pending payment lookup checks passed');
+
+for(const errorName of ['existingError','insertError','subscriptionError','contractError','completionError']) assert.match(pendingSync,new RegExp('if \\('+errorName+'\\) throw '+errorName));
+assert.match(pendingSync,/\.eq\('subscription_id', pendingPayment.related_id\)/);
+assert.match(pendingSync,/\.eq\('contact_id', contactId\)/);
+assert.match(pendingSync,/Pending payment type requires reconciliation review/);
+console.log('Pending payment downstream error propagation checks passed');
