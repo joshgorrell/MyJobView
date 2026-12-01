@@ -124,7 +124,7 @@ async function syncPaymentData(
 
     const classified = classifyInvoiceOnlyQboPayment(payment);
     if (!classified.ok) throw new Error(`Payment requires allocation review: ${classified.reason}`);
-    let linked = 0;
+    const mappedAllocations: { invoiceId: string; qboInvoiceId: string; amount: number }[] = [];
     for (const allocation of classified.allocations) {
         const qboInvoiceId = allocation.invoiceId;
         const amount = allocation.principalCents / 100;
@@ -138,23 +138,27 @@ async function syncPaymentData(
           .maybeSingle();
 
         if (invoiceError) throw invoiceError;
-        if (!invoice) continue;
+        if (!invoice) throw new Error('Payment invoice mapping requires reconciliation review');
+        mappedAllocations.push({ invoiceId: invoice.id, qboInvoiceId, amount });
+    }
 
+    let linked = 0;
+    for (const { invoiceId, qboInvoiceId, amount } of mappedAllocations) {
         const recorded = await ensureQboInvoiceAllocation(amount, async () => {
           const { data, error } = await supabase.from('payments').select('id, amount, convenience_fee_amount')
-            .eq('organization_id', organizationId).eq('invoice_id', invoice.id).eq('qbo_payment_id', qboPaymentId).maybeSingle();
+            .eq('organization_id', organizationId).eq('invoice_id', invoiceId).eq('qbo_payment_id', qboPaymentId).maybeSingle();
           if (error) throw error;
           return data;
         }, async () => {
           const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
-            organizationId, invoiceId: invoice.id, qboPaymentId, amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
+            organizationId, invoiceId: invoiceId, qboPaymentId, amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
           })).select('id').maybeSingle();
           if (error && error.code !== '23505') throw error;
           return { id: data?.id ?? null, conflict: error?.code === '23505' };
         });
         if (recorded.inserted) await upsertEntityMapping(supabase, organizationId, 'payment', recorded.id, qboPaymentId, payment.SyncToken);
 
-        await reconcileInvoiceBalance(supabase, connection, organizationId, invoice.id, qboInvoiceId);
+        await reconcileInvoiceBalance(supabase, connection, organizationId, invoiceId, qboInvoiceId);
         await processPendingPayment(supabase, organizationId, contact.id, qboInvoiceId, payment, amount);
         linked++;
     }
