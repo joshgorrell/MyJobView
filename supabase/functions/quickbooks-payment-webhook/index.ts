@@ -261,9 +261,8 @@ async function processPaymentEvent(
           .maybeSingle();
 
         if (invoiceError) throw invoiceError;
-        if (invoice) {
-          await recordInvoicePayment(supabase, connection.organization_id, contact.id, invoice.id, payment, amount);
-        }
+        if (!invoice) throw new Error('Payment invoice mapping requires reconciliation review');
+        await recordInvoicePayment(supabase, connection.organization_id, contact.id, invoice.id, payment, amount);
       }
   }
 
