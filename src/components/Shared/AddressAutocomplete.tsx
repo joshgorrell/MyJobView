@@ -27,11 +27,9 @@ export function AddressAutocomplete({
   className = '',
   required = false
 }: AddressAutocompleteProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const onChangeRef = useRef(onChange);
-  const valueRef = useRef(value);
   onChangeRef.current = onChange;
-  valueRef.current = value;
   const [isScriptLoaded, setIsScriptLoaded] = useState(false);
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [hasError, setHasError] = useState(false);
@@ -130,43 +128,15 @@ export function AddressAutocomplete({
   }, [apiKey]);
 
   useEffect(() => {
-    if (!isScriptLoaded || !containerRef.current) {
-      return;
-    }
-
-    // Wait for google.maps.places to be available
-    if (!window.google?.maps?.places?.Autocomplete) {
-      console.warn('Google Places Autocomplete not yet available');
-      return;
-    }
-
+    const inputElement = inputRef.current;
+    if (!isScriptLoaded || !inputElement || hasError || !window.google?.maps?.places?.Autocomplete) return;
     try {
-      // Create input element
-      const inputElement = document.createElement('input');
-      inputElement.type = 'text';
-      inputElement.value = valueRef.current || '';
-      inputElement.placeholder = placeholder;
-      inputElement.className = className;
-      if (required) {
-        inputElement.required = true;
-      }
-
-      // Clear container and append input
-      containerRef.current.innerHTML = '';
-      containerRef.current.appendChild(inputElement);
-
       // Create autocomplete
       const autocomplete = new window.google.maps.places.Autocomplete(inputElement, {
         fields: ['address_components', 'formatted_address'],
         types: ['address'],
         componentRestrictions: { country: 'us' }
       });
-
-      // Handle manual input
-      const handleInput = (e: Event) => {
-        const target = e.target as HTMLInputElement;
-        onChangeRef.current(target.value);
-      };
 
       // Handle place selection
       const handlePlaceChanged = () => {
@@ -221,71 +191,28 @@ export function AddressAutocomplete({
         });
       };
 
-      inputElement.addEventListener('input', handleInput);
-      autocomplete.addListener('place_changed', handlePlaceChanged);
+      const listener = autocomplete.addListener('place_changed', handlePlaceChanged);
 
       return () => {
-        inputElement.removeEventListener('input', handleInput);
-        window.google.maps.event.clearInstanceListeners(autocomplete);
-        if (containerRef.current) {
-          containerRef.current.innerHTML = '';
-        }
+        listener.remove();
+        autocomplete.unbindAll?.();
       };
     } catch (error) {
       console.error('Error creating place autocomplete:', error);
       setHasError(true);
     }
-  }, [isScriptLoaded, placeholder, className, required]);
-
-  // Separate effect to update value without recreating the input
-  useEffect(() => {
-    if (!containerRef.current) return;
-
-    const inputElement = containerRef.current.querySelector('input');
-    if (inputElement && inputElement.value !== (value || '')) {
-      // Synchronize external changes, including selected suggestions.
-      inputElement.value = value || '';
-    }
-  }, [value]);
-
-  if (!apiKey) {
-    return (
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className={className}
-        required={required}
-      />
-    );
-  }
-
-  if (hasError) {
-    return (
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className={className}
-        required={required}
-      />
-    );
-  }
+  }, [isScriptLoaded, hasError]);
 
   return (
-    <div ref={containerRef} className={className}>
-      {!isScriptLoaded && (
-        <input
-          type="text"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          className={className}
-          required={required}
-        />
-      )}
-    </div>
+    <input
+      ref={inputRef}
+      type="text"
+      value={value || ''}
+      onChange={e => onChange(e.target.value)}
+      placeholder={placeholder}
+      className={className}
+      required={required}
+      autoComplete="street-address"
+    />
   );
 }
