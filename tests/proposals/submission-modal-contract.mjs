@@ -14,3 +14,6 @@ assert.ok(modal.includes('proposal_approval_days'));
 assert.ok(modal.indexOf('Proposal Expiration') > modal.indexOf('>Delivery</h3>'));
 assert.ok(builder.includes("Boolean(proposal.is_portal_visible) : true"));
 console.log('Proposal submission source contracts passed');
+
+assert.ok(modal.includes('max-h-[40dvh] md:max-h-none md:w-72'), 'Mobile settings must leave room for document preview');
+assert.ok(modal.includes('disabled={locked || savingCopy} onClick={() => setTemplateOverrides({})}>Discard changes'), 'Submitted settings cannot be discarded');
