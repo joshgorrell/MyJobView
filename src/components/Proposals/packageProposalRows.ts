@@ -11,7 +11,8 @@ export function buildPackageProposalRows(pkg: ProductPackage, proposalId: string
     const cost = Number(product.cost ?? 0);
     const hours = item.include_labor ? Number(item.package_labor_hours ?? product.default_labor_hours ?? 0) : 0;
     const rate = item.include_labor ? Number(item.package_labor_rate ?? product.labor_phases?.default_price ?? 0) : 0;
-    const phase = item.include_labor ? (item.package_labor_phase_id ?? product.labor_phase_id ?? null) : null;
+    const savedPhase = item.package_labor_hours != null ? item.package_labor_phase_id : product.labor_phase_id;
+    const phase = item.include_labor ? savedPhase ?? null : null;
     if (![quantity, price, cost, hours, rate].every(Number.isFinite) || quantity <= 0 || [price,cost,hours,rate].some(value => value < 0)) throw new Error('Package contains invalid pricing or quantities');
     return {
       product_id: product.id, description: product.description || product.name, quantity,
