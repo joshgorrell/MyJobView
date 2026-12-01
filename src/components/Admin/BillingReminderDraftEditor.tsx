@@ -1,3 +1,4 @@
+import { latestReminderDueDate } from '../../lib/billingReminderPreview';
 import { composeBillingDraftPreview, draftPreviewBalanceCents, describeDraftPreviewContacts, draftPreviewHoldReasons } from '../../lib/billingDraftPreview';
 import { formatDateInTimezone } from '../../lib/timezoneUtils';
 import { useEffect, useState } from 'react';
@@ -20,13 +21,20 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
     setAccountPreview(null);setPreviewDate(null);setPendingContacts([]);setContactReadiness(new Map());setError('');setPreviewBusy(true);
     try{
       validateBillingTemplates(templates);
-      const {data,error,count}=await supabase.from('invoices').select('id,organization_id,contact_id,due_date,status,amount_due,portal_visible,security_billing_cycle_id',{count:'exact'}).eq('organization_id',organizationId).eq('portal_visible',true).in('status',['submitted','sent','partial','overdue']).gt('amount_due',0).is('security_billing_cycle_id',null).order('id').limit(101);
-      if(error)throw error;
-      if(count===null||count!==(data??[]).length||count>100)throw new Error('Invoice preview is incomplete or exceeds 100 invoices. No account totals will be displayed.');
       const {data:dealer,error:timezoneError}=await supabase.from('organizations').select('timezone').eq('id',organizationId).single();
       if(timezoneError||!dealer?.timezone)throw new Error('Dealer timezone unavailable. Cannot calculate reminder stages.');
       const asOf=formatDateInTimezone(new Date().toISOString(),dealer.timezone);
       if(!asOf)throw new Error('Invalid dealer timezone.');
+
+      const cutoff = latestReminderDueDate(asOf, templates.map(template => template.offset));
+      if (cutoff === null) {
+        setAccountPreview(composeBillingDraftPreview({ organizationId, minimumDays: days, templates }, [], [], asOf));
+        setPreviewDate(asOf);
+        return;
+      }
+      const {data,error,count}=await supabase.from('invoices').select('id,organization_id,contact_id,due_date,status,amount_due,portal_visible,security_billing_cycle_id',{count:'exact'}).eq('organization_id',organizationId).eq('portal_visible',true).in('status',['submitted','sent','partial','overdue']).gt('amount_due',0).lte('due_date',cutoff).is('security_billing_cycle_id',null).order('id').limit(101);
+      if(error)throw error;
+      if(count===null||count!==(data??[]).length||count>100)throw new Error('Invoice preview is incomplete or exceeds 100 invoices. No account totals will be displayed.');
 
       const contacts=[...new Set((data??[]).map(i=>i.contact_id).filter((id):id is string=>Boolean(id)))];
       if(contacts.length){
