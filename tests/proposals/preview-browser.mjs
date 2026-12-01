@@ -85,5 +85,37 @@ try {
  await page.setViewportSize({width:390,height:844});
  assert.equal(await rowDisplay(),'grid','Phone retains responsive item cards');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ // Exercise the phone-specific rules with the same row attributes as the builder.
+ await page.locator('#areas').evaluate(el=>el.style.display='none');
+ const item = page.locator('tbody tr');
+ await item.evaluate(el=>{
+   el.dataset.mobileItem='true';el.dataset.mobileExpanded='false';
+   el.lastElementChild.innerHTML='<button class="proposal-mobile-details" aria-expanded="false">Edit / details</button><div class="proposal-item-actions"><button>Remove</button></div>';
+   el.querySelector('.proposal-mobile-details').addEventListener('click',e=>{
+     const expanded=el.dataset.mobileExpanded==='false';
+     el.dataset.mobileExpanded=String(expanded);e.currentTarget.setAttribute('aria-expanded',String(expanded));
+   });
+ });
+ for(const width of [320,375,390,430]){
+   await page.setViewportSize({width,height:844});
+   assert.equal(await item.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),6);
+   assert.equal(await item.locator('[data-column="laborHrs"]').isVisible(),false);
+   assert.equal(await item.locator('[data-column="lineTotal"]').isVisible(),true);
+   const details=item.locator('.proposal-mobile-details');
+   assert.ok((await details.boundingBox()).height>=44);
+   await details.click();
+   assert.equal(await item.locator('[data-column="laborHrs"]').isVisible(),true);
+   assert.equal(await item.locator('.proposal-item-actions').isVisible(),true);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await details.click();
+   assert.equal(await item.locator('.proposal-item-actions').isVisible(),false);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ }
+ await page.setViewportSize({width:820,height:1180});
+ assert.equal(await item.locator('.proposal-mobile-details').isVisible(),false);
+ assert.equal(await item.locator('[data-column="laborHrs"]').isVisible(),true);
+ await page.setViewportSize({width:1366,height:900});
+ assert.equal(await rowDisplay(),'table-row');
+ assert.equal(await item.locator('[data-column="laborHrs"]').isVisible(),true);
  console.log('Proposal grid retains desktop rows when Areas opens; narrow tablet and phone retain responsive cards');
 } finally {await browser?.close();server.close();await rm(dir,{recursive:true,force:true});}
