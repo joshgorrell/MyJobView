@@ -5,8 +5,8 @@ const browser=await chromium.launch({headless:true});
 const kinds=['sales-lead','service','feedback','chat','portal','analytics'];
 const ids=Object.fromEntries(kinds.map((k,i)=>[k,'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0')]));
 try{
- for(const width of [375,1280]){
- const page=await browser.newPage({viewport:{width,height:900}});
+ for(const [width,height] of [[320,568],[375,667],[390,844],[430,932],[768,1024],[834,1194],[1194,834],[1280,900],[1920,1080]]){
+ const page=await browser.newPage({viewport:{width,height}});
  const submissions=[];let failService=true;
  await page.addInitScript(()=>{window.turnstile={render(_container,options){queueMicrotask(()=>options.callback('synthetic-proof'));return 'test-widget';},remove(){}};});
  let views=0;const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -34,7 +34,9 @@ try{
  if(kind==='analytics'){await page.waitForFunction(()=>document.readyState==='complete');await page.waitForTimeout(300);continue;}
  const expected=kind==='combined'?5:1;
  await page.waitForFunction(n=>Array.from(document.querySelectorAll('main>div')).filter(x=>x.shadowRoot).length===n,expected);
- assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'horizontal overflow '+kind);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`horizontal overflow ${kind} at ${width}x${height}`);
+ const overflow=await page.evaluate(()=>Array.from(document.querySelectorAll('main>div')).flatMap(host=>Array.from(host.shadowRoot?.querySelectorAll('form,input:not([type=checkbox]),select,textarea,button,a')??[]).filter(el=>{const rect=el.getBoundingClientRect(),bounds=host.getBoundingClientRect();return rect.width>0&&(rect.left<bounds.left-1||rect.right>bounds.right+1);}).map(el=>el.tagName)));
+ assert.deepEqual(overflow,[],`widget control overflow ${kind} at ${width}x${height}`);
  }
  await page.goto('https://dealer.example/service');
  const form=page.locator('main>div').locator('form');
