@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {chromium} from 'playwright';
-const browser=await chromium.launch({headless:true});
+import {chromium,webkit} from 'playwright';
+const engine=process.env.WIDGET_BROWSER??'chromium';
+assert.ok(['chromium','webkit'].includes(engine));
+const browser=await ({chromium,webkit})[engine].launch({headless:true});
 const kinds=['sales-lead','service','feedback','chat','portal','analytics'];
 const ids=Object.fromEntries(kinds.map((k,i)=>[k,'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0')]));
 try{
  for(const [width,height] of [[320,568],[375,667],[390,844],[430,932],[768,1024],[834,1194],[1194,834],[1280,900],[1920,1080]]){
  const page=await browser.newPage({viewport:{width,height}});
- const submissions=[];let failService=true;
+ const submissions=[];let failService=true,disabled=false;
  await page.addInitScript(()=>{window.turnstile={render(_container,options){queueMicrotask(()=>options.callback('synthetic-proof'));return 'test-widget';},remove(){}};});
  let views=0;const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('https://assets.example/website-widgets/**',async route=>{
@@ -27,6 +29,7 @@ try{
  const u=new URL(route.request().url());const kind=u.searchParams.get('kind');
  if(u.pathname.includes('/submit-website-')){const headers={'Access-Control-Allow-Origin':'https://dealer.example','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type'};if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});submissions.push(route.request().postDataJSON());if(u.pathname.endsWith('-service')&&failService){failService=false;return route.fulfill({status:503,headers,body:'{}'});}return route.fulfill({status:200,headers,body:'{}'});}
  if(u.pathname.endsWith('/website-analytics')){views++;return route.fulfill({status:200,headers:{'Access-Control-Allow-Origin':'https://dealer.example'},body:'{}'});}
+ if(disabled)return route.fulfill({status:404,headers:{'Access-Control-Allow-Origin':'https://dealer.example'},body:'{}'});
  return route.fulfill({json:{kind,branding:{name:'Test Dealer',color:'#2563eb'},turnstileSiteKey:'test',portalUrl:'https://portal.example/login',interests:['Audio'],businessHours:true},headers:{'Access-Control-Allow-Origin':'https://dealer.example'}});
  });
  for(const kind of [...kinds,'combined']){
@@ -55,8 +58,16 @@ try{
  await form.getByRole('status').filter({hasText:'Thank you'}).waitFor();
  assert.equal(submissions[2].rating,'needs_attention');
  assert.equal(views,2);
+ await page.goto('https://dealer.example/portal');
+ const portal=page.getByRole('link',{name:'Customer portal'});
+ await portal.waitFor();assert.equal(await portal.getAttribute('href'),'https://portal.example/login');
+ disabled=true;
+ const response=page.waitForResponse(r=>r.url().includes('website-widget-config')&&r.status()===404);
+ await page.goto('https://dealer.example/sales-lead');await response;
+ await page.waitForTimeout(300);
+ assert.equal(await page.locator('main>div').count(),0);
  assert.deepEqual(errors,[]);
  await page.close();
  }
 }finally{await browser.close();}
-console.log('Standalone and combined widget browser smoke tests passed');
+console.log(`Standalone and combined widget browser smoke tests passed (${engine})`);
