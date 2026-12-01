@@ -5,15 +5,15 @@ import ts from 'typescript';
 
 const source = await readFile('src/components/Proposals/ProposalBuilderCompact.tsx', 'utf8');
 const ast = ts.createSourceFile('builder.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-function handler(name) {
+function handler(name, sourceAst = ast) {
   let node;
   function visit(current) {
     if (ts.isFunctionDeclaration(current) && current.name?.text === name) node = current;
     ts.forEachChild(current, visit);
   }
-  visit(ast);
+  visit(sourceAst);
   assert.ok(node, `Actual builder handler ${name} exists`);
-  return ts.transpileModule(node.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  return ts.transpileModule(node.getText(sourceAst), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 const apply = handler('applyTemplateSettings');
 for (const sku of [true, false]) for (const model of [true, false]) {
@@ -116,3 +116,24 @@ result = await saveCase({ hidePrices: true });
 assert.equal(result.write.data.show_installed_price, false);
 assert.equal(result.write.data.show_labor_total, false);
 console.log('Actual builder handlers preserve independent model/SKU/color/installed/labor flags, enforce company permissions and preserve template ownership.');
+
+// Exercise the existing unified product/package search predicates.
+const searchSource = await readFile('src/components/Proposals/InlineProductSearch.tsx', 'utf8');
+const searchAst = ts.createSourceFile('search.tsx', searchSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const packageContext = vm.createContext({});
+vm.runInContext(handler('matchesPackageSearch', searchAst) + handler('isSelectablePackage', searchAst), packageContext);
+const matchPackage = packageContext.matchesPackageSearch;
+const selectable = packageContext.isSelectablePackage;
+const validPackage = { is_active: true, package_name: 'Patio Audio', package_sku: null, description: 'Outdoor speakers', items: [{ quantity: 2, product: { is_active: true } }] };
+assert.equal(matchPackage(validPackage, '  PATIO '), true);
+assert.equal(matchPackage(validPackage, 'outdoor'), true);
+assert.equal(matchPackage({ ...validPackage, package_sku: 'PKG-12' }, 'pkg-12'), true);
+assert.equal(matchPackage(validPackage, 'no match'), false);
+assert.equal(matchPackage(validPackage, '  '), false);
+assert.equal(selectable(validPackage), true);
+assert.equal(selectable({ ...validPackage, is_active: false }), false);
+assert.equal(selectable({ ...validPackage, items: [] }), false);
+assert.equal(selectable({ ...validPackage, items: [{ quantity: 1 }] }), false);
+assert.equal(selectable({ ...validPackage, items: [{ quantity: 0, product: { is_active: true } }] }), false);
+assert.equal(selectable({ ...validPackage, items: [{ quantity: 1, product: { is_active: false } }] }), false);
+console.log('Unified search package name, SKU, description and usable component checks passed.');
