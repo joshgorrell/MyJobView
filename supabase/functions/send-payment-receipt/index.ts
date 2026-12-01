@@ -55,10 +55,23 @@ Deno.serve(async (req: Request) => {
       const { data: profile, error: profileError } = await caller.from('profiles').select('organization_id').eq('id', user.id).maybeSingle();
       if (profileError || !profile?.organization_id) return reply({ error: 'Dealer context unavailable' }, 403);
       const organizationId = profile.organization_id;
-      const { data: rows, error: rowsError } = await caller.from('payments')
-        .select('id, invoice_id, organization_id, amount, convenience_fee_amount, payment_method, payment_date, reference_number, manual_payment_batch_id, invoice:invoices(id, organization_id, contact_id, invoice_number, amount_due)')
+      const ledgerFields = 'id, invoice_id, organization_id, amount, convenience_fee_amount, payment_method, payment_date, reference_number, manual_payment_batch_id, invoice:invoices(id, organization_id, contact_id, invoice_number, amount_due)';
+      const { data: selectedRows, error: rowsError } = await caller.from('payments')
+        .select(ledgerFields)
         .eq('organization_id', organizationId).in('id', body.paymentIds);
-      if (rowsError || !rows) return reply({ error: 'Receipt selection unavailable' }, 404);
+      if (rowsError || !selectedRows) return reply({ error: 'Receipt selection unavailable' }, 404);
+      let rows = selectedRows;
+      const batchId = selectedRows[0]?.manual_payment_batch_id;
+      if (batchId) {
+        // Verify against the complete authorized batch rather than a caller-selected subset.
+        const { data: fullBatch, error: batchError } = await caller.from('payments')
+          .select(ledgerFields)
+          .eq('organization_id', organizationId).eq('manual_payment_batch_id', batchId)
+          .limit(101);
+        if (batchError || !fullBatch || fullBatch.length > 100)
+          return reply({ error: 'Complete receipt batch unavailable' }, 400);
+        rows = fullBatch;
+      }
       const { data: branding, error: brandingError } = await caller.from('company_settings')
         .select('company_name').eq('organization_id', organizationId).maybeSingle();
       if (brandingError || !branding?.company_name?.trim()) return reply({ error: 'Dealer branding unavailable' }, 403);
