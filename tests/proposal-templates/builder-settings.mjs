@@ -187,3 +187,10 @@ assert.equal(buildRows(configuredPackage,'proposal',[],null)[0].room_id,null);
 assert.throws(()=>buildRows({...configuredPackage,package_price:1095},'proposal',[],null),/saved total/);
 assert.equal(configuredPackage.items[0].product.our_price,400);
 console.log('Configured package snapshots expand per selected room without repricing; mismatched legacy totals rejected.');
+
+const phaseLine = configuredPackage.items[0];
+const productWithPhase = {...phaseLine.product, labor_phase_id:'catalog-phase'};
+const noPhasePackage = {...configuredPackage, items:[{...phaseLine, product:productWithPhase, package_labor_phase_id:null}]};
+assert.equal(buildRows(noPhasePackage,'proposal',[],null)[0].labor_phase_id,null);
+const legacyPackage = {...configuredPackage, package_price:1400, items:[{quantity:2, include_labor:true, product:productWithPhase}]};
+assert.equal(buildRows(legacyPackage,'proposal',[],null)[0].labor_phase_id,'catalog-phase');
