@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 export async function notifyWebsiteLead(db: SupabaseClient, leadId: string) {
   const {data:job,error} = await db.from("website_lead_notification_outbox").update({state:"sending",attempted_at:new Date().toISOString()}).eq("lead_id",leadId).eq("state","pending").select("organization_id").maybeSingle();
-  if(error || !job) return;
+  if(error) throw new Error("Website lead notification claim failed");
+  if(!job) return;
   let state = "review";
   try {
     const {data:lead,error:leadError} = await db.from("leads").select("assigned_to,is_fishbowl").eq("id",leadId).eq("organization_id",job.organization_id).single();
@@ -19,6 +20,7 @@ export async function notifyWebsiteLead(db: SupabaseClient, leadId: string) {
       if(!response.ok || !(await response.json()).success) throw new Error("Delivery uncertain");
     }
     state="sent";
-  } catch { /* Ambiguous delivery must be reviewed, not blindly retried. */ }
-  await db.from("website_lead_notification_outbox").update({state}).eq("lead_id",leadId).eq("state","sending");
+  } catch { console.error("Website lead notification requires review"); /* Ambiguous delivery must be reviewed, not blindly retried. */ }
+  const {data:completed,error:completionError}=await db.from("website_lead_notification_outbox").update({state}).eq("lead_id",leadId).eq("organization_id",job.organization_id).eq("state","sending").select("lead_id").maybeSingle();
+  if(completionError || !completed) throw new Error("Website lead notification outcome could not be recorded");
 }
