@@ -68,5 +68,41 @@ assert.deepEqual((await resume(org, contact)).rows, [{ contact_id: contact }]);
 assert.deepEqual((await holds()).rows, []);
 await db.exec('reset role; set role anon');
 await assert.rejects(holds(), /permission denied/);
+await db.exec(`reset role;
+  alter table contacts add column email text;
+  create table pending_payments(organization_id uuid, contact_id uuid, payment_type text, status text);
+  grant select on pending_payments to authenticated;`);
+const clearContact = '00000000-0000-0000-0000-000000000023';
+await db.query("update contacts set email = 'customer@example.test' where id = $1", [contact]);
+await db.query("insert into contacts values ($1, $2, '  ')", [clearContact, org]);
+await db.query(`insert into pending_payments values
+  ($1, $2, 'invoice', 'awaiting_payment'),
+  ($1, $2, 'invoice', 'awaiting_payment'),
+  ($1, $3, 'invoice', 'complete'),
+  ($1, $3, 'proposal', 'awaiting_payment'),
+  ($4, $3, 'invoice', 'awaiting_payment')`, [org, contact, clearContact, other]);
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261201201500_billing_reminder_account_readiness.sql', import.meta.url), 'utf8'));
+
+const readiness = (dealer, accounts) => db.query(
+  'select * from billing_reminder_account_readiness($1, $2::uuid[]) order by contact_id',
+  [dealer, accounts],
+);
+await db.exec('set role authenticated');
+await db.query("select set_config('test.uid',$1,false)", [admin]);
+await pause(org, contact);
+const held = { contact_id: contact, organization_id: org, email_on_file: true, account_paused: true, pending_payment: true };
+const clear = { contact_id: clearContact, organization_id: org, email_on_file: false, account_paused: false, pending_payment: false };
+assert.deepEqual((await readiness(org, [otherContact, contact, contact, clearContact])).rows, [held, clear]);
+assert.deepEqual((await readiness(org, [])).rows, []);
+await assert.rejects(readiness(org, Array(101).fill(contact)), /Invalid account preview scope/);
+await assert.rejects(readiness(org, null), /Invalid account preview scope/);
+await assert.rejects(readiness(other, [otherContact]), /Dealer administrator access required/);
+await resume(org, contact);
+assert.deepEqual((await readiness(org, [contact])).rows, [{ ...held, account_paused: false }]);
+
+await db.query("select set_config('test.uid',$1,false)", [employee]);
+await assert.rejects(readiness(org, [contact]), /Dealer administrator access required/);
+await db.exec('reset role; set role anon');
+await assert.rejects(readiness(org, [contact]), /permission denied/);
 await db.close();
 console.log('Billing draft migration and role fixture passed');

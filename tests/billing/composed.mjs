@@ -21,10 +21,15 @@ for(const invalid of [null,undefined,true,'','1e2','1.001',-1,Infinity,'90071992
 console.log('Exact reminder preview balances passed');
 
 import { describeDraftPreviewContacts as describe } from '../../src/lib/billingDraftPreview.ts';
-assert.deepEqual([...describe('d',['c','missing','unknown'],[{id:'c',organization_id:'d',email:'a@example.test'},{id:'missing',organization_id:'d',email:'  '}])],[['c','email-on-file'],['missing','missing-email'],['unknown','contact-unavailable']]);
-assert.throws(()=>describe('d',['c'],[{id:'c',organization_id:'other',email:null}]));
-assert.throws(()=>describe('d',['c'],[{id:'other',organization_id:'d',email:null}]));
-assert.throws(()=>describe('d',['c'],[{id:'c',organization_id:'d',email:null},{id:'c',organization_id:'d',email:null}]));
+const account = {contact_id:'c',organization_id:'d',email_on_file:true,account_paused:false,pending_payment:false};
+assert.deepEqual(
+  [...describe('d',['c','missing','unknown'],[account,{...account,contact_id:'missing',email_on_file:false}])],
+  [['c','email-on-file'],['missing','missing-email'],['unknown','contact-unavailable']],
+);
+assert.throws(()=>describe('d',['c'],[{...account,organization_id:'other'}]));
+assert.throws(()=>describe('d',['c'],[{...account,contact_id:'other'}]));
+assert.throws(()=>describe('d',['c'],[account,account]));
+assert.throws(()=>describe('d',['c'],[{...account,account_paused:null}]));
 console.log('Draft contact readiness checks passed');
 
 import { draftPreviewHoldReasons as holds } from '../../src/lib/billingDraftPreview.ts';
