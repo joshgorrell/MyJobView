@@ -44,3 +44,10 @@ assert.deepEqual(detailed.invoices, [
   { id: 'i2', invoiceNumber: null, dueDate: '2026-11-01', stage: 7, balanceCents: 55 },
 ]);
 assert.equal(detailed.deliveryAuthorized, false);
+
+import { readFileSync } from 'node:fs';
+const editor = readFileSync(new URL('../../src/components/Admin/BillingReminderDraftEditor.tsx', import.meta.url), 'utf8');
+assert.match(editor, /\.eq\('organization_id', organizationId\)\s*\.eq\('invoice_number', invoiceNumber\)\s*\.limit\(2\)/);
+assert.match(editor, /matches\?\.length !== 1 \|\| !matches\[0\]\.contact_id/);
+assert.match(editor, /invoiceQuery = invoiceQuery\.eq\('contact_id', contactId\);\s*const \{ data, error, count \} = await invoiceQuery\.order\('id'\)\.limit\(101\)/);
+assert.match(editor, /count !== \(data \?\? \[\]\)\.length \|\| count > 100/);
