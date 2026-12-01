@@ -1,4 +1,4 @@
-import { composeBillingDraftPreview } from '../../lib/billingDraftPreview';
+import { composeBillingDraftPreview, draftPreviewBalanceCents } from '../../lib/billingDraftPreview';
 import { formatDateInTimezone } from '../../lib/timezoneUtils';
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -30,7 +30,7 @@ export function BillingReminderDraftEditor({ organizationId }: { organizationId:
         if(pendingError||pendingCount===null||pendingCount!==(pending??[]).length||pendingCount>1000)throw new Error('Pending payment information unavailable. Cannot preview accounts.');
         setPendingContacts([...new Set((pending??[]).map(p=>p.contact_id).filter((id):id is string=>Boolean(id)))]);
       }
-      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,dueDate:i.due_date,balanceCents:Math.round(Number(i.amount_due)*100),eligible:true,lastReminderOffset:null})),[],asOf));
+      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:null})),[],asOf));
     }catch(e){setError(e instanceof Error?e.message:'Unable to preview accounts.');}
     finally{setPreviewBusy(false);}
   }
