@@ -37,6 +37,10 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [previewSelection, setPreviewSelection] = useState<{ invoiceId: string; contactId: string; paymentIds: string[] } | null>(null);
+  const [receiptPreview, setReceiptPreview] = useState<{ selection: NonNullable<typeof previewSelection>; html: string } | null>(null);
+  const [previewError, setPreviewError] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [error, setError] = useState('');
 
   const submittingRef = useRef(false);
@@ -55,6 +59,10 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
     let cancelled = false;
     async function loadSettings() {
       setLoadedInvoice(null);
+      setSavedNotice(null);
+      setPreviewSelection(null);
+      setReceiptPreview(null);
+      setPreviewError('');
       setFeeSettings(null);
       setPaymentProcessor(null);
       setContactEmail('');
@@ -180,6 +188,13 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
       // The database payment trigger recalculates invoice principal and balance.
       // Do not overwrite it with the client-side invoice snapshot.
 
+      if (loadedInvoice.contactId) {
+        setPreviewSelection({ invoiceId: invoice.id, contactId: loadedInvoice.contactId, paymentIds: [paymentId] });
+      }
+      if (!sendReceipt || !hasEmail) {
+        setSavedNotice('Payment recorded. No receipt email was requested or sent.');
+        return;
+      }
       if (sendReceipt && hasEmail) {
         try {
           const { data: receiptResult, error: receiptError } = await supabase.functions.invoke('send-payment-receipt', {
@@ -213,7 +228,9 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
             .select(ledgerFields)
             .eq('organization_id', loadedInvoice.organizationId)
             .eq('manual_payment_batch_id', batchId);
-          if (!reconciliationError && compareManualPaymentBatch(expectedBatch, persisted ?? []).status === 'matched') {
+          const confirmation = compareManualPaymentBatch(expectedBatch, persisted ?? []);
+          if (!reconciliationError && confirmation.status === 'matched') {
+            if (loadedInvoice.contactId) setPreviewSelection({ invoiceId: invoice.id, contactId: loadedInvoice.contactId, paymentIds: confirmation.paymentIds });
             setSavedNotice('Payment recorded and verified. No receipt was sent during recovery. Review payment history if a receipt is needed.');
             return;
           }
@@ -231,6 +248,23 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
     }
   }
 
+  async function loadReceiptPreview() {
+    if (!previewSelection || previewSelection.invoiceId !== invoice.id || previewLoading) return;
+    setPreviewLoading(true);
+    setPreviewError('');
+    try {
+      const { data, error: previewFailure } = await supabase.functions.invoke('send-payment-receipt', {
+        body: { bulkMode: true, previewOnly: true, contactId: previewSelection.contactId, paymentIds: previewSelection.paymentIds },
+      });
+      if (previewFailure || data?.previewOnly !== true || typeof data.html !== 'string') throw new Error('Preview unavailable');
+      setReceiptPreview({ selection: previewSelection, html: data.html });
+    } catch {
+      setPreviewError('Receipt preview unavailable. The payment is already recorded; review payment history before trying again.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
   function requestClose() {
     if (!submittingRef.current) onClose();
   }
@@ -240,6 +274,15 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
       <div role="dialog" aria-modal="true" aria-label="Payment recorded" className="w-full max-w-md bg-white rounded-2xl p-6 shadow-xl">
         <h2 className="text-lg font-bold text-gray-900">Payment recorded</h2>
         <p role="status" className="mt-3 text-sm text-gray-700">{savedNotice}</p>
+        {previewSelection?.invoiceId === invoice.id && (
+          <div className="mt-4 space-y-3">
+            <button type="button" disabled={previewLoading} onClick={loadReceiptPreview} className="w-full rounded-xl border border-gray-300 py-2 font-semibold">
+              {previewLoading ? 'Loading preview…' : 'Preview receipt (no email)'}
+            </button>
+            {previewError && <p role="alert" className="text-sm text-red-700">{previewError}</p>}
+            {receiptPreview && receiptPreview.selection === previewSelection && <iframe title="Recorded payment receipt preview" sandbox="" referrerPolicy="no-referrer" srcDoc={receiptPreview.html} className="w-full h-64 border rounded-lg" />}
+          </div>
+        )}
         <button type="button" onClick={completion.finish} className="mt-5 w-full rounded-xl bg-green-600 text-white py-3 font-semibold">Continue</button>
       </div>
     </div>
