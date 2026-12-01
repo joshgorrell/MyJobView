@@ -142,10 +142,11 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
   const [searching, setSearching] = useState(false);
   const [showNewCustomer, setShowNewCustomer] = useState(false);
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
-  const [sites, setSites] = useState<Array<{id:string;name:string;street_address:string|null;city:string|null;state:string|null;zip_code:string|null}>>([]);
+  const [sites, setSites] = useState<Array<{id:string;name:string;street_address:string|null;address_line_2:string|null;city:string|null;state:string|null;zip_code:string|null}>>([]);
   const [sitesLoadedFor, setSitesLoadedFor] = useState('');
   const [siteError, setSiteError] = useState('');
   const [siteChoice, setSiteChoice] = useState<string | null>(null);
+  const [projectSiteId, setProjectSiteId] = useState<string | null>(null);
   const [verifiedAddress, setVerifiedAddress] = useState('');
   const [customerProjects, setCustomerProjects] = useState<Project[]>([]);
   const [warrantyWorkOrders, setWarrantyWorkOrders] = useState<WarrantyWorkOrder[]>([]);
@@ -309,6 +310,8 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
   useEffect(() => {
     const request = ++projectContextRequest.current;
     setProjectContextError('');
+    setProjectSiteId(null);
+    setVerifiedAddress('');
     if (!formData.project_id) return;
     supabase.from('projects').select('contact_id, job_site_address, customer_location_id').eq('id', formData.project_id).maybeSingle().then(async ({ data, error }) => {
       if (request !== projectContextRequest.current) return;
@@ -319,6 +322,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
         if (customerError || !customer) { setProjectContextError('Project customer could not be loaded.'); return; }
         setSelectedContact(customer);
       }
+      setProjectSiteId(data.customer_location_id || null);
       const site = data.job_site_address;
       setFormData(previous => ({ ...previous,
         customer_address: typeof site === 'string' ? site : site?.street || site?.address || '',
@@ -425,6 +429,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
 
       if (error) throw error;
       setSelectedContact(data);
+      if (!serviceRequest && !formData.project_id) setFormData(prev => ({...prev, customer_address: data.street_address || '', customer_city: data.city || '', customer_state: data.state || '', customer_zip: data.zip_code || ''}));
     } catch (error) {
       console.error('Error loading contact:', error);
     }
@@ -627,7 +632,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
     setSites([]); setSitesLoadedFor(''); setSiteError(''); setSiteChoice(null); setVerifiedAddress('');
     if (!selectedContact?.id) return;
     const id = selectedContact.id;
-    supabase.from('customer_locations').select('id,name,street_address,city,state,zip_code').eq('customer_contact_id', id).eq('is_active', true).then(({data,error}) => {
+    supabase.from('customer_locations').select('id,name,street_address,address_line_2,city,state,zip_code').eq('customer_contact_id', id).eq('is_active', true).then(({data,error}) => {
       if (!active) return;
       if (error) { setSiteError('Unable to load service locations. Reopen this form to retry.'); return; }
       setSites(data || []); setSitesLoadedFor(id);
@@ -771,7 +776,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
         recurring_subscription_id: vipSubscriptionId,
         company_id: profile.organization_id,
         contact_id: finalContactId,
-        customer_location_id: siteChoice !== null ? (siteChoice === 'primary' ? null : siteChoice) : selectedContact?.id === serviceRequest?.contact_id ? serviceRequest?.customer_location_id || null : null,
+        customer_location_id: formData.project_id ? projectSiteId : siteChoice !== null ? (siteChoice === 'primary' ? null : siteChoice) : selectedContact?.id === serviceRequest?.contact_id ? serviceRequest?.customer_location_id || null : null,
         project_id: formData.project_id || null,
         service_location_address: formData.customer_address || null,
         service_location_city: formData.customer_city || null,
@@ -2036,7 +2041,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
                 const id = e.target.value; const site = sites.find(s => s.id === id);
                 const address = site || selectedContact;
                 setSiteChoice(id); setVerifiedAddress('');
-                setFormData(prev => ({...prev, customer_address: address.street_address || '', customer_city: address.city || '', customer_state: address.state || '', customer_zip: address.zip_code || ''}));
+                setFormData(prev => ({...prev, customer_address: site ? [site.street_address, site.address_line_2].filter(Boolean).join(', ') : address.street_address || '', customer_city: address.city || '', customer_state: address.state || '', customer_zip: address.zip_code || ''}));
               }}><option value="" disabled>Select service location</option><option value="primary">Default — {selectedContact.street_address}, {selectedContact.city}</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name} — {site.street_address}, {site.city}</option>)}</select>}
               {(serviceRequest || formData.project_id || siteChoice !== null) && <><p className="text-sm text-gray-900">{getFullAddress()}</p><label className="flex gap-2 text-sm text-gray-900"><input type="checkbox" checked={verifiedAddress === addressKey} onChange={e => setVerifiedAddress(e.target.checked ? addressKey : '')}/>I have verified this is the correct service address.</label></>}
             </>}
