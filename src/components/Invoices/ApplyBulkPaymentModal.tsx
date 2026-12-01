@@ -256,7 +256,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
         }));
 
         try {
-          const { error: receiptError } = await supabase.functions.invoke('send-payment-receipt', {
+          const { data: receiptResult, error: receiptError } = await supabase.functions.invoke('send-payment-receipt', {
             body: {
               bulkMode: true,
               contactId,
@@ -271,6 +271,12 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
             },
           });
           if (receiptError) throw receiptError;
+          if (receiptResult?.deliveryStatus !== 'accepted') {
+            setSavedNotice(receiptResult?.deliveryStatus === 'skipped'
+              ? 'Payment recorded. No receipt was sent because the customer email address was unavailable.'
+              : 'Payment recorded. Receipt delivery could not be confirmed. Review payment history before attempting to resend the receipt.');
+            return;
+          }
         } catch (emailErr) {
           console.error('Error sending bulk receipt:', emailErr);
           setSavedNotice('Payment recorded. Receipt delivery could not be confirmed. Review payment history before attempting to resend the receipt.');
