@@ -6355,7 +6355,7 @@ lineTotal: (
           contactEmail={proposal.contacts?.email || ''}
           proposalNumber={proposal.proposal_number}
           onClose={() => setShowSubmissionModal(false)}
-          customerName={proposal.contacts?.company_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ')}
+          customerName={proposal.contacts?.company_name || proposal.contacts?.full_name || proposal.contacts?.contact_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ')}
           proposalTitle={proposal.title || proposal.proposal_name || ''}
           organizationId={proposal.organization_id}
           initialPortalVisibility={['sent', 'portal', 'approved', 'accepted', 'approved_pending_action'].includes(proposal.status) ? Boolean(proposal.is_portal_visible) : true}
