@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { EmailProposalModal } from './EmailProposalModal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { loadProposalDocument, downloadProposalDocument } from '../../lib/proposalDocument';
@@ -10,6 +11,7 @@ interface PreSendValidationModalProps {
   proposalId: string;
   proposalNumber: string;
   customerName?: string;
+  contactEmail?: string;
   proposalTitle?: string;
   organizationId?: string;
   onClose: () => void;
@@ -31,6 +33,7 @@ export function PreSendValidationModal({
   proposalId,
   proposalNumber,
   customerName,
+  contactEmail = '',
   proposalTitle,
   organizationId,
   onClose,
@@ -52,6 +55,7 @@ export function PreSendValidationModal({
   const [previewing, setPreviewing] = useState(false);
   const [previewTab, setPreviewTab] = useState<Window | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
+  const [previewEmailOpen, setPreviewEmailOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(true);
   const [previewError, setPreviewError] = useState('');
   const [validationData, setValidationData] = useState<any>(null);
@@ -103,7 +107,7 @@ export function PreSendValidationModal({
 
   useEffect(() => {
     if (!previewTab) return;
-    const timer = window.setInterval(() => { if (previewTab.closed) setPreviewTab(null); }, 500);
+    const timer = window.setInterval(() => { if (previewTab.closed) { setPreviewEmailOpen(false); setPreviewTab(null); } }, 500);
     return () => { window.clearInterval(timer); if (!previewTab.closed) previewTab.close(); };
   }, [previewTab]);
 
@@ -243,6 +247,7 @@ export function PreSendValidationModal({
           <img src="/MJV_icon.PNG" alt="" className="h-10 w-10 object-contain" />
           <div className="flex-1 min-w-40"><h1 className="font-bold text-lg">Proposal Preview</h1><p className="text-sm text-slate-300">{[customerName, proposalTitle].filter(Boolean).join(' | ')}</p></div>
           <button className={deliveryClass} onClick={() => setSettingsOpen(v => !v)} aria-expanded={settingsOpen}>Template Settings</button>
+          <button className={deliveryClass} disabled={!linkActivated || previewing || !previewUrl || sending} onClick={() => setPreviewEmailOpen(true)}><Mail className="h-4 w-4" /> Email</button>
           <button className={deliveryClass} disabled={previewing || !previewUrl || sending} onClick={() => void printSelectedDocument()}>Print / PDF</button>
           {visibleInPortal && (canCopyLink || linkActivated) && <button className={deliveryClass} disabled={!onCopyLink || copyingLink || sending} onClick={onCopyLink}>Copy Portal Link</button>}
           {!linkActivated && <button className="rounded-lg bg-blue-600 px-4 py-3 font-semibold disabled:opacity-50" disabled={locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null || previewing || !previewUrl} onClick={() => void handleSend()}>Submit Proposal</button>}
@@ -265,6 +270,7 @@ export function PreSendValidationModal({
             {previewing ? <p className="p-6">Updating preview…</p> : previewError ? <p role="alert" className="p-6 text-red-300">{previewError}</p> : previewUrl && <iframe title="Proposal document preview" sandbox="allow-same-origin" src={previewUrl} className="w-full flex-1 bg-white border-0" />}
           </main>
         </div>
+        {previewEmailOpen && <EmailProposalModal proposalId={proposalId} proposalNumber={proposalNumber} contactEmail={contactEmail} contactName={customerName || ""} onClose={() => setPreviewEmailOpen(false)} />}
       </div>, previewTab.document.body)}
   </>);
 }
