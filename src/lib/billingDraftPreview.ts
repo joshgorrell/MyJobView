@@ -19,3 +19,13 @@ export function composeBillingDraftPreview(settings: DraftPreviewSettings, invoi
     return {...candidate, messagePreview:renderBillingTemplatePreview(template,'Sample Customer',candidate.balanceCents), deliveryAuthorized:false as const};
   });
 }
+
+/** Convert database balances without rounding; incomplete or malformed snapshots are not previews. */
+export function draftPreviewBalanceCents(value: unknown): number {
+  if (typeof value !== 'string' && typeof value !== 'number') throw new Error('Invalid invoice balance');
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
+  if (!match) throw new Error('Invalid invoice balance');
+  const cents = BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'));
+  if (cents > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Invalid invoice balance');
+  return Number(cents);
+}
