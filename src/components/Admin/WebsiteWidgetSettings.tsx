@@ -10,7 +10,7 @@ const labels: Record<WebsiteWidgetKind, string> = {
 };
 const descriptions:Record<WebsiteWidgetKind,string>={'sales-lead':'Capture new customers directly into Pipeline.',chat:'Talk to website visitors from MJV.',service:'Let customers request service online.',feedback:'Collect customer feedback and reviews.',portal:'Give customers access to their account.',analytics:'Track website activity and conversions.'};
 type Settings = { kind: WebsiteWidgetKind; public_id: string; enabled: boolean; allowed_origins: string[]; branding: { name?: string; color?: string; theme?: string; showLogo?: boolean }; options?: { interests?: string[]; [key: string]: unknown } };
-function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsites }: { kind: WebsiteWidgetKind; organizationId: string; initial?: Settings; onSaved: (row: Settings) => void; suggestedWebsites:string[] }) {
+function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsites, onDirtyChange, onBusyChange }: { kind: WebsiteWidgetKind; organizationId: string; initial?: Settings; onSaved: (row: Settings) => void; suggestedWebsites:string[]; onDirtyChange: (dirty:boolean)=>void; onBusyChange:(busy:boolean)=>void }) {
   const previewRef=useRef<HTMLDivElement>(null);
   const [company,setCompany]=useState<{company_name?:string;company_logo_url?:string;print_accent_color?:string}>({});
   const [previewError,setPreviewError]=useState(false);
@@ -67,6 +67,10 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
   const releaseEnabled = import.meta.env.VITE_WEBSITE_WIDGET_ACTIVATION === 'true';
   const [enabled,setEnabled]=useState(initial?.enabled??false);
   const [busy, setBusy] = useState(false);
+  const snapshot = JSON.stringify({origins,name,color,inheritColor,showLogo,theme,interests,reviewUrl,offlineMessage,timezone,opens,closes,weekdays:[...weekdays].sort(),recipients:[...recipients].sort(),backupRecipients:[...backupRecipients].sort(),escalationMinutes,officeId,repId,enabled});
+  const [baseline,setBaseline]=useState(snapshot);
+  useEffect(()=>{onDirtyChange(snapshot!==baseline);},[snapshot,baseline,onDirtyChange]);
+  useEffect(()=>{onBusyChange(busy);},[busy,onBusyChange]);
   const [message, setMessage] = useState('');
   const [code,setCode]=useState('');
   const [checking,setChecking]=useState(false);
@@ -122,7 +126,7 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
         organization_id: organizationId, kind, allowed_origins, branding: { name: name.trim(), ...(inheritColor?{}:{color}), theme, showLogo }, options, enabled: effectiveEnabled,
       }, { onConflict: 'organization_id,kind' }).select('kind,public_id,enabled,allowed_origins,branding,options').single();
       if (error) throw error;
-      setSaved(data as Settings); onSaved(data as Settings); setMessage(releaseEnabled?'Configuration saved.':'Configuration saved. Activation is not available yet.');
+      setBaseline(snapshot); setSaved(data as Settings); onSaved(data as Settings); setMessage(releaseEnabled?'Configuration saved.':'Configuration saved. Activation is not available yet.');
     } catch { setMessage('Unable to save. Check your website addresses and try again. Use a website address without a page path.'); }
     finally { setBusy(false); }
   }
@@ -165,6 +169,8 @@ function WidgetEditor({ kind, organizationId, initial, onSaved, suggestedWebsite
 }
 export function WebsiteWidgetSettings({ organizationId }: { organizationId: string }) {
   const [confirmExit,setConfirmExit]=useState(false);
+  const [dirty,setDirty]=useState(false);
+  const [editorBusy,setEditorBusy]=useState(false);
   const [selected,setSelected]=useState<WebsiteWidgetKind|null>(null);
   const [profileWebsite,setProfileWebsite]=useState('');
   const [rows, setRows] = useState<Settings[] | null>(null);
@@ -189,8 +195,8 @@ export function WebsiteWidgetSettings({ organizationId }: { organizationId: stri
   return <div className="space-y-4">
     <div><h3 className="text-xl font-semibold">Widgets</h3><p className="text-sm text-secondary">Connect your website to MyJobView. Choose the widgets you want to use.</p></div>
     <WebsiteInstallationGuide organizationId={organizationId} rows={rows}/>
-    {selected ? <><button type="button" className="text-sm border border-subtle rounded-lg px-3 py-2" onClick={()=>setConfirmExit(true)}>← All widgets</button>{confirmExit&&<div role="alert" className="border border-subtle rounded-lg p-4 space-y-3"><p>Return to widgets? Unsaved changes will be discarded.</p><div className="flex gap-2"><button type="button" className="border rounded px-3 py-2" onClick={()=>setConfirmExit(false)}>Keep editing</button><button type="button" className="bg-blue-600 text-white rounded px-3 py-2" onClick={()=>{setConfirmExit(false);setSelected(null);}}>Discard and return</button></div></div>}<WidgetEditor key={organizationId+selected} kind={selected} organizationId={organizationId} suggestedWebsites={profileWebsite?[profileWebsite]:domains} initial={rows.find(r=>r.kind===selected)} onSaved={row=>setRows(old=>[...(old??[]).filter(r=>r.kind!==row.kind),row])}/></> : <>
+    {selected ? <><button type="button" className="text-sm border border-subtle rounded-lg px-3 py-2" disabled={editorBusy} onClick={()=>{if(dirty)setConfirmExit(true);else setSelected(null);}}>← All widgets</button>{confirmExit&&<div role="alert" className="border border-subtle rounded-lg p-4 space-y-3"><p>Return to widgets? Unsaved changes will be discarded.</p><div className="flex gap-2"><button type="button" className="border rounded px-3 py-2" onClick={()=>setConfirmExit(false)}>Keep editing</button><button type="button" className="bg-blue-600 text-white rounded px-3 py-2" onClick={()=>{setConfirmExit(false);setDirty(false);setSelected(null);}}>Discard and return</button></div></div>}<WidgetEditor onDirtyChange={setDirty} onBusyChange={setEditorBusy} key={organizationId+selected} kind={selected} organizationId={organizationId} suggestedWebsites={profileWebsite?[profileWebsite]:domains} initial={rows.find(r=>r.kind===selected)} onSaved={row=>setRows(old=>[...(old??[]).filter(r=>r.kind!==row.kind),row])}/></> : <>
     <section className="border border-subtle rounded-xl p-4"><h4 className="font-medium">Your websites</h4><p className="text-sm text-secondary">{domains.length} approved websites across your widgets. New widgets use your Company Profile website by default. You can choose different websites for each widget.</p>{profileWebsite&&<p className="text-sm mt-1">Company Profile: {profileWebsite}</p>}{domains.map(d=><p key={d} className="text-xs break-all mt-1">{d}</p>)}</section>
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">{websiteWidgetKinds.map(kind=>{const row=rows.find(r=>r.kind===kind);return <section key={kind} className="border border-subtle rounded-xl p-5 flex flex-col gap-3 min-w-0"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">{labels[kind]}</h4><span className={'text-xs '+(row?.enabled?'text-green-500':'text-secondary')}>{row?.enabled?'Enabled':row?'Disabled':'Not configured'}</span></div><p className="text-sm text-secondary flex-1">{descriptions[kind]}</p><div className="border-t border-subtle pt-3"><button type="button" onClick={()=>setSelected(kind)} className="border border-subtle rounded-lg px-3 py-2 text-sm font-medium">Configure &amp; install</button></div></section>;})}</div></>}
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">{websiteWidgetKinds.map(kind=>{const row=rows.find(r=>r.kind===kind);return <section key={kind} className="border border-subtle rounded-xl p-5 flex flex-col gap-3 min-w-0"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold">{labels[kind]}</h4><span className={'text-xs '+(row?.enabled?'text-green-500':'text-secondary')}>{row?.enabled?'Enabled':row?'Disabled':'Not configured'}</span></div><p className="text-sm text-secondary flex-1">{descriptions[kind]}</p><div className="border-t border-subtle pt-3"><button type="button" onClick={()=>{setDirty(false);setEditorBusy(false);setSelected(kind);}} className="border border-subtle rounded-lg px-3 py-2 text-sm font-medium">Configure &amp; install</button></div></section>;})}</div></>}
   </div>;
 }
