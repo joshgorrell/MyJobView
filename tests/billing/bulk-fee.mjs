@@ -289,3 +289,13 @@ assert.match(preview,/\.limit\(101\)/);
 assert.match(preview,/fullBatch.length > 100/);
 assert.match(preview,/rows = fullBatch/);
 console.log('Complete combined receipt batch checks passed');
+
+assert.match(bulkSource,/setPreviewSelection\(\{ contactId, paymentIds: \[\.\.\.paymentByInvoice.values\(\)\] \}\)/);
+assert.match(bulkSource,/Preview receipt \(no email\)/);
+const receiptPreviewPath=bulkSource.slice(bulkSource.indexOf('async function loadReceiptPreview()'),bulkSource.indexOf('function requestClose()'));
+assert.match(receiptPreviewPath,/bulkMode: true, previewOnly: true/);
+assert.match(receiptPreviewPath,/data\?\.previewOnly !== true/);
+assert.doesNotMatch(receiptPreviewPath,/\.insert\(|\.update\(|sendReceipt/);
+assert.match(bulkSource,/sandbox="" referrerPolicy="no-referrer" srcDoc=\{receiptPreview.html\}/);
+console.log('Recorded fee-bearing receipt preview interaction checks passed');
+assert.match(bulkSource,/receiptPreview.selection === previewSelection/);
