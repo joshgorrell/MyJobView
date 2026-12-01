@@ -56,12 +56,7 @@ export async function mountWidget({ kind, id, endpoint, script }) {
     if(kind === 'portal') {
       const destination = new URL(config.portalUrl);
       if(destination.protocol !== 'https:' || destination.username || destination.password) return;
-      const host=document.createElement('div');
-      const root=host.attachShadow({mode:'open'});
-      const link=document.createElement('a');
-      link.href=destination.href; link.textContent='Customer portal';
-      link.style.cssText='display:inline-block;padding:12px 18px;border-radius:8px;background:#172033;color:white;font:600 16px system-ui,sans-serif;text-decoration:underline';
-      link.style.backgroundColor=theme.color;link.style.color=theme.ink;root.append(link);script.after(host);return;
+      script.after(renderPortal(config,destination.href));return;
     }
     if(!['sales-lead','service','feedback','chat'].includes(kind) || typeof config.turnstileSiteKey !== 'string' || !config.turnstileSiteKey) return;
     const host=renderForm(kind,config,endpoint,id,container=>botToken(container,config.turnstileSiteKey,kind==='chat'?'website_chat':kind==='feedback'?'website_feedback':kind==='service'?'website_service':'website_lead'));
@@ -83,11 +78,15 @@ function renderForm(kind,config,endpoint,id,getBotToken){
 
  return host;
 }
+function renderPortal(config,href){
+ const theme=palette(config.branding),host=document.createElement('div'),root=host.attachShadow({mode:'open'}),link=document.createElement(href?'a':'span');
+ if(href)link.href=href;
+ link.textContent='Customer portal';
+ link.style.cssText='display:inline-block;padding:12px 18px;border-radius:8px;font:600 16px system-ui,sans-serif;text-decoration:underline';
+ link.style.backgroundColor=theme.color;link.style.color=theme.ink;root.append(link);return host;
+}
 export function renderWidgetPreview(kind,config){
- if(kind==='portal'){
- const theme=palette(config.branding),host=document.createElement('div'),root=host.attachShadow({mode:'open'}),link=document.createElement('span');
- link.textContent='Customer portal';link.style.cssText='display:inline-block;padding:12px 18px;border-radius:8px;font:600 16px system-ui,sans-serif;text-decoration:underline';link.style.backgroundColor=theme.color;link.style.color=theme.ink;root.append(link);return host;
- }
+ if(kind==='portal')return renderPortal(config);
  if(!['sales-lead','service','feedback','chat'].includes(kind))throw Error('No visual widget');
  const host=renderForm(kind,config,'https://preview.invalid','preview',()=>Promise.reject(Error('Preview only')));
  host.inert=true;host.shadowRoot.addEventListener('submit',event=>{event.preventDefault();event.stopImmediatePropagation();},true);return host;
