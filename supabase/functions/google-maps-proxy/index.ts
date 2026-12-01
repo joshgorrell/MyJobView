@@ -25,24 +25,21 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
-    const supabase = createClient(
-      supabaseUrl,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
-
-    const { data: settings, error: settingsError } = await supabase
-      .from("company_settings")
-      .select("google_maps_api_key")
-      .maybeSingle();
-
-    if (settingsError || !settings?.google_maps_api_key) {
-      return new Response(
-        JSON.stringify({ error: "Google Maps API key not configured" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    // Platform-owned server credential. Legacy fallback uses the caller's RLS scope.
+    let apiKey = Deno.env.get("GOOGLE_MAPS_SERVER_KEY")?.trim();
+    if (!apiKey) {
+      const { data: settings, error: settingsError } = await userClient
+        .from("company_settings")
+        .select("google_maps_api_key")
+        .maybeSingle();
+      if (!settingsError) apiKey = settings?.google_maps_api_key;
+    }
+    if (!apiKey) {
+      return new Response(JSON.stringify({ error: "Google Maps API key not configured" }), {
+        status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
-    const apiKey = settings.google_maps_api_key;
     const url = new URL(req.url);
     const endpoint = url.searchParams.get("endpoint");
 
