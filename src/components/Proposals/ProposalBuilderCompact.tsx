@@ -533,6 +533,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [showAddItemToAreasModal, setShowAddItemToAreasModal] = useState(false);
   const [_showQuickAddProduct, _setShowQuickAddProduct] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true); // Start collapsed for max screen space
+  const [expandedMobileItems, setExpandedMobileItems] = useState<Set<string>>(new Set());
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
   const [editingAreaName, setEditingAreaName] = useState('');
@@ -3848,6 +3849,19 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 </div>
                 <div className="max-w-full min-w-0" role="region" aria-label="Proposal line items" style={{ containerType: 'inline-size' }}>
                 <style>{`
+                  .proposal-mobile-details { display: none; }
+                  @media (max-width: 767px) {
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: .25rem .5rem; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td { grid-column: span 3; padding: .25rem; font-size: 12px; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td:first-child { grid-column: span 2; order: -3; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"] { grid-column: span 4; order: -2; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="description"] { grid-column: 1 / -1; order: -1; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="qty"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="cost"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="price"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="lineTotal"] { grid-column: span 3; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td:last-child { grid-column: 1 / -1; order: 10; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"]::before, .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="description"]::before { display: none; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-expanded="false"] td[data-column]:not([data-column="sku"]):not([data-column="description"]):not([data-column="qty"]):not([data-column="cost"]):not([data-column="price"]):not([data-column="lineTotal"]), .proposal-adaptive-grid tbody tr[data-mobile-expanded="false"] .proposal-item-actions { display: none; }
+                    .proposal-mobile-details { display: inline-block; }
+                  }
                   .proposal-adaptive-grid { table-layout: fixed; overflow-wrap: anywhere; }
                   .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: normal; min-width: 0; }
                   .proposal-adaptive-grid input, .proposal-adaptive-grid select { min-width: 0; max-width: 100%; }
@@ -4063,6 +4077,8 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                             {showClassHeader && <tr><td colSpan={visibleColumns.size + 2} className="px-3 py-2 text-xs font-semibold text-muted bg-elevated/40">{classLabel(classKey(item))}</td></tr>}
                             <tr
                               key={item.id}
+                              data-mobile-item="true"
+                              data-mobile-expanded={expandedMobileItems.has(item.id)}
                               className={`border-t border-subtle hover:bg-surface/50 transition-colors relative ${isNested ? 'h-9 bg-elevated/40' : 'h-10'} ${
                                 isCoRemoved ? 'bg-red-950/30 opacity-60' : ''
                               } ${
@@ -4378,7 +4394,8 @@ lineTotal: (
                                   })()}
 </td>)} as Record<string, React.ReactNode>)[id]}</React.Fragment>)}
                               <td className="py-2 px-3 text-right" style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
-                                <div className="flex items-center justify-end gap-1">
+                                <button type="button" className="proposal-mobile-details text-cyan-400 text-xs py-2" aria-expanded={expandedMobileItems.has(item.id)} onClick={() => setExpandedMobileItems(previous => { const next = new Set(previous); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; })}>{expandedMobileItems.has(item.id) ? "Hide details" : "Edit / details"}</button>
+                                <div className="proposal-item-actions flex items-center justify-end gap-1">
                                   {isCoRemoved ? (
                                     <button
                                       onClick={() => handleRestoreItem(item.id)}
