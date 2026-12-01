@@ -7,6 +7,8 @@ import { loadProposalDocument, downloadProposalDocument } from '../../lib/propos
 import { X, AlertCircle, Loader2, Copy, Mail, Printer, Eye, CalendarDays, Layers, Monitor, Send } from 'lucide-react';
 import { checkProposalReadiness, markAllSectionsReviewed, type ValidationSection } from '../../lib/proposalValidation';
 
+const previewFields = [["show_line_item_description","Show item descriptions","showDescription",true],["show_model_number","Show model numbers","showModelNumber",false],["show_quantity","Show quantities","showQuantity",true],["show_unit_price","Show unit prices","showUnitPrice",true],["show_line_item_total","Show line totals","showLinePrice",true],["show_area_subtotals","Show room subtotals","showAreaTotals",true],["show_tax_breakdown","Show sales tax","showSalesTax",true],["show_contract_terms","Show contract terms","showContractPage",true],["show_payment_schedule","Show payment schedule","showDepositPage",true]] as const;
+
 interface PreSendValidationModalProps {
   proposalId: string;
   proposalNumber: string;
@@ -58,6 +60,13 @@ export function PreSendValidationModal({
   const [previewEmailOpen, setPreviewEmailOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(true);
   const [previewError, setPreviewError] = useState('');
+  const [templateOverrides, setTemplateOverrides] = useState<Record<string, boolean>>({});
+  const [templateRows, setTemplateRows] = useState<Array<Record<string, unknown>>>([]);
+  const [copyName, setCopyName] = useState('');
+  const [savingCopy, setSavingCopy] = useState(false);
+  const hasOverrides = Object.keys(templateOverrides).length > 0;
+  const baseTemplate = templateRows.find(t => t.id === selectedTemplateId);
+  const displayOverrides = Object.fromEntries(previewFields.filter(([field]) => field in templateOverrides).map(([field,,option]) => [option, templateOverrides[field]]));
   const [validationData, setValidationData] = useState<any>(null);
   const [approvalWindow, setApprovalWindow] = useState<number | null>(null);
   const [templatesLoaded, setTemplatesLoaded] = useState(false);
@@ -76,19 +85,39 @@ export function PreSendValidationModal({
   async function loadTemplates() {
     const [{data: proposal}, {data: available, error}] = await Promise.all([
       supabase.from('proposals').select('report_template_id,include_promise_page').eq('id', proposalId).maybeSingle(),
-      supabase.from('proposal_report_templates').select('id,name,is_default,is_personal,created_by').or(`is_personal.eq.false,created_by.eq.${profile?.id}`).order('name'),
+      supabase.from('proposal_report_templates').select('*').or(`is_personal.eq.false,created_by.eq.${profile?.id}`).order('name'),
     ]);
     if (error) { setSubmissionError('Unable to load proposal templates.'); return; }
     setIncludePromisePage(proposal?.include_promise_page ?? true);
     const choices = available || [];
     setTemplates(choices);
+    setTemplateRows(choices);
     setTemplatesLoaded(true);
     setSelectedTemplateId(choices.find(t => t.id === proposal?.report_template_id)?.id || choices.find(t => t.is_default)?.id || choices[0]?.id || '');
   }
 
+  async function savePreviewTemplate() {
+    if (!baseTemplate || !copyName.trim() || !profile?.id || !profile.organization_id || locked || savingCopy) return;
+    setSavingCopy(true);
+    try {
+      const { data: company, error: companyError } = await supabase.from('company_settings').select('id').eq('organization_id', profile.organization_id).single();
+      if (companyError) throw companyError;
+      const copy = Object.fromEntries(Object.entries(baseTemplate).filter(([key]) => key.startsWith('show_') || key.startsWith('include_') || ['group_by_area','page_size','font_family','watermark_text','max_product_images','color_scheme'].includes(key)));
+      const { data, error } = await supabase.from('proposal_report_templates').insert({ ...copy, ...templateOverrides, name: copyName.trim(), organization_id: profile.organization_id, company_id: company.id, created_by: profile.id, is_personal: true, is_default: false }).select('*').single();
+      if (error || !data) throw error || new Error('Template was not saved.');
+      setTemplates(previous => [...previous, data]);
+      setTemplateRows(previous => [...previous, data]);
+      setSelectedTemplateId(data.id);
+      setTemplateOverrides({});
+      setCopyName('');
+      setSubmissionError('');
+    } catch (error) { setSubmissionError(error instanceof Error ? error.message : 'Unable to save template.'); }
+    finally { setSavingCopy(false); }
+  }
+
   async function printSelectedDocument() {
     try {
-      const document = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null);
+      const document = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null, displayOverrides);
       downloadProposalDocument(document);
       setSubmissionError('');
     } catch (e: unknown) { setSubmissionError(e instanceof Error ? e.message : 'Unable to generate proposal document.'); }
@@ -120,7 +149,7 @@ export function PreSendValidationModal({
     setPreviewError('');
     const timer = window.setTimeout(async () => {
       try {
-        const file = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null);
+        const file = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null, displayOverrides);
         if (cancelled) return;
         url = URL.createObjectURL(new Blob([Uint8Array.from(atob(file.content), c => c.charCodeAt(0))], {type: file.mimeType}));
         setPreviewUrl(url);
@@ -129,7 +158,7 @@ export function PreSendValidationModal({
       } finally { if (!cancelled) setPreviewing(false); }
     }, 250);
     return () => { cancelled = true; window.clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
-  }, [previewTab, proposalId, proposalNumber, includePromisePage, selectedTemplateId]);
+  }, [previewTab, proposalId, proposalNumber, includePromisePage, selectedTemplateId, templateOverrides]);
 
   async function loadAndAutoConfirm() {
     setLoading(true);
@@ -158,7 +187,7 @@ export function PreSendValidationModal({
   }
 
   async function handleSend() {
-    if (!allowSubmission || !validationData?.isReady || sending || !templatesLoaded || approvalWindow === null) return;
+    if (hasOverrides || savingCopy || !allowSubmission || !validationData?.isReady || sending || !templatesLoaded || approvalWindow === null) return;
     setSending(true);
     try {
       const {error} = await supabase.from('proposals').update({report_template_id: selectedTemplateId || null, include_promise_page: includePromisePage}).eq('id', proposalId);
@@ -205,7 +234,7 @@ export function PreSendValidationModal({
             <Layers className="hidden sm:block absolute left-0 top-5 h-8 w-8 text-sky-400" />
             <div><h3 className="text-lg font-bold text-white">Proposal Template</h3><p className="text-sm text-slate-300">Choose how the proposal will look (print, email, and online).</p></div>
             <div className="flex flex-col sm:flex-row gap-2">
-              <select aria-label="Proposal template" value={selectedTemplateId} disabled={locked || !templatesLoaded} onChange={e => setSelectedTemplateId(e.target.value)} className="min-w-0 flex-1 h-11 rounded-lg border border-gray-600 bg-gray-800 px-3 text-sm text-white">
+              <select aria-label="Proposal template" value={selectedTemplateId} disabled={locked || !templatesLoaded} onChange={e => { setSelectedTemplateId(e.target.value); setTemplateOverrides({}); }} className="min-w-0 flex-1 h-11 rounded-lg border border-gray-600 bg-gray-800 px-3 text-sm text-white">
                 {!templates.length && <option value="">Standard layout</option>}
                 {templates.map(t => <option key={t.id} value={t.id}>{t.name}{t.is_default ? ' (Default)' : ''}</option>)}
               </select>
@@ -236,7 +265,7 @@ export function PreSendValidationModal({
           <div className="flex flex-col gap-1 text-sm text-gray-300"><span className="flex items-center gap-2"><CalendarDays className="h-5 w-5 text-sky-400" /> Proposal Expiration</span><span>{approvalWindow === null ? 'Policy unavailable' : approvalWindow + ' days from submission'}</span></div>
           <div className="flex justify-end gap-3">
             <button type="button" onClick={onClose} disabled={sending} className={deliveryClass}>{linkActivated ? 'Done' : 'Cancel'}</button>
-            {!linkActivated && <button type="button" onClick={() => void handleSend()} disabled={locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null} className="rounded-xl bg-gradient-to-b from-sky-500 to-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-500 disabled:opacity-50">{sending ? 'Submitting…' : 'Submit Proposal'}</button>}
+            {!linkActivated && <button type="button" onClick={() => void handleSend()} disabled={hasOverrides || savingCopy || locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null} className="rounded-xl bg-gradient-to-b from-sky-500 to-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-500 disabled:opacity-50">{sending ? 'Submitting…' : 'Submit Proposal'}</button>}
           </div>
         </footer>
       </div>
@@ -250,19 +279,26 @@ export function PreSendValidationModal({
           <button className={deliveryClass} disabled={!linkActivated || previewing || !previewUrl || sending} onClick={() => setPreviewEmailOpen(true)}><Mail className="h-4 w-4" /> Email</button>
           <button className={deliveryClass} disabled={previewing || !previewUrl || sending} onClick={() => void printSelectedDocument()}>Print / PDF</button>
           {visibleInPortal && (canCopyLink || linkActivated) && <button className={deliveryClass} disabled={!onCopyLink || copyingLink || sending} onClick={onCopyLink}>Copy Portal Link</button>}
-          {!linkActivated && <button className="rounded-lg bg-blue-600 px-4 py-3 font-semibold disabled:opacity-50" disabled={locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null || previewing || !previewUrl} onClick={() => void handleSend()}>Submit Proposal</button>}
+          {!linkActivated && <button className="rounded-lg bg-blue-600 px-4 py-3 font-semibold disabled:opacity-50" disabled={hasOverrides || savingCopy || locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null || previewing || !previewUrl} onClick={() => void handleSend()}>Submit Proposal</button>}
           <button className={deliveryClass} onClick={() => previewTab.close()}>Close Preview</button>
         </header>
         {submissionError && <p role="alert" className="p-3 text-red-300">{submissionError}</p>}
         <div className="flex flex-1 min-h-0 flex-col md:flex-row">
           {settingsOpen && <aside className="md:w-72 shrink-0 p-4 border-b md:border-r border-slate-700 space-y-4 overflow-auto">
             <h2 className="font-semibold">Template Settings</h2>
-            <select aria-label="Proposal template" className="w-full rounded-lg bg-slate-800 p-3" value={selectedTemplateId} disabled={locked || !templatesLoaded} onChange={e => setSelectedTemplateId(e.target.value)}>
+            <select aria-label="Proposal template" className="w-full rounded-lg bg-slate-800 p-3" value={selectedTemplateId} disabled={locked || !templatesLoaded} onChange={e => { setSelectedTemplateId(e.target.value); setTemplateOverrides({}); }}>
               {!templates.length && <option value="">Standard layout</option>}
               {templates.map(t => <option key={t.id} value={t.id}>{t.name}{t.is_default ? ' (Default)' : ''}</option>)}
             </select>
             <label className="flex gap-2"><input type="checkbox" checked={includePromisePage} disabled={locked} onChange={e => setIncludePromisePage(e.target.checked)} /> Include Our Promise</label>
             <label className="flex gap-2"><input type="checkbox" checked={visibleInPortal} disabled={locked} onChange={e => setVisibleInPortal(e.target.checked)} /> Viewable in Customer Portal</label>
+            {baseTemplate && <div className="space-y-3 border-t border-slate-700 pt-4">
+              {previewFields.map(([field, label, , fallback]) => <label key={field} className="flex gap-2 text-sm"><input type="checkbox" checked={templateOverrides[field] ?? (typeof baseTemplate[field] === 'boolean' ? Boolean(baseTemplate[field]) : fallback)} disabled={locked || savingCopy} onChange={e => setTemplateOverrides(previous => ({...previous, [field]: e.target.checked}))} /> {label}</label>)}
+              {hasOverrides && <p className="text-xs text-amber-300">Preview changes are not saved. Save a new template before submitting so delivery uses the same settings.</p>}
+              <input aria-label="New template name" placeholder="New template name" value={copyName} onChange={e => setCopyName(e.target.value)} disabled={locked || savingCopy} className="w-full rounded bg-slate-800 p-2 text-sm" />
+              <button className={deliveryClass} disabled={locked || savingCopy || !copyName.trim()} onClick={() => void savePreviewTemplate()}>{savingCopy ? 'Saving…' : 'Save as Personal Template'}</button>
+              {hasOverrides && <button className={deliveryClass} disabled={savingCopy} onClick={() => setTemplateOverrides({})}>Discard changes</button>}
+            </div>}
             <p className="text-sm text-slate-300">Proposal expiration: {approvalWindow === null ? 'Policy unavailable' : approvalWindow + ' days from submission'}</p>
             {!linkActivated && !validationData?.isReady && <p role="alert" className="text-sm text-red-300">Resolve proposal readiness issues before submitting.</p>}
           </aside>}
