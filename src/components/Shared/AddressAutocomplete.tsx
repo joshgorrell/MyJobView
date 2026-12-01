@@ -28,6 +28,10 @@ export function AddressAutocomplete({
   required = false
 }: AddressAutocompleteProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const onChangeRef = useRef(onChange);
+  const valueRef = useRef(value);
+  onChangeRef.current = onChange;
+  valueRef.current = value;
   const [isScriptLoaded, setIsScriptLoaded] = useState(false);
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [hasError, setHasError] = useState(false);
@@ -38,7 +42,9 @@ export function AddressAutocomplete({
 
   async function loadApiKey() {
     try {
-      console.log('AddressAutocomplete: Loading Google Maps API key...');
+      const platformKey = import.meta.env.VITE_GOOGLE_MAPS_BROWSER_KEY;
+      if (platformKey) { setApiKey(platformKey); return; }
+      // Transitional fallback until the platform browser credential is deployed.
       const { data, error } = await supabase
         .from('company_settings')
         .select('google_maps_api_key')
@@ -138,7 +144,7 @@ export function AddressAutocomplete({
       // Create input element
       const inputElement = document.createElement('input');
       inputElement.type = 'text';
-      inputElement.value = value || '';
+      inputElement.value = valueRef.current || '';
       inputElement.placeholder = placeholder;
       inputElement.className = className;
       if (required) {
@@ -151,6 +157,7 @@ export function AddressAutocomplete({
 
       // Create autocomplete
       const autocomplete = new window.google.maps.places.Autocomplete(inputElement, {
+        fields: ['address_components', 'formatted_address'],
         types: ['address'],
         componentRestrictions: { country: 'us' }
       });
@@ -158,7 +165,7 @@ export function AddressAutocomplete({
       // Handle manual input
       const handleInput = (e: Event) => {
         const target = e.target as HTMLInputElement;
-        onChange(target.value);
+        onChangeRef.current(target.value);
       };
 
       // Handle place selection
@@ -204,9 +211,10 @@ export function AddressAutocomplete({
         const streetAddress = `${streetNumber} ${route}`.trim();
         const finalAddress = streetAddress || (place.formatted_address?.split(',')[0] || '');
 
-        console.log('Google Places extracted:', { finalAddress, city, state, zip });
 
-        onChange(finalAddress, {
+
+        inputElement.value = finalAddress;
+        onChangeRef.current(finalAddress, {
           city: city || undefined,
           state: state || undefined,
           zip: zip || undefined
@@ -234,8 +242,8 @@ export function AddressAutocomplete({
     if (!containerRef.current) return;
 
     const inputElement = containerRef.current.querySelector('input');
-    if (inputElement && inputElement !== document.activeElement) {
-      // Only update if the input is not focused (to avoid interfering with user typing)
+    if (inputElement && inputElement.value !== (value || '')) {
+      // Synchronize external changes, including selected suggestions.
       inputElement.value = value || '';
     }
   }, [value]);
