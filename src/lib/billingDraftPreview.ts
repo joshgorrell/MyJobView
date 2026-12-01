@@ -56,12 +56,16 @@ export function describeDraftPreviewContacts(organizationId: string, contactIds:
 }
 
 /** Explain every known preview hold; a dry run is never a delivery authorization. */
-export function draftPreviewHoldReasons(contact: 'email-on-file' | 'missing-email' | 'contact-unavailable' | undefined, pending: boolean): string[] {
+export function draftPreviewHoldReasons(contact: 'email-on-file' | 'missing-email' | 'contact-unavailable' | undefined, pending: boolean,
+  cadence: ReturnType<typeof composeBillingDraftPreview>[number]['reason'],
+): string[] {
   const reasons: string[] = [];
   if (pending) reasons.push('Pending payment');
   if (contact === 'missing-email') reasons.push('Missing email');
   else if (contact !== 'email-on-file') reasons.push('Contact unavailable');
-  reasons.push('History unavailable', 'Settlement and dispute eligibility unverified');
+  if (cadence === 'history-unavailable') reasons.push('History unavailable');
+  if (cadence === 'cadence-hold') reasons.push('Minimum days between account reminders has not elapsed');
+  reasons.push('Settlement and dispute eligibility unverified');
   return reasons;
 }
 
