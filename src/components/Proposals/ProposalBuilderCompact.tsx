@@ -3851,13 +3851,22 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                   .proposal-adaptive-grid { table-layout: fixed; overflow-wrap: anywhere; }
                   .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: normal; min-width: 0; }
                   .proposal-adaptive-grid input, .proposal-adaptive-grid select { min-width: 0; max-width: 100%; }
-                  @container (min-width: 1200px) {
+                  @container (min-width: 960px) {
                     .proposal-adaptive-grid th[data-column="description"] { width: 25%; }
                     .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
                     .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: nowrap; padding-left: .4rem; padding-right: .4rem; overflow: hidden; text-overflow: ellipsis; }
                     .proposal-adaptive-grid .proposal-description-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
                   }
-                  @container (max-width: 1199px) {
+                  /* Keep desktop rows intact when the 256px Areas panel reduces available width. */
+                  @container (960px <= width < 1200px) {
+                    .proposal-adaptive-grid th[data-column="description"] { width: 20%; }
+                    .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
+                    .proposal-adaptive-grid th, .proposal-adaptive-grid td { padding-left: .2rem; padding-right: .2rem; }
+                    .proposal-adaptive-grid thead th { white-space: normal; }
+                    .proposal-adaptive-grid thead th:first-child { width: 3.75rem; }
+                    .proposal-adaptive-grid thead th:last-child { width: 4.75rem; }
+                  }
+                  @container (width < 960px) {
                     .proposal-adaptive-grid, .proposal-adaptive-grid tbody, .proposal-adaptive-grid thead { display: block; width: 100%; }
                     .proposal-adaptive-grid thead tr { display: flex; }
                     .proposal-adaptive-grid thead th:not(:first-child) { display: none; }
