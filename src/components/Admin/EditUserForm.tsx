@@ -153,6 +153,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
     birthday_visible: (user as any).birthday_visible ?? true,
     username: user.username,
     email: user.email,
+    customer_contact_phone: (user as any).customer_contact_phone || '',
     role: user.role,
     role_id: (user as any).role_id || '',
     email_leads: user.email_leads,
@@ -705,6 +706,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
       const updateData = {
         ...notifications,
         full_name: formData.full_name,
+        customer_contact_phone: formData.customer_contact_phone.trim() || null,
         first_name: formData.first_name || null,
         last_name: formData.last_name || null,
         birthday_visible: formData.birthday_visible,
@@ -1165,6 +1167,11 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                         className={inputClass}
                       />
                       <p className="text-xs text-gray-500 mt-1">This will update the user's login email</p>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-300 mb-1" htmlFor="customer-contact-phone">Customer-facing direct phone</label>
+                      <input id="customer-contact-phone" type="tel" value={formData.customer_contact_phone} onChange={e => setFormData({ ...formData, customer_contact_phone: e.target.value })} className={inputClass} placeholder="Optional business number" />
+                      <p className="text-xs text-gray-500 mt-1">Shown to assigned customers on proposals as Call your Rep. Leave blank to hide this link.</p>
                     </div>
                   </div>
                 </div>
