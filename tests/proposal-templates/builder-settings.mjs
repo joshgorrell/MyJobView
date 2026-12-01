@@ -224,7 +224,7 @@ async function exercisePackageSave(pkg, rooms, databaseError = null) {
 const successfulPackageSave = await exercisePackageSave(configuredPackage, ['room-a', 'room-b']);
 assert.equal(successfulPackageSave.writes.length, 1);
 assert.equal(successfulPackageSave.writes[0].table, 'proposal_line_items');
-assert.deepEqual(successfulPackageSave.writes[0].rows.map(row => row.room_id), ['room-a', 'room-b']);
+assert.deepEqual(Array.from(successfulPackageSave.writes[0].rows, row => row.room_id), ['room-a', 'room-b']);
 assert.equal(successfulPackageSave.saved, true);
 assert.equal(successfulPackageSave.completed, 1);
 
