@@ -74,8 +74,8 @@ assert.ok(!('contact_id' in card));
 
 import { buildRecordedBulkReceipt as receipt } from '../../supabase/functions/_shared/recorded-payment-breakdown.ts';
 const ledger = [
-  {id:'p1',invoice_id:'i1',organization_id:'a',amount:103,convenience_fee_amount:3,payment_method:'credit_card',payment_date:'2026-11-29',reference_number:'ref',invoice:{id:'i1',organization_id:'a',contact_id:'c',invoice_number:'INV1',amount_due:20}},
-  {id:'p2',invoice_id:'i2',organization_id:'a',amount:206,convenience_fee_amount:6,payment_method:'credit_card',payment_date:'2026-11-29',reference_number:'ref',invoice:{id:'i2',organization_id:'a',contact_id:'c',invoice_number:'INV2',amount_due:0}},
+  {id:'p1',invoice_id:'i1',organization_id:'a',manual_payment_batch_id:'batch-a',amount:103,convenience_fee_amount:3,payment_method:'credit_card',payment_date:'2026-11-29',reference_number:'ref',invoice:{id:'i1',organization_id:'a',contact_id:'c',invoice_number:'INV1',amount_due:20}},
+  {id:'p2',invoice_id:'i2',organization_id:'a',manual_payment_batch_id:'batch-a',amount:206,convenience_fee_amount:6,payment_method:'credit_card',payment_date:'2026-11-29',reference_number:'ref',invoice:{id:'i2',organization_id:'a',contact_id:'c',invoice_number:'INV2',amount_due:0}},
 ];
 const receiptData=receipt(['p1','p2'],ledger,'a','c');
 assert.deepEqual([receiptData.grossAmount,receiptData.recordedFee,receiptData.appliedAmount],[309,9,300]);
@@ -273,3 +273,10 @@ for(const value of ['', '1e2', '1.001', 1.001, true, [], {}, null, Infinity, -1,
 for(const fee of ['',true,'1.001',-1,101]) assert.throws(()=>singleBreakdown(100,fee));
 for(const balance of ['',true,[], '1.001',-1]) assert.throws(()=>receipt(['p1'],[{...ledger[0],invoice:{...ledger[0].invoice,amount_due:balance}}],'a','c'));
 console.log('Persisted receipt exact currency validation checks passed');
+
+assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],manual_payment_batch_id:'batch-b'}],'a','c'));
+assert.throws(()=>receipt(['p1','p2'],ledger.map(row=>({...row,manual_payment_batch_id:null})),'a','c'));
+assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],manual_payment_batch_id:null}],'a','c'));
+assert.equal(receipt(['p1'],[{...ledger[0],manual_payment_batch_id:null}],'a','c').appliedAmount,100);
+assert.match(preview,/manual_payment_batch_id, invoice:/);
+console.log('Combined receipt immutable batch identity checks passed');
