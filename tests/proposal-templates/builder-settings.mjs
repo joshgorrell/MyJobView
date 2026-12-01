@@ -195,7 +195,7 @@ assert.equal(buildRows(noPhasePackage,'proposal',[],null)[0].labor_phase_id,null
 const legacyPackage = {...configuredPackage, package_price:1400, items:[{quantity:2, include_labor:true, product:productWithPhase}]};
 assert.equal(buildRows(legacyPackage,'proposal',[],null)[0].labor_phase_id,'catalog-phase');
 
-async function exercisePackageSave(pkg, rooms, databaseError = null) {
+async function exercisePackageSave(pkg, rooms, databaseError = null, duplicate = false) {
   const writes = [];
   const notices = [];
   let saved = false;
@@ -203,7 +203,7 @@ async function exercisePackageSave(pkg, rooms, databaseError = null) {
   let saving = false;
   const context = vm.createContext({
     selectedPackage: pkg, selectedRooms: new Set(rooms), packageClass: 'class',
-    proposalId: 'proposal', saving, saved, buildPackageProposalRows: buildRows,
+    proposalId: 'proposal', saving, saved, packageSaveLock: {current:false}, buildPackageProposalRows: buildRows,
     setSaving(value) { saving = value; },
     setSaved(value) { saved = value; },
     onItemsAdded() { completed++; },
@@ -216,12 +216,12 @@ async function exercisePackageSave(pkg, rooms, databaseError = null) {
       }};
     }},
   });
-  await vm.runInContext(handler('handleSavePackage', addAst) + '; handleSavePackage()', context);
+  await vm.runInContext(handler('handleSavePackage', addAst) + (duplicate ? '; Promise.all([handleSavePackage(), handleSavePackage()])' : '; handleSavePackage()'), context);
   assert.equal(saving, false);
   return {writes, notices, saved, completed};
 }
 
-const successfulPackageSave = await exercisePackageSave(configuredPackage, ['room-a', 'room-b']);
+const successfulPackageSave = await exercisePackageSave(configuredPackage, ['room-a', 'room-b'], null, true);
 assert.equal(successfulPackageSave.writes.length, 1);
 assert.equal(successfulPackageSave.writes[0].table, 'proposal_line_items');
 assert.deepEqual(Array.from(successfulPackageSave.writes[0].rows, row => row.room_id), ['room-a', 'room-b']);
