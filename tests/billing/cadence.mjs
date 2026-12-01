@@ -10,3 +10,10 @@ assert.deepEqual(run([{...history[0],lastSentDate:'2026-11-28'}]),['cadence-hold
 assert.throws(()=>run([...history,...history]));
 assert.throws(()=>applyAccountReminderCadence(candidates,history,'2026-11-27',0));
 console.log('Account reminder cadence checks passed');
+
+// Invalid per-invoice history must never make a repeat appear eligible.
+for (const invalid of [undefined, NaN, Infinity, 1.5, '7']) {
+  assert.deepEqual(previewAccountReminders([{ ...row, lastReminderOffset: invalid }], '2026-11-27'), []);
+}
+assert.deepEqual(previewAccountReminders([{ ...row, lastReminderOffset: 15 }], '2026-11-27'), []);
+assert.equal(previewAccountReminders([{ ...row, lastReminderOffset: 7 }], '2026-11-27')[0].stage, 15);

@@ -19,6 +19,7 @@ export interface BillingPreviewInvoice {
 export function previewBillingReminder(invoice: BillingPreviewInvoice, asOf: string, offsets: readonly number[] = DEFAULT_BILLING_TIMELINE): number | null {
   if (!invoice.eligible || !invoice.dueDate || !Number.isSafeInteger(invoice.balanceCents) || invoice.balanceCents <= 0) return null;
   if (offsets.some(offset => !Number.isSafeInteger(offset))) throw new Error('Invalid reminder offset');
+  if (invoice.lastReminderOffset !== null && !Number.isSafeInteger(invoice.lastReminderOffset)) return null;
   const age = dayNumber(asOf) - dayNumber(invoice.dueDate);
   // Preview only the newest applicable stage; never replay earlier stages.
   const stage = [...offsets].filter(offset => offset <= age).sort((a, b) => b - a)[0];
