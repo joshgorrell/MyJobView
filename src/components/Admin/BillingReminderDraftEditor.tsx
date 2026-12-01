@@ -20,6 +20,9 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [previewBusy,setPreviewBusy]=useState(false);
   const [previewInvoiceNumber, setPreviewInvoiceNumber] = useState('');
   const [pendingContacts,setPendingContacts]=useState<string[]>([]);
+  const [pausedContacts, setPausedContacts] = useState<Set<string>>(new Set());
+  const [pauseUpdate, setPauseUpdate] = useState<string | null>(null);
+  const [pauseFeedback, setPauseFeedback] = useState<{ message: string; error: boolean } | null>(null);
   const previewRequest = useRef(0);
   const previewAccounts = useCallback(async (search: string) => {
     const request = ++previewRequest.current;
@@ -88,6 +91,16 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         if (!isCurrent()) return;
         if(pendingError||pendingCount===null||pendingCount!==(pending??[]).length||pendingCount>1000)throw new Error('Pending payment information unavailable. Cannot preview accounts.');
         setPendingContacts([...new Set((pending??[]).map(p=>p.contact_id).filter((id):id is string=>Boolean(id)))]);
+        const { data: pauses, count: pauseCount, error: pauseError } = await supabase
+          .from('billing_reminder_account_pauses')
+          .select('contact_id', { count: 'exact' })
+          .eq('organization_id', organizationId)
+          .in('contact_id', contacts);
+        if (!isCurrent()) return;
+        if (pauseError || !pauses || pauseCount !== pauses.length) {
+          throw new Error('Account pause settings unavailable. Cannot preview accounts.');
+        }
+        setPausedContacts(new Set(pauses.map(pause => pause.contact_id)));
       }
       setPreviewDate(asOf);
       setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:null})),[],asOf));
@@ -144,12 +157,48 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
     }catch(e){setError(e instanceof Error?e.message:'Unable to save draft.');}
     finally{setSaving(false);}
   }
+  async function updateAccountPause(contactId: string, paused: boolean) {
+    if (pauseUpdate || previewBusy) return;
+    setPauseUpdate(contactId);
+    setPauseFeedback(null);
+    try {
+      const pauses = supabase.from('billing_reminder_account_pauses');
+      const { error: writeError } = paused
+        ? await pauses.upsert({ organization_id: organizationId, contact_id: contactId }, {
+          onConflict: 'organization_id,contact_id',
+          ignoreDuplicates: true,
+        })
+        : await pauses.delete().eq('organization_id', organizationId).eq('contact_id', contactId);
+      if (writeError) throw writeError;
+
+      const { data, error: readError } = await supabase.from('billing_reminder_account_pauses').select('contact_id')
+        .eq('organization_id', organizationId).eq('contact_id', contactId).maybeSingle();
+      if (readError || Boolean(data) !== paused) throw new Error('Pause setting could not be confirmed.');
+
+      setPausedContacts(previous => {
+        const next = new Set(previous);
+        if (paused) next.add(contactId);
+        else next.delete(contactId);
+        return next;
+      });
+      setPauseFeedback({
+        message: paused ? 'Reminders paused for this account.' : 'Account pause removed. Automatic emails are still off.',
+        error: false,
+      });
+    } catch {
+      await previewAccounts(previewInvoiceNumber);
+      setPauseFeedback({ message: 'Could not confirm the account pause change. Check the refreshed preview before retrying.', error: true });
+    } finally {
+      setPauseUpdate(null);
+    }
+  }
+
   return <section className="bg-white rounded-lg border border-gray-200 p-4 sm:p-6 space-y-4">
     <h3 className="text-lg font-semibold text-gray-900">Billing reminder timeline</h3>
     <p className="text-sm text-gray-600">Draft only — no automatic emails are active. Negative days are before the invoice due date.</p>
     {error&&<p role="alert" className="text-red-700">{error}</p>}
     {loading&&<p>Loading reminder settings…</p>}
-    {loaded&&<fieldset disabled={saving} className="space-y-4">
+    {loaded&&<fieldset disabled={saving || pauseUpdate !== null} className="space-y-4">
       <label className="block text-sm font-medium">Minimum days between account reminders<input type="number" min={1} max={365} value={days} onChange={e=>{setDays(Number(e.target.value));setAccountPreview(null);setMessage('');}} className="block border rounded p-2 w-28"/></label>
       <p className="text-sm text-gray-600">Variables: {'{{customer_name}}'} and {'{{reminder_balance}}'}</p>
       {templates.map((t,i)=><div key={i} className="border rounded-lg p-3 space-y-2">
@@ -172,28 +221,47 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
             setPreviewBusy(Boolean(event.target.value.trim()));
             setPreviewInvoiceNumber(event.target.value);
             setAccountPreview(null);
+            setPauseFeedback(null);
             setError('');
           }}
           className="block border rounded p-2 w-full sm:w-72"
         />
       </label>
       <p className="text-sm text-gray-600">Type part of a number to filter eligible invoices, or paste a full invoice number.</p>
-      {!previewInvoiceNumber.trim() && <button type="button" disabled={previewBusy} onClick={() => void previewAccounts('')} className="block border rounded px-4 py-2">Preview all invoice candidates</button>}
+      {!previewInvoiceNumber.trim() && <button type="button" disabled={previewBusy} onClick={() => { setPauseFeedback(null); void previewAccounts(''); }} className="block border rounded px-4 py-2">Preview all invoice candidates</button>}
       {previewBusy && <p role="status" className="text-sm text-gray-600">Loading invoice preview…</p>}
       {accountPreview?.length === 0 && <p role="status" className="text-sm text-gray-600">No eligible invoices match this preview.</p>}
       {accountPreview && accountPreview.length > 0 && <div className="rounded border p-3 space-y-2">
         <p className="font-medium">Illustrative candidates: {accountPreview.length} accounts · as of {previewDate}</p>
         <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Payment settlement, disputes, prior reminders are not yet verified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
-        {accountPreview.map(a=><details open={previewInvoiceNumber.trim() ? true : undefined} key={a.contactId} className="border-t py-2 text-sm"><summary className="cursor-pointer">{a.invoices.length} invoice(s) · {previewMoney.format(a.balanceCents / 100)} · Stage {a.stage} · Held</summary><ul className="list-disc pl-5 mt-2 text-amber-900">{draftPreviewHoldReasons(contactReadiness.get(a.contactId),pendingContacts.includes(a.contactId)).map(reason=><li key={reason}>{reason}</li>)}</ul>
-          <ul aria-label="Invoices included in this preview" className="my-3 space-y-2">
-            {a.invoices.map(invoice => <li key={invoice.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b pb-2">
-              <span>{invoice.invoiceNumber ? `Invoice ${invoice.invoiceNumber}` : 'Invoice number unavailable'}</span>
-              <span>Due {invoice.dueDate}</span>
-              <span>{previewMoney.format(invoice.balanceCents / 100)}</span>
-            </li>)}
-          </ul>
-          <div className="bg-gray-50 rounded p-3 mt-2"><p className="text-xs font-semibold text-gray-500">Illustrative message (not sent)</p><strong>{a.messagePreview.subject}</strong><p className="whitespace-pre-wrap">{a.messagePreview.body}</p></div></details>)}
+        {accountPreview.map(a => {
+          const paused = pausedContacts.has(a.contactId);
+          const contact = contactReadiness.get(a.contactId);
+          return <details open={previewInvoiceNumber.trim() ? true : undefined} key={a.contactId} className="border-t py-2 text-sm">
+            <summary className="cursor-pointer">{a.invoices.length} invoice(s) · {previewMoney.format(a.balanceCents / 100)} · Stage {a.stage} · {paused ? 'Account paused' : 'Held'}</summary>
+            <ul className="list-disc pl-5 mt-2 text-amber-900">
+              {paused && <li>Reminders are paused for all invoices on this account.</li>}
+              {draftPreviewHoldReasons(contact,pendingContacts.includes(a.contactId)).map(reason => <li key={reason}>{reason}</li>)}
+            </ul>
+            {contact && contact !== 'contact-unavailable' && <button
+              type="button"
+              className="mt-3 rounded border px-3 py-1.5 text-blue-700 disabled:opacity-60"
+              onClick={() => void updateAccountPause(a.contactId, !paused)}
+            >
+              {pauseUpdate === a.contactId ? 'Saving…' : paused ? 'Resume account reminders' : 'Pause account reminders'}
+            </button>}
+            <ul aria-label="Invoices included in this preview" className="my-3 space-y-2">
+              {a.invoices.map(invoice => <li key={invoice.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b pb-2">
+                <span>{invoice.invoiceNumber ? `Invoice ${invoice.invoiceNumber}` : 'Invoice number unavailable'}</span>
+                <span>Due {invoice.dueDate}</span>
+                <span>{previewMoney.format(invoice.balanceCents / 100)}</span>
+              </li>)}
+            </ul>
+            <div className="bg-gray-50 rounded p-3 mt-2"><p className="text-xs font-semibold text-gray-500">Illustrative message (not sent)</p><strong>{a.messagePreview.subject}</strong><p className="whitespace-pre-wrap">{a.messagePreview.body}</p></div>
+          </details>;
+        })}
       </div>}
+      {pauseFeedback && <p role={pauseFeedback.error ? 'alert' : 'status'} className={pauseFeedback.error ? 'text-red-700' : 'text-green-700'}>{pauseFeedback.message}</p>}
       {message&&<p role="status" className="text-green-700">{message}</p>}
     </fieldset>}
   </section>;
