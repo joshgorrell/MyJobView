@@ -36,6 +36,7 @@ const ReactivateProposalModal = lazy(() => import('./ReactivateProposalModal').t
 const ProposalQA = lazy(() => import('./ProposalQA').then(m => ({ default: m.ProposalQA })));
 import MatchingItemActionDialog from './MatchingItemActionDialog';
 import { proposalSubstitutionUpdate } from './proposalItemChanges';
+import { orderProposalGroup } from './proposalGroupOrder';
 import BulkUpdateConfirmationModal from './BulkUpdateConfirmationModal';
 import BulkUpdateProjectInfoModal from './BulkUpdateProjectInfoModal';
 const TwoPhaseLaborEditor = lazy(() => import('./TwoPhaseLaborEditor'));
@@ -3945,7 +3946,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                       .map(room => {
                         // Calculate top-level items for this room in table view
                         const topLevelItems = room.line_items.filter(item => !item.parent_item_id);
-                        const groupClasses = groupByClass && room.line_items.some(item => item.class_id);
+                        const groupClasses = groupByClass && displayItems.some(item => !item.parent_item_id && item.class_id);
                         const classKey = (item: typeof room.line_items[number]) => {
                           // Accessories follow their parent class, retaining their existing order.
                           const parent = item.parent_item_id ? room.line_items.find(row => row.id === item.parent_item_id) : undefined;
@@ -4021,7 +4022,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         )}
                         {/* Items for this area */}
                         {(expandedRooms.has(room.id) || room.id === '__unassigned__' || !groupByRoom) && (
-                          room.line_items
+                          orderProposalGroup(room.line_items, room.line_items
                             .filter(item => {
                               // Only show items that passed the filters
                               const itemWithMeta = { ...item, areaId: room.id, areaName: room.name };
@@ -4034,14 +4035,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
 
                               return passedFilter;
                             })
-                            .sort((a, b) => {
-                              if (groupClasses) {
-                                const left = classKey(a), right = classKey(b);
-                                if (left !== right) return !left ? -1 : !right ? 1 : classLabel(left).localeCompare(classLabel(right)) || left.localeCompare(right);
-                              }
-                              if (!groupByRoom) return room.line_items.indexOf(a) - room.line_items.indexOf(b);
-                              return a.sort_order - b.sort_order;
-                            })
+                            , groupClasses, classLabel)
                             .map((item: any, index, orderedItems) => {
                               const showClassHeader = groupClasses && (index === 0 || classKey(item) !== classKey(orderedItems[index - 1]));
                               const isNested = !!item.parent_item_id;
