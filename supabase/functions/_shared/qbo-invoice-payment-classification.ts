@@ -64,13 +64,21 @@ export function compareQboInvoicePayment(payment: Payment, localRows: readonly L
   return { status: differences.length === 0 ? 'matched' : localRows.length === 0 ? 'missing' : 'mismatch', differences };
 }
 
+/** Validate provider identity and date before starting any allocation writes. */
+export function validQboPaymentIdentity(id: unknown, date: unknown): boolean {
+  if (!(typeof id === 'string' && id.trim() === id && id.length > 0)
+    && !(typeof id === 'number' && Number.isSafeInteger(id) && id > 0)) return false;
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000-')) return false;
+  const parsed = new Date(date + 'T00:00:00.000Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
 /** Invoice ledger import payload. Provider accounting principal is not proof of a collected fee. */
 export function buildQboInvoicePaymentRow(input: {
   organizationId: string; invoiceId: string; qboPaymentId: string; amount: unknown; date: string; reference?: string | null;
 }) {
   const principal = cents(input.amount);
-  if (!input.organizationId || !input.invoiceId || !input.qboPaymentId || principal === null || principal <= 0 || principal > MAX_INVOICE_PAYMENT_CENTS
-    || !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error('Invalid QuickBooks invoice payment');
+  if (!input.organizationId || !input.invoiceId || !validQboPaymentIdentity(input.qboPaymentId, input.date) || principal === null || principal <= 0 || principal > MAX_INVOICE_PAYMENT_CENTS) throw new Error('Invalid QuickBooks invoice payment');
   return {
     organization_id: input.organizationId,
     company_id: input.organizationId,
