@@ -30,7 +30,7 @@ for (const sku of [true, false]) for (const model of [true, false]) {
   assert.equal(options.showLaborPerLine, true);
 }
 const save = handler('saveAsTemplate');
-async function saveCase({ personal = true, admin = false, existing = null, hidePrices = false } = {}) {
+async function saveCase({ personal = true, admin = false, existing = null, edit = false, hidePrices = false } = {}) {
   const calls = [], notices = [];
   const query = table => {
     const q = { select() { return q; }, eq(field, value) { calls.push({ table, filter: [field, value] }); return q; },
@@ -43,7 +43,7 @@ async function saveCase({ personal = true, admin = false, existing = null, hideP
   const context = vm.createContext({
     newTemplateName: ' Current settings ', newTemplateDescription: '', newTemplateIsPersonal: personal,
     canManageCompanyTemplates: admin, profile: { id: 'creator', organization_id: 'org' },
-    selectedTemplateId: existing?.id ?? null, pdfTemplates: existing ? [existing] : [],
+    selectedTemplateId: existing?.id ?? null, editingReportTemplateId: edit ? existing?.id ?? 'missing' : null, pdfTemplates: existing ? [existing] : [],
     pdfDisplayOptions: { showSKU: false, showModelNumber: true, showColor: true, showInstalledPrice: true, showLaborPerLine: false, hideAllPrices: hidePrices },
     supabase: { from: query }, setSavingTemplate() {}, setShowSaveTemplateModal() {}, setNewTemplateName() {},
     setNewTemplateDescription() {}, setNewTemplateIsPersonal() {}, loadPdfTemplates() {},
@@ -62,7 +62,7 @@ assert.equal(result.write.data.show_labor_total, false);
 assert.equal(result.write.data.organization_id, 'org');
 assert.equal(result.write.data.company_id, 'current-company');
 assert.ok(result.calls.some(c => c.table === 'company_settings' && c.filter?.[0] === 'organization_id' && c.filter[1] === 'org'));
-result = await saveCase({ existing: { id: 'legacy', created_by: 'creator', company_id: null, is_personal: true, is_default: false } });
+result = await saveCase({ edit: true, existing: { id: 'legacy', created_by: 'creator', company_id: null, is_personal: true, is_default: false } });
 assert.equal(result.write.operation, 'update');
 for (const key of ['organization_id', 'company_id', 'created_by', 'is_personal', 'is_default', 'color_scheme']) assert.ok(!(key in result.write.data), `${key} remains immutable on updates`);
 result = await saveCase({ personal: false });
@@ -71,7 +71,13 @@ assert.match(result.notices[0], /administrators/);
 result = await saveCase({ personal: false, admin: true });
 assert.equal(result.write.data.is_personal, false);
 result = await saveCase({ personal: false, admin: true, existing: { id: 'mine', created_by: 'creator', is_personal: true } });
-assert.equal(result.write.operation, 'insert', 'Changing scope creates a new copy');
+assert.equal(result.write.operation, 'insert', 'Save as Template creates a new copy even when a template is selected');
+result = await saveCase({ existing: { id: 'mine', created_by: 'creator', is_personal: true } });
+assert.equal(result.write.operation, 'insert', 'Save as Template never overwrites the selected personal template');
+result = await saveCase({ edit: true, personal: false, admin: true, existing: { id: 'mine', created_by: 'creator', is_personal: true } });
+assert.equal(result.write, undefined, 'Explicit edit cannot change scope');
+result = await saveCase({ edit: true });
+assert.equal(result.write, undefined, 'Missing edit target never falls back to insert');
 result = await saveCase({ hidePrices: true });
 assert.equal(result.write.data.show_installed_price, false);
 assert.equal(result.write.data.show_labor_total, false);
