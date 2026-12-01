@@ -3857,18 +3857,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 <div className="max-w-full min-w-0" role="region" aria-label="Proposal line items" style={{ containerType: 'inline-size' }}>
                 <style>{`
                   .proposal-mobile-details { display: none; }
-                  @media (max-width: 767px) {
-                    .proposal-adaptive-grid tbody tr[data-mobile-item] { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: .25rem .5rem; }
-                    .proposal-adaptive-grid tbody tr[data-mobile-item] td { grid-column: span 3; padding: .25rem; font-size: 12px; }
-                    .proposal-adaptive-grid tbody tr[data-mobile-item] td:first-child { grid-column: span 2; order: -3; }
-                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"] { grid-column: span 4; order: -2; }
-                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="description"] { grid-column: 1 / -1; order: -1; }
-                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="qty"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="cost"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="price"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="lineTotal"] { grid-column: span 3; }
-                    .proposal-adaptive-grid tbody tr[data-mobile-item] td:last-child { grid-column: 1 / -1; order: 10; }
-                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"]::before, .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="description"]::before { display: none; }
-                    .proposal-adaptive-grid tbody tr[data-mobile-expanded="false"] td[data-column]:not([data-column="sku"]):not([data-column="description"]):not([data-column="qty"]):not([data-column="cost"]):not([data-column="price"]):not([data-column="lineTotal"]), .proposal-adaptive-grid tbody tr[data-mobile-expanded="false"] .proposal-item-actions { display: none; }
-                    .proposal-mobile-details { display: inline-block; }
-                  }
                   .proposal-adaptive-grid { table-layout: fixed; overflow-wrap: anywhere; }
                   .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: normal; min-width: 0; }
                   .proposal-adaptive-grid input, .proposal-adaptive-grid select { min-width: 0; max-width: 100%; }
@@ -3897,6 +3885,20 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     .proposal-adaptive-grid tbody tr td[data-label]::before { content: attr(data-label); display: block; font-size: 10px; opacity: .75; margin-bottom: .25rem; }
                     .proposal-adaptive-grid tbody tr td:last-child { grid-column: 1 / -1; }
                     .proposal-adaptive-grid tbody tr td > div { flex-wrap: wrap; }
+                  }
+                  @media (max-width: 767px) {
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] { grid-template-columns: repeat(6, minmax(0, 1fr)); height: auto; padding: .25rem .5rem; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td { grid-column: span 3; padding: .25rem; font-size: 12px; overflow-wrap: anywhere; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td:first-child { grid-column: span 2; order: -3; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"] { grid-column: span 4; order: -2; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="description"] { grid-column: 1 / -1; order: -1; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="qty"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="cost"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="price"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="lineTotal"] { grid-column: span 3; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td:last-child { grid-column: 1 / -1; order: 10; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"]::before, .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="description"]::before { display: none; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-expanded="false"] td[data-column]:not([data-column="sku"]):not([data-column="description"]):not([data-column="qty"]):not([data-column="cost"]):not([data-column="price"]):not([data-column="lineTotal"]), .proposal-adaptive-grid tbody tr[data-mobile-expanded="false"] .proposal-item-actions { display: none; }
+                    .proposal-mobile-details { display: inline-block; min-height: 44px; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"] { overflow-wrap: anywhere; white-space: normal; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] .proposal-item-actions { flex-wrap: wrap; }
                   }
                 `}</style>
                 <table className="proposal-adaptive-grid w-full text-xs sm:text-xs">
