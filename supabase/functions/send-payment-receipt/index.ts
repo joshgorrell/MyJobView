@@ -16,6 +16,7 @@ function formatPaymentMethod(method: string): string {
     credit_card: 'Credit Card',
     debit_card: 'Debit Card',
     ach: 'ACH / Bank Transfer',
+    bank_transfer: 'ACH / Bank Transfer',
     wire: 'Wire Transfer',
     other: 'Other',
   };
@@ -99,7 +100,7 @@ Deno.serve(async (req: Request) => {
 
       if (!contactEmail) {
         return new Response(
-          JSON.stringify({ success: true, message: 'No email address available' }),
+          JSON.stringify({ success: true, deliveryStatus: 'skipped', message: 'No email address available' }),
           { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
@@ -239,7 +240,7 @@ Deno.serve(async (req: Request) => {
       }).catch(() => {});
 
       return new Response(
-        JSON.stringify({ success: true }),
+        JSON.stringify({ success: true, deliveryStatus: 'accepted' }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -288,7 +289,7 @@ Deno.serve(async (req: Request) => {
 
     if (!customerEmail) {
       return new Response(
-        JSON.stringify({ success: true, message: 'No email address available' }),
+        JSON.stringify({ success: true, deliveryStatus: 'skipped', message: 'No email address available' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -440,12 +441,12 @@ Deno.serve(async (req: Request) => {
         invoice_id: payment.invoice.id,
         amount: payment.amount,
         email: customerEmail,
-        included_pdf: includePdf || false,
+        included_pdf: Array.isArray(emailPayload.attachments) && emailPayload.attachments.length > 0,
       },
     }).catch(() => {});
 
     return new Response(
-      JSON.stringify({ success: true }),
+      JSON.stringify({ success: true, deliveryStatus: 'accepted' }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
