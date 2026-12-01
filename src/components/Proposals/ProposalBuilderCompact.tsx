@@ -4142,6 +4142,7 @@ sku: (
                                   onClick={() => setShowProductDetail(item.id)}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
+                                  {isNested && !isCoRemoved && <span className="inline-block text-emerald-400 font-semibold mr-2 no-underline" aria-hidden="true">↳</span>}
                                   {item.products?.manufacturer_model_number || item.products?.sku || '-'}
 </td>),
 description: (
@@ -4149,7 +4150,7 @@ description: (
                                   className="py-2 px-3 text-primary whitespace-nowrap overflow-hidden text-ellipsis max-w-[250px] cursor-pointer hover:bg-elevated"
                                   title={isNested ? `${item.description} — Nested under: ${parentItem?.description || 'Unknown'}` : item.description}
                                   onClick={() => startEditingItem(item.id, 'description', item.description)}
-                                  style={{ paddingLeft: isNested ? '2.5rem' : undefined }}
+                                  
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_description`] !== undefined && !isCoRemoved ? (
                                     <input
@@ -4167,7 +4168,6 @@ description: (
                                   ) : (
                                     <div className="flex min-w-0 items-center gap-2">
                                       <span className={`min-w-0 proposal-description-text ${materialStrike}`}>
-                                        {isNested && !isCoRemoved && <span className="text-emerald-400 font-semibold mr-2" aria-hidden="true">↳</span>}
                                         {item.description}
                                       </span>
                                       <ProductStatusNotice product={item.products} />
