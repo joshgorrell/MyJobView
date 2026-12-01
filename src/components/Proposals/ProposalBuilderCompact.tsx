@@ -601,6 +601,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [showSaveTemplateModal, setShowSaveTemplateModal] = useState(false);
+  const [editingReportTemplateId, setEditingReportTemplateId] = useState<string | null>(null);
   const [showEditCustomerModal, setShowEditCustomerModal] = useState(false);
   const [showCustomerQuickView, setShowCustomerQuickView] = useState(false);
   const [showManualApprovalModal, setShowManualApprovalModal] = useState(false);
@@ -1117,15 +1118,16 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         include_appendix: pdfDisplayOptions.showPackageItems
       };
 
-      // Check if we're editing an existing template
-      const isEditing = selectedTemplateId && pdfTemplates.find(t => t.id === selectedTemplateId && t.created_by === profile?.id && (t.is_personal || canManageCompanyTemplates) && t.is_personal === newTemplateIsPersonal);
+      // Only an explicit Edit action may update an existing template.
+      const isEditing = editingReportTemplateId && pdfTemplates.find(t => t.id === editingReportTemplateId && t.created_by === profile?.id && (t.is_personal || canManageCompanyTemplates) && t.is_personal === newTemplateIsPersonal);
+      if (editingReportTemplateId && !isEditing) throw new Error('Template is no longer available for editing');
 
       if (isEditing) {
         // Update existing template
         const { error } = await supabase
           .from('proposal_report_templates')
           .update(templateData)
-          .eq('id', selectedTemplateId);
+          .eq('id', editingReportTemplateId);
 
         if (error) throw error;
         notify('Template updated successfully!', { theme: 'violet', tone: 'success' });
@@ -5154,11 +5156,15 @@ lineTotal: (
                           )}
                         </div>
                       </label>
-                      {template.created_by === profile?.id && (
+                      {template.created_by === profile?.id && (template.is_personal || canManageCompanyTemplates) && (
                         <button
                           onClick={() => {
                             setSelectedTemplateId(template.id);
                             applyTemplateSettings(template);
+                            setEditingReportTemplateId(template.id);
+                            setNewTemplateName(template.name);
+                            setNewTemplateDescription(template.description || '');
+                            setNewTemplateIsPersonal(template.is_personal);
                             setShowSaveTemplateModal(true);
                           }}
                           className="flex-shrink-0 p-1.5 text-blue-400 hover:text-blue-300 hover:bg-blue-900 hover:bg-opacity-30 rounded transition-colors"
@@ -5652,7 +5658,13 @@ lineTotal: (
                 {/* Template Actions */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
-                    onClick={() => setShowSaveTemplateModal(true)}
+                    onClick={() => {
+                      setEditingReportTemplateId(null);
+                      setNewTemplateName('');
+                      setNewTemplateDescription('');
+                      setNewTemplateIsPersonal(true);
+                      setShowSaveTemplateModal(true);
+                    }}
                     className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors text-sm font-medium"
                     title="Save current display options as a template"
                   >
@@ -5698,46 +5710,11 @@ lineTotal: (
 
       {/* Save Template Modal */}
       {showSaveTemplateModal && (() => {
-        const isEditing = selectedTemplateId && pdfTemplates.find(t => t.id === selectedTemplateId && t.created_by === profile?.id && (t.is_personal || canManageCompanyTemplates));
-        const editingTemplate = isEditing ? pdfTemplates.find(t => t.id === selectedTemplateId) : null;
-
-        // Pre-populate form when opening for edit
-        if (isEditing && editingTemplate && !newTemplateName) {
-          setNewTemplateName(editingTemplate.name);
-          setNewTemplateDescription(editingTemplate.description || '');
-          setNewTemplateIsPersonal(editingTemplate.is_personal);
-
-          // Pre-populate PDF display options from the template
-          setPdfDisplayOptions({
-            showProductImages: editingTemplate.show_product_images ?? true,
-            showDescription: editingTemplate.show_line_item_description ?? true,
-            showManufacturer: editingTemplate.show_manufacturer ?? true,
-            showSKU: editingTemplate.show_sku ?? true,
-            showModelNumber: editingTemplate.show_model_number ?? false,
-            showColor: editingTemplate.show_item_color ?? false,
-            showUnitPrice: editingTemplate.show_unit_price ?? true,
-            showLinePrice: editingTemplate.show_line_item_total ?? true,
-            showInstalledPrice: editingTemplate.show_installed_price ?? true,
-            showLaborPerLine: editingTemplate.show_labor_total ?? false,
-            showRoomScope: editingTemplate.show_area_descriptions ?? true,
-            showAreaTotals: editingTemplate.show_area_subtotals ?? true,
-            separatePartsLabor: editingTemplate.show_labor_separate_from_parts ?? false,
-            showSalesTax: editingTemplate.show_tax_breakdown ?? true,
-            showModifiers: editingTemplate.show_discount ?? true,
-            showDeposit: editingTemplate.show_deposit_amount ?? true,
-            showProposalNotes: editingTemplate.show_notes ?? true,
-            showAccessories: editingTemplate.max_product_images > 0,
-            showPackageItems: editingTemplate.include_appendix ?? true,
-            showScopeOfWorkPage: editingTemplate.show_scope_of_work ?? true,
-            showContractPage: editingTemplate.show_contract_terms ?? true,
-            showDepositPage: editingTemplate.show_payment_schedule ?? true,
-            hideAllPrices: !editingTemplate.show_subtotal
-          });
-        }
+        const isEditing = editingReportTemplateId !== null;
 
         return (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
-            <div className="bg-surface rounded-lg shadow-xl max-w-full sm:max-w-3xl w-full my-8">
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-start justify-center z-50 p-2 sm:p-4 overflow-y-auto">
+            <div className="bg-surface rounded-lg shadow-xl max-w-full sm:max-w-3xl w-full my-2 sm:my-8">
               <div className="px-6 py-4 border-b border-subtle flex items-center justify-between">
                 <h3 className="text-lg font-semibold text-primary">
                   {isEditing ? 'Edit Report Template' : 'Save Report Template'}
@@ -5754,7 +5731,7 @@ lineTotal: (
                 </button>
               </div>
 
-              <div className="p-6 space-y-6 max-h-[70vh] overflow-y-auto">
+              <div className="p-4 sm:p-6 space-y-6">
                 <div>
                   <label className="block text-sm font-medium text-secondary mb-2">
                     Template Name
@@ -5787,7 +5764,7 @@ lineTotal: (
                     <input
                       type="checkbox"
                       checked={!newTemplateIsPersonal}
-                      disabled={!canManageCompanyTemplates}
+                      disabled={isEditing || !canManageCompanyTemplates}
                       onChange={(e) => setNewTemplateIsPersonal(!e.target.checked)}
                       className="mt-1"
                     />
