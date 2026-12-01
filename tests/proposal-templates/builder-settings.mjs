@@ -137,3 +137,28 @@ assert.equal(selectable({ ...validPackage, items: [{ quantity: 1 }] }), false);
 assert.equal(selectable({ ...validPackage, items: [{ quantity: 0, product: { is_active: true } }] }), false);
 assert.equal(selectable({ ...validPackage, items: [{ quantity: 1, product: { is_active: false } }] }), false);
 console.log('Unified search package name, SKU, description and usable component checks passed.');
+
+// Exercise actual add-item save handler without a live database.
+const addSource = await readFile('src/components/Proposals/AddItemToAreasModal.tsx', 'utf8');
+const addAst = ts.createSourceFile('add.tsx', addSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+async function addCase(rooms, fail = false) {
+  const writes = [], messages = []; let saved = false, added = false, sequence = 0;
+  const context = vm.createContext({
+    selectedProduct: {id:'product'}, proposalId:'proposal', selectedRooms:new Set(rooms),
+    form:{description:'Speaker',quantity:2,unit:'ea',unit_price:100,cost:50,class_id:'class',labor_hours:1,labor_rate:75,labor_phase_id:'phase',item_type:'material',display_mode:'bundle',is_taxable:true},
+    pendingAccessories:[{product:{id:'accessory',unit:'ea'},quantity:3,unit_price:10,cost:5,description:'Mount'}],
+    crypto:{randomUUID:()=> 'parent-'+(++sequence)}, supabase:{from(table){return {async insert(rows,options){writes.push({table,rows,options});return {error:fail?{message:'test failure'}:null}}}}},
+    setSaving(){},setSaved(value){saved=value},notify(message){messages.push(message)},setTimeout(fn){fn()},onItemsAdded(){added=true},
+  });
+  await vm.runInContext(handler('handleSave',addAst)+'; handleSave()',context);
+  return {writes,messages,saved,added};
+}
+for (const rooms of [[],['living','patio']]) {
+  const {writes,saved,added}=await addCase(rooms);
+  assert.equal(writes.length,1);assert.equal(writes[0].options.defaultToNull,false);assert.equal(saved,true);assert.equal(added,true);
+  const rows=writes[0].rows;assert.equal(rows.length,Math.max(rooms.length,1)*2);
+  for(let i=0;i<rows.length;i+=2){const [parent,child]=rows.slice(i,i+2);assert.equal(parent.room_id,rooms[i/2]??null);assert.equal(child.room_id,parent.room_id);assert.equal(child.parent_item_id,parent.id);assert.equal(parent.class_id,'class');assert.equal(parent.line_total,200);assert.equal(parent.labor_total,150);assert.equal(child.line_total,30);}
+  if(rooms.length>1)assert.notEqual(rows[0].id,rows[2].id);
+}
+const failedAdd=await addCase(['living','patio'],true);assert.equal(failedAdd.writes.length,1);assert.equal(failedAdd.saved,false);assert.equal(failedAdd.added,false);assert.match(failedAdd.messages[0],/test failure/);
+console.log('Multi-room item and accessory save uses a single batch, preserves totals and reports failure without success callback.');
