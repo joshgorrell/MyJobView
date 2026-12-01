@@ -153,10 +153,25 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
       batchId = crypto.randomUUID();
       const batchRows = withManualPaymentBatch([paymentRow], batchId);
       expectedBatch = batchRows;
-      const { data: recorded, error: paymentError } = await supabase
-        .from('payments')
-        .insert(batchRows)
-        .select(ledgerFields);
+      // Use the validated draft transaction where its contact and reference contract applies.
+      // Preserve the legacy recording path for contactless invoices and optional check references.
+      const atomicManual = convenienceFee === 0 && Boolean(loadedInvoice.contactId)
+        && (paymentMethod === 'cash' || (paymentMethod === 'check' && referenceNumber.trim() !== ''));
+      if (atomicManual) {
+        const { error: transactionError } = await supabase.rpc('record_manual_invoice_payment_batch', {
+          p_batch_id: batchId,
+          p_contact_id: loadedInvoice.contactId!,
+          p_method: paymentMethod,
+          p_date: paymentDate,
+          p_reference: referenceNumber || null,
+          p_notes: paymentNotes,
+          p_allocations: [{ invoice_id: invoice.id, principal_cents: principalCents, expected_due_cents: parsePaymentCents(String(fresh.amount_due)) }],
+        });
+        if (transactionError) throw transactionError;
+      }
+      const { data: recorded, error: paymentError } = atomicManual
+        ? await supabase.from('payments').select(ledgerFields).eq('organization_id', loadedInvoice.organizationId).eq('manual_payment_batch_id', batchId)
+        : await supabase.from('payments').insert(batchRows).select(ledgerFields);
       if (paymentError) throw paymentError;
       const confirmation = compareManualPaymentBatch(batchRows, recorded ?? []);
       if (confirmation.status !== 'matched') throw new Error('Payment confirmation incomplete');
