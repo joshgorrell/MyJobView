@@ -182,7 +182,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
 
       if (sendReceipt && hasEmail) {
         try {
-          const { error: receiptError } = await supabase.functions.invoke('send-payment-receipt', {
+          const { data: receiptResult, error: receiptError } = await supabase.functions.invoke('send-payment-receipt', {
             body: {
               paymentId,
               includePdf,
@@ -190,6 +190,12 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
             },
           });
           if (receiptError) throw receiptError;
+          if (receiptResult?.deliveryStatus !== 'accepted') {
+            setSavedNotice(receiptResult?.deliveryStatus === 'skipped'
+              ? 'Payment recorded. No receipt was sent because the customer email address was unavailable.'
+              : 'Payment recorded. Receipt delivery could not be confirmed. Review payment history before attempting to resend the receipt.');
+            return;
+          }
         } catch (emailError) {
           console.error('Error sending payment receipt:', emailError);
           setSavedNotice('Payment recorded. Receipt delivery could not be confirmed. Review payment history before attempting to resend the receipt.');
