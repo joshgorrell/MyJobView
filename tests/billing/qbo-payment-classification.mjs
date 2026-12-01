@@ -95,3 +95,8 @@ assert.throws(()=>buildRow({organizationId:'a',invoiceId:'i',qboPaymentId:'123',
 assert.match(webhook,/if \(!validQboPaymentIdentity\(payment.Id, payment.TxnDate\)\)/);
 assert.match(syncSource,/if \(!validQboPaymentIdentity\(payment.Id, payment.TxnDate\)\)/);
 console.log('QBO payment identity and calendar date checks passed');
+
+const pendingSync=syncSource.slice(syncSource.indexOf('async function processPendingPayment('),syncSource.indexOf('function jsonResponse('));
+assert.match(pendingSync,/\.from\('pending_payments'\)\s*\.select\('\*'\)\s*\.eq\('organization_id', organizationId\)/);
+assert.match(pendingSync,/if \(pendingError\) throw pendingError/);
+console.log('Dealer-scoped pending payment lookup checks passed');
