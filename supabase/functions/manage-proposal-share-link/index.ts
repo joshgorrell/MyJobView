@@ -19,9 +19,9 @@ Deno.serve(async req => {
     const { proposalId, action } = await req.json();
     if (typeof proposalId !== 'string' || !/^[0-9a-f-]{36}$/i.test(proposalId)) return json({ error: 'Invalid proposal ID' }, 400);
     if (action !== 'create' && action !== 'revoke') return json({ error: 'Invalid action' }, 400);
-    const { data: profile } = await client.from('profiles').select('organization_id,role').eq('id', auth.user.id).single();
-    if (!profile?.organization_id || !['admin', 'manager', 'sales', 'service_manager'].includes(profile.role)) return json({ error: 'Staff sharing permission required' }, 403);
-    const { data: proposal } = await client.from('proposals').select('id,organization_id,current_portal_version,status').eq('id', proposalId).eq('organization_id', profile.organization_id).maybeSingle();
+    const { data: profile } = await client.from('profiles').select('organization_id,role,is_active').eq('id', auth.user.id).single();
+    if (!profile?.is_active || !profile.organization_id || !['admin', 'manager', 'sales', 'service_manager'].includes(profile.role)) return json({ error: 'Staff sharing permission required' }, 403);
+    const { data: proposal } = await client.from('proposals').select('id,organization_id,current_portal_version,status,is_active_revision,is_portal_visible,sent_at,expires_at').eq('id', proposalId).eq('organization_id', profile.organization_id).maybeSingle();
     if (!proposal) return json({ error: 'Proposal not found or access denied' }, 404);
     const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
     if (action === 'revoke') {
@@ -29,7 +29,8 @@ Deno.serve(async req => {
       if (error) throw error;
       return json({ revoked: true });
     }
-    if (!['sent', 'portal', 'approved', 'accepted'].includes(proposal.status)) return json({ error: 'Submit the proposal before sharing' }, 409);
+    if (!proposal.is_active_revision || !proposal.is_portal_visible || !['sent', 'viewed', 'portal', 'approved', 'approved_pending_action'].includes(proposal.status)) return json({ error: 'Submit an active, portal-visible proposal before sharing' }, 409);
+    if (!proposal.sent_at || !Number.isFinite(Date.parse(proposal.sent_at)) || !proposal.expires_at || !Number.isFinite(Date.parse(proposal.expires_at)) || Date.now() >= Date.parse(proposal.expires_at)) return json({ error: 'Resubmit the proposal before sharing an expired viewing period' }, 409);
     // Reconstruct the same secret link without ever storing its plaintext.
     // A revoked link is rotated, so only one token can resolve per proposal.
     const { data: existing, error: lookupError } = await admin.from('proposal_share_links')
@@ -37,7 +38,8 @@ Deno.serve(async req => {
       .eq('proposal_id', proposal.id).maybeSingle();
     if (lookupError) throw lookupError;
     const expired = !!existing?.expires_at && Date.parse(existing.expires_at) <= Date.now();
-    const nonce = existing && !existing.revoked_at && !expired ? existing.token_nonce : crypto.randomUUID();
+    const reusable = !!existing && !existing.revoked_at && !expired && Number(existing.portal_version) === Number(proposal.current_portal_version ?? 1);
+    const nonce = reusable ? existing!.token_nonce : crypto.randomUUID();
     const secret = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const signingKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const token = hex(new Uint8Array(await crypto.subtle.sign('HMAC', signingKey, new TextEncoder().encode(`proposal-share:v1:${proposal.id}:${nonce}`))));
@@ -53,7 +55,7 @@ Deno.serve(async req => {
       revoked_at: null
     }, { onConflict: 'proposal_id' });
     if (error) throw error;
-    return json({ token, reused: !!existing && !existing.revoked_at && !expired });
+    return json({ token, reused: reusable });
 
   } catch (error) {
     console.error('Proposal share link operation failed', error);
