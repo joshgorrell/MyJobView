@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -641,12 +642,11 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
       if (data.status === 'OK' && data.results.length > 0) {
         const location = data.results[0].geometry.location;
 
-        const updated = offices.map(o =>
-          o.id === office.id
+        setOffices(current => current.map(o =>
+          o.id === office.id && ['address_line1','address_line2','city','state','zip'].every(key => o[key as keyof CompanyOffice] === office[key as keyof CompanyOffice])
             ? { ...o, latitude: location.lat, longitude: location.lng }
             : o
-        );
-        setOffices(updated);
+        ));
       }
     } catch (error) {
       console.error('Error geocoding address:', error);
@@ -655,9 +655,9 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
     }
   }
 
-  function handleAddressChange(officeId: string, field: keyof CompanyOffice, value: string) {
+  function handleAddressChange(officeId: string, field: keyof CompanyOffice, value: string, components?: { city?: string; state?: string; zip?: string }) {
     const updated = offices.map(o =>
-      o.id === officeId ? { ...o, [field]: value } : o
+      o.id === officeId ? { ...o, [field]: value, ...(components ? { city: components.city ?? o.city, state: components.state ?? o.state, zip: components.zip ?? o.zip } : {}) } : o
     );
     setOffices(updated);
 
@@ -1786,10 +1786,10 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Address Line 1
                   </label>
-                  <input
-                    type="text"
+                  <AddressAutocomplete
+                    
                     value={office.address_line1 || ''}
-                    onChange={(e) => handleAddressChange(office.id, 'address_line1', e.target.value)}
+                    onChange={(address, components) => handleAddressChange(office.id, 'address_line1', address, components)}
                     placeholder="123 Main Street"
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
