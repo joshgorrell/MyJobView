@@ -209,3 +209,16 @@ assert.match(bulkSource,/Payment recorded\. Receipt delivery could not be confir
 assert.match(bulkSource,/Payment recorded and verified\. No receipt was sent during recovery/);
 assert.match(bulkSource,/if \(savedNotice\) return/);
 console.log('Recorded payment receipt outcome separation checks passed');
+
+import { exceedsPaymentRowLimit as tooLarge, MAX_PAYMENT_ROW_CENTS as maxRow } from '../../src/lib/bulkPaymentFeeAllocation.ts';
+assert.equal(tooLarge([maxRow],0),false);
+assert.equal(tooLarge([maxRow],1),true);
+assert.equal(tooLarge([maxRow,maxRow],0),false);
+assert.equal(tooLarge([maxRow-1,maxRow-1],2),false);
+assert.equal(tooLarge([maxRow-1,maxRow-1],3),true);
+assert.equal(tooLarge([],0),false);
+assert.match(bulkSource,/!batchTooLarge && !rowTooLarge/);
+const singleLimitSource=readSource(new URL('../../src/components/Invoices/RecordPaymentModal.tsx',import.meta.url),'utf8');
+assert.match(singleLimitSource,/if \(rowTooLarge\)/);
+assert.match(singleLimitSource,/disabled=\{loading \|\| rowTooLarge/);
+console.log('Gross ledger limit preflight checks passed');
