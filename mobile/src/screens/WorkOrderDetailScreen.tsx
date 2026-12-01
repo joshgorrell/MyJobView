@@ -157,10 +157,10 @@ export default function WorkOrderDetailScreen({ route, navigation }: any) {
       <Card style={themedStyles.detailsCard}>
         <Text style={themedStyles.cardTitle}>Details</Text>
         {wo.scheduled_date ? <InfoRow label="Scheduled" value={formatDate(wo.scheduled_date)} /> : null}
-        {wo.address ? (
+        {(wo.service_location_address || wo.address) ? (
           <View style={themedStyles.addressSection}>
             <Text style={themedStyles.addressLabel}>Job Site Address</Text>
-            <Text style={themedStyles.addressValue}>{wo.address}</Text>
+            <Text style={themedStyles.addressValue}>{wo.service_location_address ? [wo.service_location_address, wo.service_location_city, wo.service_location_state, wo.service_location_zip].filter(Boolean).join(', ') : wo.address}</Text>
           </View>
         ) : null}
         {wo.work_order_type ? <InfoRow label="Type" value={wo.work_order_type} /> : null}

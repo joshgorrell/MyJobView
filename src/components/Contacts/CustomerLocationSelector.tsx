@@ -33,6 +33,7 @@ interface CustomerLocationSelectorProps {
   onChange: (location: CustomerLocation | null) => void;
   compact?: boolean;
   allowCreate?: boolean;
+  autoSelectDefault?: boolean;
 }
 
 const typeOptions: { value: CustomerLocationType; label: string }[] = [
@@ -67,7 +68,7 @@ function typeLabel(value: CustomerLocationType | null) {
   return typeOptions.find(option => option.value === value)?.label || '';
 }
 
-export function CustomerLocationSelector({ customerContactId, value, onChange, compact = false, allowCreate = true }: CustomerLocationSelectorProps) {
+export function CustomerLocationSelector({ customerContactId, value, onChange, compact = false, allowCreate = true, autoSelectDefault = true }: CustomerLocationSelectorProps) {
   const { profile } = useAuth();
   const [locations, setLocations] = useState<CustomerLocation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,7 +96,7 @@ export function CustomerLocationSelector({ customerContactId, value, onChange, c
       if (loadError) throw loadError;
       const next = (data || []) as CustomerLocation[];
       setLocations(next);
-      if (!value) {
+      if (!value && autoSelectDefault) {
         const defaultLocation = next.find(location => location.is_default);
         if (defaultLocation) onChange(defaultLocation);
       }
