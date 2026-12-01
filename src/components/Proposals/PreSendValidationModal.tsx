@@ -84,11 +84,12 @@ export function PreSendValidationModal({
 
   async function loadTemplates() {
     const [{data: proposal}, {data: available, error}] = await Promise.all([
-      supabase.from('proposals').select('report_template_id,include_promise_page').eq('id', proposalId).maybeSingle(),
+      supabase.from('proposals').select('report_template_id,include_promise_page,report_display_overrides').eq('id', proposalId).maybeSingle(),
       supabase.from('proposal_report_templates').select('*').or(`is_personal.eq.false,created_by.eq.${profile?.id}`).order('name'),
     ]);
     if (error) { setSubmissionError('Unable to load proposal templates.'); return; }
     setIncludePromisePage(proposal?.include_promise_page ?? true);
+    setTemplateOverrides(proposal?.report_display_overrides || {});
     const choices = available || [];
     setTemplates(choices);
     setTemplateRows(choices);
@@ -187,10 +188,10 @@ export function PreSendValidationModal({
   }
 
   async function handleSend() {
-    if (hasOverrides || savingCopy || !allowSubmission || !validationData?.isReady || sending || !templatesLoaded || approvalWindow === null) return;
+    if (savingCopy || !allowSubmission || !validationData?.isReady || sending || !templatesLoaded || approvalWindow === null) return;
     setSending(true);
     try {
-      const {error} = await supabase.from('proposals').update({report_template_id: selectedTemplateId || null, include_promise_page: includePromisePage}).eq('id', proposalId);
+      const {error} = await supabase.from('proposals').update({report_template_id: selectedTemplateId || null, include_promise_page: includePromisePage, report_display_overrides: templateOverrides}).eq('id', proposalId);
       if (error) throw error;
       await onSend(approvalWindow, visibleInPortal);
       setLinkActivated(true);
@@ -265,7 +266,7 @@ export function PreSendValidationModal({
           <div className="flex flex-col gap-1 text-sm text-gray-300"><span className="flex items-center gap-2"><CalendarDays className="h-5 w-5 text-sky-400" /> Proposal Expiration</span><span>{approvalWindow === null ? 'Policy unavailable' : approvalWindow + ' days from submission'}</span></div>
           <div className="flex justify-end gap-3">
             <button type="button" onClick={onClose} disabled={sending} className={deliveryClass}>{linkActivated ? 'Done' : 'Cancel'}</button>
-            {!linkActivated && <button type="button" onClick={() => void handleSend()} disabled={hasOverrides || savingCopy || locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null} className="rounded-xl bg-gradient-to-b from-sky-500 to-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-500 disabled:opacity-50">{sending ? 'Submitting…' : 'Submit Proposal'}</button>}
+            {!linkActivated && <button type="button" onClick={() => void handleSend()} disabled={savingCopy || locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null} className="rounded-xl bg-gradient-to-b from-sky-500 to-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-500 disabled:opacity-50">{sending ? 'Submitting…' : 'Submit Proposal'}</button>}
           </div>
         </footer>
       </div>
@@ -279,7 +280,7 @@ export function PreSendValidationModal({
           <button className={deliveryClass} disabled={!linkActivated || previewing || !previewUrl || sending} onClick={() => setPreviewEmailOpen(true)}><Mail className="h-4 w-4" /> Email</button>
           <button className={deliveryClass} disabled={previewing || !previewUrl || sending} onClick={() => void printSelectedDocument()}>Print / PDF</button>
           {visibleInPortal && (canCopyLink || linkActivated) && <button className={deliveryClass} disabled={!onCopyLink || copyingLink || sending} onClick={onCopyLink}>Copy Portal Link</button>}
-          {!linkActivated && <button className="rounded-lg bg-blue-600 px-4 py-3 font-semibold disabled:opacity-50" disabled={hasOverrides || savingCopy || locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null || previewing || !previewUrl} onClick={() => void handleSend()}>Submit Proposal</button>}
+          {!linkActivated && <button className="rounded-lg bg-blue-600 px-4 py-3 font-semibold disabled:opacity-50" disabled={savingCopy || locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null || previewing || !previewUrl} onClick={() => void handleSend()}>Submit Proposal</button>}
           <button className={deliveryClass} onClick={() => previewTab.close()}>Close Preview</button>
         </header>
         {submissionError && <p role="alert" className="p-3 text-red-300">{submissionError}</p>}
@@ -294,7 +295,7 @@ export function PreSendValidationModal({
             <label className="flex gap-2"><input type="checkbox" checked={visibleInPortal} disabled={locked} onChange={e => setVisibleInPortal(e.target.checked)} /> Viewable in Customer Portal</label>
             {baseTemplate && <div className="space-y-3 border-t border-slate-700 pt-4">
               {previewFields.map(([field, label, , fallback]) => <label key={field} className="flex gap-2 text-sm"><input type="checkbox" checked={templateOverrides[field] ?? (typeof baseTemplate[field] === 'boolean' ? Boolean(baseTemplate[field]) : fallback)} disabled={locked || savingCopy} onChange={e => setTemplateOverrides(previous => ({...previous, [field]: e.target.checked}))} /> {label}</label>)}
-              {hasOverrides && <p className="text-xs text-amber-300">Preview changes are not saved. Save a new template before submitting so delivery uses the same settings.</p>}
+              {hasOverrides && <p className="text-xs text-amber-300">Changes apply to this proposal when submitted. Saving a reusable template is optional.</p>}
               <input aria-label="New template name" placeholder="New template name" value={copyName} onChange={e => setCopyName(e.target.value)} disabled={locked || savingCopy} className="w-full rounded bg-slate-800 p-2 text-sm" />
               <button className={deliveryClass} disabled={locked || savingCopy || !copyName.trim()} onClick={() => void savePreviewTemplate()}>{savingCopy ? 'Saving…' : 'Save as Personal Template'}</button>
               {hasOverrides && <button className={deliveryClass} disabled={savingCopy} onClick={() => setTemplateOverrides({})}>Discard changes</button>}
