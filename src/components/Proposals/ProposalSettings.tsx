@@ -169,6 +169,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
   const isAutoSavingRef = useRef(false);
   const hydratedBilling = useRef<string | null>(null);
   const hydratedTax = useRef<string | null>(null);
+  const hydratedScope = useRef<{ id: string; value: string | null } | null>(null);
   const [salesOrder, setSalesOrder] = useState<any>(null);
   const [taxSettingsLocked, setTaxSettingsLocked] = useState(false);
   const [showCreateInvoiceModal, setShowCreateInvoiceModal] = useState(false);
@@ -229,6 +230,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
           if (error) throw error;
           if (data) {
             hydratedBilling.current = billingSnapshot(data);
+            hydratedScope.current = { id: data.id, value: data.scope_of_work ?? null };
             setSettings(data);
           }
         } catch (error) {
@@ -357,7 +359,10 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
 
   // Auto-save scope of work
   useEffect(() => {
-    if (!settings?.id || !settings?.scope_of_work) return;
+    if (!settings?.id || hydratedScope.current?.id !== settings.id) return;
+    const scopeValue = settings.scope_of_work ?? null;
+    if (scopeValue === hydratedScope.current.value) return;
+    const settingsId = settings.id;
 
     // Clear previous timer
     if (scopeAutoSaveTimer.current) {
@@ -370,24 +375,26 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         setScopeAutoSaving(true);
         const { error } = await supabase
           .from('proposal_settings')
-          .update({ scope_of_work: settings.scope_of_work })
-          .eq('id', settings.id);
+          .update({ scope_of_work: scopeValue })
+          .eq('id', settingsId);
 
         if (error) throw error;
+
+        if (hydratedScope.current?.id === settingsId) hydratedScope.current = { id: settingsId, value: scopeValue };
 
         // Reload to get the updated timestamp
         const { data: updatedSettings } = await supabase
           .from('proposal_settings')
           .select('scope_of_work_updated_at, proposal_items_hash')
-          .eq('id', settings.id)
+          .eq('id', settingsId)
           .single();
 
         if (updatedSettings) {
-          setSettings({
-            ...settings,
+          setSettings(prev => prev?.id === settingsId && (prev.scope_of_work ?? null) === scopeValue ? {
+            ...prev,
             scope_of_work_updated_at: updatedSettings.scope_of_work_updated_at,
             proposal_items_hash: updatedSettings.proposal_items_hash
-          });
+          } : prev);
         }
       } catch (error) {
         console.error('Error auto-saving scope of work:', error);
@@ -401,7 +408,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         clearTimeout(scopeAutoSaveTimer.current);
       }
     };
-  }, [settings?.scope_of_work]);
+  }, [settings?.id, settings?.scope_of_work]);
 
   async function loadColumnPreferences() {
     try {
@@ -650,6 +657,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
           }
         }
 
+        hydratedScope.current = { id: settingsRes.data.id, value: settingsRes.data.scope_of_work ?? null };
         hydratedBilling.current = billingSnapshot(settingsRes.data);
         setSettings(settingsRes.data);
         setInitialItemsHash(settingsRes.data.proposal_items_hash);
@@ -678,6 +686,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
           .single();
 
         if (insertError) throw insertError;
+        hydratedScope.current = { id: newSettings.id, value: newSettings.scope_of_work ?? null };
         hydratedBilling.current = billingSnapshot(newSettings);
         setSettings(newSettings);
       }
