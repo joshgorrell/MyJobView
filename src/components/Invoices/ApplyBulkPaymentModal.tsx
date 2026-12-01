@@ -252,9 +252,12 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
       const paymentByInvoice = confirmedPaymentIds(rows.map(row => row.id), recorded);
       if (!paymentByInvoice) throw new Error('Payment confirmation incomplete');
 
-      if (convenienceFee > 0) {
-        setPreviewSelection({ contactId, paymentIds: [...paymentByInvoice.values()] });
-        setSavedNotice('Payment recorded. You can preview the combined receipt. Receipt delivery for fee-bearing payments remains unavailable.');
+      if (convenienceFee > 0 || !sendReceipt || !contactEmail) {
+        const paymentIds = [...paymentByInvoice.values()];
+        if (paymentIds.length <= 100) setPreviewSelection({ contactId, paymentIds });
+        setSavedNotice(convenienceFee > 0
+          ? 'Payment recorded. Receipt delivery for fee-bearing payments remains unavailable.'
+          : 'Payment recorded. No receipt email was requested or sent.');
         return;
       }
 
@@ -285,6 +288,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
           });
           if (receiptError) throw receiptError;
           if (receiptResult?.deliveryStatus !== 'accepted') {
+            if (paymentByInvoice.size <= 100) setPreviewSelection({ contactId, paymentIds: [...paymentByInvoice.values()] });
             setSavedNotice(receiptResult?.deliveryStatus === 'skipped'
               ? 'Payment recorded. No receipt was sent because the customer email address was unavailable.'
               : 'Payment recorded. Receipt delivery could not be confirmed. Review payment history before attempting to resend the receipt.');
@@ -292,6 +296,7 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
           }
         } catch (emailErr) {
           console.error('Error sending bulk receipt:', emailErr);
+          if (paymentByInvoice.size <= 100) setPreviewSelection({ contactId, paymentIds: [...paymentByInvoice.values()] });
           setSavedNotice('Payment recorded. Receipt delivery could not be confirmed. Review payment history before attempting to resend the receipt.');
           return;
         }
@@ -308,8 +313,10 @@ export function ApplyBulkPaymentModal({ contactId, contactName, onClose, onSucce
               .select('id,invoice_id,organization_id,company_id,manual_payment_batch_id,amount,convenience_fee_amount,payment_date,payment_method,reference_number,notes,payment_processor')
               .eq('organization_id', loadedOrganizationId)
               .eq('manual_payment_batch_id', batchId);
-            if (!reconciliationError && compareManualPaymentBatch(expectedBatch, persisted ?? []).status === 'matched') {
+            const confirmation = compareManualPaymentBatch(expectedBatch, persisted ?? []);
+            if (!reconciliationError && confirmation.status === 'matched') {
               // Do not resend receipts during recovery; staff can review the recorded payment.
+              if (confirmation.paymentIds.length <= 100) setPreviewSelection({ contactId, paymentIds: confirmation.paymentIds });
               setSavedNotice('Payment recorded and verified. No receipt was sent during recovery. Review payment history if a receipt is needed.');
               return;
             }
