@@ -315,3 +315,12 @@ assert.match(singlePreviewPath,/previewSelection.invoiceId !== invoice.id/);
 assert.doesNotMatch(singlePreviewPath,/\.insert\(|\.update\(|sendReceipt/);
 assert.match(singleLimitSource,/receiptPreview.selection === previewSelection/);
 console.log('Single recorded payment no-email receipt preview checks passed');
+
+assert.equal(receiptData.currentBalance,20);
+assert.deepEqual(receipt(['p2','p1'],ledger,'a','c').bulkSummary.map(row=>row.paymentId),['p2','p1']);
+const centsLedger=ledger.map((row,i)=>({...row,invoice:{...row.invoice,amount_due:i?'0.20':'0.10'}}));
+assert.equal(receipt(['p1','p2'],centsLedger,'a','c').currentBalance,0.3);
+assert.match(renderReceipt(receiptData),/<tfoot>.*\$300.00.*\$20.00/);
+assert.match(renderReceipt(receiptData),/Balances reflect the current invoice records/);
+assert.throws(()=>receipt(['p1','p2'],ledger.map(row=>({...row,invoice:{...row.invoice,amount_due:'90071992547409.91'}})),'a','c'));
+console.log('Receipt current balance totals and stable ordering checks passed');
