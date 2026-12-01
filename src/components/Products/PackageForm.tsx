@@ -212,7 +212,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
           use_custom_labor: item.package_labor_hours != null,
           package_unit_price: Number(item.package_unit_price ?? product?.our_price ?? 0),
           package_labor_rate: Number(item.package_labor_rate ?? product?.labor_phases?.default_price ?? 0),
-          labor_phase_id: item.package_labor_phase_id ?? product?.labor_phase_id,
+          labor_phase_id: item.package_labor_hours != null ? item.package_labor_phase_id ?? undefined : product?.labor_phase_id,
           labor_hours: Number(item.package_labor_hours ?? product?.default_labor_hours ?? 0),
           product: {
             ...product,
