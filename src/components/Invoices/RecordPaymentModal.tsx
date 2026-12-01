@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, exceedsPaymentRowLimit, isPayableInvoiceStatus } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, exceedsPaymentRowLimit, isPayableInvoiceStatus, withManualPaymentBatch, compareManualPaymentBatch } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface RecordPaymentModalProps {
@@ -40,7 +40,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
   const [error, setError] = useState('');
 
   const submittingRef = useRef(false);
-  const [loadedInvoice, setLoadedInvoice] = useState<{ id: string; organizationId: string } | null>(null);
+  const [loadedInvoice, setLoadedInvoice] = useState<{ id: string; organizationId: string; contactId: string | null } | null>(null);
   const [recordedGross, setRecordedGross] = useState('');
   const [feeSettings, setFeeSettings] = useState<ConvenienceFeeSettings | null>(null);
 
@@ -81,7 +81,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
         setPaymentProcessor(organization.data.payment_processor || null);
         setContactEmail(contact.error ? '' : (contact.data?.email || ''));
         setSendReceipt(!contact.error && Boolean(contact.data?.email));
-        setLoadedInvoice({ id: invoice.id, organizationId });
+        setLoadedInvoice({ id: invoice.id, organizationId, contactId: selected.contact_id });
       } catch (err) {
         if (!cancelled) {
           console.error('Error loading payment settings:', err);
@@ -125,10 +125,13 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
     submittingRef.current = true;
     setLoading(true);
 
+    let batchId: string | null = null;
+    let expectedBatch: ReturnType<typeof withManualPaymentBatch> | null = null;
+    const ledgerFields = 'id,invoice_id,organization_id,company_id,manual_payment_batch_id,amount,convenience_fee_amount,payment_date,payment_method,reference_number,notes,payment_processor';
     try {
-      const { data: fresh, error: freshError } = await supabase.from('invoices').select('id, amount_due, status')
+      const { data: fresh, error: freshError } = await supabase.from('invoices').select('id, amount_due, status, contact_id')
         .eq('id', invoice.id).eq('organization_id', loadedInvoice.organizationId).maybeSingle();
-      if (freshError || !fresh || !isPayableInvoiceStatus(fresh.status)
+      if (freshError || !fresh || !isPayableInvoiceStatus(fresh.status) || fresh.contact_id !== loadedInvoice.contactId
         || parsePaymentCents(String(fresh.amount_due)) !== parsePaymentCents(String(invoice.amount_due))) {
         setLoadedInvoice(null);
         throw new Error('Invoice balance or status changed. Close and reopen this form before recording.');
@@ -147,13 +150,17 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
         notes: paymentNotes,
         paymentProcessor: usesProcessor ? paymentProcessor : null,
       });
-      const { data: paymentData, error: paymentError } = await supabase
+      batchId = crypto.randomUUID();
+      const batchRows = withManualPaymentBatch([paymentRow], batchId);
+      expectedBatch = batchRows;
+      const { data: recorded, error: paymentError } = await supabase
         .from('payments')
-        .insert(paymentRow)
-        .select()
-        .single();
-
+        .insert(batchRows)
+        .select(ledgerFields);
       if (paymentError) throw paymentError;
+      const confirmation = compareManualPaymentBatch(batchRows, recorded ?? []);
+      if (confirmation.status !== 'matched') throw new Error('Payment confirmation incomplete');
+      const paymentId = confirmation.paymentIds[0];
 
       // The database payment trigger recalculates invoice principal and balance.
       // Do not overwrite it with the client-side invoice snapshot.
@@ -162,7 +169,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
         try {
           const { error: receiptError } = await supabase.functions.invoke('send-payment-receipt', {
             body: {
-              paymentId: paymentData.id,
+              paymentId,
               includePdf,
               customMessage: customMessage.trim() || undefined,
             },
@@ -178,7 +185,25 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
       completion.complete();
     } catch (err) {
       console.error('Error recording payment:', err);
-      setError(err instanceof Error ? err.message : 'Failed to record payment');
+      if (batchId && expectedBatch) {
+        // A missing response does not establish that a payment failed to persist.
+        try {
+          const { data: persisted, error: reconciliationError } = await supabase.from('payments')
+            .select(ledgerFields)
+            .eq('organization_id', loadedInvoice.organizationId)
+            .eq('manual_payment_batch_id', batchId);
+          if (!reconciliationError && compareManualPaymentBatch(expectedBatch, persisted ?? []).status === 'matched') {
+            setSavedNotice('Payment recorded and verified. No receipt was sent during recovery. Review payment history if a receipt is needed.');
+            return;
+          }
+        } catch (reconciliationError) {
+          console.error('Error checking recorded payment:', reconciliationError);
+        }
+        setLoadedInvoice(null);
+        setError(`Payment confirmation unavailable. Review the payment history before recording this payment again. Batch reference: ${batchId}`);
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to record payment');
+      }
     } finally {
       submittingRef.current = false;
       setLoading(false);
