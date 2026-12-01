@@ -110,6 +110,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
   const [loadingLocations, setLoadingLocations] = useState(false);
   const [locationError, setLocationError] = useState('');
   const locationTouched = useRef(false);
+  const [explicitSiteSelected, setExplicitSiteSelected] = useState(false);
   const [searching, setSearching] = useState(false);
   const [technicians, setTechnicians] = useState<{id: string; full_name: string}[]>([]);
   const [technicianSearch, setTechnicianSearch] = useState('');
@@ -272,11 +273,8 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
         }
         const next = (data || []) as CustomerLocation[];
         setLocations(next);
-        const defaultSite = next.find(site => site.is_default);
         // Existing and AI-supplied request addresses must survive asynchronous loading.
-        if (!isEditMode && !locationTouched.current && requestType === 'service' && defaultSite) {
-          selectLocation(defaultSite);
-        }
+        // The contact address is the default; additional sites require a deliberate choice.
       });
     return () => { active = false; };
   }, [formData.contact_id, originalContact]);
@@ -295,6 +293,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
 
   function selectLocation(site: CustomerLocation | null) {
     locationTouched.current = true;
+    setExplicitSiteSelected(true);
     setFormData(prev => ({
       ...prev,
       customer_location_id: site?.id || null,
@@ -417,6 +416,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
 
   function selectContact(contact: any, requestDetails?: AIPrefill) {
     contactLoadVersion.current++;
+    setExplicitSiteSelected(false);
     locationTouched.current = requestDetails?.jobAddress !== undefined;
     setShowCustomerDetails(false);
     setShowAddressFields(false);
@@ -526,6 +526,10 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submittingRef.current || submissionSucceededRef.current) return;
+    if (!isEditMode && requestType === 'service' && formData.contact_id && (loadingLocations || locationError || (locations.length > 0 && !explicitSiteSelected))) {
+      notify('Select the correct service location before submitting.', { theme: 'blue', tone: 'warning' });
+      return;
+    }
 
     if (!formData.customer_name.trim()) {
       notify('Please enter customer name', { theme: 'blue', tone: 'warning' });
@@ -1049,7 +1053,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
             </div>
           )}
 
-<details className="border-t border-subtle pt-2"><summary className="min-h-11 lg:min-h-9 cursor-pointer text-sm text-secondary">{formData.contact_id ? 'Change job site or address' : '+ Location (optional)'}</summary>
+<details open={!isEditMode && requestType === 'service' && locations.length > 0 && !explicitSiteSelected ? true : undefined} className="border-t border-subtle pt-2"><summary className="min-h-11 lg:min-h-9 cursor-pointer text-sm text-secondary">{formData.contact_id ? 'Change job site or address' : '+ Location (optional)'}</summary>
           {/* Location Section */}
           <div className="space-y-3 lg:space-y-2">
             <h3 className="font-semibold text-primary flex items-center gap-2">
@@ -1061,10 +1065,11 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
                 {/* Reserve one row while sites load so the description stays in place. */}
                 <div className="min-h-11">
                   {loadingLocations ? <p className="text-sm text-muted py-3">Loading sites…</p> : locations.length > 0 ? (
-                    <select aria-label="Job site" value={formData.customer_location_id || ''} disabled={requestType === 'project' && !!selectedProjectId}
+                    <select aria-label="Job site" value={!isEditMode && requestType === 'service' && !explicitSiteSelected ? '__choose__' : formData.customer_location_id || ''} disabled={requestType === 'project' && !!selectedProjectId}
                       onChange={event => selectLocation(locations.find(site => site.id === event.target.value) || null)}
                       className="w-full min-w-0 px-3 py-2.5 bg-surface border border-strong rounded-lg text-base text-primary">
                       {formData.customer_location_id && !locations.some(site => site.id === formData.customer_location_id) && <option value={formData.customer_location_id}>Current request site</option>}
+                      {!isEditMode && requestType === 'service' && <option value="__choose__" disabled>Select service location (required)</option>}
                       <option value="">Customer address{!locations.some(site => site.is_default) ? ' (Default)' : ''}</option>
                       {locations.map(site => <option key={site.id} value={site.id}>{site.name}{site.is_default ? ' (Default)' : ''}</option>)}
                     </select>
@@ -1330,7 +1335,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
             </button>
             <button
               type="submit"
-              disabled={!isValid || loading || uploadingPhotos || loadingLocations}
+              disabled={!isValid || loading || uploadingPhotos || loadingLocations || (!isEditMode && requestType === 'service' && !!formData.contact_id && (!!locationError || (locations.length > 0 && !explicitSiteSelected)))}
               className={`flex-1 px-4 py-2.5 rounded-lg font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-50 ${
                 isEditMode
                   ? 'bg-gradient-to-r from-amber-600 to-orange-700 text-primary hover:opacity-90'
