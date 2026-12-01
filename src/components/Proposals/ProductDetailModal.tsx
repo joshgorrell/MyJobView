@@ -2,6 +2,8 @@ import { notify, requestConfirmation } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { X, Save, Plus, Trash2, Package } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
+import { createProposalClass } from './proposalClasses';
 import ProductDetailPanel, { ProposalClassPicker, type ProductDetailPanelData, type LaborPhaseOption, type ClassOption } from '../Products/ProductDetailPanel';
 import { catalogTaxonomy } from '../Products/CatalogTaxonomyFilters';
 import { proposalItemChanges, proposalItemUpdate } from './proposalItemChanges';
@@ -14,6 +16,7 @@ interface ProductDetailModalProps {
 }
 
 export default function ProductDetailModal({ lineItemId, onClose, onSaved }: ProductDetailModalProps) {
+  const { profile } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
@@ -268,6 +271,20 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
     }
   }
 
+  async function handleCreateClass(name: string) {
+    if (profile?.role !== 'admin') return null;
+    try {
+      const created = await createProposalClass(name, classes.length);
+      if (!created) return null;
+      setClasses(prev => [...prev, created]);
+      return created;
+    } catch (error) {
+      console.error('Unable to create class:', error);
+      notify('Unable to create class. Please try again.', { theme: 'violet', tone: 'error' });
+      return null;
+    }
+  }
+
   function pendingChanges() {
     if (!panelData || !initialPanelData) return {};
     const changes = proposalItemChanges(initialPanelData, panelData);
@@ -393,7 +410,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
             <p className="text-xs text-gray-500 mt-1">Also moves accessories.</p>
             </div>
             <div className="min-w-0">
-              <ProposalClassPicker classes={classes} value={panelData.classId} onChange={value => handlePanelChange("classId", value)} disabled={saving} />
+              <ProposalClassPicker classes={classes} onCreateClass={profile?.role === 'admin' ? handleCreateClass : undefined} value={panelData.classId} onChange={value => handlePanelChange("classId", value)} disabled={saving} />
             </div>
           </div>
           <ProductDetailPanel
