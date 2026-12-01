@@ -1,9 +1,12 @@
 import { notify } from '../../lib/feedback';
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { formatCurrency } from '../../lib/utils';
 import { X, Plus, Trash2, Save, Search, WifiOff, Upload, Image as ImageIcon } from 'lucide-react';
+
+import { packageItemTotal } from './packagePricing';
 
 interface PackageFormProps {
   packageId?: string;
@@ -43,6 +46,8 @@ interface PackageItem {
   use_custom_labor: boolean;
   labor_phase_id?: string;
   labor_hours?: number;
+  package_unit_price?: number;
+  package_labor_rate?: number;
   product?: Product;
 }
 
@@ -55,6 +60,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
   const [searchTerm, setSearchTerm] = useState('');
   const [showProductSearch, setShowProductSearch] = useState(false);
   const { isOnline } = useOnlineStatus();
+  const { companySettings } = useAuth();
 
   // Image upload state
   const [newImage, setNewImage] = useState<File | null>(null);
@@ -72,6 +78,8 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
   });
 
   const [packageItems, setPackageItems] = useState<PackageItem[]>([]);
+  const [legacyPriceNeedsReview, setLegacyPriceNeedsReview] = useState(false);
+  const [acceptLegacyPriceChange, setAcceptLegacyPriceChange] = useState(false);
 
   useEffect(() => {
     loadProducts();
@@ -80,15 +88,6 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
       loadPackage();
     }
   }, [packageId]);
-
-  // Auto-populate package price with calculated total when items change (for new packages only)
-  useEffect(() => {
-    if (!packageId && packageItems.length > 0) {
-      const calculatedTotal = calculateTotalIndividualPrice();
-      // Update to calculated total - user can manually override if desired
-      setFormData(prev => ({ ...prev, package_price: calculatedTotal.toFixed(2) }));
-    }
-  }, [packageItems]);
 
   async function loadProducts() {
     try {
@@ -180,6 +179,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
           product_id,
           quantity,
           include_labor,
+          package_unit_price, package_labor_phase_id, package_labor_hours, package_labor_rate,
           product:products (
             id,
             manufacturer_model_number,
@@ -209,9 +209,11 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
           product_id: item.product_id,
           quantity: item.quantity,
           include_labor: item.include_labor || false,
-          use_custom_labor: false,
-          labor_phase_id: product?.labor_phase_id,
-          labor_hours: product?.default_labor_hours || 0,
+          use_custom_labor: item.package_labor_hours != null,
+          package_unit_price: Number(item.package_unit_price ?? product?.our_price ?? 0),
+          package_labor_rate: Number(item.package_labor_rate ?? product?.labor_phases?.default_price ?? 0),
+          labor_phase_id: item.package_labor_phase_id ?? product?.labor_phase_id,
+          labor_hours: Number(item.package_labor_hours ?? product?.default_labor_hours ?? 0),
           product: {
             ...product,
             labor_cost
@@ -219,6 +221,8 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         };
       }) || [];
 
+      setLegacyPriceNeedsReview(Boolean(itemsData?.some(item => item.package_unit_price == null)));
+      setAcceptLegacyPriceChange(false);
       setPackageItems(itemsWithLaborCost);
     } catch (error) {
       console.error('Error loading package:', error);
@@ -302,6 +306,8 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
       use_custom_labor: false,
       labor_phase_id: product.labor_phase_id,
       labor_hours: product.default_labor_hours || 0,
+      package_unit_price: Number(product.our_price ?? 0),
+      package_labor_rate: Number(product.labor_phases?.default_price ?? 0),
       product
     }]);
     setShowProductSearch(false);
@@ -337,7 +343,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
 
   function updateLaborPhase(productId: string, laborPhaseId: string) {
     setPackageItems(packageItems.map(item =>
-      item.product_id === productId ? { ...item, labor_phase_id: laborPhaseId } : item
+      item.product_id === productId ? { ...item, labor_phase_id: laborPhaseId, package_labor_rate: laborPhases.find(p => p.id === laborPhaseId)?.hourly_rate ?? 0 } : item
     ));
   }
 
@@ -348,8 +354,9 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         return {
           ...item,
           use_custom_labor: newUseCustom,
-          labor_phase_id: newUseCustom ? (laborPhases[0]?.id || '') : (item.product?.labor_phase_id || ''),
-          labor_hours: newUseCustom ? 0 : (item.product?.default_labor_hours || 0)
+          labor_phase_id: newUseCustom ? (item.labor_phase_id || laborPhases[0]?.id || '') : (item.product?.labor_phase_id || ''),
+          labor_hours: newUseCustom ? item.labor_hours : (item.product?.default_labor_hours || 0),
+          package_labor_rate: newUseCustom ? (item.labor_phase_id ? item.package_labor_rate : laborPhases[0]?.hourly_rate ?? 0) : Number(item.product?.labor_phases?.default_price ?? 0)
         };
       }
       return item;
@@ -371,22 +378,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
   }
 
   function calculateTotalIndividualPrice(): number {
-    return packageItems.reduce((sum, item) => {
-      const qty = Math.max(item.quantity, 1);
-      const productCost = Number(item.product?.our_price || 0) * qty;
-
-      let laborCost = 0;
-      if (item.include_labor) {
-        if (item.use_custom_labor) {
-          const phase = laborPhases.find(p => p.id === item.labor_phase_id);
-          laborCost = (item.labor_hours || 0) * (phase?.hourly_rate || 0);
-        } else {
-          laborCost = Number(item.product?.labor_cost || 0) * qty;
-        }
-      }
-
-      return sum + productCost + laborCost;
-    }, 0);
+    return packageItems.reduce((sum, item) => sum + packageItemTotal(item), 0);
   }
 
   function calculateSavings(): number {
@@ -405,7 +397,11 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
       return;
     }
 
-    if (!formData.package_price || Number(formData.package_price) <= 0) {
+    if (legacyPriceNeedsReview && Math.abs(calculateTotalIndividualPrice() - Number(formData.package_price)) >= 0.005 && !acceptLegacyPriceChange) {
+      notify('Review the previous package total and adjust line pricing or confirm the new total.', { theme: 'amber', tone: 'warning' });
+      return;
+    }
+    if (calculateTotalIndividualPrice() <= 0) {
       notify('Package price is required and must be greater than 0', { theme: 'amber', tone: 'warning' });
       return;
     }
@@ -415,9 +411,9 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
       return;
     }
 
-    const invalidItems = packageItems.filter(item => item.quantity < 1);
+    const invalidItems = packageItems.filter(item => item.quantity < 1 || !Number.isFinite(packageItemTotal(item)) || Number(item.package_unit_price ?? 0) < 0 || Number(item.labor_hours ?? 0) < 0 || Number(item.package_labor_rate ?? 0) < 0);
     if (invalidItems.length > 0) {
-      notify('All products must have a quantity of at least 1', { theme: 'amber', tone: 'warning' });
+      notify('Check package quantities, prices and labor values', { theme: 'amber', tone: 'warning' });
       return;
     }
 
@@ -428,13 +424,13 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         package_name: formData.package_name,
         package_sku: formData.package_sku || null,
         description: formData.description || null,
-        package_price: Number(formData.package_price),
+        package_price: Number(calculateTotalIndividualPrice().toFixed(2)),
         thumbnail_url: formData.thumbnail_url || null,
-        is_active: formData.is_active,
-        company_id: '00000000-0000-0000-0000-000000000000'
+        is_active: formData.is_active
       };
 
       let pkgId = packageId;
+      if (!pkgId && !companySettings?.id) throw new Error('Company not loaded');
 
       if (packageId) {
         const { error } = await supabase
@@ -453,7 +449,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
       } else {
         const { data, error } = await supabase
           .from('product_packages')
-          .insert(packageData)
+          .insert({ ...packageData, company_id: companySettings?.id })
           .select()
           .single();
 
@@ -466,6 +462,10 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         product_id: item.product_id,
         quantity: item.quantity,
         include_labor: item.include_labor,
+        package_unit_price: item.package_unit_price ?? item.product?.our_price ?? 0,
+        package_labor_phase_id: item.labor_phase_id || null,
+        package_labor_hours: item.labor_hours ?? 0,
+        package_labor_rate: item.package_labor_rate ?? 0,
         sort_order: index
       }));
 
@@ -518,7 +518,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
 
   const totalIndividualPrice = calculateTotalIndividualPrice();
   const savings = calculateSavings();
-  const savingsPercent = totalIndividualPrice > 0 ? (savings / totalIndividualPrice) * 100 : 0;
+
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-2 sm:p-4">
@@ -758,7 +758,9 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
                                 {item.product?.manufacturer_model_number}
                               </div>
                               <div className="text-xs text-gray-400">
-                                {formatCurrency(Number(item.product?.our_price || 0))} each
+                                <label className="flex items-center gap-2">Package unit price
+                                  <input type="number" min="0" step="0.01" value={item.package_unit_price ?? 0} onChange={e => setPackageItems(prev => prev.map(row => row.product_id === item.product_id ? { ...row, package_unit_price: Number(e.target.value) } : row))} className="w-24 px-2 py-1 bg-gray-900 border border-gray-700 rounded text-white" />
+                                </label>
                               </div>
                               {hasLabor && (
                                 <div className="text-xs text-blue-400 mt-1">
@@ -781,7 +783,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
                                 className="w-16 px-2 py-1 bg-gray-900 border border-gray-700 rounded text-white text-sm text-center"
                               />
                               <span className="text-sm text-gray-400 w-20 text-right">
-                                {formatCurrency(Number(item.product?.our_price || 0) * Math.max(item.quantity, 1))}
+                                {formatCurrency(packageItemTotal(item))}
                               </span>
                               <button
                                 type="button"
@@ -792,7 +794,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
                               </button>
                             </div>
                           </div>
-                          {hasLabor && (
+                          {(
                             <div className="mt-2 pt-2 border-t border-gray-700 space-y-2">
                               <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
                                 <input
@@ -845,9 +847,12 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
                                           className="w-20 px-2 py-1 bg-gray-900 border border-gray-700 rounded text-white text-xs"
                                         />
                                         <span className="text-xs text-blue-400">
-                                          = ${((item.labor_hours || 0) * (laborPhases.find(p => p.id === item.labor_phase_id)?.hourly_rate || 0)).toFixed(2)}
+                                          per unit
                                         </span>
                                       </div>
+                                      <label className="flex items-center gap-2 text-xs text-gray-400">Labor rate / hr
+                                        <input type="number" min="0" step="0.01" value={item.package_labor_rate ?? 0} onChange={e => setPackageItems(prev => prev.map(row => row.product_id === item.product_id ? { ...row, package_labor_rate: Number(e.target.value) } : row))} className="w-24 px-2 py-1 bg-gray-900 border border-gray-700 rounded text-white" />
+                                      </label>
                                       <button
                                         type="button"
                                         onClick={() => toggleCustomLabor(item.product_id)}
@@ -873,19 +878,8 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
                   <label className="block text-sm font-medium text-gray-300 mb-2">
                     Package Selling Price *
                   </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={formData.package_price}
-                    onChange={(e) => setFormData({ ...formData, package_price: e.target.value })}
-                    className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white"
-                    placeholder="Auto-filled with calculated total"
-                    required
-                  />
-                  <p className="text-xs text-gray-500 mt-1">
-                    Defaults to calculated total. Change if you want a different price.
-                  </p>
+                  <div className="text-lg font-semibold text-white">{formatCurrency(totalIndividualPrice)}</div>
+                  <p className="text-xs text-gray-500 mt-1">Adjust the package's individual product prices or labor to reach the desired total. Master catalog values stay unchanged.</p>
                 </div>
 
                 <div className="space-y-1">
@@ -893,15 +887,11 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
                   <div className="text-lg font-semibold text-white">
                     {formatCurrency(totalIndividualPrice)}
                   </div>
-                  {savings > 0 && (
-                    <div className="text-sm text-green-400">
-                      Package Discount: {formatCurrency(savings)} ({savingsPercent.toFixed(0)}%)
-                    </div>
-                  )}
-                  {savings < 0 && (
-                    <div className="text-sm text-yellow-400">
-                      Selling price is {formatCurrency(Math.abs(savings))} above calculated total
-                    </div>
+                  {legacyPriceNeedsReview && Math.abs(savings) >= 0.005 && (
+                    <label className="flex items-start gap-2 text-sm text-yellow-400">
+                      <input type="checkbox" checked={acceptLegacyPriceChange} onChange={e => setAcceptLegacyPriceChange(e.target.checked)} />
+                      Previous package price: {formatCurrency(Number(formData.package_price))}. Adjust individual prices to match it, or confirm saving the new total.
+                    </label>
                   )}
                 </div>
               </div>
