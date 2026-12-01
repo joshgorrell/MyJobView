@@ -13,7 +13,7 @@ function handler(name, sourceAst = ast) {
   }
   visit(sourceAst);
   assert.ok(node, `Actual builder handler ${name} exists`);
-  return ts.transpileModule(node.getText(sourceAst), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  return ts.transpileModule(node.getText(sourceAst).replace(/^export\s+/, ''), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 const apply = handler('applyTemplateSettings');
 for (const sku of [true, false]) for (const model of [true, false]) {
