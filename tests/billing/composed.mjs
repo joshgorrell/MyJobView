@@ -33,9 +33,17 @@ assert.throws(()=>describe('d',['c'],[{...account,account_paused:null}]));
 console.log('Draft contact readiness checks passed');
 
 import { draftPreviewHoldReasons as holds } from '../../src/lib/billingDraftPreview.ts';
-assert.deepEqual(holds('missing-email',true),['Pending payment','Missing email','History unavailable','Settlement and dispute eligibility unverified']);
-assert.deepEqual(holds('email-on-file',false),['History unavailable','Settlement and dispute eligibility unverified']);
-assert.ok(holds(undefined,false).includes('Contact unavailable'));
+assert.deepEqual(holds('missing-email',true,'history-unavailable'),['Pending payment','Missing email','History unavailable','Settlement and dispute eligibility unverified']);
+assert.deepEqual(holds('email-on-file',false,'history-unavailable'),['History unavailable','Settlement and dispute eligibility unverified']);
+assert.ok(holds(undefined,false,'history-unavailable').includes('Contact unavailable'));
+const recentHistory = [{ organizationId: 'd', contactId: 'c', lastSentDate: '2026-11-26' }];
+assert.equal(run([invoice], recentHistory)[0].reason, 'cadence-hold');
+assert.deepEqual(holds('email-on-file', true, 'cadence-hold'), [
+  'Pending payment', 'Minimum days between account reminders has not elapsed', 'Settlement and dispute eligibility unverified',
+]);
+assert.deepEqual(holds('email-on-file', false, 'preview-ready'), ['Settlement and dispute eligibility unverified']);
+assert.equal(run([invoice], [{ ...recentHistory[0], lastSentDate: '2026-11-21' }])[0].reason, 'preview-ready');
+assert.equal(run([invoice], recentHistory)[0].deliveryAuthorized, false);
 console.log('All draft hold reasons checks passed');
 
 const detailed = run([

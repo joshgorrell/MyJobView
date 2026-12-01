@@ -1,4 +1,4 @@
-import { latestReminderDueDate } from '../../lib/billingReminderPreview';
+import { latestReminderDueDate, type AccountReminderHistory } from '../../lib/billingReminderPreview';
 import { composeBillingDraftPreview, draftPreviewBalanceCents, describeDraftPreviewContacts, draftPreviewHoldReasons, invoiceNumberSearchPattern } from '../../lib/billingDraftPreview';
 import { formatDateInTimezone } from '../../lib/timezoneUtils';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -80,9 +80,10 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       }
 
       const contacts=[...new Set((data??[]).map(i=>i.contact_id).filter((id):id is string=>Boolean(id)))];
+      const history: AccountReminderHistory[] = [];
       if(contacts.length){
         const { data: readiness, count: readinessCount, error: readinessError } = await supabase.rpc(
-          'billing_reminder_account_readiness',
+          'billing_reminder_account_preview',
           { p_organization_id: organizationId, p_contact_ids: contacts },
           { count: 'exact' },
         );
@@ -91,12 +92,20 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           throw new Error('Account reminder information unavailable. Cannot preview accounts.');
         }
         const accounts = describeDraftPreviewContacts(organizationId, contacts, readiness);
+        for (const account of readiness) {
+          // An absent confirmation leaves history unknown for this account.
+          if (account.last_confirmed_sent_at === null) continue;
+          if (typeof account.last_confirmed_sent_at !== 'string') throw new Error('Invalid reminder history.');
+          const sentDate = formatDateInTimezone(account.last_confirmed_sent_at, dealer.timezone);
+          if (!sentDate) throw new Error('Invalid reminder history.');
+          history.push({ organizationId, contactId: account.contact_id, lastSentDate: sentDate });
+        }
         setContactReadiness(accounts);
         setPausedContacts(new Set(readiness.filter(account => account.account_paused).map(account => account.contact_id)));
         setPendingContacts(readiness.filter(account => account.pending_payment).map(account => account.contact_id));
       }
       setPreviewDate(asOf);
-      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:null})),[],asOf));
+      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:null})),history,asOf));
     } catch (e) {
       if (isCurrent()) setError(e instanceof Error ? e.message : 'Unable to preview invoices.');
     } finally {
@@ -226,7 +235,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       {accountPreview?.length === 0 && <p role="status" className="text-sm text-gray-600">No eligible invoices match this preview.</p>}
       {accountPreview && accountPreview.length > 0 && <div className="rounded border p-3 space-y-2">
         <p className="font-medium">Illustrative candidates: {accountPreview.length} accounts · as of {previewDate}</p>
-        <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Payment settlement, disputes, prior reminders are not yet verified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
+        <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Payment settlement, disputes, and prior invoice stages are still unverified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
         {accountPreview.map(a => {
           const paused = pausedContacts.has(a.contactId);
           const contact = contactReadiness.get(a.contactId);
@@ -234,7 +243,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
             <summary className="cursor-pointer">{a.invoices.length} invoice(s) · {previewMoney.format(a.balanceCents / 100)} · Stage {a.stage} · {paused ? 'Account paused' : 'Held'}</summary>
             <ul className="list-disc pl-5 mt-2 text-amber-900">
               {paused && <li>Reminders are paused for all invoices on this account.</li>}
-              {draftPreviewHoldReasons(contact,pendingContacts.includes(a.contactId)).map(reason => <li key={reason}>{reason}</li>)}
+              {draftPreviewHoldReasons(contact, pendingContacts.includes(a.contactId), a.reason).map(reason => <li key={reason}>{reason}</li>)}
             </ul>
             {contact && contact !== 'contact-unavailable' && <button
               type="button"

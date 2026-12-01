@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite';
 const db=new PGlite();
 const org='00000000-0000-0000-0000-000000000001',other='00000000-0000-0000-0000-000000000002';
 const admin='00000000-0000-0000-0000-000000000011',employee='00000000-0000-0000-0000-000000000012',otherAdmin='00000000-0000-0000-0000-000000000013';
-await db.exec("create role anon; create role authenticated; create schema auth; create function auth.uid() returns uuid language sql as $uid$ select nullif(current_setting('test.uid',true),'')::uuid $uid$; grant usage on schema auth to authenticated; create table profiles(id uuid primary key, organization_id uuid, role text); grant select on profiles to authenticated;");
+await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; create function auth.uid() returns uuid language sql as $uid$ select nullif(current_setting('test.uid',true),'')::uuid $uid$; grant usage on schema auth to authenticated; create table profiles(id uuid primary key, organization_id uuid, role text); grant select on profiles to authenticated;");
 await db.query("insert into profiles values ($1,$2,'admin'),($3,$2,'employee'),($4,$5,'admin')",[admin,org,employee,otherAdmin,other]);
 await db.exec(readFileSync(new URL('../../supabase/migrations/20261128133500_billing_reminder_draft_settings.sql',import.meta.url),'utf8'));
 const valid=JSON.stringify([{offset:-5,subject:'Reminder',body:'Hello {{customer_name}}'}]);
@@ -104,5 +104,39 @@ await db.query("select set_config('test.uid',$1,false)", [employee]);
 await assert.rejects(readiness(org, [contact]), /Dealer administrator access required/);
 await db.exec('reset role; set role anon');
 await assert.rejects(readiness(org, [contact]), /permission denied/);
+await db.exec('reset role');
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261201211000_billing_reminder_confirmed_history.sql', import.meta.url), 'utf8'));
+const insertHistory = (delivery, dealer, account, sent) => db.query(
+  'insert into billing_reminder_confirmed_history values ($1, $2, $3, $4)',
+  [delivery, dealer, account, sent],
+);
+const snapshot = (dealer, accounts) => db.query(
+  'select * from billing_reminder_account_preview($1, $2::uuid[]) order by contact_id',
+  [dealer, accounts],
+);
+const firstDelivery = '00000000-0000-0000-0000-000000000031';
+const latestDelivery = '00000000-0000-0000-0000-000000000032';
+const wrongDealerDelivery = '00000000-0000-0000-0000-000000000033';
+const latestSent = '2026-12-01T02:00:00.000Z';
+await insertHistory(firstDelivery, org, contact, '2026-11-27T02:00:00Z');
+await insertHistory(latestDelivery, org, contact, latestSent);
+await insertHistory(wrongDealerDelivery, other, contact, '2026-12-02T02:00:00Z');
+await assert.rejects(insertHistory(latestDelivery, org, contact, latestSent), /duplicate key/);
+await db.exec('set role authenticated');
+await db.query("select set_config('test.uid',$1,false)", [admin]);
+const snapshotRows = (await snapshot(org, [contact, clearContact, otherContact])).rows;
+assert.deepEqual(snapshotRows.map(row => [row.contact_id, row.last_confirmed_sent_at?.toISOString() ?? null, row.pending_payment]), [
+  [contact, latestSent, true],
+  [clearContact, null, false],
+]);
+assert.equal((await db.query('select * from billing_reminder_confirmed_history')).rows.length, 2);
+await assert.rejects(insertHistory('00000000-0000-0000-0000-000000000034', org, contact, latestSent), /permission denied/);
+await assert.rejects(snapshot(other, [contact]), /Dealer administrator access required/);
+await db.query("select set_config('test.uid',$1,false)", [otherAdmin]);
+assert.deepEqual((await db.query('select * from billing_reminder_confirmed_history')).rows, []);
+await db.query("select set_config('test.uid',$1,false)", [employee]);
+await assert.rejects(snapshot(org, [contact]), /Dealer administrator access required/);
+await db.exec('reset role; set role anon');
+await assert.rejects(snapshot(org, [contact]), /permission denied/);
 await db.close();
 console.log('Billing draft migration and role fixture passed');
