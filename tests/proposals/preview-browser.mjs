@@ -82,10 +82,10 @@ try {
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.setViewportSize({width: 820,height:1180});
  assert.equal(await rowDisplay(),'grid','Narrow tablet retains responsive item cards');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Tablet with Areas open stays within the viewport');
  await page.setViewportSize({width:390,height:844});
  assert.equal(await rowDisplay(),'grid','Phone retains responsive item cards');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
- assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Tablet with Areas open stays within the viewport');
  // Exercise the phone-specific rules with the same row attributes as the builder.
  await page.locator('#areas').evaluate(el=>el.style.display='none');
  const item = page.locator('tbody tr');
