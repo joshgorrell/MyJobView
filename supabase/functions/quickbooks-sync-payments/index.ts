@@ -197,13 +197,15 @@ async function processPendingPayment(
   payment: any,
   amount: number
 ): Promise<void> {
-  const { data: pendingPayment } = await supabase
+  const { data: pendingPayment, error: pendingError } = await supabase
     .from('pending_payments')
     .select('*')
+    .eq('organization_id', organizationId)
     .eq('qbo_invoice_id', qboInvoiceId)
     .eq('status', 'awaiting_payment')
     .maybeSingle();
 
+  if (pendingError) throw pendingError;
   if (!pendingPayment) return;
 
   if (pendingPayment.payment_type === 'vip_subscription') {
