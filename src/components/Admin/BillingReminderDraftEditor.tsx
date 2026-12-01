@@ -18,6 +18,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [previewDate,setPreviewDate]=useState<string|null>(null);
   const [accountPreview,setAccountPreview]=useState<ReturnType<typeof composeBillingDraftPreview>|null>(null);
   const [previewBusy,setPreviewBusy]=useState(false);
+  const [previewInvoiceNumber, setPreviewInvoiceNumber] = useState('');
   const [pendingContacts,setPendingContacts]=useState<string[]>([]);
   async function previewAccounts(){
     setAccountPreview(null);setPreviewDate(null);setPendingContacts([]);setContactReadiness(new Map());setError('');setPreviewBusy(true);
@@ -34,9 +35,38 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         setPreviewDate(asOf);
         return;
       }
-      const {data,error,count}=await supabase.from('invoices').select('id,organization_id,contact_id,invoice_number,due_date,status,amount_due,portal_visible,security_billing_cycle_id',{count:'exact'}).eq('organization_id',organizationId).eq('portal_visible',true).in('status',['submitted','sent','partial','overdue']).gt('amount_due',0).lte('due_date',cutoff).is('security_billing_cycle_id',null).order('id').limit(101);
+      const invoiceNumber = previewInvoiceNumber.trim();
+      let contactId: string | undefined;
+      if (invoiceNumber) {
+        const { data: matches, error: lookupError } = await supabase.from('invoices')
+          .select('contact_id')
+          .eq('organization_id', organizationId)
+          .eq('invoice_number', invoiceNumber)
+          .limit(2);
+        if (lookupError) throw new Error('Unable to look up the invoice number.');
+        if (matches?.length !== 1 || !matches[0].contact_id) {
+          throw new Error('Enter an invoice number that identifies one customer account in this dealer.');
+        }
+        contactId = matches[0].contact_id;
+      }
+
+      let invoiceQuery = supabase.from('invoices')
+        .select('id,organization_id,contact_id,invoice_number,due_date,amount_due', { count: 'exact' })
+        .eq('organization_id', organizationId)
+        .eq('portal_visible', true)
+        .in('status', ['submitted', 'sent', 'partial', 'overdue'])
+        .gt('amount_due', 0)
+        .lte('due_date', cutoff)
+        .is('security_billing_cycle_id', null)
+        .not('contact_id', 'is', null);
+      if (contactId) invoiceQuery = invoiceQuery.eq('contact_id', contactId);
+      const { data, error, count } = await invoiceQuery.order('id').limit(101);
       if(error)throw error;
-      if(count===null||count!==(data??[]).length||count>100)throw new Error('Invoice preview is incomplete or exceeds 100 invoices. No account totals will be displayed.');
+      if (count === null || count !== (data ?? []).length || count > 100) {
+        throw new Error(contactId
+          ? 'This account preview is incomplete or exceeds 100 invoices.'
+          : 'Preview is incomplete or exceeds 100 invoices. Enter an invoice number to preview one account.');
+      }
 
       const contacts=[...new Set((data??[]).map(i=>i.contact_id).filter((id):id is string=>Boolean(id)))];
       if(contacts.length){
@@ -107,6 +137,20 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       <button type="button" disabled={templates.length>=32} className="text-blue-700" onClick={()=>{setTemplates(old=>[...old,{offset:Math.min(365,(old[old.length - 1]?.offset??-1)+7),subject:'Payment reminder',body:'Hello {{customer_name}}, please review your outstanding invoices.'}]);setAccountPreview(null);setMessage('');}}>Add stage</button>
       {preview&&<div className="bg-gray-50 rounded p-3"><strong>{preview.subject}</strong><p className="whitespace-pre-wrap">{preview.body}</p></div>}
       <button type="button" onClick={()=>void save()} className="block bg-blue-600 text-white rounded px-4 py-2">{saving?'Saving…':'Save reminder draft'}</button>
+      <label className="block text-sm font-medium">
+        Invoice number for a single account (optional)
+        <input
+          type="text"
+          value={previewInvoiceNumber}
+          onChange={event => {
+            setPreviewInvoiceNumber(event.target.value);
+            setAccountPreview(null);
+            setError('');
+          }}
+          className="block border rounded p-2 w-full sm:w-72"
+        />
+      </label>
+      <p className="text-sm text-gray-600">Enter an invoice number to preview eligible invoices for that customer. Leave blank to preview all accounts.</p>
       <button type="button" onClick={()=>void previewAccounts()} className="block border rounded px-4 py-2">{previewBusy?'Loading preview…':'Preview invoice candidates'}</button>
       {accountPreview&&<div className="rounded border p-3 space-y-2">
         <p className="font-medium">Illustrative candidates: {accountPreview.length} accounts · as of {previewDate}</p>
