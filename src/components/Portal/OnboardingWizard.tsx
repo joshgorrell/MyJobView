@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import React, { useState, useEffect, useRef } from 'react';
 import { securityOnboardingRequest, securityPaymentRequest, type SecurityDraftForm, type PortalSecurityAgreement, type SecurityAgreementDocument } from '../../lib/securityOnboarding';
@@ -435,13 +436,11 @@ export default function OnboardingWizard({ contract, token, onComplete }: Onboar
                     <span className="ml-2 text-xs font-normal text-amber-600 bg-amber-100 px-2 py-0.5 rounded-full">Required — not on file</span>
                   )}
                 </label>
-                <input
-                  type="text"
+                <AddressAutocomplete
                   value={formData.propertyInfo.address_line1}
-                  onChange={(e) => setFormData({ ...formData, propertyInfo: { ...formData.propertyInfo, address_line1: e.target.value } })}
+                  onChange={(address, components) => setFormData(prev => ({ ...prev, propertyInfo: { ...prev.propertyInfo, address_line1: address, ...(components ? { city: components.city ?? prev.propertyInfo.city, state: components.state ?? prev.propertyInfo.state, zip_code: components.zip ?? prev.propertyInfo.zip_code } : {}) } }))}
                   placeholder="Street address"
                   className={`${inputClass} ${!contract.contact?.address_line1 ? 'border-amber-300 bg-amber-50 focus:border-amber-400' : ''}`}
-                  autoFocus={!contract.contact?.address_line1}
                 />
               </div>
               <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
