@@ -1286,7 +1286,8 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                                     return (
                                       <div key={acc.id} className="flex items-center justify-between gap-2">
                                         <div className="flex items-center gap-1.5 min-w-0">
-                                          <span className="text-gray-600 text-xs select-none">↳</span>
+                                          <span className="text-emerald-400 font-semibold text-xs select-none shrink-0" aria-hidden="true">↳</span>
+                                          {acc.products?.sku && <span className="text-cyan-400 text-xs font-mono shrink-0">{acc.products.sku}</span>}
                                           <span className="text-xs text-gray-400 truncate">{acc.description}</span>
                                         </div>
                                         <span className="text-xs text-gray-500 tabular-nums flex-shrink-0">{formatCurrency(accTotal)}</span>
@@ -1679,6 +1680,7 @@ function GridLineItemRow({ item, formatCurrency, onEditTask, visibleColumns, lab
             )}
             {visibleColumns.has('sku') && (
               <td className="py-2 px-3 text-xs font-mono whitespace-nowrap overflow-hidden text-ellipsis max-w-[110px] align-middle" title={accSku || ''}>
+                <span className="inline-block text-emerald-400 font-semibold mr-2" aria-hidden="true">↳</span>
                 {accSku ? (
                   <button
                     onClick={() => onViewItem(acc.id)}
@@ -1692,9 +1694,9 @@ function GridLineItemRow({ item, formatCurrency, onEditTask, visibleColumns, lab
               </td>
             )}
             {visibleColumns.has('description') && (
-              <td className="py-2 px-3 align-middle" style={{ paddingLeft: '1.25rem' }}>
+              <td className="py-2 px-3 align-middle">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-gray-600 text-xs select-none flex-shrink-0">↳</span>
+                  {!visibleColumns.has('sku') && <span className="text-emerald-400 font-semibold text-xs select-none flex-shrink-0" aria-hidden="true">↳</span>}
                   <span className="text-xs text-green-200 whitespace-nowrap overflow-hidden text-ellipsis max-w-[240px]" title={acc.description}>
                     {acc.description}
                   </span>
