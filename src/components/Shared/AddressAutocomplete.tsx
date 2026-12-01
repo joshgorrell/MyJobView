@@ -40,7 +40,7 @@ export function AddressAutocomplete({
 
   async function loadApiKey() {
     try {
-      const platformKey = import.meta.env.VITE_GOOGLE_MAPS_BROWSER_KEY;
+      const platformKey = import.meta.env.VITE_GOOGLE_MAPS_BROWSER_KEY?.trim();
       if (platformKey) { setApiKey(platformKey); return; }
       // Transitional fallback until the platform browser credential is deployed.
       const { data, error } = await supabase
@@ -110,7 +110,7 @@ export function AddressAutocomplete({
     }
 
     const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places`;
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=geometry,places`;
     script.async = true;
     script.defer = true;
     script.addEventListener('load', waitForGoogleMaps);
