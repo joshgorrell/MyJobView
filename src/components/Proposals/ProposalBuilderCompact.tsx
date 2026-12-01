@@ -6352,6 +6352,7 @@ lineTotal: (
       {showSubmissionModal && proposal && (
         <Suspense fallback={null}><PreSendValidationModal
           proposalId={proposal.id}
+          contactEmail={proposal.contacts?.email || ''}
           proposalNumber={proposal.proposal_number}
           onClose={() => setShowSubmissionModal(false)}
           customerName={proposal.contacts?.company_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ')}
