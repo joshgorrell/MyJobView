@@ -282,7 +282,12 @@ export function PipelineStageOverview({
       </div>
       <div className="min-w-0 space-y-3" role={tabList ? 'tabpanel' : undefined}>
         {loadError && !pending && <p role="status" className="text-xs text-amber-300">Some pipeline records could not be loaded.</p>}
-        <div aria-label="Sales pipeline stages" className={`grid gap-3 ${expanded ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4'}`}>
+        <div
+          role="region"
+          aria-label="Sales pipeline stages"
+          tabIndex={expanded ? undefined : 0}
+          className={`grid grid-cols-1 gap-3 ${expanded ? '' : 'sm:grid-flow-col sm:grid-cols-none sm:auto-cols-[minmax(13rem,1fr)] sm:overflow-x-auto'}`}
+        >
           {visibleStages.includes('prospects') && (
             <section className={STAGE_CARD_CLASS}>
               <div className={STAGE_HEADER_CLASS}>
