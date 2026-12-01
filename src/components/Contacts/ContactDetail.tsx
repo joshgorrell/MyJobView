@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import Flow from '../Flow/Flow';
 import { useState, useEffect, useRef } from 'react';
@@ -1762,10 +1763,9 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
                   <div className="flex items-start gap-3">
                     <MapPin className="w-4 h-4 text-gray-400 mt-0.5" />
                     <div className="flex-1 space-y-2">
-                      <input
-                        type="text"
+                      <AddressAutocomplete
                         value={editData.street_address}
-                        onChange={(e) => setEditData({ ...editData, street_address: e.target.value })}
+                        onChange={(address, components) => setEditData(prev => ({ ...prev, street_address: address, ...(components ? { city: components.city ?? prev.city, state: components.state ?? prev.state, zip_code: components.zip ?? prev.zip_code } : {}) }))}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg"
                         placeholder="Street Address"
                       />
