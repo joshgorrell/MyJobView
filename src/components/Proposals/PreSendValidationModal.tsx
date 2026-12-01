@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { loadProposalDocument, downloadProposalDocument } from '../../lib/proposalDocument';
@@ -49,6 +50,10 @@ export function PreSendValidationModal({
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [includePromisePage, setIncludePromisePage] = useState(true);
   const [previewing, setPreviewing] = useState(false);
+  const [previewTab, setPreviewTab] = useState<Window | null>(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(true);
+  const [previewError, setPreviewError] = useState('');
   const [validationData, setValidationData] = useState<any>(null);
   const [approvalWindow, setApprovalWindow] = useState<number | null>(null);
   const [templatesLoaded, setTemplatesLoaded] = useState(false);
@@ -85,24 +90,42 @@ export function PreSendValidationModal({
     } catch (e: unknown) { setSubmissionError(e instanceof Error ? e.message : 'Unable to generate proposal document.'); }
   }
 
-  async function previewDocument() {
-    if (previewing) return;
+  function previewDocument() {
+    if (previewTab && !previewTab.closed) { previewTab.focus(); return; }
     const tab = window.open('', '_blank');
     if (!tab) { setSubmissionError('Allow popups to preview the proposal.'); return; }
-    tab.document.body.textContent = 'Generating proposal preview…';
-    setPreviewing(true);
-    try {
-      const document = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null);
-      const bytes = Uint8Array.from(atob(document.content), c => c.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], {type: document.mimeType}));
-      tab.location.replace(url);
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      setSubmissionError('');
-    } catch (e: unknown) {
-      tab.close();
-      setSubmissionError(e instanceof Error ? e.message : 'Could not generate preview.');
-    } finally { setPreviewing(false); }
+    tab.document.title = 'Proposal Preview | MyJobView';
+    tab.document.body.style.margin = '0';
+    tab.document.body.style.background = '#0b1724';
+    document.querySelectorAll('link[rel="stylesheet"], style').forEach(node => tab.document.head.appendChild(node.cloneNode(true)));
+    setPreviewTab(tab);
   }
+
+  useEffect(() => {
+    if (!previewTab) return;
+    const timer = window.setInterval(() => { if (previewTab.closed) setPreviewTab(null); }, 500);
+    return () => { window.clearInterval(timer); if (!previewTab.closed) previewTab.close(); };
+  }, [previewTab]);
+
+  useEffect(() => {
+    if (!previewTab) return;
+    let cancelled = false;
+    let url = '';
+    setPreviewing(true);
+    setPreviewUrl('');
+    setPreviewError('');
+    const timer = window.setTimeout(async () => {
+      try {
+        const file = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null);
+        if (cancelled) return;
+        url = URL.createObjectURL(new Blob([Uint8Array.from(atob(file.content), c => c.charCodeAt(0))], {type: file.mimeType}));
+        setPreviewUrl(url);
+      } catch (error) {
+        if (!cancelled) setPreviewError(error instanceof Error ? error.message : 'Unable to generate preview.');
+      } finally { if (!cancelled) setPreviewing(false); }
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
+  }, [previewTab, proposalId, proposalNumber, includePromisePage, selectedTemplateId]);
 
   async function loadAndAutoConfirm() {
     setLoading(true);
@@ -162,7 +185,7 @@ export function PreSendValidationModal({
   const invalidSections: ValidationSection[] = (validationData?.sections || []).filter((section: ValidationSection) => !section.isValid);
   const deliveryClass = "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-gray-600 bg-gray-800 px-3 text-sm font-medium text-white hover:bg-gray-700 disabled:opacity-50";
   const locked = linkActivated || !allowSubmission || sending;
-  return (
+  return (<>
     <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
       <div role="dialog" aria-modal="true" aria-labelledby="submit-proposal-title" className="bg-[#0b1724] border border-slate-600 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90dvh] overflow-hidden flex flex-col">
         <header className="flex items-center justify-between gap-4 px-6 py-4 border-b border-sky-800 bg-gradient-to-r from-[#0b1724] to-[#10283e]">
@@ -214,5 +237,34 @@ export function PreSendValidationModal({
         </footer>
       </div>
     </div>
-  );
+    {previewTab && !previewTab.closed && createPortal(
+      <div className="h-[100dvh] flex flex-col bg-[#0b1724] text-white">
+        <header className="flex flex-wrap items-center gap-3 p-4 border-b border-slate-700">
+          <img src="/MJV_icon.PNG" alt="" className="h-10 w-10 object-contain" />
+          <div className="flex-1 min-w-40"><h1 className="font-bold text-lg">Proposal Preview</h1><p className="text-sm text-slate-300">{[customerName, proposalTitle].filter(Boolean).join(' | ')}</p></div>
+          <button className={deliveryClass} onClick={() => setSettingsOpen(v => !v)} aria-expanded={settingsOpen}>Template Settings</button>
+          <button className={deliveryClass} disabled={previewing || !previewUrl || sending} onClick={() => void printSelectedDocument()}>Print / PDF</button>
+          {visibleInPortal && (canCopyLink || linkActivated) && <button className={deliveryClass} disabled={!onCopyLink || copyingLink || sending} onClick={onCopyLink}>Copy Portal Link</button>}
+          {!linkActivated && <button className="rounded-lg bg-blue-600 px-4 py-3 font-semibold disabled:opacity-50" disabled={locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null || previewing || !previewUrl} onClick={() => void handleSend()}>Submit Proposal</button>}
+          <button className={deliveryClass} onClick={() => previewTab.close()}>Close Preview</button>
+        </header>
+        {submissionError && <p role="alert" className="p-3 text-red-300">{submissionError}</p>}
+        <div className="flex flex-1 min-h-0 flex-col md:flex-row">
+          {settingsOpen && <aside className="md:w-72 shrink-0 p-4 border-b md:border-r border-slate-700 space-y-4 overflow-auto">
+            <h2 className="font-semibold">Template Settings</h2>
+            <select aria-label="Proposal template" className="w-full rounded-lg bg-slate-800 p-3" value={selectedTemplateId} disabled={locked || !templatesLoaded} onChange={e => setSelectedTemplateId(e.target.value)}>
+              {!templates.length && <option value="">Standard layout</option>}
+              {templates.map(t => <option key={t.id} value={t.id}>{t.name}{t.is_default ? ' (Default)' : ''}</option>)}
+            </select>
+            <label className="flex gap-2"><input type="checkbox" checked={includePromisePage} disabled={locked} onChange={e => setIncludePromisePage(e.target.checked)} /> Include Our Promise</label>
+            <label className="flex gap-2"><input type="checkbox" checked={visibleInPortal} disabled={locked} onChange={e => setVisibleInPortal(e.target.checked)} /> Viewable in Customer Portal</label>
+            <p className="text-sm text-slate-300">Proposal expiration: {approvalWindow === null ? 'Policy unavailable' : approvalWindow + ' days from submission'}</p>
+            {!linkActivated && !validationData?.isReady && <p role="alert" className="text-sm text-red-300">Resolve proposal readiness issues before submitting.</p>}
+          </aside>}
+          <main className="flex-1 min-h-0 bg-slate-800 flex flex-col">
+            {previewing ? <p className="p-6">Updating preview…</p> : previewError ? <p role="alert" className="p-6 text-red-300">{previewError}</p> : previewUrl && <iframe title="Proposal document preview" sandbox="allow-same-origin" src={previewUrl} className="w-full flex-1 bg-white border-0" />}
+          </main>
+        </div>
+      </div>, previewTab.document.body)}
+  </>);
 }
