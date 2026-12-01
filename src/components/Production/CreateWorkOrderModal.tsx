@@ -142,6 +142,11 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
   const [searching, setSearching] = useState(false);
   const [showNewCustomer, setShowNewCustomer] = useState(false);
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
+  const [sites, setSites] = useState<Array<{id:string;name:string;street_address:string|null;city:string|null;state:string|null;zip_code:string|null}>>([]);
+  const [sitesLoadedFor, setSitesLoadedFor] = useState('');
+  const [siteError, setSiteError] = useState('');
+  const [siteChoice, setSiteChoice] = useState<string | null>(null);
+  const [verifiedAddress, setVerifiedAddress] = useState('');
   const [customerProjects, setCustomerProjects] = useState<Project[]>([]);
   const [warrantyWorkOrders, setWarrantyWorkOrders] = useState<WarrantyWorkOrder[]>([]);
   const [technicians, setTechnicians] = useState<Technician[]>([]);
@@ -617,12 +622,25 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
     }));
   }
 
+  useEffect(() => {
+    let active = true;
+    setSites([]); setSitesLoadedFor(''); setSiteError(''); setSiteChoice(null); setVerifiedAddress('');
+    if (!selectedContact?.id) return;
+    const id = selectedContact.id;
+    supabase.from('customer_locations').select('id,name,street_address,city,state,zip_code').eq('customer_contact_id', id).eq('is_active', true).then(({data,error}) => {
+      if (!active) return;
+      if (error) { setSiteError('Unable to load service locations. Reopen this form to retry.'); return; }
+      setSites(data || []); setSitesLoadedFor(id);
+    });
+    return () => { active = false; };
+  }, [selectedContact?.id]);
+
+  const multipleSites = sites.length > 0;
+  const addressKey = JSON.stringify([selectedContact?.id, formData.project_id, siteChoice, formData.customer_address, formData.customer_city, formData.customer_state, formData.customer_zip]);
+  const siteReady = !selectedContact || (sitesLoadedFor === selectedContact.id && !siteError && (!multipleSites || ((!!serviceRequest || !!formData.project_id || siteChoice !== null) && !!formData.customer_address.trim() && verifiedAddress === addressKey)));
+
   function getFullAddress(): string {
-    const addr = serviceRequest
-      ? [formData.customer_address, formData.customer_city, formData.customer_state, formData.customer_zip].filter(Boolean).join(', ')
-      : selectedContact
-      ? [selectedContact.street_address, selectedContact.city, selectedContact.state, selectedContact.zip_code].filter(Boolean).join(', ')
-      : [formData.customer_address, formData.customer_city, formData.customer_state, formData.customer_zip].filter(Boolean).join(', ');
+    const addr = [formData.customer_address, formData.customer_city, formData.customer_state, formData.customer_zip].filter(Boolean).join(', ');
     return addr;
   }
 
@@ -708,6 +726,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
     e.preventDefault();
     if (!profile || submitting.current) return;
 
+    if (!siteReady) { setValidationErrors(prev => ({...prev, service_location: 'Select and verify the correct service address.'})); return; }
     if (!validate()) return;
 
     submitting.current = true;
@@ -752,7 +771,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
         recurring_subscription_id: vipSubscriptionId,
         company_id: profile.organization_id,
         contact_id: finalContactId,
-        customer_location_id: selectedContact?.id === serviceRequest?.contact_id ? serviceRequest?.customer_location_id || null : null,
+        customer_location_id: siteChoice !== null ? (siteChoice === 'primary' ? null : siteChoice) : selectedContact?.id === serviceRequest?.contact_id ? serviceRequest?.customer_location_id || null : null,
         project_id: formData.project_id || null,
         service_location_address: formData.customer_address || null,
         service_location_city: formData.customer_city || null,
@@ -2010,6 +2029,19 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
             )}
           </div>
 
+          {selectedContact && (siteError || sitesLoadedFor !== selectedContact.id || multipleSites) && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-3">
+            <p className="font-semibold text-gray-900">Service location verification</p>
+            {siteError ? <p role="alert">{siteError}</p> : sitesLoadedFor !== selectedContact.id ? <p>Loading service locations…</p> : <>
+              {!serviceRequest && !formData.project_id && <select aria-label="Service location" className="w-full rounded border p-2" value={siteChoice ?? ''} onChange={e => {
+                const id = e.target.value; const site = sites.find(s => s.id === id);
+                const address = site || selectedContact;
+                setSiteChoice(id); setVerifiedAddress('');
+                setFormData(prev => ({...prev, customer_address: address.street_address || '', customer_city: address.city || '', customer_state: address.state || '', customer_zip: address.zip_code || ''}));
+              }}><option value="" disabled>Select service location</option><option value="primary">Default — {selectedContact.street_address}, {selectedContact.city}</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name} — {site.street_address}, {site.city}</option>)}</select>}
+              {(serviceRequest || formData.project_id || siteChoice !== null) && <><p className="text-sm text-gray-900">{getFullAddress()}</p><label className="flex gap-2 text-sm text-gray-900"><input type="checkbox" checked={verifiedAddress === addressKey} onChange={e => setVerifiedAddress(e.target.checked ? addressKey : '')}/>I have verified this is the correct service address.</label></>}
+            </>}
+            {validationErrors.service_location && <p role="alert">{validationErrors.service_location}</p>}
+          </div>}
           <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 pt-4 border-t sticky bottom-0 bg-white -mx-4 sm:-mx-6 px-4 sm:px-6 pb-4 sm:pb-0">
             <button
               type="button"
@@ -2020,7 +2052,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
             </button>
             <button
               type="submit"
-              disabled={loading || selectedTechnicians.length === 0 || Boolean(scheduleError)}
+              disabled={loading || selectedTechnicians.length === 0 || Boolean(scheduleError) || !siteReady}
               className="w-full sm:flex-1 px-4 py-2.5 sm:py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-sm sm:text-base font-medium"
             >
               {loading ? 'Creating...' : `Create ${selectedTechnicians.length > 1 ? `${selectedTechnicians.length} Work Orders` : 'Work Order'}`}
