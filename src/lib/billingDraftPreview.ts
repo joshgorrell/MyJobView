@@ -41,3 +41,13 @@ export function describeDraftPreviewContacts(organizationId: string, contactIds:
   for (const id of expected) if (!descriptions.has(id)) descriptions.set(id, 'contact-unavailable');
   return descriptions;
 }
+
+/** Explain every known preview hold; a dry run is never a delivery authorization. */
+export function draftPreviewHoldReasons(contact: 'email-on-file' | 'missing-email' | 'contact-unavailable' | undefined, pending: boolean): string[] {
+  const reasons: string[] = [];
+  if (pending) reasons.push('Pending payment');
+  if (contact === 'missing-email') reasons.push('Missing email');
+  else if (contact !== 'email-on-file') reasons.push('Contact unavailable');
+  reasons.push('History unavailable', 'Settlement and dispute eligibility unverified');
+  return reasons;
+}

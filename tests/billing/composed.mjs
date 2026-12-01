@@ -26,3 +26,9 @@ assert.throws(()=>describe('d',['c'],[{id:'c',organization_id:'other',email:null
 assert.throws(()=>describe('d',['c'],[{id:'other',organization_id:'d',email:null}]));
 assert.throws(()=>describe('d',['c'],[{id:'c',organization_id:'d',email:null},{id:'c',organization_id:'d',email:null}]));
 console.log('Draft contact readiness checks passed');
+
+import { draftPreviewHoldReasons as holds } from '../../src/lib/billingDraftPreview.ts';
+assert.deepEqual(holds('missing-email',true),['Pending payment','Missing email','History unavailable','Settlement and dispute eligibility unverified']);
+assert.deepEqual(holds('email-on-file',false),['History unavailable','Settlement and dispute eligibility unverified']);
+assert.ok(holds(undefined,false).includes('Contact unavailable'));
+console.log('All draft hold reasons checks passed');
