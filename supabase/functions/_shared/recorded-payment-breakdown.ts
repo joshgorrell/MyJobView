@@ -1,9 +1,18 @@
+/** Accept only nonnegative decimal currency from persisted database rows. */
+function recordedCents(value: unknown): number {
+  if (typeof value !== 'number' && typeof value !== 'string') throw new Error('Invalid recorded payment amount');
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value).trim());
+  if (!match) throw new Error('Invalid recorded payment amount');
+  const cents = BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'));
+  if (cents > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Invalid recorded payment amount');
+  return Number(cents);
+}
+
 export function recordedPaymentBreakdown(amount: unknown, fee: unknown) {
-  const grossAmount = Number(amount);
-  const recordedFee = Number(fee ?? 0);
-  if (amount == null || !Number.isFinite(grossAmount) || !Number.isFinite(recordedFee) || grossAmount < 0 || recordedFee < 0 || recordedFee > grossAmount) throw new Error('Invalid recorded payment amount');
-  const appliedAmount = Math.round((grossAmount-recordedFee)*100)/100;
-  return {grossAmount, recordedFee, appliedAmount};
+  const grossCents = recordedCents(amount);
+  const feeCents = recordedCents(fee ?? 0);
+  if (feeCents > grossCents) throw new Error('Invalid recorded payment amount');
+  return { grossAmount: grossCents / 100, recordedFee: feeCents / 100, appliedAmount: (grossCents - feeCents) / 100 };
 }
 
 /** Sum persisted ledger rows, never client-supplied receipt totals. */
@@ -12,12 +21,9 @@ export function recordedBulkPaymentBreakdown(rows: readonly { amount: unknown; c
   let grossCents = 0;
   let feeCents = 0;
   for (const row of rows) {
-    const { grossAmount, recordedFee } = recordedPaymentBreakdown(row.amount, row.convenience_fee_amount);
-    const gross = Math.round(grossAmount * 100);
-    const fee = Math.round(recordedFee * 100);
-    if (!Number.isSafeInteger(gross) || !Number.isSafeInteger(fee)
-      || Math.abs(grossAmount * 100 - gross) > 1e-6 || Math.abs(recordedFee * 100 - fee) > 1e-6
-      || gross <= 0 || fee >= gross) throw new Error('Invalid recorded bulk payment cents');
+    const gross = recordedCents(row.amount);
+    const fee = recordedCents(row.convenience_fee_amount ?? 0);
+    if (gross <= 0 || fee >= gross) throw new Error('Invalid recorded bulk payment cents');
     grossCents += gross;
     feeCents += fee;
     if (!Number.isSafeInteger(grossCents) || !Number.isSafeInteger(feeCents)) throw new Error('Bulk payment total out of range');
@@ -51,10 +57,7 @@ export function buildRecordedBulkReceipt(
       throw new Error('Receipt rows do not represent one matching customer payment selection');
     seen.add(row.id);
     invoices.add(row.invoice_id);
-    const balance = Number(row.invoice.amount_due);
-    if (row.invoice.amount_due == null || !Number.isFinite(balance) || balance < 0
-      || !Number.isSafeInteger(Math.round(balance * 100)) || Math.abs(balance * 100 - Math.round(balance * 100)) > 1e-6)
-      throw new Error('Invalid invoice balance');
+    const balance = recordedCents(row.invoice.amount_due) / 100;
     return {
       paymentId: row.id, invoiceId: row.invoice_id, invoiceNumber: row.invoice.invoice_number,
       amountApplied: recordedPaymentBreakdown(row.amount, row.convenience_fee_amount).appliedAmount,
