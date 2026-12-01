@@ -305,3 +305,13 @@ assert.match(bulkSource,/if \(paymentIds.length <= 100\) setPreviewSelection/);
 assert.match(bulkSource,/if \(confirmation.paymentIds.length <= 100\) setPreviewSelection\(\{ contactId, paymentIds: confirmation.paymentIds \}\)/);
 assert.match(bulkSource,/if \(!reconciliationError && confirmation.status === 'matched'\)/);
 console.log('Verified recovery and no-email receipt preview checks passed');
+
+assert.match(singleLimitSource,/setPreviewSelection\(\{ invoiceId: invoice.id, contactId: loadedInvoice.contactId, paymentIds: \[paymentId\] \}\)/);
+assert.match(singleLimitSource,/paymentIds: confirmation.paymentIds/);
+assert.match(singleLimitSource,/if \(!sendReceipt \|\| !hasEmail\)/);
+const singlePreviewPath=singleLimitSource.slice(singleLimitSource.indexOf('async function loadReceiptPreview()'),singleLimitSource.indexOf('function requestClose()'));
+assert.match(singlePreviewPath,/bulkMode: true, previewOnly: true/);
+assert.match(singlePreviewPath,/previewSelection.invoiceId !== invoice.id/);
+assert.doesNotMatch(singlePreviewPath,/\.insert\(|\.update\(|sendReceipt/);
+assert.match(singleLimitSource,/receiptPreview.selection === previewSelection/);
+console.log('Single recorded payment no-email receipt preview checks passed');
