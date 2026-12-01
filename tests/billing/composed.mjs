@@ -19,3 +19,10 @@ assert.equal(cents(0.1),10);
 assert.equal(cents('99999999.99'),9999999999);
 for(const invalid of [null,undefined,true,'','1e2','1.001',-1,Infinity,'90071992547409.92']) assert.throws(()=>cents(invalid));
 console.log('Exact reminder preview balances passed');
+
+import { describeDraftPreviewContacts as describe } from '../../src/lib/billingDraftPreview.ts';
+assert.deepEqual([...describe('d',['c','missing','unknown'],[{id:'c',organization_id:'d',email:'a@example.test'},{id:'missing',organization_id:'d',email:'  '}])],[['c','email-on-file'],['missing','missing-email'],['unknown','contact-unavailable']]);
+assert.throws(()=>describe('d',['c'],[{id:'c',organization_id:'other',email:null}]));
+assert.throws(()=>describe('d',['c'],[{id:'other',organization_id:'d',email:null}]));
+assert.throws(()=>describe('d',['c'],[{id:'c',organization_id:'d',email:null},{id:'c',organization_id:'d',email:null}]));
+console.log('Draft contact readiness checks passed');
