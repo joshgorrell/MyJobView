@@ -231,3 +231,14 @@ assert.match(singleLimitSource,/if \(receiptError\) throw receiptError/);
 assert.match(singleLimitSource,/Payment recorded\. Receipt delivery could not be confirmed/);
 assert.match(singleLimitSource,/if \(savedNotice\) return/);
 console.log('Single payment pending-write and receipt outcome checks passed');
+
+assert.match(singleLimitSource,/withManualPaymentBatch\(\[paymentRow\], batchId\)/);
+assert.match(singleLimitSource,/compareManualPaymentBatch\(batchRows, recorded \?\? \[\]\)/);
+assert.match(singleLimitSource,/fresh.contact_id !== loadedInvoice.contactId/);
+const singleRecovery=singleLimitSource.slice(singleLimitSource.indexOf('// A missing response'),singleLimitSource.indexOf('setLoadedInvoice(null);',singleLimitSource.indexOf('// A missing response')));
+assert.match(singleRecovery,/\.eq\('organization_id', loadedInvoice.organizationId\)/);
+assert.match(singleRecovery,/\.eq\('manual_payment_batch_id', batchId\)/);
+assert.match(singleRecovery,/compareManualPaymentBatch\(expectedBatch, persisted \?\? \[\]\)/);
+assert.doesNotMatch(singleRecovery,/\.insert\(|\.update\(|\.invoke\(/);
+assert.match(singleLimitSource,/Batch reference: \$\{batchId\}/);
+console.log('Single payment read-only batch confirmation checks passed');
