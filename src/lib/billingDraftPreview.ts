@@ -31,12 +31,25 @@ export function draftPreviewBalanceCents(value: unknown): number {
 }
 
 /** A preview contact snapshot is descriptive only; never authorizes delivery. */
-export function describeDraftPreviewContacts(organizationId: string, contactIds: readonly string[], rows: readonly {id:string; organization_id:string; email:string|null}[]) {
+export interface DraftAccountReadiness {
+  contact_id: string;
+  organization_id: string;
+  email_on_file: boolean;
+  account_paused: boolean;
+  pending_payment: boolean;
+}
+
+export function describeDraftPreviewContacts(organizationId: string, contactIds: readonly string[], rows: readonly DraftAccountReadiness[]) {
   const expected = new Set(contactIds);
   const descriptions = new Map<string, 'email-on-file' | 'missing-email' | 'contact-unavailable'>();
   for (const row of rows) {
-    if (row.organization_id !== organizationId || !expected.has(row.id) || descriptions.has(row.id)) throw new Error('Invalid preview contact scope');
-    descriptions.set(row.id, row.email?.trim() ? 'email-on-file' : 'missing-email');
+    if (row.organization_id !== organizationId || !expected.has(row.contact_id) || descriptions.has(row.contact_id)) {
+      throw new Error('Invalid preview contact scope');
+    }
+    if ([row.email_on_file, row.account_paused, row.pending_payment].some(value => typeof value !== 'boolean')) {
+      throw new Error('Invalid preview account readiness');
+    }
+    descriptions.set(row.contact_id, row.email_on_file ? 'email-on-file' : 'missing-email');
   }
   for (const id of expected) if (!descriptions.has(id)) descriptions.set(id, 'contact-unavailable');
   return descriptions;

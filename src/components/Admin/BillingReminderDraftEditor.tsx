@@ -81,26 +81,19 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
 
       const contacts=[...new Set((data??[]).map(i=>i.contact_id).filter((id):id is string=>Boolean(id)))];
       if(contacts.length){
-        const {data:contactRows,error:contactError}=await supabase.from('contacts').select('id,organization_id,email').eq('organization_id',organizationId).in('id',contacts);
+        const { data: readiness, count: readinessCount, error: readinessError } = await supabase.rpc(
+          'billing_reminder_account_readiness',
+          { p_organization_id: organizationId, p_contact_ids: contacts },
+          { count: 'exact' },
+        );
         if (!isCurrent()) return;
-        if(contactError)throw new Error('Contact information unavailable. Cannot preview accounts.');
-        setContactReadiness(describeDraftPreviewContacts(organizationId,contacts,contactRows??[]));
-        const {data:pending,error:pendingError,count:pendingCount}=await supabase.from('pending_payments')
-          .select('contact_id',{count:'exact'}).eq('organization_id',organizationId).eq('payment_type','invoice')
-          .eq('status','awaiting_payment').in('contact_id',contacts).limit(1001);
-        if (!isCurrent()) return;
-        if(pendingError||pendingCount===null||pendingCount!==(pending??[]).length||pendingCount>1000)throw new Error('Pending payment information unavailable. Cannot preview accounts.');
-        setPendingContacts([...new Set((pending??[]).map(p=>p.contact_id).filter((id):id is string=>Boolean(id)))]);
-        const { data: pauses, count: pauseCount, error: pauseError } = await supabase
-          .from('billing_reminder_account_pauses')
-          .select('contact_id', { count: 'exact' })
-          .eq('organization_id', organizationId)
-          .in('contact_id', contacts);
-        if (!isCurrent()) return;
-        if (pauseError || !pauses || pauseCount !== pauses.length) {
-          throw new Error('Account pause settings unavailable. Cannot preview accounts.');
+        if (readinessError || !Array.isArray(readiness) || readinessCount !== readiness.length) {
+          throw new Error('Account reminder information unavailable. Cannot preview accounts.');
         }
-        setPausedContacts(new Set(pauses.map(pause => pause.contact_id)));
+        const accounts = describeDraftPreviewContacts(organizationId, contacts, readiness);
+        setContactReadiness(accounts);
+        setPausedContacts(new Set(readiness.filter(account => account.account_paused).map(account => account.contact_id)));
+        setPendingContacts(readiness.filter(account => account.pending_payment).map(account => account.contact_id));
       }
       setPreviewDate(asOf);
       setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:null})),[],asOf));
