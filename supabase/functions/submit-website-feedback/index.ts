@@ -44,9 +44,13 @@ Deno.serve(async (req) => {
     const body = JSON.parse(raw + decoder.decode());
     const lead = validateWebsiteFeedback(body);
     if(typeof body.botToken !== "string" || body.botToken.length > 2048 || !body.botToken) return reply(400,{error:"Verification required"},true);
-    const verification = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:new URLSearchParams({secret,response:body.botToken}),signal:AbortSignal.timeout(8000)});
-    if(!verification.ok) return reply(503,{error:"Verification unavailable"},true);
-    const proof = await verification.json();
+    let proof: {success?: boolean; hostname?: string; action?: string};
+    try {
+      const verification = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:new URLSearchParams({secret,response:body.botToken}),signal:AbortSignal.timeout(8000)});
+      if(!verification.ok) return reply(503,{error:"Verification unavailable"},true);
+      proof = await verification.json();
+      if(!proof || typeof proof.success !== "boolean") return reply(503,{error:"Verification unavailable"},true);
+    } catch { return reply(503,{error:"Verification unavailable"},true); }
     if(!proof.success || proof.hostname !== new URL(origin).hostname || proof.action !== "website_feedback") return reply(400,{error:"Verification failed"},true);
     const {error: intakeError} = await db.rpc("create_website_feedback",{p_widget:id,p_origin:origin,p_request:lead.requestId,p_name:lead.name,p_email:lead.email,p_rating:lead.rating,p_comment:lead.comment});
     if(intakeError) return reply(503,{error:"Unable to submit. Please retry."},true);
