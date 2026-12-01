@@ -9,7 +9,7 @@ import Flow from '../Flow/Flow';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { ArrowLeft, CreditCard as Edit2, Save, X, Plus, Clock, Calendar, User, Package, CheckSquare, FileText, Camera, Wrench, Award, UserPlus, Archive, ArchiveRestore, Link, Copy, History, Phone, PhoneOff, MapPin, Navigation, Repeat } from 'lucide-react';
+import { ArrowLeft, CreditCard as Edit2, Save, X, Plus, Clock, Calendar, User, Package, CheckSquare, FileText, Camera, Wrench, Award, UserPlus, Archive, ArchiveRestore, Link, Copy, History, Phone, PhoneOff, MapPin, Navigation, Repeat, Trash2 } from 'lucide-react';
 import ConfirmModal from '../ui/ConfirmModal';
 import { useAuth } from '../../contexts/AuthContext';
 import { PartRequestForm } from './PartRequestForm';
@@ -581,6 +581,19 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
   }
 
 
+  async function handleDelete() {
+    setConfirmModal({
+      title: 'Delete Work Order',
+      message: 'Permanently delete this unused work order? Work orders with activity or billing history cannot be deleted.',
+      onConfirm: async () => {
+        const { error } = await supabase.rpc('remove_work_order_from_schedule', { p_work_order_id: workOrderId });
+        if (error) { notify(error.message, { theme: 'blue', tone: 'error' }); return; }
+        notify('Work order deleted.', { theme: 'blue', tone: 'success' });
+        onBack();
+      }
+    });
+  }
+
   async function handleArchive() {
     if (!profile || !workOrder) return;
 
@@ -879,6 +892,11 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
                 <Copy className="w-4 h-4" />
               </button>
             </>
+          )}
+          {canArchive && !editing && !workOrder.is_archived && !workOrder.is_recurring_parent && !workOrder.recurrence_parent_id && ['pending','assigned','cancelled'].includes(workOrder.status) && !timeEntries.length && !partsUsed.length && !materials.length && !jobPhotos.length && !partRequests.length && !workOrder.notes?.trim() && (
+            <button onClick={handleDelete} className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-red-700 border border-red-200 rounded-lg hover:bg-red-50">
+              <Trash2 className="w-4 h-4" /> Delete
+            </button>
           )}
           {canArchive && !editing && (
             <button
