@@ -2996,9 +2996,9 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       {/* Header */}
       <div className="sticky top-0 bg-surface border-b border-subtle flex-shrink-0 z-30">
         {/* Compact Header — single row */}
-        <div className="px-2 sm:px-4 py-2 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+        <div className="px-2 sm:px-4 py-1 sm:py-2 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
           {/* Left: Back + Title + Customer */}
-          <div className="flex items-center gap-2.5 min-w-0 w-full xl:w-auto flex-1">
+          <div className="flex items-center gap-2 min-w-0 w-full xl:w-auto flex-1">
               <button
                 type="button"
                 onClick={(e) => {
@@ -3014,7 +3014,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-base font-semibold text-primary truncate">
+                  <h1 className="text-sm sm:text-base font-semibold text-primary truncate">
                     {proposal?.title || proposal?.proposal_number || 'Proposal Builder'}
                   </h1>
                 </div>
@@ -3128,7 +3128,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     setShowSubmissionModal(true);
                   }
                 }}
-                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 transition-colors"
+                className="inline-flex h-10 shrink-0 items-center gap-1 sm:gap-2 rounded-lg bg-blue-600 px-2 sm:px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 transition-colors"
                 title={presentation.expired ? 'Reopen the proposal for customer submission' : 'Review submission and delivery options'}
               >
                 <Send className="h-4 w-4" />
@@ -3159,16 +3159,16 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             {proposal && <button type="button" onClick={() => { setDraftPreviewTemplateId(null); setPreviewHideCosts(false); setShowPortalPreview(true); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
               <Eye className="w-4 h-4" /><span className="hidden sm:inline">Preview</span>
             </button>}
-            {proposal && !presentation.locked && <button type="button" onClick={() => { void loadPdfTemplates(); setShowPdfModal(true); }} className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors" title="Report Template & PDF" aria-label="Report Template & PDF">
+            {proposal && !presentation.locked && <button type="button" onClick={() => { void loadPdfTemplates(); setShowPdfModal(true); }} className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors" title="Report Template & PDF" aria-label="Report Template & PDF">
               <FileText className="w-4 h-4" />
             </button>}
 
-            <button type="button" onClick={() => { setActiveSettingsTab("visibility"); setShowSettings(true); }} className="flex h-10 shrink-0 items-center gap-1.5 px-2 text-muted hover:text-primary hover:bg-elevated rounded-lg" aria-label="Customize columns" title="Customize columns"><Layers className="w-4 h-4" /><span className="hidden sm:inline text-sm">Columns</span></button>
+            <button type="button" onClick={() => { setActiveSettingsTab("visibility"); setShowSettings(true); }} className="hidden sm:flex h-10 shrink-0 items-center gap-1.5 px-2 text-muted hover:text-primary hover:bg-elevated rounded-lg" aria-label="Customize columns" title="Customize columns"><Layers className="w-4 h-4" /><span className="hidden sm:inline text-sm">Columns</span></button>
             {/* Toolbar icon buttons: Filter, Settings, Pop Out */}
             <button
               type="button"
               onClick={() => setShowFilterModal(true)}
-              className="relative flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              className="hidden sm:flex relative h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
               title="Filter Items"
             >
               <Filter className="w-4 h-4" />
@@ -3181,7 +3181,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
               title="Settings"
             >
               <Settings className="w-4 h-4" />
@@ -3190,7 +3190,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => handlePopOut()}
-                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
                 title="Pop Out"
               >
                 <Maximize2 className="w-4 h-4" />
@@ -3200,7 +3200,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => window.close()}
-                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
                 title="Close Window"
               >
                 <X className="w-4 h-4" />
@@ -3220,7 +3220,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               {showMoreOptionsMenu && (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setShowMoreOptionsMenu(false)} />
-                  <div className="absolute top-full right-0 mt-1 bg-canvas text-primary rounded-lg shadow-xl border border-subtle py-1 z-20 min-w-[200px]">
+                  <div className="absolute top-full right-0 mt-1 bg-canvas text-primary rounded-lg shadow-xl border border-subtle py-1 z-20 min-w-[200px] max-h-[60dvh] overflow-y-auto">
                     {presentation.locked && <button type="button" onClick={() => { setShowUnlockWarningModal(true); setShowMoreOptionsMenu(false); }} className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm">Create revision / Unlock</button>}
                     {(proposal?.current_portal_version ?? 0) > 0 && (
                       <button
@@ -3241,6 +3241,13 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                         <Edit2 className="w-4 h-4" />Return to designing
                       </button>
                     )}
+                    <div className="sm:hidden">
+                      {proposal && !presentation.locked && <button type="button" onClick={() => { setShowMoreOptionsMenu(false); void loadPdfTemplates(); setShowPdfModal(true); }} className="w-full px-3 py-2 text-left text-sm">Report Template &amp; PDF</button>}
+                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setActiveSettingsTab("visibility"); setShowSettings(true); }} className="w-full px-3 py-2 text-left text-sm">Customize columns</button>
+                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowFilterModal(true); }} className="w-full px-3 py-2 text-left text-sm">Filter Items {activeFilterCount > 0 ? '(' + activeFilterCount + ')' : ''}</button>
+                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowSettings(true); }} className="w-full px-3 py-2 text-left text-sm">Settings</button>
+                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); if (isStandalone) window.close(); else handlePopOut(); }} className="w-full px-3 py-2 text-left text-sm">{isStandalone ? 'Close Window' : 'Pop Out'}</button>
+                    </div>
                     <div className="border-t border-subtle my-1" />
 
                     <div className="px-3 py-1.5 text-xs font-semibold text-muted uppercase tracking-wide">View</div>
@@ -4688,7 +4695,7 @@ lineTotal: (
             onClick={() => setPricingExpanded(value => !value)}
             aria-expanded={pricingExpanded}
             aria-controls="proposal-pricing-details"
-            className="w-full px-2 sm:px-4 py-2 flex items-center justify-between hover:bg-elevated transition-colors group"
+            className="w-full px-3 sm:px-4 py-2 flex items-center justify-between gap-2 hover:bg-elevated transition-colors group"
           >
             <div className="flex flex-wrap min-w-0 items-center gap-2 sm:gap-4 text-xs sm:text-sm">
               <span className="text-muted">Subtotal: <span className="text-primary font-medium">{formatCurrency(pricing.subtotal)}</span></span>
@@ -4708,6 +4715,7 @@ lineTotal: (
             </div>
             <div className="flex items-center gap-2 sm:gap-3">
               <div className="text-right">
+                <div className="sm:hidden text-[10px] text-muted">Proposal total</div>
                 <div className="text-cyan-400 text-base sm:text-xl font-bold">{displayedTotal}</div>
               </div>
               {pricingExpanded ? <ChevronDown className="w-4 h-4 shrink-0 text-muted" /> : <ChevronUp className="w-4 h-4 shrink-0 text-muted" />}
