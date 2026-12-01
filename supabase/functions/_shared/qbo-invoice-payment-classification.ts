@@ -3,6 +3,8 @@
 // unapplied balances and corrections require separate reviewed accounting handling.
 type PaymentLine = { Amount?: unknown; LinkedTxn?: readonly { TxnType?: unknown; TxnId?: unknown }[] };
 type Payment = { TotalAmt?: unknown; UnappliedAmt?: unknown; Line?: readonly PaymentLine[] };
+const MAX_INVOICE_PAYMENT_CENTS = 9999999999; // deployed payments.amount numeric(10,2)
+
 type Result = { ok: true; allocations: { invoiceId: string; principalCents: number }[] } | { ok: false; reason: string };
 
 function cents(value: unknown): number | null {
@@ -29,7 +31,9 @@ export function classifyInvoiceOnlyQboPayment(payment: Payment): Result {
     const id = links[0].TxnId;
     sum += amount;
     if (!Number.isSafeInteger(sum)) return { ok: false, reason: 'amount_overflow' };
-    totals.set(id, (totals.get(id) ?? 0) + amount);
+    const allocated = (totals.get(id) ?? 0) + amount;
+    if (allocated > MAX_INVOICE_PAYMENT_CENTS) return { ok: false, reason: 'invoice_allocation_out_of_range' };
+    totals.set(id, allocated);
   }
   if (sum !== total) return { ok: false, reason: 'total_mismatch' };
   return { ok: true, allocations: Array.from(totals, ([invoiceId, principalCents]) => ({ invoiceId, principalCents })) };
@@ -65,7 +69,7 @@ export function buildQboInvoicePaymentRow(input: {
   organizationId: string; invoiceId: string; qboPaymentId: string; amount: unknown; date: string; reference?: string | null;
 }) {
   const principal = cents(input.amount);
-  if (!input.organizationId || !input.invoiceId || !input.qboPaymentId || principal === null || principal <= 0
+  if (!input.organizationId || !input.invoiceId || !input.qboPaymentId || principal === null || principal <= 0 || principal > MAX_INVOICE_PAYMENT_CENTS
     || !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error('Invalid QuickBooks invoice payment');
   return {
     organization_id: input.organizationId,
