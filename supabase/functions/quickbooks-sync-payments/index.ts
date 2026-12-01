@@ -1,4 +1,4 @@
-import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
+import { validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
   corsHeaders,
@@ -108,6 +108,7 @@ async function syncPaymentData(
 ): Promise<{ success: boolean; error?: string }> {
   const qboPaymentId = String(payment.Id);
   try {
+    if (!validQboPaymentIdentity(payment.Id, payment.TxnDate)) throw new Error('Invalid provider payment identity or date');
     const customerId = payment.CustomerRef?.value;
     const { data: contact, error: contactError } = await supabase
       .from('contacts')
