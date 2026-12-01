@@ -381,7 +381,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { re
     if (request.status !== 'open' || !request.contact_id || serviceApprovalPending(request)) return false;
     if (constraintContactId && request.contact_id !== constraintContactId) return false;
     const first = requests.find(item => selectedRequestIds.has(item.id));
-    if (first && (request.project_id !== first.project_id || request.billable_type !== first.billable_type || [request.job_location_address,request.job_location_city,request.job_location_state,request.job_location_zip].map(value => (value || '').trim().toLowerCase()).join('|') !== [first.job_location_address,first.job_location_city,first.job_location_state,first.job_location_zip].map(value => (value || '').trim().toLowerCase()).join('|'))) return false;
+    if (first && ((request.customer_location_id || null) !== (first.customer_location_id || null) || request.project_id !== first.project_id || request.billable_type !== first.billable_type || [request.job_location_address,request.job_location_city,request.job_location_state,request.job_location_zip].map(value => (value || '').trim().toLowerCase()).join('|') !== [first.job_location_address,first.job_location_city,first.job_location_state,first.job_location_zip].map(value => (value || '').trim().toLowerCase()).join('|'))) return false;
     return true;
   }
 
@@ -1178,7 +1178,7 @@ function CombineWorkOrderModal({ serviceRequests, techs, onClose, onSuccess }: C
         p_internal_notes: serviceRequests.map(sr => [sr.earliest_date && `Do not schedule before: ${sr.earliest_date}`, sr.warranty_type && `Warranty: ${sr.warranty_type}; ${sr.warranty_reference || ''}; ${sr.warranty_notes || ''}`].filter(Boolean).join('\n')).join('\n\n') });
       if (error) throw error;
       for (const [index, technicianId] of [...selectedTechs].sort().entries()) {
-        await notifyTechJobAssigned(technicianId, { work_order_number: data?.[index]?.work_order_number || '', title: description.trim(), customer_name: serviceRequests[0].customer_name, scheduled_date: schedule.date, address: serviceRequests[0].job_location_address });
+        await notifyTechJobAssigned(technicianId, { work_order_number: data?.[index]?.work_order_number || '', title: description.trim(), customer_name: serviceRequests[0].customer_name, scheduled_date: schedule.date, address: [serviceRequests[0].job_location_address, serviceRequests[0].job_location_city, serviceRequests[0].job_location_state, serviceRequests[0].job_location_zip].filter(Boolean).join(', ') });
       }
       onSuccess();
     } catch (e) { setError((e as { message?: string }).message || 'Unable to combine requests. Try again.'); }
