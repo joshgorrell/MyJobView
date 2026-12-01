@@ -487,6 +487,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const canManageCompanyTemplates = ['admin', 'owner', 'super_admin'].includes(profile?.role || '');
   const [proposal, setProposal] = useState<any>(null);
   const [proposalSettings, setProposalSettings] = useState<any>(null);
+  const [groupByRoom, setGroupByRoom] = useState(true);
+  const [groupByClass, setGroupByClass] = useState(false);
   const [builderClasses, setBuilderClasses] = useState<{ id: string; name: string }[]>([]);
   const [rooms, setRooms] = useState<RoomWithItems[]>([]);
   const [unassignedItems, setUnassignedItems] = useState<(ProposalLineItem & { products?: Product })[]>([]);
@@ -1353,10 +1355,10 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         console.error('Error loading proposal settings:', settingsError);
       }
       setProposalSettings(settingsRes);
-      if (settingsRes?.show_classes_in_builder) {
+      {
         const { data: choices } = await supabase.from('proposal_classes').select('id, name').order('name');
         setBuilderClasses(choices || []);
-      } else setBuilderClasses([]);
+      }
 
       const { data: roomsRes, error: roomsError } = await supabase
         .from('proposal_rooms')
@@ -3820,11 +3822,16 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             ) : (
               <div style={{ paddingBottom: 'calc(6rem + env(safe-area-inset-bottom))' }}>
                 {/* Collapse/Expand All Button */}
-                <div className="bg-canvas border-b border-subtle px-3 py-2 flex items-center justify-between">
+                <div className="bg-canvas border-b border-subtle px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-secondary" role="group" aria-label="Group proposal items">
+                    <label className="flex items-center gap-1.5"><input type="checkbox" checked={groupByRoom} onChange={e => setGroupByRoom(e.target.checked)} />By Room</label>
+                    <label className="flex items-center gap-1.5"><input type="checkbox" checked={groupByClass} onChange={e => setGroupByClass(e.target.checked)} />By Class</label>
+                  </div>
                   <div className="text-xs text-muted">
                     {rooms.length > 0 ? `${rooms.length} ${rooms.length === 1 ? 'Area' : 'Areas'}` : 'Unassigned Items'}
                   </div>
                   <button
+                    disabled={!groupByRoom}
                     onClick={() => expandedRooms.size === 0 ? expandAllRooms() : collapseAllRooms()}
                     className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 px-2 py-1 rounded hover:bg-elevated transition-colors"
                     title={expandedRooms.size === 0 ? 'Expand All Areas' : 'Collapse All Areas'}
@@ -3932,12 +3939,13 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         }),
                       ];
 
+                      if (!groupByRoom) return [{ ...unassignedVirtualRoom, id: "__flat_view__", name: "", line_items: roomsToRender.flatMap(room => room.line_items) }];
                       return roomsToRender;
                     })()
                       .map(room => {
                         // Calculate top-level items for this room in table view
                         const topLevelItems = room.line_items.filter(item => !item.parent_item_id);
-                        const groupClasses = !!proposalSettings?.show_classes_in_builder && room.line_items.some(item => item.class_id);
+                        const groupClasses = groupByClass && room.line_items.some(item => item.class_id);
                         const classKey = (item: typeof room.line_items[number]) => {
                           // Accessories follow their parent class, retaining their existing order.
                           const parent = item.parent_item_id ? room.line_items.find(row => row.id === item.parent_item_id) : undefined;
@@ -4012,7 +4020,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         </tr>
                         )}
                         {/* Items for this area */}
-                        {(expandedRooms.has(room.id) || room.id === '__unassigned__') && (
+                        {(expandedRooms.has(room.id) || room.id === '__unassigned__' || !groupByRoom) && (
                           room.line_items
                             .filter(item => {
                               // Only show items that passed the filters
@@ -4031,6 +4039,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                 const left = classKey(a), right = classKey(b);
                                 if (left !== right) return !left ? -1 : !right ? 1 : classLabel(left).localeCompare(classLabel(right)) || left.localeCompare(right);
                               }
+                              if (!groupByRoom) return room.line_items.indexOf(a) - room.line_items.indexOf(b);
                               return a.sort_order - b.sort_order;
                             })
                             .map((item: any, index, orderedItems) => {
@@ -4066,11 +4075,11 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                               } ${
                                 dragOverItem === item.id ? 'border-t-2 border-blue-500 bg-blue-900/20' : ''
                               }`}
-                              draggable={true}
-                              onDragStart={(e) => handleDragStart(e, item.id)}
-                              onDragOver={(e) => handleDragOver(e, item.id)}
-                              onDragLeave={handleDragLeave}
-                              onDrop={(e) => handleDrop(e, item.id, room.id)}
+                              draggable={groupByRoom && !groupByClass}
+                              onDragStart={groupByRoom && !groupByClass ? (e) => handleDragStart(e, item.id) : undefined}
+                              onDragOver={groupByRoom && !groupByClass ? (e) => handleDragOver(e, item.id) : undefined}
+                              onDragLeave={groupByRoom && !groupByClass ? handleDragLeave : undefined}
+                              onDrop={groupByRoom && !groupByClass ? (e) => handleDrop(e, item.id, room.id) : undefined}
                               title={
                                 isNested
                                   ? 'Drag to reorder with siblings or drag to top-level item to unnest'
@@ -4102,7 +4111,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                     {hasChildren && (
                                       <Layers className="w-4 h-4 sm:w-3 sm:h-3 text-cyan-400"><title>{`${childrenCount} nested accessories`}</title></Layers>
                                     )}
-                                    {!hasChildren && (
+                                    {!hasChildren && groupByRoom && !groupByClass && (
                                       <div
                                         className="cursor-move text-muted hover:text-secondary"
                                         title={isNested ? "Drag to reorder within this parent" : "Drag to reorder parent and its accessories"}
