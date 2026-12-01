@@ -69,3 +69,10 @@ assert.equal(compareBalance({TotalAmt:100},{total:100,amount_due:0,amount_paid:1
 assert.equal(compareBalance({TotalAmt:100,Balance:75},{total:100,amount_due:75,amount_paid:30}),'unsupported');
 assert.equal(compareBalance({TotalAmt:100,Balance:-1},{total:100,amount_due:0,amount_paid:100}),'unsupported');
 console.log('QBO balance snapshot comparison checks passed');
+
+assert.equal(classify(payment('100000000.00',[line('100000000.00','1')])).ok,false);
+assert.equal(classify(payment('100000000.00',[line('99999999.99','1'),line('0.01','1')])).ok,false);
+assert.equal(classify(payment('100000000.00',[line('99999999.99','1'),line('0.01','2')])).ok,true);
+assert.equal(buildRow({organizationId:'a',invoiceId:'i',qboPaymentId:'p',amount:'99999999.99',date:'2026-11-29'}).amount,99999999.99);
+assert.throws(()=>buildRow({organizationId:'a',invoiceId:'i',qboPaymentId:'p',amount:'100000000.00',date:'2026-11-29'}));
+console.log('QBO per-invoice ledger capacity checks passed');
