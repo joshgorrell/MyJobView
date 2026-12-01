@@ -51,6 +51,7 @@ export function buildRecordedBulkReceipt(
   // Multi-invoice receipts must identify a single persisted recording operation.
   if (rows.length > 1 && !first.manual_payment_batch_id) throw new Error('Combined receipt requires a recorded batch identity');
   const seen = new Set<string>();
+  let remainingCents = 0;
   const summary = rows.map(row => {
     if (!ids.has(row.id) || seen.has(row.id) || row.organization_id !== organizationId
       || !row.invoice || row.invoice.id !== row.invoice_id || row.invoice.organization_id !== organizationId
@@ -61,7 +62,10 @@ export function buildRecordedBulkReceipt(
       throw new Error('Receipt rows do not represent one matching customer payment selection');
     seen.add(row.id);
     invoices.add(row.invoice_id);
-    const balance = recordedCents(row.invoice.amount_due) / 100;
+    const balanceCents = recordedCents(row.invoice.amount_due);
+    remainingCents += balanceCents;
+    if (!Number.isSafeInteger(remainingCents)) throw new Error('Combined invoice balance out of range');
+    const balance = balanceCents / 100;
     return {
       paymentId: row.id, invoiceId: row.invoice_id, invoiceNumber: row.invoice.invoice_number,
       amountApplied: recordedPaymentBreakdown(row.amount, row.convenience_fee_amount).appliedAmount,
@@ -71,7 +75,9 @@ export function buildRecordedBulkReceipt(
   return {
     ...recordedBulkPaymentBreakdown(rows),
     paymentMethod: first.payment_method, paymentDate: first.payment_date,
-    referenceNumber: first.reference_number ?? null, bulkSummary: summary,
+    referenceNumber: first.reference_number ?? null,
+    currentBalance: remainingCents / 100,
+    bulkSummary: requestedIds.map(id => summary.find(row => row.paymentId === id)!),
   };
 }
 
@@ -91,5 +97,5 @@ export function renderRecordedBulkReceipt(receipt: ReturnType<typeof buildRecord
     <table><tbody><tr><th>Total received</th><td>${money(receipt.grossAmount)}</td></tr>
     ${receipt.recordedFee > 0 ? `<tr><th>Included payment fee</th><td>${money(receipt.recordedFee)}</td></tr>` : ''}
     <tr><th>Applied to invoices</th><td>${money(receipt.appliedAmount)}</td></tr></tbody></table>
-    <table><thead><tr><th>Invoice</th><th>Applied</th><th>Current balance</th></tr></thead><tbody>${invoiceRows}</tbody></table>`;
+    <table><thead><tr><th>Invoice</th><th>Applied</th><th>Current balance</th></tr></thead><tbody>${invoiceRows}</tbody><tfoot><tr><th>Total</th><td>${money(receipt.appliedAmount)}</td><td>${money(receipt.currentBalance)}</td></tr></tfoot></table><p>Balances reflect the current invoice records, not the balances at the time of payment.</p>`;
 }
