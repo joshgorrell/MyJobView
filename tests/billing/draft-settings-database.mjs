@@ -23,5 +23,50 @@ await db.query("select set_config('test.uid',$1,false)",[otherAdmin]);
 assert.deepEqual((await db.query("select organization_id from billing_reminder_drafts")).rows,[{organization_id:other}]);
 await db.exec("reset role; set role anon");
 await assert.rejects(db.query("select * from billing_reminder_drafts"));
+// Apply the account hold migration against a synthetic dealer/contact schema.
+await db.exec(`reset role;
+  create table organizations(id uuid primary key);
+  create table contacts(id uuid primary key, organization_id uuid not null references organizations(id));
+  grant select on contacts to authenticated;`);
+const contact = '00000000-0000-0000-0000-000000000021';
+const otherContact = '00000000-0000-0000-0000-000000000022';
+await db.query('insert into organizations values ($1), ($2)', [org, other]);
+await db.query('insert into contacts values ($1, $2), ($3, $4)', [contact, org, otherContact, other]);
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261201194000_billing_reminder_account_pauses.sql', import.meta.url), 'utf8'));
+
+const pause = (dealer, account) => db.query(
+  'insert into billing_reminder_account_pauses(organization_id, contact_id) values ($1, $2) on conflict do nothing',
+  [dealer, account],
+);
+const holds = () => db.query('select organization_id, contact_id from billing_reminder_account_pauses');
+const resume = (dealer, account) => db.query(
+  'delete from billing_reminder_account_pauses where organization_id = $1 and contact_id = $2 returning contact_id',
+  [dealer, account],
+);
+
+await db.exec('set role authenticated');
+await db.query("select set_config('test.uid',$1,false)", [admin]);
+await pause(org, contact);
+await pause(org, contact);
+await assert.rejects(pause(org, otherContact), /row-level security/);
+await assert.rejects(pause(other, otherContact), /row-level security/);
+assert.deepEqual((await holds()).rows, [{organization_id: org, contact_id: contact}]);
+await assert.rejects(db.query('update billing_reminder_account_pauses set paused_at = now()'), /permission denied/);
+
+await db.query("select set_config('test.uid',$1,false)", [otherAdmin]);
+await pause(other, otherContact);
+assert.deepEqual((await holds()).rows, [{organization_id: other, contact_id: otherContact}]);
+assert.equal((await resume(org, contact)).rows.length, 0);
+
+await db.query("select set_config('test.uid',$1,false)", [employee]);
+assert.deepEqual((await holds()).rows, []);
+await assert.rejects(pause(org, contact), /row-level security/);
+assert.equal((await resume(org, contact)).rows.length, 0);
+
+await db.query("select set_config('test.uid',$1,false)", [admin]);
+assert.deepEqual((await resume(org, contact)).rows, [{ contact_id: contact }]);
+assert.deepEqual((await holds()).rows, []);
+await db.exec('reset role; set role anon');
+await assert.rejects(holds(), /permission denied/);
 await db.close();
 console.log('Billing draft migration and role fixture passed');
