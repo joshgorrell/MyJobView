@@ -276,7 +276,7 @@ export function PreSendValidationModal({
     </div>
     {previewTab && !previewTab.closed && createPortal(
       <div className="h-[100dvh] flex flex-col bg-[#0b1724] text-white">
-        <header className="flex flex-wrap items-center gap-3 p-4 border-b border-slate-700">
+        <header className="flex shrink-0 flex-wrap items-center gap-2 p-3 sm:gap-3 sm:p-4 border-b border-slate-700">
           <img src="/MJV_icon.PNG" alt="" className="h-10 w-10 object-contain" />
           <div className="flex-1 min-w-40"><h1 className="font-bold text-lg">Proposal Preview</h1><p className="text-sm text-slate-300">{[customerName, proposalTitle].filter(Boolean).join(' | ')}</p></div>
           <button className={deliveryClass} onClick={() => setSettingsOpen(v => !v)} aria-expanded={settingsOpen}>Template Settings</button>
@@ -288,7 +288,7 @@ export function PreSendValidationModal({
         </header>
         {submissionError && <p role="alert" className="p-3 text-red-300">{submissionError}</p>}
         <div className="flex flex-1 min-h-0 flex-col md:flex-row">
-          {settingsOpen && <aside className="md:w-72 shrink-0 p-4 border-b md:border-r border-slate-700 space-y-4 overflow-auto">
+          {settingsOpen && <aside className="max-h-[40dvh] md:max-h-none md:w-72 shrink-0 p-4 border-b md:border-b-0 md:border-r border-slate-700 space-y-4 overflow-auto">
             <h2 className="font-semibold">Template Settings</h2>
             <select aria-label="Proposal template" className="w-full rounded-lg bg-slate-800 p-3" value={selectedTemplateId} disabled={locked || !templatesLoaded} onChange={e => { setSelectedTemplateId(e.target.value); setTemplateOverrides({}); }}>
               {!templates.length && <option value="">Standard layout</option>}
@@ -301,12 +301,12 @@ export function PreSendValidationModal({
               {hasOverrides && <p className="text-xs text-amber-300">Changes apply to this proposal when submitted. Saving a reusable template is optional.</p>}
               <input aria-label="New template name" placeholder="New template name" value={copyName} onChange={e => setCopyName(e.target.value)} disabled={locked || savingCopy} className="w-full rounded bg-slate-800 p-2 text-sm" />
               <button className={deliveryClass} disabled={locked || savingCopy || !copyName.trim()} onClick={() => void savePreviewTemplate()}>{savingCopy ? 'Saving…' : 'Save as Personal Template'}</button>
-              {hasOverrides && <button className={deliveryClass} disabled={savingCopy} onClick={() => setTemplateOverrides({})}>Discard changes</button>}
+              {hasOverrides && <button className={deliveryClass} disabled={locked || savingCopy} onClick={() => setTemplateOverrides({})}>Discard changes</button>}
             </div>}
             <p className="text-sm text-slate-300">Proposal expiration: {approvalWindow === null ? 'Policy unavailable' : approvalWindow + ' days from submission'}</p>
             {!linkActivated && !validationData?.isReady && <p role="alert" className="text-sm text-red-300">Resolve proposal readiness issues before submitting.</p>}
           </aside>}
-          <main className="flex-1 min-h-0 bg-slate-800 flex flex-col">
+          <main className="flex-1 min-w-0 min-h-0 bg-slate-800 flex flex-col">
             {previewing ? <p className="p-6">Updating preview…</p> : previewError ? <p role="alert" className="p-6 text-red-300">{previewError}</p> : previewUrl && <iframe title="Proposal document preview" sandbox="allow-same-origin" src={previewUrl} className="w-full flex-1 bg-white border-0" />}
           </main>
         </div>
