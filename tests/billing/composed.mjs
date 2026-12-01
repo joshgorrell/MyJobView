@@ -12,3 +12,10 @@ assert.throws(()=>run([{...invoice,organizationId:'other'}]));
 assert.throws(()=>run([invoice],[{...history[0],organizationId:'other'}]));
 assert.deepEqual(run([{...invoice,balanceCents:0}]),[]);
 console.log('Composed draft preview tests passed');
+
+import { draftPreviewBalanceCents as cents } from '../../src/lib/billingDraftPreview.ts';
+assert.equal(cents('0.29'),29);
+assert.equal(cents(0.1),10);
+assert.equal(cents('99999999.99'),9999999999);
+for(const invalid of [null,undefined,true,'','1e2','1.001',-1,Infinity,'90071992547409.92']) assert.throws(()=>cents(invalid));
+console.log('Exact reminder preview balances passed');
