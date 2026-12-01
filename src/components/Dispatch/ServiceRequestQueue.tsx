@@ -1164,17 +1164,19 @@ function CombineWorkOrderModal({ serviceRequests, techs, onClose, onSuccess }: C
   const [schedule, setSchedule] = useState({ date: '', start: '', end: '' });
   const [hours, setHours] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const [addressVerified, setAddressVerified] = useState(false);
+  const serviceAddress = [serviceRequests[0]?.job_location_address, serviceRequests[0]?.job_location_city, serviceRequests[0]?.job_location_state, serviceRequests[0]?.job_location_zip].filter(Boolean).join(', ');
   const [description, setDescription] = useState(serviceRequests.map((sr, i) => `${i + 1}. ${sr.job_description}`).join('\n\n'));
   const key = useRef(crypto.randomUUID());
   const submitting = useRef(false);
   const earliest = serviceRequests.map(sr => sr.earliest_date || '').sort().slice(-1)[0];
-  const valid = selectedTechs.length > 0 && !!schedule.date && !!schedule.start && !!schedule.end && !scheduleError && Number(hours) > 0 && Number.isFinite(Number(hours)) && !!description.trim() && confirmed;
+  const valid = selectedTechs.length > 0 && !!schedule.date && !!schedule.start && !!schedule.end && !scheduleError && Number(hours) > 0 && Number.isFinite(Number(hours)) && !!description.trim() && confirmed && addressVerified && !!serviceRequests[0]?.job_location_address?.trim();
   async function save() {
     if (!valid || submitting.current) return;
     submitting.current = true; setLoading(true); setError('');
     try {
       const { data, error } = await supabase.rpc('create_combined_work_orders', { p_request_id: key.current, p_service_request_ids: serviceRequests.map(sr => sr.id), p_tech_ids: selectedTechs,
-        p_date: schedule.date, p_start: schedule.start, p_end: schedule.end, p_estimated_hours: Number(hours), p_description: description.trim(),
+        p_date: schedule.date, p_start: schedule.start, p_end: schedule.end, p_estimated_hours: Number(hours), p_description: description.trim(), p_service_location_verified: addressVerified,
         p_internal_notes: serviceRequests.map(sr => [sr.earliest_date && `Do not schedule before: ${sr.earliest_date}`, sr.warranty_type && `Warranty: ${sr.warranty_type}; ${sr.warranty_reference || ''}; ${sr.warranty_notes || ''}`].filter(Boolean).join('\n')).join('\n\n') });
       if (error) throw error;
       for (const [index, technicianId] of [...selectedTechs].sort().entries()) {
@@ -1191,6 +1193,7 @@ function CombineWorkOrderModal({ serviceRequests, techs, onClose, onSuccess }: C
         <label className="block text-sm">Visit description<textarea aria-label="Combined visit description" value={description} onChange={e => setDescription(e.target.value)} rows={4} className="block w-full rounded-lg border border-subtle bg-canvas p-2" /></label>
         <label className="block text-sm">Estimated hours per technician<input aria-label="Combined estimated hours" type="number" min="0.1" step="0.1" value={hours} onChange={e => setHours(e.target.value)} className="block w-full rounded-lg border border-subtle bg-canvas p-2" /></label>
         <WorkOrderSchedulePicker organizationId={profile?.organization_id} technicians={techs} technicianIds={selectedTechs} onTechniciansChange={setSelectedTechs} value={schedule} onChange={setSchedule} onValidationChange={setScheduleError} earliestDate={earliest} initialMode="manual" />
+        <div className="rounded-lg border border-subtle p-3"><p className="text-sm">{serviceAddress || "No service address on file"}</p><label className="flex items-center gap-3 text-sm min-h-11"><input type="checkbox" checked={addressVerified} onChange={e => setAddressVerified(e.target.checked)} />I have verified this is the correct service address.</label></div>
         <label className="flex items-center gap-3 text-sm min-h-11"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />Customer confirmed this visit</label>
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       </div>
