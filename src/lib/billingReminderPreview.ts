@@ -42,10 +42,11 @@ export function previewBillingReminder(invoice: BillingPreviewInvoice, asOf: str
 export interface AccountPreviewInvoice extends BillingPreviewInvoice {
   organizationId: string;
   contactId: string;
+  invoiceNumber?: string | null;
 }
 
 export function previewAccountReminders(invoices: readonly AccountPreviewInvoice[], asOf: string, offsets: readonly number[] = DEFAULT_BILLING_TIMELINE) {
-  const groups = new Map<string, {organizationId: string; contactId: string; stage: number; balanceCents: number; invoices: {id: string; stage: number; balanceCents: number}[]}>();
+  const groups = new Map<string, {organizationId: string; contactId: string; stage: number; balanceCents: number; invoices: {id: string; invoiceNumber: string | null; dueDate: string | null; stage: number; balanceCents: number}[]}>();
   const seen = new Set<string>();
   for (const invoice of invoices) {
     if (!invoice.organizationId || !invoice.contactId || !invoice.id) throw new Error('Missing invoice scope');
@@ -59,7 +60,13 @@ export function previewAccountReminders(invoices: readonly AccountPreviewInvoice
     group.stage = Math.max(group.stage, stage);
     group.balanceCents += invoice.balanceCents;
     if (!Number.isSafeInteger(group.balanceCents)) throw new Error('Invalid account total');
-    group.invoices.push({id: invoice.id, stage, balanceCents: invoice.balanceCents});
+    group.invoices.push({
+      id: invoice.id,
+      invoiceNumber: invoice.invoiceNumber?.trim() || null,
+      dueDate: invoice.dueDate,
+      stage,
+      balanceCents: invoice.balanceCents,
+    });
     groups.set(key, group);
   }
   return [...groups.values()];

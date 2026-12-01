@@ -32,3 +32,15 @@ assert.deepEqual(holds('missing-email',true),['Pending payment','Missing email',
 assert.deepEqual(holds('email-on-file',false),['History unavailable','Settlement and dispute eligibility unverified']);
 assert.ok(holds(undefined,false).includes('Contact unavailable'));
 console.log('All draft hold reasons checks passed');
+
+const detailed = run([
+  { ...invoice, invoiceNumber: ' INV-101 ' },
+  { ...invoice, id: 'i2', invoiceNumber: null, balanceCents: 55 },
+  { ...invoice, id: 'future', invoiceNumber: 'INV-103', dueDate: '2026-12-01' },
+])[0];
+assert.equal(detailed.balanceCents, 12400);
+assert.deepEqual(detailed.invoices, [
+  { id: 'i', invoiceNumber: 'INV-101', dueDate: '2026-11-01', stage: 7, balanceCents: 12345 },
+  { id: 'i2', invoiceNumber: null, dueDate: '2026-11-01', stage: 7, balanceCents: 55 },
+]);
+assert.equal(detailed.deliveryAuthorized, false);

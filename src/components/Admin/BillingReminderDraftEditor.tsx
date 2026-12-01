@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { BILLING_TEMPLATE_DEFAULTS, validateBillingTemplates, renderBillingTemplatePreview, type BillingTemplate } from '../../lib/billingReminderTemplates';
 
+const previewMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
 export function BillingReminderDraftEditor({ organizationId }: { organizationId: string }) {
   return <BillingReminderDraftEditorScoped key={organizationId} organizationId={organizationId}/>;
 }
@@ -32,7 +34,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         setPreviewDate(asOf);
         return;
       }
-      const {data,error,count}=await supabase.from('invoices').select('id,organization_id,contact_id,due_date,status,amount_due,portal_visible,security_billing_cycle_id',{count:'exact'}).eq('organization_id',organizationId).eq('portal_visible',true).in('status',['submitted','sent','partial','overdue']).gt('amount_due',0).lte('due_date',cutoff).is('security_billing_cycle_id',null).order('id').limit(101);
+      const {data,error,count}=await supabase.from('invoices').select('id,organization_id,contact_id,invoice_number,due_date,status,amount_due,portal_visible,security_billing_cycle_id',{count:'exact'}).eq('organization_id',organizationId).eq('portal_visible',true).in('status',['submitted','sent','partial','overdue']).gt('amount_due',0).lte('due_date',cutoff).is('security_billing_cycle_id',null).order('id').limit(101);
       if(error)throw error;
       if(count===null||count!==(data??[]).length||count>100)throw new Error('Invoice preview is incomplete or exceeds 100 invoices. No account totals will be displayed.');
 
@@ -48,7 +50,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         setPendingContacts([...new Set((pending??[]).map(p=>p.contact_id).filter((id):id is string=>Boolean(id)))]);
       }
       setPreviewDate(asOf);
-      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:null})),[],asOf));
+      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:null})),[],asOf));
     }catch(e){setError(e instanceof Error?e.message:'Unable to preview accounts.');}
     finally{setPreviewBusy(false);}
   }
@@ -109,7 +111,15 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       {accountPreview&&<div className="rounded border p-3 space-y-2">
         <p className="font-medium">Illustrative candidates: {accountPreview.length} accounts · as of {previewDate}</p>
         <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Payment settlement, disputes, prior reminders are not yet verified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
-        {accountPreview.map(a=><details key={a.contactId} className="border-t py-2 text-sm"><summary className="cursor-pointer">{a.invoices.length} invoice(s) · {new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(a.balanceCents/100)} · Stage {a.stage} · Held</summary><ul className="list-disc pl-5 mt-2 text-amber-900">{draftPreviewHoldReasons(contactReadiness.get(a.contactId),pendingContacts.includes(a.contactId)).map(reason=><li key={reason}>{reason}</li>)}</ul><div className="bg-gray-50 rounded p-3 mt-2"><p className="text-xs font-semibold text-gray-500">Illustrative message (not sent)</p><strong>{a.messagePreview.subject}</strong><p className="whitespace-pre-wrap">{a.messagePreview.body}</p></div></details>)}
+        {accountPreview.map(a=><details key={a.contactId} className="border-t py-2 text-sm"><summary className="cursor-pointer">{a.invoices.length} invoice(s) · {previewMoney.format(a.balanceCents / 100)} · Stage {a.stage} · Held</summary><ul className="list-disc pl-5 mt-2 text-amber-900">{draftPreviewHoldReasons(contactReadiness.get(a.contactId),pendingContacts.includes(a.contactId)).map(reason=><li key={reason}>{reason}</li>)}</ul>
+          <ul aria-label="Invoices included in this preview" className="my-3 space-y-2">
+            {a.invoices.map(invoice => <li key={invoice.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b pb-2">
+              <span>{invoice.invoiceNumber ? `Invoice ${invoice.invoiceNumber}` : 'Invoice number unavailable'}</span>
+              <span>Due {invoice.dueDate}</span>
+              <span>{previewMoney.format(invoice.balanceCents / 100)}</span>
+            </li>)}
+          </ul>
+          <div className="bg-gray-50 rounded p-3 mt-2"><p className="text-xs font-semibold text-gray-500">Illustrative message (not sent)</p><strong>{a.messagePreview.subject}</strong><p className="whitespace-pre-wrap">{a.messagePreview.body}</p></div></details>)}
       </div>}
       {message&&<p role="status" className="text-green-700">{message}</p>}
     </fieldset>}
