@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { X, DollarSign, Mail, FileText, Check, CreditCard, Banknote, Building2, Info } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, exceedsPaymentRowLimit } from '../../lib/bulkPaymentFeeAllocation';
+import { buildBulkPaymentRows, parsePaymentCents, confirmRecordedFee, exceedsPaymentRowLimit, isPayableInvoiceStatus } from '../../lib/bulkPaymentFeeAllocation';
 import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/convenienceFee';
 
 interface RecordPaymentModalProps {
@@ -36,6 +36,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
   const [referenceNumber, setReferenceNumber] = useState('');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   const submittingRef = useRef(false);
@@ -127,7 +128,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
     try {
       const { data: fresh, error: freshError } = await supabase.from('invoices').select('id, amount_due, status')
         .eq('id', invoice.id).eq('organization_id', loadedInvoice.organizationId).maybeSingle();
-      if (freshError || !fresh || ['paid', 'voided', 'void'].includes(fresh.status)
+      if (freshError || !fresh || !isPayableInvoiceStatus(fresh.status)
         || parsePaymentCents(String(fresh.amount_due)) !== parsePaymentCents(String(invoice.amount_due))) {
         setLoadedInvoice(null);
         throw new Error('Invoice balance or status changed. Close and reopen this form before recording.');
@@ -159,15 +160,18 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
 
       if (sendReceipt && hasEmail) {
         try {
-          await supabase.functions.invoke('send-payment-receipt', {
+          const { error: receiptError } = await supabase.functions.invoke('send-payment-receipt', {
             body: {
               paymentId: paymentData.id,
               includePdf,
               customMessage: customMessage.trim() || undefined,
             },
           });
+          if (receiptError) throw receiptError;
         } catch (emailError) {
           console.error('Error sending payment receipt:', emailError);
+          setSavedNotice('Payment recorded. Receipt delivery could not be confirmed. Review payment history before attempting to resend the receipt.');
+          return;
         }
       }
 
@@ -181,12 +185,26 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
     }
   }
 
+  function requestClose() {
+    if (!submittingRef.current) onClose();
+  }
+
+  if (savedNotice) return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+      <div role="dialog" aria-modal="true" aria-label="Payment recorded" className="w-full max-w-md bg-white rounded-2xl p-6 shadow-xl">
+        <h2 className="text-lg font-bold text-gray-900">Payment recorded</h2>
+        <p role="status" className="mt-3 text-sm text-gray-700">{savedNotice}</p>
+        <button type="button" onClick={completion.finish} className="mt-5 w-full rounded-xl bg-green-600 text-white py-3 font-semibold">Continue</button>
+      </div>
+    </div>
+  );
+
   if (completion.completed) return <CompletionDialog title="Payment recorded!" theme="emerald" kind="payment" onContinue={completion.finish} />;
 
   return (
     <div
       className="fixed inset-0 bg-black/60 z-50 flex flex-col justify-end sm:items-center sm:justify-center sm:p-4"
-      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={e => { if (e.target === e.currentTarget) requestClose(); }}
     >
       <div className="bg-white w-full sm:max-w-md sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col max-h-[92vh] sm:max-h-[90vh]">
 
@@ -202,7 +220,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={requestClose}
             className="w-9 h-9 flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-full transition-colors touch-manipulation"
           >
             <X className="w-5 h-5" />
@@ -211,7 +229,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
 
         {/* Scrollable body */}
         <form id="record-payment-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain">
-          <div className="px-5 py-4 space-y-5">
+          <fieldset disabled={loading} className="min-w-0 px-5 py-4 space-y-5">
 
             {rowTooLarge && <p role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">Payment including any collected fee exceeds the supported amount for an invoice.</p>}
             {error && (
@@ -441,7 +459,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
 
             {/* Bottom padding for safe area */}
             <div className="h-2" />
-          </div>
+          </fieldset>
         </form>
 
         {/* Footer — sticky action buttons */}
@@ -449,7 +467,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               disabled={loading}
               className="py-3.5 border-2 border-gray-300 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 active:bg-gray-100 transition-colors disabled:opacity-50 text-sm touch-manipulation"
             >
