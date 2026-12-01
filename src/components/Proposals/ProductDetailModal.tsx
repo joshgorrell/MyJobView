@@ -2,7 +2,7 @@ import { notify, requestConfirmation } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { X, Save, Plus, Trash2, Package } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import ProductDetailPanel, { type ProductDetailPanelData, type LaborPhaseOption, type ClassOption } from '../Products/ProductDetailPanel';
+import ProductDetailPanel, { ProposalClassPicker, type ProductDetailPanelData, type LaborPhaseOption, type ClassOption } from '../Products/ProductDetailPanel';
 import { catalogTaxonomy } from '../Products/CatalogTaxonomyFilters';
 import { proposalItemChanges, proposalItemUpdate } from './proposalItemChanges';
 import type { ProposalLineItem } from '../../lib/types';
@@ -393,11 +393,7 @@ export default function ProductDetailModal({ lineItemId, onClose, onSaved }: Pro
             <p className="text-xs text-gray-500 mt-1">Also moves accessories.</p>
             </div>
             <div className="min-w-0">
-              <label htmlFor="proposal-item-class" className="block text-sm font-medium text-gray-700 mb-1">Class</label>
-              <select id="proposal-item-class" value={panelData.classId || ""} onChange={e => handlePanelChange("classId", e.target.value || null)} disabled={saving} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-base text-gray-900 bg-white">
-                <option value="">Unassigned</option>
-                {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+              <ProposalClassPicker classes={classes} value={panelData.classId} onChange={value => handlePanelChange("classId", value)} disabled={saving} />
             </div>
           </div>
           <ProductDetailPanel
