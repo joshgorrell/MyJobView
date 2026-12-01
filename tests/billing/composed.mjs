@@ -44,3 +44,16 @@ assert.deepEqual(detailed.invoices, [
   { id: 'i2', invoiceNumber: null, dueDate: '2026-11-01', stage: 7, balanceCents: 55 },
 ]);
 assert.equal(detailed.deliveryAuthorized, false);
+
+import { invoiceNumberSearchPattern } from '../../src/lib/billingDraftPreview.ts';
+assert.equal(invoiceNumberSearchPattern('INV-123'), 'INV-123');
+assert.equal(invoiceNumberSearchPattern('INV-12', true), '%INV-12%');
+assert.equal(invoiceNumberSearchPattern('A%_\\B', true), '%A\\%\\_\\\\B%');
+
+import { readFileSync } from 'node:fs';
+const editor = readFileSync(new URL('../../src/components/Admin/BillingReminderDraftEditor.tsx', import.meta.url), 'utf8');
+assert.match(editor, /select\('id'\)\.eq\('organization_id', organizationId\)/);
+assert.match(editor, /invoiceQuery = invoiceQuery\.eq\('id', matches\[0\]\.id\)/);
+assert.match(editor, /invoiceQuery = invoiceQuery\.ilike\('invoice_number', invoiceNumberSearchPattern\(invoiceNumber, true\)\)/);
+assert.match(editor, /window\.setTimeout\(\(\) => void previewAccounts\(previewInvoiceNumber\), 250\)/);
+assert.match(editor, /count !== \(data \?\? \[\]\)\.length \|\| count > 100/);

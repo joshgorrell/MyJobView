@@ -51,3 +51,9 @@ export function draftPreviewHoldReasons(contact: 'email-on-file' | 'missing-emai
   reasons.push('History unavailable', 'Settlement and dispute eligibility unverified');
   return reasons;
 }
+
+/** Escape wildcard characters used by case-insensitive invoice number lookups. */
+export function invoiceNumberSearchPattern(value: string, partial = false): string {
+  const literal = value.replace(/[\\%_]/g, '\\$&');
+  return partial ? '%' + literal + '%' : literal;
+}
