@@ -43,7 +43,7 @@ export async function mountWidget({ kind, id, endpoint, script }) {
     const url = new URL(endpoint);
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Invalid endpoint');
     url.searchParams.set('id', id); url.searchParams.set('kind', kind);
-    const response = await fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error' });
+    const response = await fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Error('Unavailable');
     const config = await response.json();
     if (config.kind !== kind) throw new Error('Invalid configuration');
@@ -51,7 +51,7 @@ export async function mountWidget({ kind, id, endpoint, script }) {
     if(kind === 'analytics') {
       if(navigator.globalPrivacyControl===true || navigator.doNotTrack==='1') return;
       const target=new URL(endpoint);target.pathname=target.pathname.replace(/website-widget-config$/,'website-analytics');target.searchParams.set('id',id);
-      await fetch(target,{method:'POST',credentials:'omit',redirect:'error',keepalive:true});return;
+      await fetch(target,{method:'POST',credentials:'omit',redirect:'error',keepalive:true,signal:AbortSignal.timeout(20000)});return;
     }
     if(kind === 'portal') {
       const destination = new URL(config.portalUrl);

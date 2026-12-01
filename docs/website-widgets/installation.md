@@ -16,3 +16,11 @@ Electronic Life pilot: use synthetic records and the private prototype only. Con
 
 ## Hosting acceptance
 The asset host must return JavaScript MIME types and Access-Control-Allow-Origin: * for public /website-widgets/*.js modules. This is for static assets only; API responses must continue to enforce exact dealer origins. Verify headers against the actual staging host, since not all hosting providers honor public/_headers. Keep module caching short to allow compatible fixes.
+
+## External hosting and troubleshooting
+
+- Paste the generated script as HTML, not as visible text or into a rich-text editor. Keep both data-widget and data-config attributes unchanged. Place visual widgets in the page body at the desired location; install analytics only once per page.
+- Approve the exact HTTPS origin of the private test website, including any nonstandard port. Preview domains and subdomains are separate origins. Do not approve unrelated domains.
+- If your site uses Content Security Policy, allow the actual MJV asset origin for scripts, the configured API origin for connections, and Cloudflare Turnstile (https://challenges.cloudflare.com) for scripts and frames. The runtime uses shadow DOM styles; verify the site's style policy and any configured logo origin. Do not disable CSP globally.
+- If a widget is missing, inspect browser network and console errors: confirm the script and runtime modules load, configuration returns success, and the widget is enabled. Configuration requests time out after 20 seconds. A failed load does not render an active form; reload after correcting the issue.
+- On the private Electronic Life prototype, verify each visual widget at its intended page location and analytics once per page. Test both approved www and non-www origins if both serve the site. Do not publish to the live domain until acceptance is recorded.
