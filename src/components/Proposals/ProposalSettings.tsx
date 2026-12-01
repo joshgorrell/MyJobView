@@ -616,6 +616,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         setSalesOrder(salesOrderRes.data);
       }
 
+      setSelectedContract(null);
       // Load selected contract content
       if (settingsRes.data?.contract_id) {
         const contract = contractsRes.data?.find(c => c.id === settingsRes.data.contract_id);
@@ -632,31 +633,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
       }
 
       if (settingsRes.data) {
-        // If contract_id is null, populate it with the default contract
-        if (!settingsRes.data.contract_id) {
-          const defaultContract = (contractsRes.data || []).find(c => c.is_default);
-          if (defaultContract) {
-            const { error: updateError } = await supabase
-              .from('proposal_settings')
-              .update({ contract_id: defaultContract.id })
-              .eq('id', settingsRes.data.id);
-
-            if (!updateError) {
-              settingsRes.data.contract_id = defaultContract.id;
-
-              // Load the default contract content for preview
-              const { data: fullContract } = await supabase
-                .from('contracts')
-                .select('*')
-                .eq('id', defaultContract.id)
-                .single();
-              if (fullContract) {
-                setSelectedContract(fullContract);
-              }
-            }
-          }
-        }
-
+        // An existing proposal's explicit contract choice (including No Contract) is authoritative.
         hydratedScope.current = { id: settingsRes.data.id, value: settingsRes.data.scope_of_work ?? null };
         hydratedBilling.current = billingSnapshot(settingsRes.data);
         setSettings(settingsRes.data);
@@ -1658,7 +1635,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                 {selectedContract && (
                   <div className="border-t border-gray-200 pt-4 sm:pt-6">
                     <h3 className="text-sm font-semibold text-gray-900 mb-3">Contract Preview</h3>
-                    <div className="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden max-h-[300px] sm:max-h-[400px] overflow-y-auto">
+                    <div className="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden">
                       {/* Contract Header with Logo */}
                       <div className="bg-white border-b border-gray-300 p-3 sm:p-4 flex items-center gap-3 sm:gap-4">
                         <img
