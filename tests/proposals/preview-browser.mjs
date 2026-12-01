@@ -85,10 +85,12 @@ try {
  await page.setViewportSize({width:390,height:844});
  assert.equal(await rowDisplay(),'grid','Phone retains responsive item cards');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Tablet with Areas open stays within the viewport');
  // Exercise the phone-specific rules with the same row attributes as the builder.
  await page.locator('#areas').evaluate(el=>el.style.display='none');
  const item = page.locator('tbody tr');
  await item.evaluate(el=>{
+   el.querySelector('[data-column="sku"]').textContent='MODEL'+ '0123456789'.repeat(9);
    el.dataset.mobileItem='true';el.dataset.mobileExpanded='false';
    el.lastElementChild.innerHTML='<button class="proposal-mobile-details" aria-expanded="false">Edit / details</button><div class="proposal-item-actions"><button>Remove</button></div>';
    el.querySelector('.proposal-mobile-details').addEventListener('click',e=>{
@@ -101,6 +103,7 @@ try {
    assert.equal(await item.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),6);
    assert.equal(await item.locator('[data-column="laborHrs"]').isVisible(),false);
    assert.equal(await item.locator('[data-column="lineTotal"]').isVisible(),true);
+   assert.ok(await item.locator('[data-column="sku"]').evaluate(cell=>cell.scrollWidth<=cell.clientWidth),'Long model wraps within its phone card cell');
    const details=item.locator('.proposal-mobile-details');
    assert.ok((await details.boundingBox()).height>=44);
    await details.click();
