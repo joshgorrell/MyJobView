@@ -194,3 +194,48 @@ const noPhasePackage = {...configuredPackage, items:[{...phaseLine, product:prod
 assert.equal(buildRows(noPhasePackage,'proposal',[],null)[0].labor_phase_id,null);
 const legacyPackage = {...configuredPackage, package_price:1400, items:[{quantity:2, include_labor:true, product:productWithPhase}]};
 assert.equal(buildRows(legacyPackage,'proposal',[],null)[0].labor_phase_id,'catalog-phase');
+
+async function exercisePackageSave(pkg, rooms, databaseError = null) {
+  const writes = [];
+  const notices = [];
+  let saved = false;
+  let completed = 0;
+  let saving = false;
+  const context = vm.createContext({
+    selectedPackage: pkg, selectedRooms: new Set(rooms), packageClass: 'class',
+    proposalId: 'proposal', saving, saved, buildPackageProposalRows: buildRows,
+    setSaving(value) { saving = value; },
+    setSaved(value) { saved = value; },
+    onItemsAdded() { completed++; },
+    setTimeout(callback) { callback(); },
+    notify(message) { notices.push(message); },
+    supabase: { from(table) {
+      return { async insert(rows) {
+        writes.push({table, rows});
+        return {error: databaseError};
+      }};
+    }},
+  });
+  await vm.runInContext(handler('handleSavePackage', addAst) + '; handleSavePackage()', context);
+  assert.equal(saving, false);
+  return {writes, notices, saved, completed};
+}
+
+const successfulPackageSave = await exercisePackageSave(configuredPackage, ['room-a', 'room-b']);
+assert.equal(successfulPackageSave.writes.length, 1);
+assert.equal(successfulPackageSave.writes[0].table, 'proposal_line_items');
+assert.deepEqual(Array.from(successfulPackageSave.writes[0].rows, row => row.room_id), ['room-a', 'room-b']);
+assert.equal(successfulPackageSave.saved, true);
+assert.equal(successfulPackageSave.completed, 1);
+
+const failedPackageSave = await exercisePackageSave(configuredPackage, [], {message:'Fixture insert failed'});
+assert.equal(failedPackageSave.writes.length, 1);
+assert.equal(failedPackageSave.writes[0].rows[0].room_id, null);
+assert.equal(failedPackageSave.saved, false);
+assert.equal(failedPackageSave.completed, 0);
+assert.match(failedPackageSave.notices[0], /Fixture insert failed/);
+
+const invalidPackageSave = await exercisePackageSave({...configuredPackage, package_price:1095}, ['room-a']);
+assert.equal(invalidPackageSave.writes.length, 0);
+assert.equal(invalidPackageSave.completed, 0);
+assert.match(invalidPackageSave.notices[0], /saved total/);
