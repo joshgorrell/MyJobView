@@ -261,3 +261,15 @@ for(const source of [bulkSource,singleLimitSource]){
   assert.match(source,/No receipt was sent because the customer email address was unavailable/);
 }
 console.log('Explicit receipt delivery outcome checks passed');
+
+import { recordedPaymentBreakdown as singleBreakdown } from '../../supabase/functions/_shared/recorded-payment-breakdown.ts';
+assert.deepEqual(singleBreakdown('103.00','3.00'),{grossAmount:103,recordedFee:3,appliedAmount:100});
+assert.deepEqual(singleBreakdown('0.30','0.10'),{grossAmount:0.3,recordedFee:0.1,appliedAmount:0.2});
+assert.deepEqual(singleBreakdown(0,null),{grossAmount:0,recordedFee:0,appliedAmount:0});
+for(const value of ['', '1e2', '1.001', 1.001, true, [], {}, null, Infinity, -1, '90071992547409.92']) {
+  assert.throws(()=>singleBreakdown(value,0));
+  assert.throws(()=>breakdown([{amount:value}]));
+}
+for(const fee of ['',true,'1.001',-1,101]) assert.throws(()=>singleBreakdown(100,fee));
+for(const balance of ['',true,[], '1.001',-1]) assert.throws(()=>receipt(['p1'],[{...ledger[0],invoice:{...ledger[0].invoice,amount_due:balance}}],'a','c'));
+console.log('Persisted receipt exact currency validation checks passed');
