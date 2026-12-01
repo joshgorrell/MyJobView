@@ -167,7 +167,7 @@ console.log('Draft manual batch persistence source contract passed');
 const recoverySource=bulkSource.slice(bulkSource.indexOf('// An ambiguous response'),bulkSource.indexOf('setLoadedContactId(null);',bulkSource.indexOf('// An ambiguous response')));
 assert.match(recoverySource,/\.eq\('organization_id', loadedOrganizationId\)/);
 assert.match(recoverySource,/\.eq\('manual_payment_batch_id', batchId\)/);
-assert.match(recoverySource,/compareManualPaymentBatch\(expectedBatch, persisted \?\? \[\]\)\.status === 'matched'/);
+assert.match(recoverySource,/compareManualPaymentBatch\(expectedBatch, persisted \?\? \[\]\)/);
 assert.doesNotMatch(recoverySource,/\.insert\(|\.update\(|\.invoke\(/);
 console.log('Uncertain batch read-only reconciliation source contract passed');
 
@@ -299,3 +299,9 @@ assert.doesNotMatch(receiptPreviewPath,/\.insert\(|\.update\(|sendReceipt/);
 assert.match(bulkSource,/sandbox="" referrerPolicy="no-referrer" srcDoc=\{receiptPreview.html\}/);
 console.log('Recorded fee-bearing receipt preview interaction checks passed');
 assert.match(bulkSource,/receiptPreview.selection === previewSelection/);
+
+assert.match(bulkSource,/if \(convenienceFee > 0 \|\| !sendReceipt \|\| !contactEmail\)/);
+assert.match(bulkSource,/if \(paymentIds.length <= 100\) setPreviewSelection/);
+assert.match(bulkSource,/if \(confirmation.paymentIds.length <= 100\) setPreviewSelection\(\{ contactId, paymentIds: confirmation.paymentIds \}\)/);
+assert.match(bulkSource,/if \(!reconciliationError && confirmation.status === 'matched'\)/);
+console.log('Verified recovery and no-email receipt preview checks passed');
