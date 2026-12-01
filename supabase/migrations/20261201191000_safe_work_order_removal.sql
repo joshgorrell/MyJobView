@@ -40,3 +40,27 @@ END $$;
 REVOKE ALL ON FUNCTION public.remove_work_order_from_schedule(uuid) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.remove_work_order_from_schedule(uuid) TO authenticated;
 NOTIFY pgrst,'reload schema';
+
+CREATE OR REPLACE FUNCTION public.can_delete_unused_work_order(p_work_order_id uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
+DECLARE w public.work_orders;
+BEGIN
+ IF auth.uid() IS NULL OR NOT EXISTS (SELECT 1 FROM public.profiles WHERE id=auth.uid() AND organization_id=public.get_user_org_id() AND is_active AND role::text IN ('admin','manager','finance')) THEN RETURN false; END IF;
+ SELECT * INTO w FROM public.work_orders WHERE id=p_work_order_id AND organization_id=public.get_user_org_id();
+ IF NOT FOUND THEN RETURN false; END IF;
+ RETURN NOT (w.status NOT IN ('pending','assigned','cancelled') OR coalesce(w.is_archived,false)
+ OR EXISTS (SELECT 1 FROM public.work_order_invoice_links WHERE work_order_id=w.id)
+ OR EXISTS (SELECT 1 FROM public.service_billing_queue WHERE work_order_id=w.id)
+ OR EXISTS (SELECT 1 FROM public.time_entries WHERE work_order_id=w.id)
+ OR EXISTS (SELECT 1 FROM public.work_order_materials WHERE work_order_id=w.id)
+ OR EXISTS (SELECT 1 FROM public.service_parts_used WHERE work_order_id=w.id)
+ OR EXISTS (SELECT 1 FROM public.job_photos WHERE work_order_id=w.id)
+ OR EXISTS (SELECT 1 FROM public.job_completions WHERE work_order_id=w.id)
+ OR EXISTS (SELECT 1 FROM public.product_requests WHERE work_order_id=w.id)
+ OR EXISTS (SELECT 1 FROM public.work_order_tasks WHERE work_order_id=w.id AND status IS DISTINCT FROM 'pending')
+ OR nullif(btrim(w.notes),'') IS NOT NULL
+) AND NOT coalesce(w.is_recurring_parent,false) AND w.recurrence_parent_id IS NULL;
+END $$;
+REVOKE ALL ON FUNCTION public.can_delete_unused_work_order(uuid) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.can_delete_unused_work_order(uuid) TO authenticated;
+NOTIFY pgrst,'reload schema';
