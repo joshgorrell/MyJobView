@@ -35,6 +35,7 @@ type ReceiptLedgerRow = {
   id: string; invoice_id: string; organization_id: string;
   amount: unknown; convenience_fee_amount?: unknown;
   payment_method: string; payment_date: string; reference_number?: string | null;
+  manual_payment_batch_id?: string | null;
   invoice: { id: string; organization_id: string; contact_id: string; invoice_number: string; amount_due: unknown } | null;
 };
 
@@ -47,11 +48,14 @@ export function buildRecordedBulkReceipt(
     throw new Error('Invalid receipt payment selection');
   const invoices = new Set<string>();
   const first = rows[0];
+  // Multi-invoice receipts must identify a single persisted recording operation.
+  if (rows.length > 1 && !first.manual_payment_batch_id) throw new Error('Combined receipt requires a recorded batch identity');
   const seen = new Set<string>();
   const summary = rows.map(row => {
     if (!ids.has(row.id) || seen.has(row.id) || row.organization_id !== organizationId
       || !row.invoice || row.invoice.id !== row.invoice_id || row.invoice.organization_id !== organizationId
       || row.invoice.contact_id !== contactId || invoices.has(row.invoice_id)
+      || (row.manual_payment_batch_id ?? null) !== (first.manual_payment_batch_id ?? null)
       || row.payment_method !== first.payment_method || row.payment_date !== first.payment_date
       || (row.reference_number ?? null) !== (first.reference_number ?? null))
       throw new Error('Receipt rows do not represent one matching customer payment selection');
