@@ -389,8 +389,12 @@ export default function AddItemToAreasModal({
       const effLineTotal = form.is_customer_supplied ? 0 : form.quantity * form.unit_price;
       const roomIds = selectedRooms.size === 0 ? [null] : Array.from(selectedRooms);
 
+      const rows: any[] = [];
       for (const roomId of roomIds) {
+        const parentId = crypto.randomUUID();
         const mainItem: any = {
+          id: parentId,
+          parent_item_id: null,
           proposal_id: proposalId,
           room_id: roomId,
           product_id: selectedProduct.id,
@@ -415,14 +419,13 @@ export default function AddItemToAreasModal({
           display_mode: pendingAccessories.length > 0 ? form.display_mode : null,
           sort_order: 9999,
         };
-        const { data: inserted, error } = await supabase.from('proposal_line_items').insert(mainItem).select().single();
-        if (error) throw error;
-        if (pendingAccessories.length > 0 && inserted) {
+        rows.push(mainItem);
+        if (pendingAccessories.length > 0) {
           const accItems = pendingAccessories.map((a, i) => ({
             proposal_id: proposalId,
             room_id: roomId,
             product_id: a.product.id,
-            parent_item_id: inserted.id,
+            parent_item_id: parentId,
             description: a.description,
             quantity: a.quantity,
             unit: a.product.unit || 'each',
@@ -432,10 +435,12 @@ export default function AddItemToAreasModal({
             sort_order: 10000 + i,
             is_custom: false,
           }));
-          const { error: accErr } = await supabase.from('proposal_line_items').insert(accItems);
-          if (accErr) throw accErr;
+          rows.push(...accItems);
         }
       }
+      // One database statement: either every room and its accessories are inserted, or none.
+      const { error } = await supabase.from('proposal_line_items').insert(rows, { defaultToNull: false });
+      if (error) throw error;
       setSaved(true);
       setSaving(false);
       setTimeout(() => { onItemsAdded(); }, 600);
