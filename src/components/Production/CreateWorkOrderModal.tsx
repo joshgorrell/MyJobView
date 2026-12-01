@@ -642,6 +642,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
 
   const multipleSites = sites.length > 0;
   const addressKey = JSON.stringify([selectedContact?.id, formData.project_id, siteChoice, formData.customer_address, formData.customer_city, formData.customer_state, formData.customer_zip]);
+  useEffect(() => { setVerifiedAddress(''); }, [addressKey]);
   const siteReady = !selectedContact || (sitesLoadedFor === selectedContact.id && !siteError && (!multipleSites || ((!!serviceRequest || !!formData.project_id || siteChoice !== null) && !!formData.customer_address.trim() && verifiedAddress === addressKey)));
 
   function getFullAddress(): string {
