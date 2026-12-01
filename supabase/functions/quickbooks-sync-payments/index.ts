@@ -209,14 +209,18 @@ async function processPendingPayment(
   if (!pendingPayment) return;
 
   if (pendingPayment.payment_type === 'vip_subscription') {
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from('subscription_payments')
       .select('id')
       .eq('qbo_payment_id', payment.Id)
+      .eq('subscription_id', pendingPayment.related_id)
+      .eq('contact_id', contactId)
+      .eq('qbo_invoice_id', qboInvoiceId)
       .maybeSingle();
+    if (existingError) throw existingError;
 
     if (!existing) {
-      await supabase.from('subscription_payments').insert({
+      const { error: insertError } = await supabase.from('subscription_payments').insert({
         subscription_id: pendingPayment.related_id,
         contact_id: contactId,
         amount,
@@ -226,29 +230,35 @@ async function processPendingPayment(
         qbo_invoice_id: qboInvoiceId,
         status: 'completed',
       });
+      if (insertError) throw insertError;
     }
 
-    await supabase
+    const { error: subscriptionError } = await supabase
       .from('recurring_subscriptions')
       .update({ status: 'active' })
       .eq('id', pendingPayment.related_id)
       .eq('organization_id', organizationId)
       .eq('status', 'pending_payment');
+    if (subscriptionError) throw subscriptionError;
   } else if (pendingPayment.payment_type === 'security_contract') {
-    await supabase
+    const { error: contractError } = await supabase
       .from('security_contracts')
       .update({ status: 'active', activated_at: new Date().toISOString() })
       .eq('id', pendingPayment.related_id)
       .eq('organization_id', organizationId)
       .eq('status', 'pending_payment');
+    if (contractError) throw contractError;
+  } else if (pendingPayment.payment_type !== 'invoice') {
+    throw new Error('Pending payment type requires reconciliation review');
   }
 
-  await supabase
+  const { error: completionError } = await supabase
     .from('pending_payments')
     .update({ status: 'paid', completed_at: new Date().toISOString() })
     .eq('id', pendingPayment.id)
     .eq('organization_id', organizationId)
     .eq('status', 'awaiting_payment');
+  if (completionError) throw completionError;
 }
 
 function jsonResponse(data: any, status = 200): Response {
