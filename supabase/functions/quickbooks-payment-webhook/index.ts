@@ -1,4 +1,4 @@
-import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoicePayment, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
+import { validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoicePayment, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createHmac } from 'node:crypto';
 import {
   corsHeaders,
@@ -149,6 +149,10 @@ async function processPaymentEvent(
   }
 
   const payment = result.data.Payment;
+  if (!validQboPaymentIdentity(payment.Id, payment.TxnDate)) {
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', 'Invalid provider payment identity or date');
+    return;
+  }
   const customerId = payment.CustomerRef?.value;
   if (!customerId) {
     await markEventProcessed(supabase, connection.organization_id, eventRowId, 'processed', 'No customer ref');
