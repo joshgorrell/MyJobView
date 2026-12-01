@@ -203,7 +203,7 @@ assert.equal(allocationPreview(0.29,'-0.01'),null);
 assert.doesNotMatch(bulkSource,/parseFloat\(row\.allocation\)/);
 console.log('Exact-cent individual allocation preview checks passed');
 
-assert.match(bulkSource,/const \{ error: receiptError \} = await supabase\.functions\.invoke/);
+assert.match(bulkSource,/const \{ data: receiptResult, error: receiptError \} = await supabase\.functions\.invoke/);
 assert.match(bulkSource,/if \(receiptError\) throw receiptError/);
 assert.match(bulkSource,/Payment recorded\. Receipt delivery could not be confirmed/);
 assert.match(bulkSource,/Payment recorded and verified\. No receipt was sent during recovery/);
@@ -251,3 +251,13 @@ assert.match(singleLimitSource,/expected_due_cents: parsePaymentCents\(String\(f
 assert.match(singleLimitSource,/if \(transactionError\) throw transactionError/);
 assert.match(singleLimitSource,/atomicManual\s*\? await supabase.from\('payments'\).select\(ledgerFields\)/);
 console.log('Single payment eligible cash/check transaction checks passed');
+
+assert.equal((receiptSource.match(/deliveryStatus: 'skipped'/g)||[]).length,2);
+assert.equal((receiptSource.match(/deliveryStatus: 'accepted'/g)||[]).length,2);
+assert.match(receiptSource,/bank_transfer: 'ACH \/ Bank Transfer'/);
+assert.match(receiptSource,/included_pdf: Array.isArray\(emailPayload.attachments\)/);
+for(const source of [bulkSource,singleLimitSource]){
+  assert.match(source,/receiptResult\?\.deliveryStatus !== 'accepted'/);
+  assert.match(source,/No receipt was sent because the customer email address was unavailable/);
+}
+console.log('Explicit receipt delivery outcome checks passed');
