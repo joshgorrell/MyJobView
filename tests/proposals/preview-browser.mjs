@@ -56,4 +56,27 @@ try {
  await page.getByRole('button',{name:'Approve Proposal',exact:true}).waitFor();
  assert.deepEqual(await page.evaluate(()=>window.writes),[],'Sales-order viewer excluded from proposal tracking');
  assert.deepEqual(errors,[]);console.log('Live customer viewer: annotations, analytics notice, viewed-proposal actions, click tracking, and sales-order exclusion pass');
+
+ // Regression: render the actual builder stylesheet and resize its Areas panel without changing the viewport.
+ const builderSource = await readFile('src/components/Proposals/ProposalBuilderCompact.tsx', 'utf8');
+ const gridCss = builderSource.match(/<style>\{\`\s*(\.proposal-adaptive-grid[\s\S]*?)\`\}<\/style>/)?.[1];
+ assert.ok(gridCss, 'Builder adaptive grid CSS exists');
+ await page.setViewportSize({width: 1366, height: 900});
+ const columns = ['sku','description','qty','cost','price','laborPhase','laborHrs','laborRate','laborTotal','lineTotal'];
+ const header = columns.map(c => '<th data-column="'+c+'">'+c+'</th>').join('');
+ const cells = columns.map(c => '<td data-column="'+c+'" data-label="'+c+'">'+(c==='description'?'<span class="proposal-description-text">Long product description that should stay on one line</span>':'$502.45')+'</td>').join('');
+ await page.setContent('<style>body{margin:0}table{width:100%}'+gridCss+'</style><div style="display:flex"><aside id="areas" style="width:256px;flex-shrink:0;display:none"></aside><div id="grid" style="flex:1;min-width:0;container-type:inline-size"><table class="proposal-adaptive-grid"><thead><tr><th style="width:64px">Select</th>'+header+'<th style="width:96px">Actions</th></tr></thead><tbody><tr><td>☐</td>'+cells+'<td>Actions</td></tr></tbody></table></div></div>');
+ const rowDisplay = () => page.locator('tbody tr').evaluate(el=>getComputedStyle(el).display);
+ assert.equal(await rowDisplay(),'table-row');
+ await page.locator('#areas').evaluate(el=>el.style.display='block');
+ assert.equal(await rowDisplay(),'table-row','Opening Areas on desktop must preserve table rows');
+ assert.equal(await page.locator('thead th[data-column="sku"]').evaluate(el=>getComputedStyle(el).display),'table-cell');
+ assert.equal(await page.locator('td[data-column="description"] span').evaluate(el=>getComputedStyle(el).whiteSpace),'nowrap');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ await page.setViewportSize({width: 820,height:1180});
+ assert.equal(await rowDisplay(),'grid','Narrow tablet retains responsive item cards');
+ await page.setViewportSize({width:390,height:844});
+ assert.equal(await rowDisplay(),'grid','Phone retains responsive item cards');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ console.log('Proposal grid retains desktop rows when Areas opens; narrow tablet and phone retain responsive cards');
 } finally {await browser?.close();server.close();await rm(dir,{recursive:true,force:true});}
