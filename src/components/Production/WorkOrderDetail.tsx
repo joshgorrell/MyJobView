@@ -1951,10 +1951,11 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
       )}
 
       {showDuplicateModal && <ScheduleWorkOrderModal title="Duplicate work order" organizationId={profile?.organization_id}
-        technicians={technicians.filter(t => t.id !== workOrder.assigned_to)}
+        technicians={technicians}
+        duplicateDetails={{ hours: workOrder.estimated_hours || 1, description: workOrder.description || '' }}
         initialSchedule={{ date: workOrder.scheduled_date || '', start: workOrder.scheduled_start_time?.slice(0, 5) || '', end: workOrder.scheduled_end_time?.slice(0, 5) || '' }}
-        onClose={() => setShowDuplicateModal(false)} onSave={async (schedule, technicianId, requestId) => {
-          const { error } = await supabase.rpc('create_scheduled_work_order_copy', { p_source_id: workOrderId, p_request_id: requestId, p_tech_id: technicianId, p_date: schedule.date, p_start: schedule.start, p_end: schedule.end });
+        onClose={() => setShowDuplicateModal(false)} onSave={async (schedule, technicianId, requestId, details) => {
+          const { error } = await supabase.rpc('create_scheduled_work_order_copy', { p_source_id: workOrderId, p_request_id: requestId, p_tech_id: technicianId, p_date: schedule.date, p_start: schedule.start, p_end: schedule.end, p_estimated_hours: details?.hours, p_description: details?.description });
           if (error) throw new Error(error.message);
           await loadWorkOrderData();
         }} />}
