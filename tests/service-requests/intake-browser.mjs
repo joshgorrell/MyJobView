@@ -161,8 +161,9 @@ await keyboard.getByRole('button',{name:'Hide request contact details',exact:tru
 assert.equal(await details.getByRole('link',{name:'5559990000'}).getAttribute('href'),'tel:5559990000');
 await keyboard.getByRole('button',{name:'Change',exact:true}).click();await search.fill('Other');
 await keyboard.getByRole('button').filter({hasText:'Other Customer'}).click();
-await keyboard.waitForFunction(()=>document.querySelector('[aria-label="Request customer details"]').textContent.includes('400 Office Dr'));
-await keyboard.locator('summary').filter({hasText:'Change job site or address'}).click();
+await keyboard.getByLabel('Job site',{exact:true}).waitFor();
+assert.equal(await keyboard.getByLabel('Job site',{exact:true}).inputValue(),'__choose__','Multiple sites require explicit selection');
+assert.ok(await keyboard.getByRole('button',{name:'Send to Service',exact:true}).isDisabled());
 await keyboard.getByLabel('Job site',{exact:true}).selectOption('other-site');
 assert.match(await details.innerText(),/500 Warehouse St, Lawrence, KS, 66044/,'The customer summary follows the chosen saved site');
 assert.equal(await details.getByRole('link',{name:'5552223333'}).getAttribute('href'),'tel:5552223333');
