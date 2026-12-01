@@ -29,13 +29,45 @@ for (const sku of [true, false]) for (const model of [true, false]) {
   assert.equal(options.showInstalledPrice, false);
   assert.equal(options.showLaborPerLine, true);
 }
+const load = handler('loadPdfTemplates');
+async function loadCase({ preferred, saved, personal, rows } = {}) {
+  const templates = rows ?? [
+    { id: 'company', is_default: true, is_personal: false },
+    { id: 'personal', is_personal: true },
+    { id: 'new', is_personal: true },
+  ];
+  let selected = 'stale', applied;
+  const query = {
+    select() { return query; }, or() { return query; }, order() { return query; },
+    then(resolve) { resolve({ data: templates, error: null }); },
+  };
+  const context = vm.createContext({
+    profile: { id: 'creator', default_proposal_report_template_id: personal },
+    proposal: { report_template_id: saved },
+    preferred, supabase: { from: () => query }, setPdfTemplates() {},
+    setSelectedTemplateId: id => { selected = id; },
+    applyTemplateSettings: template => { applied = template.id; },
+    notify() {}, console,
+  });
+  await vm.runInContext(`${load}; loadPdfTemplates(preferred)`, context);
+  return { selected, applied };
+}
+assert.deepEqual(await loadCase({ preferred: 'new', saved: 'company', personal: 'personal' }), { selected: 'new', applied: 'new' });
+assert.deepEqual(await loadCase({ saved: 'company', personal: 'personal' }), { selected: 'company', applied: 'company' });
+assert.deepEqual(await loadCase({ personal: 'personal' }), { selected: 'personal', applied: 'personal' });
+assert.deepEqual(await loadCase({ personal: 'deleted' }), { selected: 'company', applied: 'company' });
+assert.deepEqual(await loadCase({ saved: 'deleted' }), { selected: null, applied: undefined });
+assert.deepEqual(await loadCase({ preferred: 'deleted' }), { selected: null, applied: undefined });
+assert.deepEqual(await loadCase({ rows: [] }), { selected: null, applied: undefined });
+
 const save = handler('saveAsTemplate');
 async function saveCase({ personal = true, admin = false, existing = null, edit = false, hidePrices = false } = {}) {
   const calls = [], notices = [];
+  let reloadedId;
   const query = table => {
     const q = { select() { return q; }, eq(field, value) { calls.push({ table, filter: [field, value] }); return q; },
-      single: async () => ({ data: { id: 'current-company' }, error: null }),
-      insert(data) { calls.push({ table, operation: 'insert', data }); return Promise.resolve({ error: null }); },
+      single: async () => ({ data: { id: table === 'company_settings' ? 'current-company' : 'new' }, error: null }),
+      insert(data) { calls.push({ table, operation: 'insert', data }); return q; },
       update(data) { calls.push({ table, operation: 'update', data }); return q; }, then(resolve) { resolve({ error: null }); },
     };
     return q;
@@ -46,14 +78,15 @@ async function saveCase({ personal = true, admin = false, existing = null, edit 
     selectedTemplateId: existing?.id ?? null, editingReportTemplateId: edit ? existing?.id ?? 'missing' : null, pdfTemplates: existing ? [existing] : [],
     pdfDisplayOptions: { showSKU: false, showModelNumber: true, showColor: true, showInstalledPrice: true, showLaborPerLine: false, hideAllPrices: hidePrices },
     supabase: { from: query }, setSavingTemplate() {}, setShowSaveTemplateModal() {}, setNewTemplateName() {},
-    setNewTemplateDescription() {}, setNewTemplateIsPersonal() {}, loadPdfTemplates() {},
+    setNewTemplateDescription() {}, setNewTemplateIsPersonal() {}, loadPdfTemplates(id) { reloadedId = id; },
     notify: message => notices.push(message), console,
   });
   await vm.runInContext(`${save}; saveAsTemplate()`, context);
-  return { calls, notices, write: calls.find(c => c.operation) };
+  return { calls, notices, reloadedId, write: calls.find(c => c.operation) };
 }
 let result = await saveCase();
 assert.equal(result.write.operation, 'insert');
+assert.equal(result.reloadedId, 'new');
 assert.equal(result.write.data.show_sku, false);
 assert.equal(result.write.data.show_model_number, true);
 assert.equal(result.write.data.show_item_color, true);
@@ -64,6 +97,7 @@ assert.equal(result.write.data.company_id, 'current-company');
 assert.ok(result.calls.some(c => c.table === 'company_settings' && c.filter?.[0] === 'organization_id' && c.filter[1] === 'org'));
 result = await saveCase({ edit: true, existing: { id: 'legacy', created_by: 'creator', company_id: null, is_personal: true, is_default: false } });
 assert.equal(result.write.operation, 'update');
+assert.equal(result.reloadedId, 'legacy');
 for (const key of ['organization_id', 'company_id', 'created_by', 'is_personal', 'is_default', 'color_scheme']) assert.ok(!(key in result.write.data), `${key} remains immutable on updates`);
 result = await saveCase({ personal: false });
 assert.equal(result.calls.length, 0);

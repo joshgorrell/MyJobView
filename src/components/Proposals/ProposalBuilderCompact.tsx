@@ -916,7 +916,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
   }
 
-  async function loadPdfTemplates() {
+  async function loadPdfTemplates(preferredTemplateId?: string) {
     try {
       if (!profile?.id) {
         console.log('Profile not loaded yet, skipping template load');
@@ -937,29 +937,18 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
       setPdfTemplates(data || []);
 
-      // Auto-select template based on priority:
-      // 1. Proposal's saved template (if already sent)
-      // 2. User's default template preference
-      // 3. Company default template
-      // 4. First available template
-      let templateToSelect = null;
+      // Explicitly saved templates remain selected for the current report.
+      // Opening the report normally still prefers the proposal's saved template.
+      const available = data || [];
+      const requestedId = preferredTemplateId ?? proposal?.report_template_id;
+      const templateToSelect = requestedId
+        ? available.find(t => t.id === requestedId) ?? null
+        : available.find(t => t.id === profile?.default_proposal_report_template_id) ??
+          available.find(t => t.is_default && !t.is_personal) ??
+          available[0] ?? null;
 
-      if (proposal?.report_template_id) {
-        // Use the proposal's saved template
-        templateToSelect = data?.find(t => t.id === proposal.report_template_id);
-      } else if (profile?.default_proposal_report_template_id) {
-        // Use user's default template
-        templateToSelect = data?.find(t => t.id === profile.default_proposal_report_template_id);
-      } else {
-        // Fall back to company default or first available
-        const defaultTemplate = data?.find(t => t.is_default && !t.is_personal);
-        templateToSelect = defaultTemplate || (data && data.length > 0 ? data[0] : null);
-      }
-
-      if (templateToSelect) {
-        setSelectedTemplateId(templateToSelect.id);
-        applyTemplateSettings(templateToSelect);
-      }
+      setSelectedTemplateId(templateToSelect?.id ?? null);
+      if (templateToSelect) applyTemplateSettings(templateToSelect);
     } catch (error: any) {
       console.error('Error loading PDF templates:', error);
       notify('Failed to load PDF templates: ' + (error.message || 'Unknown error'), { theme: 'violet', tone: 'error' });
@@ -1122,6 +1111,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       const isEditing = editingReportTemplateId && pdfTemplates.find(t => t.id === editingReportTemplateId && t.created_by === profile?.id && (t.is_personal || canManageCompanyTemplates) && t.is_personal === newTemplateIsPersonal);
       if (editingReportTemplateId && !isEditing) throw new Error('Template is no longer available for editing');
 
+      let savedTemplateId: string;
       if (isEditing) {
         // Update existing template
         const { error } = await supabase
@@ -1130,14 +1120,18 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
           .eq('id', editingReportTemplateId);
 
         if (error) throw error;
+        savedTemplateId = isEditing.id;
         notify('Template updated successfully!', { theme: 'violet', tone: 'success' });
       } else {
         // Insert new template
-        const { error } = await supabase
+        const { data: insertedTemplate, error } = await supabase
           .from('proposal_report_templates')
-          .insert({ ...templateData, organization_id: profile.organization_id, created_by: profile.id, company_id: companyData.id, color_scheme: 'default', is_personal: newTemplateIsPersonal, is_default: false });
+          .insert({ ...templateData, organization_id: profile.organization_id, created_by: profile.id, company_id: companyData.id, color_scheme: 'default', is_personal: newTemplateIsPersonal, is_default: false })
+          .select('id')
+          .single();
 
         if (error) throw error;
+        savedTemplateId = insertedTemplate.id;
         notify('Template saved successfully!', { theme: 'violet', tone: 'success' });
       }
 
@@ -1145,7 +1139,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       setNewTemplateName('');
       setNewTemplateDescription('');
       setNewTemplateIsPersonal(true);
-      loadPdfTemplates();
+      await loadPdfTemplates(savedTemplateId);
     } catch (error) {
       console.error('Error saving template:', error);
       notify('Failed to save template', { theme: 'violet', tone: 'error' });
