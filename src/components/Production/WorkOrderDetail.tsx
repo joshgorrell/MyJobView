@@ -226,6 +226,16 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
   const [vipRefreshKey, setVipRefreshKey] = useState(0);
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
+  const [deleteEligible, setDeleteEligible] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setDeleteEligible(false);
+    void (async () => {
+      const { data, error } = await supabase.rpc('can_delete_unused_work_order', { p_work_order_id: workOrderId });
+      if (active) setDeleteEligible(!error && data === true);
+    })();
+    return () => { active = false; };
+  }, [workOrderId, workOrder, timeEntries, partsUsed, materials, jobPhotos, partRequests]);
   const [linkedWorkOrders, setLinkedWorkOrders] = useState<any[]>([]);
   const [availableWorkOrders, setAvailableWorkOrders] = useState<any[]>([]);
   const [technicians, setTechnicians] = useState<any[]>([]);
@@ -893,7 +903,7 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
               </button>
             </>
           )}
-          {canArchive && !editing && !workOrder.is_archived && !workOrder.is_recurring_parent && !workOrder.recurrence_parent_id && ['pending','assigned','cancelled'].includes(workOrder.status) && !timeEntries.length && !partsUsed.length && !materials.length && !jobPhotos.length && !partRequests.length && !workOrder.notes?.trim() && (
+          {canArchive && !editing && deleteEligible && (
             <button onClick={handleDelete} className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-red-700 border border-red-200 rounded-lg hover:bg-red-50">
               <Trash2 className="w-4 h-4" /> Delete
             </button>
