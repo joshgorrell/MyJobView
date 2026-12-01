@@ -45,9 +45,15 @@ assert.deepEqual(detailed.invoices, [
 ]);
 assert.equal(detailed.deliveryAuthorized, false);
 
+import { invoiceNumberSearchPattern } from '../../src/lib/billingDraftPreview.ts';
+assert.equal(invoiceNumberSearchPattern('INV-123'), 'INV-123');
+assert.equal(invoiceNumberSearchPattern('INV-12', true), '%INV-12%');
+assert.equal(invoiceNumberSearchPattern('A%_\\B', true), '%A\\%\\_\\\\B%');
+
 import { readFileSync } from 'node:fs';
 const editor = readFileSync(new URL('../../src/components/Admin/BillingReminderDraftEditor.tsx', import.meta.url), 'utf8');
-assert.match(editor, /\.eq\('organization_id', organizationId\)\s*\.eq\('invoice_number', invoiceNumber\)\s*\.limit\(2\)/);
-assert.match(editor, /matches\?\.length !== 1 \|\| !matches\[0\]\.contact_id/);
-assert.match(editor, /invoiceQuery = invoiceQuery\.eq\('contact_id', contactId\);\s*const \{ data, error, count \} = await invoiceQuery\.order\('id'\)\.limit\(101\)/);
+assert.match(editor, /select\('id'\)\.eq\('organization_id', organizationId\)/);
+assert.match(editor, /invoiceQuery = invoiceQuery\.eq\('id', matches\[0\]\.id\)/);
+assert.match(editor, /invoiceQuery = invoiceQuery\.ilike\('invoice_number', invoiceNumberSearchPattern\(invoiceNumber, true\)\)/);
+assert.match(editor, /window\.setTimeout\(\(\) => void previewAccounts\(previewInvoiceNumber\), 250\)/);
 assert.match(editor, /count !== \(data \?\? \[\]\)\.length \|\| count > 100/);
