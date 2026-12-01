@@ -12,6 +12,7 @@ import ProductSelector from './ProductSelector';
 import ProductDetailPanel, { type ProductDetailPanelData } from '../Products/ProductDetailPanel';
 import { CatalogTaxonomyFilters, catalogTaxonomy, type CatalogTaxonomy } from '../Products/CatalogTaxonomyFilters';
 import ConfirmModal from '../ui/ConfirmModal';
+import { createProposalClass } from './proposalClasses';
 
 interface AddItemToAreasModalProps {
   proposalId: string;
@@ -138,6 +139,20 @@ export default function AddItemToAreasModal({
       setMasterProduct(null);
     }
   }, [selectedProduct]);
+
+  async function handleCreateClass(name: string) {
+    if (profile?.role !== 'admin') return null;
+    try {
+      const created = await createProposalClass(name, classes.length);
+      if (!created) return null;
+      setClasses(prev => [...prev, created]);
+      return created;
+    } catch (error) {
+      console.error('Unable to create class:', error);
+      notify('Unable to create class. Please try again.', { theme: 'violet', tone: 'error' });
+      return null;
+    }
+  }
 
   async function loadAll() {
     const [prodsRes, phasesRes, classesRes, itemsRes] = await Promise.all([
@@ -673,6 +688,7 @@ export default function AddItemToAreasModal({
                   data={panelData}
                   laborPhases={laborPhases}
                   classes={classes}
+                  onCreateClass={profile?.role === 'admin' ? handleCreateClass : undefined}
                   onChange={handlePanelChange}
                 />
               )}

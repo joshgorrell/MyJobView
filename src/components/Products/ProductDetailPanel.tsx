@@ -58,6 +58,7 @@ interface ProductDetailPanelProps {
   data: ProductDetailPanelData;
   laborPhases?: LaborPhaseOption[];
   classes?: ClassOption[];
+  onCreateClass?: (name: string) => Promise<ClassOption | null>;
   previewImageUrl?: string | null;
   imagePasted?: boolean;
   onImageSelect?: (file: File) => void;
@@ -92,12 +93,15 @@ function CurrencyField({ value, onChange, disabled, className }: { value: number
   />;
 }
 
-export function ProposalClassPicker({ classes, value, onChange, disabled }: { classes: ClassOption[]; value: string | null; onChange: (value: string | null) => void; disabled?: boolean }) {
+export function ProposalClassPicker({ classes, value, onChange, disabled, onCreateClass }: { classes: ClassOption[]; value: string | null; onChange: (value: string | null) => void; disabled?: boolean; onCreateClass?: (name: string) => Promise<ClassOption | null> }) {
   const [classQuery, setClassQuery] = useState('');
   const [classPickerOpen, setClassPickerOpen] = useState(false);
+  const [creatingClass, setCreatingClass] = useState(false);
+  const name = classQuery.trim();
+  const canCreate = !!onCreateClass && !!name && !classes.some(option => option.name.trim().toLowerCase() === name.toLowerCase());
   const classChoices = classes.filter(option => option.name.toLowerCase().includes(classQuery.trim().toLowerCase()));
   return (
-    <fieldset disabled={disabled} className="min-w-0">
+    <fieldset disabled={disabled || creatingClass} className="min-w-0">
               <label className="block text-xs text-gray-500 mb-0.5">Class</label>
               <button type="button" aria-expanded={classPickerOpen} onClick={() => { setClassPickerOpen(open => !open); setClassQuery(''); }} className="w-full text-left px-3 py-2 border border-gray-300 rounded text-sm text-gray-900 bg-white break-words">
                 {classes.find(option => option.id === value)?.name || (value ? 'Selected class' : 'Unassigned Class')}
@@ -106,7 +110,13 @@ export function ProposalClassPicker({ classes, value, onChange, disabled }: { cl
                 <input type="search" aria-label="Search classes" value={classQuery} onChange={event => setClassQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setClassPickerOpen(false); } }} className="w-full min-w-0 border border-gray-300 rounded px-2 py-2 text-sm" placeholder="Search classes..." />
                 <button type="button" onClick={() => { onChange(null); setClassPickerOpen(false); }} className="w-full text-left px-2 py-2 text-sm text-gray-900">Unassigned Class</button>
                 {classChoices.map(option => <button key={option.id} type="button" aria-pressed={value === option.id} onClick={() => { onChange(option.id); setClassPickerOpen(false); }} className="w-full text-left px-2 py-2 text-sm text-gray-900 break-words hover:bg-blue-50">{option.name}</button>)}
-                {classChoices.length === 0 && <p className="text-xs text-gray-500">No matching classes.</p>}
+                {canCreate && <button type="button" className="w-full text-left px-2 py-2 text-sm font-medium text-blue-700 break-words" onClick={async () => {
+                  setCreatingClass(true);
+                  try { const created = await onCreateClass?.(name); if (created) { onChange(created.id); setClassPickerOpen(false); } }
+                  finally { setCreatingClass(false); }
+                }}>+ Create “{name}”</button>}
+                {creatingClass && <p role="status" className="text-xs text-gray-500">Creating class...</p>}
+                {classChoices.length === 0 && !canCreate && <p className="text-xs text-gray-500">No matching classes.</p>}
               </div>}
             </fieldset>
   );
@@ -127,6 +137,7 @@ export default function ProductDetailPanel({
   data,
   laborPhases = [],
   classes = [],
+  onCreateClass,
   previewImageUrl,
   imagePasted,
   onImageSelect,
@@ -504,7 +515,7 @@ export default function ProductDetailPanel({
         {/* Edit-only options */}
         {isEdit && (
           <div className="flex flex-col gap-2 flex-1 lg:flex-none">
-            {showClassField && <ProposalClassPicker classes={classes} value={data.classId} onChange={value => onChange?.('classId', value)} />}
+            {showClassField && <ProposalClassPicker classes={classes} onCreateClass={onCreateClass} value={data.classId} onChange={value => onChange?.('classId', value)} />}
 
             <div className="space-y-1.5">
               <label className="flex items-center gap-1.5 cursor-pointer select-none">
