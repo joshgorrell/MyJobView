@@ -166,7 +166,8 @@ export function PreSendValidationModal({
     <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
       <div role="dialog" aria-modal="true" aria-labelledby="submit-proposal-title" className="bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl w-full max-w-xl max-h-[90dvh] overflow-hidden flex flex-col">
         <header className="flex items-start justify-between gap-4 px-6 py-5 border-b border-gray-700">
-          <div className="min-w-0">
+          <img src="/MJV_icon.PNG" alt="" className="h-10 w-10 shrink-0 object-contain" />
+          <div className="min-w-0 flex-1">
             <h2 id="submit-proposal-title" className="text-xl font-semibold text-white">{linkActivated ? 'Proposal delivery' : 'Submit Proposal'}</h2>
             <p className="text-sm text-gray-300 mt-1 break-words">{[customerName, proposalTitle].filter(Boolean).join(' · ')}</p>
           </div>
