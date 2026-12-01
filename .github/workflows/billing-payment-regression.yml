@@ -1,0 +1,56 @@
+name: Billing payment regression
+
+on:
+  pull_request:
+    paths:
+      - 'src/lib/bulkPaymentFeeAllocation.ts'
+      - 'src/lib/convenienceFee.ts'
+      - 'src/components/Invoices/**'
+      - 'supabase/functions/_shared/recorded-payment-breakdown.ts'
+      - 'supabase/functions/_shared/qbo-invoice-payment-classification.ts'
+      - 'supabase/functions/send-payment-receipt/**'
+      - 'supabase/functions/quickbooks-sync-payments/**'
+      - 'supabase/functions/quickbooks-payment-webhook/**'
+      - 'supabase/migrations/20261129100000_qbo_invoice_allocation_unique.sql'
+      - 'supabase/migrations/20261129180000_manual_payment_batch_identity.sql'
+      - 'supabase/migrations/20261129200000_manual_payment_batch_writer.sql'
+      - 'tests/billing/**'
+      - '.github/workflows/billing-payment-regression.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs
+
+  concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: billing-ci-only
+          POSTGRES_DB: billing_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node tests/billing/concurrency/manual-payment-concurrency.mjs
+        env:
+          BILLING_TEST_CONTAINER: ${{ job.services.postgres.id }}
