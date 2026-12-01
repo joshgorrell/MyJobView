@@ -162,3 +162,15 @@ for (const rooms of [[],['living','patio']]) {
 }
 const failedAdd=await addCase(['living','patio'],true);assert.equal(failedAdd.writes.length,1);assert.equal(failedAdd.saved,false);assert.equal(failedAdd.added,false);assert.match(failedAdd.messages[0],/test failure/);
 console.log('Multi-room item and accessory save uses a single batch, preserves totals and reports failure without success callback.');
+
+const packagePriceSource = await readFile('src/components/Products/packagePricing.ts','utf8');
+const packagePriceAst = ts.createSourceFile('packagePricing.ts',packagePriceSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
+const pricingContext = vm.createContext({exports:{}});
+vm.runInContext(handler('packageItemTotal',packagePriceAst),pricingContext);
+const priceLine=pricingContext.packageItemTotal ?? pricingContext.exports.packageItemTotal;
+const master={our_price:400,default_labor_hours:2,labor_phases:{default_price:100}};
+assert.equal(priceLine({quantity:2,include_labor:true,package_unit_price:347.5,labor_hours:1.5,package_labor_rate:100,product:master}),995);
+assert.equal(priceLine({quantity:2,include_labor:true,package_unit_price:0,labor_hours:0,package_labor_rate:0,product:master}),0);
+assert.equal(priceLine({quantity:2,include_labor:false,package_unit_price:347.5,labor_hours:1.5,package_labor_rate:100,product:master}),695);
+assert.equal(master.our_price,400);assert.equal(master.default_labor_hours,2);
+console.log('Package-specific pricing and per-unit labor totals preserve master values.');
