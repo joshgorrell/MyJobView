@@ -19,7 +19,7 @@ const source=`import React from 'react';import {createRoot} from 'react-dom/clie
 let browser;
 const server=createServer(async(req,res)=>{try{const file=req.url.startsWith('/app.js')?'app.js':req.url.startsWith('/style.css')?'style.css':'index.html';res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,file)));}catch{res.writeHead(404);res.end();}});
 try {
-  await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(directory,'app.js'),plugins:[{name:'fixtures',setup(b){b.onResolve({filter:/lib\/supabase$|contexts\/AuthContext$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
+  await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(directory,'app.js'),plugins:[{name:'fixtures',setup(b){b.onResolve({filter:/^\.\/supabase$|lib\/supabase$|contexts\/AuthContext$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
   const css=(await readdir('dist/assets')).find(p=>p.startsWith('index-')&&p.endsWith('.css'));
   await writeFile(join(directory,'style.css'),await readFile('dist/assets/'+css));
   await writeFile(join(directory,'index.html'),'<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="style.css"></head><body><div id="root"></div><script src="app.js"></script></body></html>');
@@ -50,7 +50,7 @@ try {
     await page.getByRole('button',{name:'1 Awaiting Deposit',exact:true}).click();
     await page.getByRole('button',{name:'Open Sales Order',exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['order','so']);
     assert.equal(await page.locator('#proposal-row-deposit').count(),1);
-    await page.getByRole('button',{name:'Proposal tools',exact:true}).click();await page.getByRole('button',{name:'Sales Orders',exact:true}).click();
+    await page.getByRole('button',{name:'Sales Orders',exact:true}).click();
     assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['orders']);
     await page.getByRole('button',{name:'Filter proposals',exact:true}).click();assert.equal(await page.getByRole('heading',{name:'Filter Proposals',exact:true}).isVisible(),true);
     await page.getByRole('button',{name:'Filter proposals',exact:true}).click();
@@ -67,6 +67,13 @@ try {
   assert.equal(await page.locator('#proposal-row-p0').count(),1);
   assert.equal(await page.locator('#proposal-details-p0').count(),0);
   console.log('Pending deposits deduplicated and accessible with empty search results');
+  for (const width of [768, 820, 1024, 1194]) {
+    await page.setViewportSize({width,height:900});
+    await page.goto('http://127.0.0.1:'+server.address().port);
+    await page.locator('#proposal-row-p0').waitFor();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false, 'Proposal list fits at '+width+'px');
+    assert.equal(await page.getByRole('button',{name:width<1024?'New':'New Proposal',exact:true}).isVisible(),true);
+  }
   await page.setViewportSize({width:1280,height:900});await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('#proposal-row-p0').waitFor();
   assert.equal(await page.locator('#proposal-row-deposit').isVisible(),false);
   assert.equal(await page.getByRole('button',{name:'New Proposal',exact:true}).isVisible(),true);

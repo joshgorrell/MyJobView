@@ -19,7 +19,7 @@ try{
  const css=(await readdir('dist/assets')).find(x=>x.startsWith('index-')&&x.endsWith('.css'));await writeFile(join(dir,'style.css'),await readFile('dist/assets/'+css));await writeFile(join(dir,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"><div id="root"></div><script src="app.js"></script>');
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
  const url='http://127.0.0.1:'+server.address().port;
- for(const viewport of [{width:320,height:568},{width:390,height:420},{width:768,height:1024},{width:1280,height:900}])for(const surface of ['split','combine','schedule','attention','project']){
+ for(const viewport of [{width:320,height:568},{width:390,height:420},{width:768,height:1024},{width:820,height:1180},{width:1024,height:768},{width:1194,height:834},{width:1280,height:900}])for(const surface of ['split','combine','schedule','attention','project']){
   console.log('Checking',surface,viewport.width,viewport.height);const page=await browser.newPage({viewport,reducedMotion:"reduce"});page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url+'/?surface='+surface);
   const dates=page.getByLabel('Work order date',{exact:true});
   if(surface==='project'){
@@ -46,5 +46,5 @@ try{
   }
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'No horizontal overflow: '+surface+' '+viewport.width);assert.deepEqual(errors,[]);await page.close();
  }
- console.log('Complete scheduling browser: split/combine/schedule drafts, retries, overlap prevention, attention pagination/review/errors and responsive fields/actions passed at 320/390/768/1280px.');
+ console.log('Complete scheduling browser: split/combine/schedule drafts, retries, overlap prevention, attention pagination/review/errors and responsive fields/actions passed at phone, iPad portrait and landscape, and desktop sizes.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});}
