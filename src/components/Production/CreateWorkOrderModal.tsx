@@ -816,6 +816,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
 
       const assignments = workOrdersToCreate.map((workOrder, index) => ({
         work_order: workOrder,
+        service_location_verified: verifiedAddress === addressKey,
         tasks: tasks.filter(task => selectedTechnicians.length === 1 || (technicianTaskIds[selectedTechnicians[index]] || []).includes(task.id)).map(task => ({
           title: task.title, description: task.description, estimated_hours: task.estimated_hours,
           project_task_id: task.project_task_id || null, visit_instructions: task.visit_instructions || null,
@@ -831,7 +832,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
       // If converting from a service request, update it and send tech notifications
       if (serviceRequest && createdWorkOrders && createdWorkOrders.length > 0) {
         const contactName = selectedContact?.full_name || selectedContact?.company_name || serviceRequest?.customer_name || formData.customer_name;
-        const address = serviceRequest?.job_location_address || formData.customer_address || selectedContact?.street_address;
+        const address = getFullAddress();
         for (let i = 0; i < selectedTechnicians.length; i++) {
           const wo = createdWorkOrders[i] || createdWorkOrders[0];
           await notifyTechJobAssigned(selectedTechnicians[i], {
