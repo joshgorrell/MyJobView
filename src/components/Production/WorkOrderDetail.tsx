@@ -609,7 +609,7 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
 
     const confirmMessage = workOrder.is_archived
       ? 'Unarchive this work order? It will appear in active queues again.'
-      : 'Archive this work order? This marks the work as complete and billed. You can still view it by showing archived items.';
+      : 'Archive this work order? Its existing work, billing and completion history will be preserved. Archiving does not mark it complete or billed.';
 
     setConfirmModal({
       title: workOrder.is_archived ? 'Unarchive Work Order' : 'Archive Work Order',
@@ -908,7 +908,7 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
               <Trash2 className="w-4 h-4" /> Delete
             </button>
           )}
-          {canArchive && !editing && (
+          {canArchive && !editing && !deleteEligible && (
             <button
               onClick={handleArchive}
               className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
