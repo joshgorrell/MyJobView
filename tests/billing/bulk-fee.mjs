@@ -222,3 +222,12 @@ const singleLimitSource=readSource(new URL('../../src/components/Invoices/Record
 assert.match(singleLimitSource,/if \(rowTooLarge\)/);
 assert.match(singleLimitSource,/disabled=\{loading \|\| rowTooLarge/);
 console.log('Gross ledger limit preflight checks passed');
+
+assert.match(singleLimitSource,/!isPayableInvoiceStatus\(fresh.status\)/);
+assert.match(singleLimitSource,/function requestClose\(\) \{\s*if \(!submittingRef.current\) onClose\(\);/);
+assert.doesNotMatch(singleLimitSource,/onClick=\{onClose\}/);
+assert.match(singleLimitSource,/<fieldset disabled=\{loading\}/);
+assert.match(singleLimitSource,/if \(receiptError\) throw receiptError/);
+assert.match(singleLimitSource,/Payment recorded\. Receipt delivery could not be confirmed/);
+assert.match(singleLimitSource,/if \(savedNotice\) return/);
+console.log('Single payment pending-write and receipt outcome checks passed');
