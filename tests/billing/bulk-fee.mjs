@@ -242,3 +242,12 @@ assert.match(singleRecovery,/compareManualPaymentBatch\(expectedBatch, persisted
 assert.doesNotMatch(singleRecovery,/\.insert\(|\.update\(|\.invoke\(/);
 assert.match(singleLimitSource,/Batch reference: \$\{batchId\}/);
 console.log('Single payment read-only batch confirmation checks passed');
+
+assert.match(singleLimitSource,/const atomicManual = convenienceFee === 0 && Boolean\(loadedInvoice.contactId\)/);
+assert.match(singleLimitSource,/paymentMethod === 'cash' \|\| \(paymentMethod === 'check' && referenceNumber.trim\(\) !== ''\)/);
+assert.match(singleLimitSource,/supabase.rpc\('record_manual_invoice_payment_batch'/);
+assert.match(singleLimitSource,/p_contact_id: loadedInvoice.contactId!/);
+assert.match(singleLimitSource,/expected_due_cents: parsePaymentCents\(String\(fresh.amount_due\)\)/);
+assert.match(singleLimitSource,/if \(transactionError\) throw transactionError/);
+assert.match(singleLimitSource,/atomicManual\s*\? await supabase.from\('payments'\).select\(ledgerFields\)/);
+console.log('Single payment eligible cash/check transaction checks passed');
