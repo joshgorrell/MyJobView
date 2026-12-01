@@ -96,7 +96,7 @@ export default function AddItemToAreasModal({
     return () => { active = false; };
   }, [companySettings?.id]);
 
-  const packageSaveLock = useRef(false);
+  const itemSaveLock = useRef(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [masterProduct, setMasterProduct] = useState<MasterProductFull | null>(null);
@@ -389,11 +389,13 @@ export default function AddItemToAreasModal({
   }
 
   async function handleSave() {
+    if (itemSaveLock.current || saving || saved) return;
     if (!selectedProduct) { notify('Please select a product', { theme: 'violet', tone: 'warning' }); return; }
     if (!form.is_customer_supplied && (!form.cost || form.cost <= 0)) {
       notify('Cost is required. Please enter a unit cost greater than $0 before saving.', { theme: 'violet', tone: 'warning' });
       return;
     }
+    itemSaveLock.current = true;
     setSaving(true);
     try {
       const effPrice = form.is_customer_supplied ? 0 : form.unit_price;
@@ -461,13 +463,14 @@ export default function AddItemToAreasModal({
       setTimeout(() => { onItemsAdded(); }, 600);
     } catch (err: any) {
       setSaving(false);
+      itemSaveLock.current = false;
       notify('Failed to add items: ' + err.message, { theme: 'violet', tone: 'error' });
     }
   }
 
   async function handleSavePackage() {
-    if (!selectedPackage || packageSaveLock.current || saving || saved) return;
-    packageSaveLock.current = true;
+    if (!selectedPackage || itemSaveLock.current || saving || saved) return;
+    itemSaveLock.current = true;
     setSaving(true);
     try {
       const rows = buildPackageProposalRows(selectedPackage, proposalId, Array.from(selectedRooms), packageClass);
@@ -476,7 +479,7 @@ export default function AddItemToAreasModal({
       setSaved(true);
       setTimeout(onItemsAdded, 600);
     } catch (error: any) {
-      packageSaveLock.current = false;
+      itemSaveLock.current = false;
       notify('Failed to add package: ' + error.message, { theme: 'violet', tone: 'error' });
     } finally { setSaving(false); }
   }
