@@ -280,3 +280,12 @@ assert.throws(()=>receipt(['p1','p2'],[ledger[0],{...ledger[1],manual_payment_ba
 assert.equal(receipt(['p1'],[{...ledger[0],manual_payment_batch_id:null}],'a','c').appliedAmount,100);
 assert.match(preview,/manual_payment_batch_id, invoice:/);
 console.log('Combined receipt immutable batch identity checks passed');
+
+assert.throws(()=>receipt(['p1'],ledger,'a','c'));
+assert.throws(()=>receipt(['p2'],ledger,'a','c'));
+assert.match(preview,/const batchId = selectedRows\[0\]\?\.manual_payment_batch_id/);
+assert.match(preview,/\.eq\('organization_id', organizationId\)\.eq\('manual_payment_batch_id', batchId\)/);
+assert.match(preview,/\.limit\(101\)/);
+assert.match(preview,/fullBatch.length > 100/);
+assert.match(preview,/rows = fullBatch/);
+console.log('Complete combined receipt batch checks passed');
