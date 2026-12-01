@@ -1,0 +1,22 @@
+name: Address autocomplete regression
+on:
+  pull_request:
+    paths:
+      - 'src/components/Shared/AddressAutocomplete.tsx'
+      - 'tests/address-autocomplete/**'
+      - '.github/workflows/address-autocomplete.yml'
+  workflow_dispatch:
+jobs:
+  address-browser:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: node tests/address-autocomplete/browser.mjs
