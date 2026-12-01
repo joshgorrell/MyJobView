@@ -66,7 +66,7 @@ try {
 
  // Regression: render the actual builder stylesheet and resize its Areas panel without changing the viewport.
  const builderSource = await readFile('src/components/Proposals/ProposalBuilderCompact.tsx', 'utf8');
- const gridCss = builderSource.match(/<style>\{\`\s*(\.proposal-adaptive-grid[\s\S]*?)\`\}<\/style>/)?.[1];
+ const gridCss = [...builderSource.matchAll(/<style>\{\`\s*([\s\S]*?)\`\}<\/style>/g)].map(match => match[1]).find(css => css.includes('.proposal-adaptive-grid'));
  assert.ok(gridCss, 'Builder adaptive grid CSS exists');
  await page.setViewportSize({width: 1366, height: 900});
  const columns = ['sku','description','qty','cost','price','laborPhase','laborHrs','laborRate','laborTotal','lineTotal'];
