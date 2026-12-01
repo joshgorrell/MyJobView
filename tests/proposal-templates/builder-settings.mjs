@@ -144,13 +144,13 @@ const addAst = ts.createSourceFile('add.tsx', addSource, ts.ScriptTarget.Latest,
 async function addCase(rooms, fail = false) {
   const writes = [], messages = []; let saved = false, added = false, sequence = 0;
   const context = vm.createContext({
-    selectedProduct: {id:'product'}, proposalId:'proposal', selectedRooms:new Set(rooms),
+    selectedProduct: {id:'product'}, saving:false, saved:false, itemSaveLock:{current:false}, proposalId:'proposal', selectedRooms:new Set(rooms),
     form:{description:'Speaker',quantity:2,unit:'ea',unit_price:100,cost:50,class_id:'class',labor_hours:1,labor_rate:75,labor_phase_id:'phase',item_type:'material',display_mode:'bundle',is_taxable:true},
     pendingAccessories:[{product:{id:'accessory',unit:'ea'},quantity:3,unit_price:10,cost:5,description:'Mount'}],
     crypto:{randomUUID:()=> 'parent-'+(++sequence)}, supabase:{from(table){return {async insert(rows,options){writes.push({table,rows,options});return {error:fail?{message:'test failure'}:null}}}}},
     setSaving(){},setSaved(value){saved=value},notify(message){messages.push(message)},setTimeout(fn){fn()},onItemsAdded(){added=true},
   });
-  await vm.runInContext(handler('handleSave',addAst)+'; handleSave()',context);
+  await vm.runInContext(handler('handleSave',addAst)+'; Promise.all([handleSave(), handleSave()])',context);
   return {writes,messages,saved,added};
 }
 for (const rooms of [[],['living','patio']]) {
@@ -203,7 +203,7 @@ async function exercisePackageSave(pkg, rooms, databaseError = null, duplicate =
   let saving = false;
   const context = vm.createContext({
     selectedPackage: pkg, selectedRooms: new Set(rooms), packageClass: 'class',
-    proposalId: 'proposal', saving, saved, packageSaveLock: {current:false}, buildPackageProposalRows: buildRows,
+    proposalId: 'proposal', saving, saved, itemSaveLock: {current:false}, buildPackageProposalRows: buildRows,
     setSaving(value) { saving = value; },
     setSaved(value) { saved = value; },
     onItemsAdded() { completed++; },
