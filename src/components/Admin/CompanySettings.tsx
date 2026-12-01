@@ -615,11 +615,6 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
       return;
     }
 
-    const apiKey = settings?.google_maps_api_key;
-    if (!apiKey) {
-      return;
-    }
-
     setGeocodingOfficeId(office.id);
 
     try {
@@ -633,11 +628,11 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
 
       const fullAddress = addressParts.join(', ');
 
-      const response = await fetch(
-        `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(fullAddress)}&key=${apiKey}`
+      const { data, error } = await supabase.functions.invoke(
+        `google-maps-proxy?endpoint=geocode&address=${encodeURIComponent(fullAddress)}`,
+        { method: 'GET' }
       );
-
-      const data = await response.json();
+      if (error || !data) return;
 
       if (data.status === 'OK' && data.results.length > 0) {
         const location = data.results[0].geometry.location;
