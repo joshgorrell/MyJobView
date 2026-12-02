@@ -263,7 +263,7 @@ assert.deepEqual(Array.from(selectInitialRooms(initialRooms, ['patio', 'stale', 
 const roomCreateNotices = [];
 const roomCreateTables = [];
 const failedRoomContext = vm.createContext({
-  newAreaName:'Patio', creatingArea:false, exactArea:null, proposalId:'proposal',
+  newAreaName:'Patio', areaMutationLock:{current:false}, exactArea:null, proposalId:'proposal',
   setCreatingArea() {},
   notify(message) { roomCreateNotices.push(message); },
   supabase:{from(table) {
@@ -272,6 +272,8 @@ const failedRoomContext = vm.createContext({
       async single() { return {data:null, error:{message:'Fixture lookup failed'}}; }};
   }},
 });
-await vm.runInContext(handler('handleCreateArea', addAst) + '; handleCreateArea()', failedRoomContext);
+await vm.runInContext(handler('handleCreateArea', addAst) + '; Promise.all([handleCreateArea(), handleCreateArea()])', failedRoomContext);
 assert.deepEqual(roomCreateTables, ['proposals']);
 assert.match(roomCreateNotices[0], /Fixture lookup failed/);
+
+assert.equal(failedRoomContext.areaMutationLock.current, false);
