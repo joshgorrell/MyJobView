@@ -333,7 +333,7 @@ export function CommissionDashboard() {
         )}
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <StatCard label="Total Potential" value={`$${fmt(stats.potential)}`} icon={TrendingUp} color="text-blue-400" />
         <StatCard label="Earned to Date" value={`$${fmt(stats.earned)}`} icon={DollarSign} color="text-green-400" />
         <StatCard label="Paid Out" value={`$${fmt(stats.paid)}`} icon={CheckCircle} color="text-emerald-400" />
@@ -345,7 +345,7 @@ export function CommissionDashboard() {
           <Filter className="w-3.5 h-3.5" />
           Filters & Date Range
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
           <div>
             <label className="block text-[10px] text-gray-500 uppercase tracking-wider mb-1">Status</label>
             <select
@@ -430,7 +430,7 @@ export function CommissionDashboard() {
         </div>
 
         {hasFilters && (
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             <span className="text-[10px] text-gray-600">Active:</span>
             {filterStatus !== 'all' && <FilterBadge label={`Status: ${statusLabels[filterStatus]?.label || filterStatus}`} onRemove={() => setFilterStatus('all')} />}
             {filterEmployee !== 'all' && <FilterBadge label={`Employee: ${employees.find(e => e.id === filterEmployee)?.full_name}`} onRemove={() => setFilterEmployee('all')} />}
@@ -461,7 +461,7 @@ export function CommissionDashboard() {
                   onClick={() => { setSelectedEmployee(emp.id); setViewMode('all'); }}
                   className="bg-gray-900/50 rounded-lg border border-gray-700/50 p-4 text-left hover:border-blue-500/50 transition-colors group"
                 >
-                  <div className="flex items-center justify-between mb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <span className="text-sm font-medium text-white group-hover:text-blue-400 transition-colors">{emp.name}</span>
                     <span className="text-[10px] text-gray-600">{emp.recordCount} records</span>
                   </div>
@@ -505,8 +505,8 @@ export function CommissionDashboard() {
                 : `Commission Records (${filteredRecords.length})`}
             </h3>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full">
+          <div className="overflow-x-auto" role="region" aria-label="Commission records" tabIndex={0}>
+            <table className="w-full min-w-max">
               <thead>
                 <tr className="text-[10px] text-gray-500 uppercase tracking-wider border-b border-gray-700/50">
                   {isAdmin && !selectedEmployee && (
@@ -628,7 +628,7 @@ function StatCard({ label, value, icon: Icon, color }: {
         <Icon className={`w-4 h-4 ${color}`} />
         <span className="text-xs text-gray-500">{label}</span>
       </div>
-      <div className={`text-lg font-bold ${color}`}>{value}</div>
+      <div className={`text-base sm:text-lg font-bold tabular-nums break-words ${color}`}>{value}</div>
     </div>
   );
 }
@@ -654,7 +654,7 @@ function FilterBadge({ label, onRemove }: { label: string; onRemove: () => void 
   return (
     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-blue-500/10 text-blue-400 border border-blue-500/30 rounded text-[10px] font-medium">
       {label}
-      <button onClick={onRemove} className="hover:text-white"><X className="w-2.5 h-2.5" /></button>
+      <button onClick={onRemove} aria-label="Remove filter" className="hover:text-white focus-visible:ring-2 focus-visible:ring-blue-500 rounded"><X className="w-2.5 h-2.5" /></button>
     </span>
   );
 }
