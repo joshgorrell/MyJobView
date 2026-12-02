@@ -325,6 +325,7 @@ await assert.rejects(recheck(), { code: '42501' });
 await db.exec('reset role');
 await db.exec(readFileSync(new URL('../../supabase/migrations/20261202150000_billing_reminder_claim.sql', import.meta.url), 'utf8'));
 await db.exec(readFileSync(new URL('../../supabase/migrations/20261202152500_billing_reminder_confirm_delivery.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202154500_billing_reminder_store_acknowledgment.sql', import.meta.url), 'utf8'));
 await db.exec(readFileSync(new URL('../../supabase/migrations/20261202161000_billing_reminder_unresolved_claim_guard.sql', import.meta.url), 'utf8'));
 const claim = (date = today) =>
   db.query('select * from billing_reminder_claim($1,$2,$3)', [org, contact, date]);
@@ -365,7 +366,6 @@ await assert.rejects((async () => {
   await confirm();
 })(), { code: '42501' });
 await db.exec('reset role');
-await db.exec(readFileSync(new URL('../../supabase/migrations/20261202154500_billing_reminder_store_acknowledgment.sql', import.meta.url), 'utf8'));
 const storeAcknowledgment = (dealer = org, date = today, id = deliveryId) =>
   db.query('select billing_reminder_store_acknowledgment($1,$2,$3,$4,$5) as stored',
     [dealer, contact, date, id, sentAt]);
