@@ -157,7 +157,9 @@ export async function handleBillingReminderWebhook(
 
   let event: unknown;
   try {
-    event = await verify(await request.text(), headers);
+    const body = await request.text();
+    await verify(body, headers);
+    event = JSON.parse(body);
   } catch {
     return new Response(null, { status: 400 });
   }
