@@ -85,3 +85,16 @@ export function invoiceNumberSearchPattern(value: string, partial = false): stri
   const literal = value.replace(/[\\%_]/g, '\\$&');
   return partial ? '%' + literal + '%' : literal;
 }
+
+/** Use the configured HTTPS portal entry point without embedding customer credentials. */
+export function reminderPortalLink(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^https:\/\//i.test(value.trim())) return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
