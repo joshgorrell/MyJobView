@@ -331,9 +331,10 @@ export default function AddItemToAreasModal({
     areaMutationLock.current = true;
     setCreatingArea(true);
     try {
-      const { error } = await supabase.from('proposal_rooms').update({ name: editingAreaName.trim() })
-        .eq('id', editingAreaId).eq('proposal_id', proposalId);
+      const { data, error } = await supabase.from('proposal_rooms').update({ name: editingAreaName.trim() })
+        .eq('id', editingAreaId).eq('proposal_id', proposalId).select('id').maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error('This area could not be found or updated.');
       const updated = localRooms.map(room => room.id === editingAreaId ? { ...room, name: editingAreaName.trim() } : room);
       setLocalRooms(updated);
       onRoomsUpdate?.(updated);
