@@ -29,6 +29,7 @@ interface Contact {
 }
 
 interface ReviewRequest {
+  review_url?: string | null;
   id: string;
   contact_id: string;
   sent_by: string;
@@ -687,12 +688,12 @@ export default function ReviewsView() {
   }
 
   async function resendReviewRequest(request: ReviewRequest) {
-    if (!canRequestGoogleReviews || !REVIEW_URL) { toast.warning('Configure a Google review link first.'); return; }
+    if (!canRequestGoogleReviews || !request.review_url) { toast.warning('Original review link unavailable. Send a new request instead.'); return; }
     toast.confirm('Resend review request to this customer?', async () => {
       setSending(true);
       try {
         const requestBody: any = {
-          reviewUrl: REVIEW_URL
+          reviewUrl: request.review_url, resendId: request.id
         };
 
         if (request.contact_id && request.contacts) {
