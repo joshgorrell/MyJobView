@@ -373,7 +373,7 @@ for (const recalculate of [false, true]) {
   const hydratedSettings = [];
   const context = vm.createContext({
     recalculate, proposalId: 'proposal',
-    console: { log() {}, error(message) { throw new Error(message); } },
+    console: { log() {}, error(message, cause) { throw new Error(message, { cause }); } },
     notify(message) { throw new Error(message); },
     setLoading() {}, loadProposalReadiness() {},
     setProposal(value) { proposals.push(value); },
@@ -386,7 +386,11 @@ for (const recalculate of [false, true]) {
             assert.equal(table, 'proposals');
             return { data: rpcCalls.length ? refreshedProposal : savedProposal };
           },
-          maybeSingle() { assert.equal(table, 'proposal_settings'); return { data: settings }; },
+          maybeSingle() {
+            if (table === 'proposals') return { data: savedProposal };
+            assert.equal(table, 'proposal_settings');
+            return { data: settings };
+          },
           order() { return { data: [] }; },
         };
       },
