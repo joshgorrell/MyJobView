@@ -111,8 +111,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
 
       if (!profile?.contact_id) throw new Error('Customer billing profile unavailable.');
 
-      const [invoicesRes, subscriptionsRes] = await Promise.all([
-        supabase
+      const loadPortalInvoices = (includePaymentLink: boolean) => supabase
           .from('invoices')
           .select(`
             id,
@@ -127,7 +126,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
             amount_due,
             project_id,
             qbo_invoice_id,
-            qbo_payment_url,
+            ${includePaymentLink ? 'qbo_payment_url,' : ''}
             security_billing_cycle_id,
             portal_visible,
             projects:project_id (
@@ -137,7 +136,10 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
           .eq('contact_id', profile.contact_id)
           .eq('portal_visible',true)
           .neq('status','draft')
-          .order('invoice_date', { ascending: false }),
+          .order('invoice_date', { ascending: false });
+
+      const [invoiceResult, subscriptionsRes] = await Promise.all([
+        loadPortalInvoices(true),
         supabase
           .from('recurring_subscriptions')
           .select(`
@@ -167,10 +169,14 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
           .in('status', ['active', 'paused']).overrideTypes<RecurringSubscription[], { merge: false }>()
       ]);
 
+      const missingPaymentLinkColumn = invoiceResult.error?.code === '42703'
+        && /\bqbo_payment_url\b/.test(invoiceResult.error.message);
+      const invoicesRes = missingPaymentLinkColumn ? await loadPortalInvoices(false) : invoiceResult;
       if (invoicesRes.error) throw invoicesRes.error;
 
       const formattedInvoices = (invoicesRes.data || []).map((invoice: any) => ({
         ...invoice,
+        qbo_payment_url: invoice.qbo_payment_url ?? null,
         project_number: invoice.projects?.project_number || null,
       }));
 
@@ -660,7 +666,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
                 Payment Information
               </h3>
               <p className="text-blue-700 text-sm mb-2">
-                Click "Pay" to open the secure QuickBooks invoice payment page. Available payment methods and any applicable fees will be shown there before you authorize payment.
+                Click "Pay" to open the secure QuickBooks invoice payment page. Review the available payment methods and total on the QuickBooks page before authorizing payment.
               </p>
               <p className="text-blue-700 text-sm">
                 Recurring subscriptions are charged automatically on your billing date. Invoices will appear in your invoice list once generated.
