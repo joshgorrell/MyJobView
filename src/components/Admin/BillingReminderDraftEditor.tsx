@@ -17,6 +17,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [days,setDays]=useState(7);
   const [previewDate,setPreviewDate]=useState<string|null>(null);
   const [accountPreview,setAccountPreview]=useState<ReturnType<typeof composeBillingDraftPreview>|null>(null);
+  const [reviewOnly, setReviewOnly] = useState(false);
   const [previewBusy,setPreviewBusy]=useState(false);
   const [previewInvoiceNumber, setPreviewInvoiceNumber] = useState('');
   const [pendingContacts,setPendingContacts]=useState<string[]>([]);
@@ -216,6 +217,12 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
     }
   }
 
+  const reviewCount = accountPreview?.filter(account => account.requiresInternalReview).length ?? 0;
+  const canFilterReview = !previewInvoiceNumber.trim();
+  const visibleAccounts = reviewOnly && canFilterReview
+    ? accountPreview?.filter(account => account.requiresInternalReview)
+    : accountPreview;
+
   return <section className="bg-white rounded-lg border border-gray-200 p-4 sm:p-6 space-y-4">
     <h3 className="text-lg font-semibold text-gray-900">Billing reminder timeline</h3>
     <p className="text-sm text-gray-600">Draft only — no automatic emails are active. Negative days are before the invoice due date.</p>
@@ -257,7 +264,12 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       {accountPreview && accountPreview.length > 0 && <div className="rounded border p-3 space-y-2">
         <p className="font-medium">Illustrative candidates: {accountPreview.length} accounts · as of {previewDate}</p>
         <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Confirmed invoice stages are skipped. Payment settlement and disputes are still unverified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
-        {accountPreview.map(a => {
+        {canFilterReview && <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={reviewOnly} onChange={event => setReviewOnly(event.target.checked)} />
+          Internal review only ({reviewCount})
+        </label>}
+        {visibleAccounts?.length === 0 && <p role="status" className="text-sm text-gray-600">No accounts require internal review in this preview.</p>}
+        {visibleAccounts?.map(a => {
           const paused = pausedContacts.has(a.contactId);
           const contact = contactReadiness.get(a.contactId);
           return <details open={previewInvoiceNumber.trim() ? true : undefined} key={a.contactId} className="border-t py-2 text-sm">

@@ -89,3 +89,6 @@ const prioritized = compose(
 );
 assert.deepEqual(prioritized.map(account => account.contactId), ['aged-a', 'aged-z', 'aged-low', 'c']);
 assert.ok(prioritized.every(account => account.deliveryAuthorized === false));
+
+assert.match(editor, /reviewOnly && canFilterReview/);
+assert.match(editor, /const canFilterReview = !previewInvoiceNumber\.trim\(\)/);
