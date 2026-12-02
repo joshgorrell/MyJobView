@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
+import { CompensationVersionHistory } from './CompensationVersionHistory';
 
 export function CompensationProgramDraftSettings() {
   const { profile } = useAuth();
@@ -86,6 +87,7 @@ function DraftForm({ organizationId }: { organizationId: string }) {
         <p className="text-xs text-gray-400">The allowance is separate from incentive participation and incentive shares.</p>
       </fieldset>
       <div className="flex flex-wrap items-center gap-3"><button type="button" disabled={!valid || saving} onClick={() => void save()} className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50">{saving ? 'Saving…' : 'Save draft'}</button><button type="button" disabled={saving} onClick={() => setRetry(n => n + 1)} className="text-sm text-gray-300">Reload draft</button>{saved && <span role="status" className="text-sm text-green-400">Draft saved</span>}</div>
+      <CompensationVersionHistory organizationId={organizationId} draftExists={exists} draftBusy={saving} />
     </>}
   </section>;
 }
