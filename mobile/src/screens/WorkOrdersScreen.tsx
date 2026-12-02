@@ -26,6 +26,10 @@ interface WorkOrder {
   status: string;
   scheduled_date: string;
   address: string;
+  service_location_address?: string | null;
+  service_location_city?: string | null;
+  service_location_state?: string | null;
+  service_location_zip?: string | null;
   customer_name: string;
   description: string;
 }
@@ -135,6 +139,9 @@ export default function WorkOrdersScreen({ navigation }: any) {
   }
 
   function renderWorkOrder({ item }: { item: WorkOrder }) {
+    const jobSite = item.service_location_address
+      ? [item.service_location_address, item.service_location_city, item.service_location_state, item.service_location_zip].filter(Boolean).join(', ')
+      : item.address;
     return (
       <TouchableOpacity
         style={themedStyles.workOrderCard}
@@ -151,12 +158,12 @@ export default function WorkOrdersScreen({ navigation }: any) {
 
         <Text style={themedStyles.customerName}>{item.customer_name}</Text>
 
-        {item.address ? (
+        {jobSite ? (
           <View style={themedStyles.infoRow}>
             <View style={themedStyles.infoIconContainer}>
               <View style={themedStyles.locationPin} />
             </View>
-            <Text style={themedStyles.infoText} numberOfLines={2}>{item.address}</Text>
+            <Text style={themedStyles.infoText} numberOfLines={2}>{jobSite}</Text>
           </View>
         ) : null}
 
