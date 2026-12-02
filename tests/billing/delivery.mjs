@@ -11,11 +11,12 @@ const acknowledgment = { deliveryId: 'confirmed-id', sentAt: '2026-12-02T15:00:0
 
 test('a missing claim never calls the transport', async () => {
   assert.equal(await deliverClaimedBillingReminder(intent, {
-    claim: async () => null, deliver: assert.fail, confirm: assert.fail,
+    claim: async () => null, deliver: assert.fail, storeAcknowledgment: assert.fail, confirm: assert.fail,
   }), 'skipped');
 });
 
 test('the transport uses the intent key and the acknowledgment is confirmed', async () => {
+  let stored = false;
   assert.equal(await deliverClaimedBillingReminder(intent, {
     claim: async () => reminder,
     deliver: async (scope, message, key) => {
@@ -24,7 +25,14 @@ test('the transport uses the intent key and the acknowledgment is confirmed', as
       assert.equal(key, 'billing-reminder/dealer/account/2026-12-02');
       return acknowledgment;
     },
+    storeAcknowledgment: async (scope, receipt) => {
+      assert.deepEqual(scope, intent);
+      assert.deepEqual(receipt, acknowledgment);
+      stored = true;
+      return true;
+    },
     confirm: async (scope, receipt) => {
+      assert.equal(stored, true);
       assert.deepEqual(scope, intent);
       assert.deepEqual(receipt, acknowledgment);
       return true;
@@ -37,6 +45,7 @@ test('confirmation failure preserves the acknowledgment without resending', asyn
   await assert.rejects(deliverClaimedBillingReminder(intent, {
     claim: async () => reminder,
     deliver: async () => { attempts++; return acknowledgment; },
+    storeAcknowledgment: async () => true,
     confirm: async () => false,
   }), error => error instanceof BillingReminderConfirmationError && error.acknowledgment === acknowledgment);
   assert.equal(attempts, 1);
@@ -47,14 +56,29 @@ test('a transport error never records confirmed history', async () => {
   await assert.rejects(deliverClaimedBillingReminder(intent, {
     claim: async () => reminder,
     deliver: async () => { throw failure; },
+    storeAcknowledgment: assert.fail,
     confirm: assert.fail,
   }), failure);
 });
 
 test('a retained acknowledgment can be reconciled without the claim or transport', async () => {
-  await reconcileBillingReminderDelivery(intent, acknowledgment, async (scope, receipt) => {
-    assert.deepEqual(scope, intent);
-    assert.deepEqual(receipt, acknowledgment);
-    return true;
+  await reconcileBillingReminderDelivery(intent, acknowledgment, {
+    storeAcknowledgment: async () => true,
+    confirm: async (scope, receipt) => {
+      assert.deepEqual(scope, intent);
+      assert.deepEqual(receipt, acknowledgment);
+      return true;
+    },
   });
+});
+
+test('storage failure retains the acknowledgment and prevents confirmation', async () => {
+  const failure = new Error('Storage unavailable');
+  await assert.rejects(deliverClaimedBillingReminder(intent, {
+    claim: async () => reminder,
+    deliver: async () => acknowledgment,
+    storeAcknowledgment: async () => { throw failure; },
+    confirm: assert.fail,
+  }), error => error instanceof BillingReminderConfirmationError &&
+    error.acknowledgment === acknowledgment && error.cause === failure);
 });
