@@ -323,3 +323,43 @@ assert.equal(staleRenameContext.areaMutationLock.current, false);
 
 assert.match(addSource, /value=\{editingAreaName\} autoFocus disabled=\{creatingArea\}/);
 assert.match(addSource, /disabled=\{creatingArea\} onClick=\{\(\) => \{ setEditingAreaId\(room\.id\)/);
+
+const detailSource = await readFile('src/components/Proposals/ProductDetailModal.tsx', 'utf8');
+const detailAst = ts.createSourceFile('detail.tsx', detailSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const editedItem = { id: 'item-a', proposal_id: 'proposal', product_id: 'product', room_id: 'room-a' };
+const updates = [];
+let saved = false;
+const editContext = vm.createContext({
+  panelData: {}, initialPanelData: {}, proposalItemChanges: () => ({}),
+  lineItem: editedItem, lineItemId: editedItem.id, roomId: '', rooms: [{ id: 'room-a' }, { id: 'room-b' }],
+  saving: false, newImage: null, setSaving() {}, setMatchingItems(value) { assert.equal(value, null); },
+  onSaved() { saved = true; },
+  notify(message) { throw new Error(message); }, console,
+  proposalItemUpdate(item, changes, isOpenedItem) {
+    assert.equal(item, editedItem);
+    assert.equal(isOpenedItem, true);
+    return changes;
+  },
+  supabase: {
+    from(table) {
+      assert.equal(table, 'proposal_line_items');
+      return { update(values) {
+        const filters = [];
+        updates.push({ values, filters });
+        return { eq(field, value) {
+          filters.push([field, value]);
+          return this;
+        } };
+      } };
+    },
+  },
+});
+await vm.runInContext(
+  ['pendingChanges', 'handleSave', 'requestSave'].map(name => handler(name, detailAst)).join('\n') + '\nrequestSave()',
+  editContext,
+);
+assert.equal(saved, true);
+assert.deepEqual(JSON.parse(JSON.stringify(updates)), [
+  { values: { room_id: null }, filters: [['proposal_id', 'proposal'], ['id', 'item-a']] },
+  { values: { room_id: null }, filters: [['proposal_id', 'proposal'], ['parent_item_id', 'item-a']] },
+], 'Unassigning an existing item leaves other copies in their rooms and moves only its accessories');
