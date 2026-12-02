@@ -1,3 +1,4 @@
+import { resolveReviewDestination } from '../_shared/google-review-destination.mjs';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
@@ -10,6 +11,7 @@ const corsHeaders = {
 interface SMSReviewRequest {
   contactId?: string;
   reviewUrl: string;
+  resendId?: string;
 }
 
 Deno.serve(async (req: Request) => {
@@ -37,7 +39,9 @@ Deno.serve(async (req: Request) => {
       throw new Error("Invalid authentication token");
     }
 
-    const { contactId, reviewUrl }: SMSReviewRequest = await req.json();
+    const { contactId, reviewUrl, resendId }: SMSReviewRequest = await req.json();
+    const destination = await resolveReviewDestination(supabase, user.id, reviewUrl, resendId);
+    if (!destination) return new Response(JSON.stringify({error:'Review destination not authorized'}), {status:403,headers:{...corsHeaders,'Content-Type':'application/json'}});
     // Review requests must be tied to an authorized, opted-in contact.
     if (!contactId || typeof contactId !== "string") {
       return new Response(JSON.stringify({ error: "Contact is required" }), {
@@ -99,6 +103,7 @@ Deno.serve(async (req: Request) => {
     const { data: settings, error: settingsError } = await supabase
       .from("company_settings")
       .select("twilio_account_sid, twilio_auth_token, twilio_phone_number")
+      .eq("organization_id", destination.organizationId)
       .single();
 
     if (settingsError || !settings) {
