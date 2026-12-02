@@ -128,18 +128,30 @@ try {
  const pricingFooterClass = builderSource.split('{/* Footer - Pricing Summary */}')[1]?.match(/className="([^"]+)"/)?.[1];
  assert.ok(builderContainerClass && pricingDetailsClass && pricingFooterClass);
  const appCss = await readFile(join(dir,'style.css'),'utf8');
- for (const width of [390, 820, 1366]) {
-   await page.setViewportSize({width,height:800});
+ for (const [width, height] of [
+   [390, 844], [440, 956], [844, 390],
+   [744, 1133], [820, 1180], [1180, 820],
+   [1024, 768], [1366, 900], [1920, 1080],
+ ]) {
+   await page.setViewportSize({width,height});
    await page.setContent('<main class="'+builderContainerClass+'"><div style="height:1200px">Items</div><section hidden id="pricing-fixture" class="'+pricingDetailsClass+'"><div style="height:850px">Pricing details</div><p id="last-pricing-detail">Final price</p></section><footer class="'+pricingFooterClass+'"><button aria-expanded="false">Pricing</button></footer></main>');
    await page.addStyleTag({content:appCss});
    const footer = page.locator('footer');
    const toggle = footer.getByRole('button',{name:'Pricing'});
    await toggle.evaluate(button => button.addEventListener('click', () => {
-     document.querySelector('#pricing-fixture').hidden = false;
-     button.setAttribute('aria-expanded', 'true');
+     const details = document.querySelector('#pricing-fixture');
+     details.hidden = !details.hidden;
+     button.setAttribute('aria-expanded', String(!details.hidden));
    }));
-   await toggle.click();
+   const details = page.locator('#pricing-fixture');
+   assert.equal(await details.isVisible(),false);
    assert.equal(await footer.evaluate(el=>getComputedStyle(el).position),'fixed');
+   for (const y of [0, 500]) {
+     await page.evaluate(offset=>window.scrollTo(0,offset),y);
+     assert.equal(await footer.evaluate(el=>el.getBoundingClientRect().bottom),height);
+   }
+   await toggle.click();
+   assert.equal(await details.isVisible(),true);
    await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
    const geometry = await page.evaluate(()=>({
      scroll:window.scrollY,
@@ -150,9 +162,12 @@ try {
      horizontalOverflow:document.documentElement.scrollWidth>innerWidth,
    }));
    assert.ok(geometry.scroll>0);
-   assert.equal(geometry.footerBottom,800);
+   assert.equal(geometry.footerBottom,height);
    assert.ok(geometry.lastBottom<=geometry.footerTop);
    assert.equal(geometry.detailOverflow,'visible');
    assert.equal(geometry.horizontalOverflow,false);
+   await toggle.click();
+   assert.equal(await details.isVisible(),false);
+   assert.equal(await footer.evaluate(el=>el.getBoundingClientRect().bottom),height);
  }
 } finally {await browser?.close();server.close();await rm(dir,{recursive:true,force:true});}
