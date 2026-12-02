@@ -155,5 +155,28 @@ await db.query("select set_config('test.uid',$1,false)", [employee]);
 assert.deepEqual((await stages(org)).rows, []);
 await db.exec('reset role; set role anon');
 await assert.rejects(stages(org), /permission denied/);
+await db.exec('reset role');
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202110500_billing_reminder_invoice_holds.sql', import.meta.url), 'utf8'));
+const holdInvoice = (invoice, dealer) => db.query(
+  'insert into billing_reminder_invoice_holds(invoice_id, organization_id) values ($1,$2) on conflict do nothing',
+  [invoice,dealer],
+);
+const invoiceHolds = () => db.query('select invoice_id from billing_reminder_invoice_holds');
+await db.exec('set role authenticated');
+await db.query("select set_config('test.uid',$1,false)", [admin]);
+await holdInvoice(priorInvoice, org);
+await holdInvoice(priorInvoice, org);
+await assert.rejects(holdInvoice(foreignInvoice, org), /row-level security/);
+assert.deepEqual((await invoiceHolds()).rows, [{ invoice_id: priorInvoice }]);
+await db.query("select set_config('test.uid',$1,false)", [otherAdmin]);
+assert.deepEqual((await invoiceHolds()).rows, []);
+assert.equal((await db.query('delete from billing_reminder_invoice_holds returning invoice_id')).rows.length, 0);
+await db.query("select set_config('test.uid',$1,false)", [employee]);
+await assert.rejects(holdInvoice(priorInvoice, org), /row-level security/);
+assert.deepEqual((await invoiceHolds()).rows, []);
+await db.query("select set_config('test.uid',$1,false)", [admin]);
+assert.deepEqual((await db.query('delete from billing_reminder_invoice_holds returning invoice_id')).rows, [{ invoice_id: priorInvoice }]);
+await db.exec('reset role; set role anon');
+await assert.rejects(invoiceHolds(), /permission denied/);
 await db.close();
 console.log('Billing draft migration and role fixture passed');
