@@ -25,13 +25,27 @@ interface QueueItem {
   created_at: string;
 }
 
-interface Project extends QueueItem {
-  project_number: string | null;
+interface ServiceRequest extends QueueItem {
   status: string;
+  work_order_id: string | null;
 }
 
+type TestTuneProject = {
+  number: string | null;
+  tasks: Array<QueueItem & { source?: string; status: string; request_id: string | null }>;
+};
+
+const SERVICE_STAGES: Record<string, string> = {
+  open: 'Ready to schedule',
+  pending: 'Pending',
+  pending_customer: 'Waiting on customer',
+  needs_more_info: 'Needs info',
+  scheduled: 'Scheduled',
+  dispatched: 'Dispatched',
+  in_progress: 'In progress',
+};
+
 const CLOSED_WO = '("cancelled","archived")';
-const CLOSED_PROJECT = '("completed","cancelled")';
 const norm = (status: string) => (status || '').toLowerCase().replace(/\s+/g, '_');
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const age = (value: string) => {
@@ -61,7 +75,7 @@ async function loadProductionSnapshot(orgId: string) {
     .eq('organization_id', orgId).eq('start_date', dateKey(date)).not('status', 'in', CLOSED_WO)
     .order('work_order_number');
 
-  const [org, clocks, active, current, previous, service, punch, projects, wait] = await Promise.all([
+  const [org, clocks, active, current, previous, service, punch, drafts, wait] = await Promise.all([
     supabase.from('organizations').select('name, logo_url').eq('id', orgId).maybeSingle(),
     supabase.from('daily_clock_entries')
       .select('technician_id, clock_in, profiles:technician_id!inner(first_name, last_name)')
@@ -71,19 +85,17 @@ async function loadProductionSnapshot(orgId: string) {
       .order('updated_at', { ascending: false }),
     workOrders(today),
     workOrders(yesterday),
-    supabase.from('service_requests').select('id, created_at', { count: 'exact' })
-      .eq('organization_id', orgId).eq('status', 'open').is('work_order_id', null)
-      .order('created_at').limit(7),
+    supabase.from('service_requests').select('id, created_at, status, work_order_id', { count: 'exact' })
+      .eq('organization_id', orgId).in('status', Object.keys(SERVICE_STAGES))
+      .order('updated_at', { ascending: false }).order('id').limit(7),
     supabase.from('punchlist_tasks').select('id, created_at', { count: 'exact' })
       .eq('organization_id', orgId).in('status', ['pending', 'submitted', 'in_progress'])
       .order('created_at').limit(7),
-    supabase.from('projects').select('id, project_number, status, created_at', { count: 'exact' })
-      .eq('organization_id', orgId).not('status', 'in', CLOSED_PROJECT)
-      .order('created_at', { ascending: false }).limit(7),
+    supabase.rpc('get_test_tune_workspace'),
     supabase.rpc('production_tv_service_schedule_average').single(),
   ]);
 
-  const sources = { org, clocks, active, current, previous, service, punch, projects };
+  const sources = { org, clocks, active, current, previous, service, punch };
   for (const [source, result] of Object.entries(sources)) {
     if (result.error) throw new Error(`Production TV ${source}: ${result.error.message}`);
   }
@@ -108,6 +120,13 @@ async function loadProductionSnapshot(orgId: string) {
   const orderedYesterday = [...(previous.data || [])] as WorkOrder[];
   orderedYesterday.sort((a, b) => Number(isDone(a)) - Number(isDone(b)) || Number(isBlocked(b)) - Number(isBlocked(a)));
 
+  if (drafts.error) console.warn('Production TV Test & Tune drafts unavailable:', drafts.error.message);
+  const customerDrafts = drafts.error ? null : ((drafts.data ?? []) as TestTuneProject[])
+    .flatMap(project => project.tasks
+      .filter(task => task.source === 'customer' && task.status === 'open' && !task.request_id)
+      .map(task => ({ id: task.id, created_at: task.created_at, projectNumber: project.number })))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
+
   return {
     orgId,
     dealerName: org.data?.name || '',
@@ -115,14 +134,13 @@ async function loadProductionSnapshot(orgId: string) {
     techs: [...techs.values()],
     today: orderedToday,
     yesterday: orderedYesterday,
-    service: (service.data || []) as QueueItem[],
+    service: (service.data || []) as ServiceRequest[],
     punch: (punch.data || []) as QueueItem[],
-    projects: (projects.data || []) as Project[],
+    customerDrafts,
     currentCount: current.count ?? orderedToday.length,
     previousCount: previous.count ?? orderedYesterday.length,
     serviceCount: service.count ?? 0,
     punchCount: punch.count ?? 0,
-    projectCount: projects.count ?? 0,
     averageWait: (wait.data as { average_minutes: number | null } | null)?.average_minutes ?? null,
     refreshedAt: new Date(),
   };
@@ -176,7 +194,7 @@ export default function TVDashboard() {
     const timer = window.setInterval(refresh, 30000);
     setRealtime(false);
     const channel = supabase.channel(`production-tv-${orgId}`);
-    for (const table of ['work_orders', 'service_requests', 'projects']) {
+    for (const table of ['work_orders', 'service_requests', 'punchlist_tasks', 'project_tasks', 'project_punchlist_requests']) {
       channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `organization_id=eq.${orgId}` }, refresh);
     }
     channel.subscribe(status => {
@@ -222,11 +240,13 @@ export default function TVDashboard() {
             </div>
             <main className="grid min-h-0 flex-1 grid-cols-2 grid-rows-3 gap-[.7vw] p-[.7vw]">
               <Panel title="Today's Work Orders" count={data.currentCount} icon={<ListTodo />}><WOList items={data.today} total={data.currentCount} /></Panel>
-              <Panel title="Ready to Schedule" count={data.serviceCount} icon={<Clock3 />}><QueueList label="Request" items={data.service} total={data.serviceCount} warnAfterDays={1} /></Panel>
+              <Panel title="Service Requests" count={data.serviceCount} icon={<Clock3 />}><ServiceList items={data.service} total={data.serviceCount} /></Panel>
               <Panel title="Techs Clocked In" count={data.techs.length} icon={<Users />}><TechList items={data.techs} /></Panel>
               <Panel title="Open Punch List" count={data.punchCount} icon={<Wrench />}><QueueList label="Punch item" items={data.punch} total={data.punchCount} warnAfterDays={7} /></Panel>
               <Panel title="Yesterday's Work Orders" count={data.previousCount} badge={incompleteYesterday ? `${incompleteYesterday} UNFINISHED` : undefined} icon={<CheckCircle2 />}><WOList items={data.yesterday} total={data.previousCount} yesterday /></Panel>
-              <Panel title="Newest Active Projects" count={data.projectCount} icon={<AlertTriangle />}><ProjectList items={data.projects} total={data.projectCount} /></Panel>
+              <Panel title="Test &amp; Tune Drafts" count={data.customerDrafts?.length ?? '—'} subtitle="NOT SUBMITTED" icon={<AlertTriangle />}>
+                {data.customerDrafts === null ? <Empty text="Test & Tune drafts unavailable" /> : <DraftList items={data.customerDrafts} />}
+              </Panel>
             </main>
           </>
         ) : <Empty text={failed ? 'Production data is unavailable. Retrying automatically.' : 'Loading production data'} />}
@@ -236,7 +256,7 @@ export default function TVDashboard() {
 }
 
 function Stat({n,label,warn=false}:{n:number;label:string;warn?:boolean}){return <div className="flex items-baseline gap-2"><b className={warn?'text-amber-400':'text-sky-400'}>{n}</b><span className="text-slate-300">{label}</span></div>}
-function Panel({title,count,subtitle,badge,icon,children}:{title:string;count:number;subtitle?:string;badge?:string;icon:React.ReactNode;children:React.ReactNode}){return <section className={tvPanelClass}><div className={tvPanelHeaderClass}><span className="text-sky-400 [&>svg]:h-[1.15vw] [&>svg]:w-[1.15vw]">{icon}</span><h2 className={tvPanelTitleClass}>{title}</h2><span className="rounded bg-slate-800 px-2 py-1 text-[clamp(12px,.65vw,24px)] font-black text-slate-300">{count}</span>{subtitle&&<span className="text-[clamp(10px,.55vw,20px)] font-bold tracking-wider text-slate-400">{subtitle}</span>}{badge&&<span className="ml-auto rounded bg-red-500/15 px-2 py-1 text-[clamp(10px,.6vw,22px)] font-black text-red-400">{badge}</span>}</div><div className="min-h-0 flex-1 overflow-hidden">{children}</div></section>}
+function Panel({title,count,subtitle,badge,icon,children}:{title:string;count:number|string;subtitle?:string;badge?:string;icon:React.ReactNode;children:React.ReactNode}){return <section className={tvPanelClass}><div className={tvPanelHeaderClass}><span className="text-sky-400 [&>svg]:h-[1.15vw] [&>svg]:w-[1.15vw]">{icon}</span><h2 className={tvPanelTitleClass}>{title}</h2><span className="rounded bg-slate-800 px-2 py-1 text-[clamp(12px,.65vw,24px)] font-black text-slate-300">{count}</span>{subtitle&&<span className="text-[clamp(10px,.55vw,20px)] font-bold tracking-wider text-slate-400">{subtitle}</span>}{badge&&<span className="ml-auto rounded bg-red-500/15 px-2 py-1 text-[clamp(10px,.6vw,22px)] font-black text-red-400">{badge}</span>}</div><div className="min-h-0 flex-1 overflow-hidden">{children}</div></section>}
 const row='grid h-[2.85vh] min-h-[24px] items-center border-b border-slate-800/70 px-[.8vw] text-[clamp(12px,.98vw,38px)] leading-tight';
 function WOList({ items, total, yesterday = false }: { items: WorkOrder[]; total: number; yesterday?: boolean }) {
   if (!items.length) return <Empty text={yesterday ? 'No work orders yesterday' : 'No work orders scheduled today'} />;
@@ -267,7 +287,7 @@ function TechList({ items }: { items: Tech[] }) {
 }
 
 function QueueList({ label, items, total, warnAfterDays }: { label: string; items: QueueItem[]; total: number; warnAfterDays: number }) {
-  if (!items.length) return <Empty text={label === 'Request' ? 'No service requests ready to schedule' : 'No open punch-list items'} />;
+  if (!items.length) return <Empty text={'No open punch-list items'} />;
   return <div>
     {items.map(item => {
       const old = Date.now() - new Date(item.created_at).getTime() > warnAfterDays * 86400000;
@@ -280,15 +300,27 @@ function QueueList({ label, items, total, warnAfterDays }: { label: string; item
   </div>;
 }
 
-function ProjectList({ items, total }: { items: Project[]; total: number }) {
-  if (!items.length) return <Empty text="No active projects" />;
+function ServiceList({ items, total }: { items: ServiceRequest[]; total: number }) {
+  if (!items.length) return <Empty text="No active service requests" />;
   return <div>
-    {items.map(project => <div key={project.id} className={`${row} grid-cols-[1.5fr_1fr_.7fr]`}>
-      <b className="truncate">{project.project_number || 'Project'}</b>
-      <Status status={project.status} />
-      <span className="text-right text-slate-400">{age(project.created_at)} ago</span>
+    {items.map(item => <div key={item.id} className={`${row} grid-cols-[1fr_1.35fr_auto] gap-2`}>
+      <b className="truncate font-mono text-sky-300">{item.id.slice(0, 8).toUpperCase()}</b>
+      <span className="truncate">{item.status === 'open' && item.work_order_id ? 'Work order linked' : SERVICE_STAGES[item.status]}</span>
+      <span className="whitespace-nowrap text-slate-400">{age(item.created_at)} old</span>
     </div>)}
-    {total > 7 && <More n={total - 7} />}
+    {total > items.length && <More n={total - items.length} />}
+  </div>;
+}
+
+function DraftList({ items }: { items: Array<QueueItem & { projectNumber: string | null }> }) {
+  if (!items.length) return <Empty text="No unsubmitted customer items" />;
+  return <div>
+    {items.slice(0, 7).map(item => <div key={item.id} className={`${row} grid-cols-[1fr_1fr_auto] gap-2`}>
+      <b className="truncate font-mono text-sky-300">{item.id.slice(0, 8).toUpperCase()}</b>
+      <span className="truncate text-slate-300">{item.projectNumber ? `Project ${item.projectNumber}` : 'Test & Tune'}</span>
+      <span className="whitespace-nowrap text-slate-400">{age(item.created_at)} ago</span>
+    </div>)}
+    {items.length > 7 && <More n={items.length - 7} />}
   </div>;
 }
 
