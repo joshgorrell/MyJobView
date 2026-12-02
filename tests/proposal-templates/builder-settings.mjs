@@ -363,3 +363,42 @@ assert.deepEqual(JSON.parse(JSON.stringify(updates)), [
   { values: { room_id: null }, filters: [['proposal_id', 'proposal'], ['id', 'item-a']] },
   { values: { room_id: null }, filters: [['proposal_id', 'proposal'], ['parent_item_id', 'item-a']] },
 ], 'Unassigning an existing item leaves other copies in their rooms and moves only its accessories');
+
+for (const recalculate of [false, true]) {
+  const savedProposal = { id: 'proposal', total: 625, tax_amount: 25 };
+  const refreshedProposal = { ...savedProposal, total: 650 };
+  const settings = { proposal_id: 'proposal', tax_rate: 0.05 };
+  const rpcCalls = [];
+  const proposals = [];
+  const hydratedSettings = [];
+  const context = vm.createContext({
+    recalculate, proposalId: 'proposal',
+    console: { log() {}, error(message, cause) { throw new Error(message, { cause }); } },
+    notify(message) { throw new Error(message); },
+    setLoading() {}, loadProposalReadiness() {},
+    setProposal(value) { proposals.push(value); },
+    setProposalSettings(value) { hydratedSettings.push(value); },
+    setBuilderClasses() {}, setRooms() {}, setUnassignedItems() {},
+    supabase: {
+      from(table) {
+        return { select() { return this; }, eq() { return this; },
+          single() {
+            assert.equal(table, 'proposals');
+            return { data: rpcCalls.length ? refreshedProposal : savedProposal };
+          },
+          maybeSingle() {
+            if (table === 'proposals') return { data: savedProposal };
+            assert.equal(table, 'proposal_settings');
+            return { data: settings };
+          },
+          order() { return { data: [] }; },
+        };
+      },
+      rpc(name, params) { rpcCalls.push([name, params.p_proposal_id]); return {}; },
+    },
+  });
+  await vm.runInContext(handler('loadData') + '\nloadData(recalculate)', context);
+  assert.deepEqual(hydratedSettings, [settings]);
+  assert.deepEqual(rpcCalls, recalculate ? [['calculate_proposal_totals', 'proposal']] : []);
+  assert.deepEqual(proposals, recalculate ? [savedProposal, refreshedProposal] : [savedProposal]);
+}
