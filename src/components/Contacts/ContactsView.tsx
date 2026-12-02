@@ -83,7 +83,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(() => {
     try {
       const saved = localStorage.getItem('contacts_column_visibility');
-      if (saved) return { ...DEFAULT_COLUMNS, ...JSON.parse(saved) };
+      if (saved) return { ...DEFAULT_COLUMNS, ...JSON.parse(saved), name: true };
     } catch { /* ignore */ }
     return DEFAULT_COLUMNS;
   });
@@ -316,6 +316,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   };
 
   const toggleColumn = (key: ColumnKey) => {
+    if (key === 'name') return;
     const updated = { ...visibleColumns, [key]: !visibleColumns[key] };
     setVisibleColumns(updated);
     localStorage.setItem('contacts_column_visibility', JSON.stringify(updated));
@@ -402,6 +403,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
             )}
             <input
               type="text"
+              aria-label="Search contacts"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
@@ -409,7 +411,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
                 typeFilter === 'customer' ? 'Search customers...' :
                 typeFilter === 'prospect' ? 'Search prospects...' : 'Search leads...'
               }
-              className="w-full min-h-[44px] pl-9 pr-3 py-1.5 text-sm bg-surface text-primary placeholder:text-muted border border-strong rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+              className="w-full min-h-[44px] pl-9 pr-3 py-1.5 text-base sm:text-sm bg-surface text-primary placeholder:text-muted border border-strong rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
             />
           </div>
 
@@ -420,7 +422,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
             </button>
             {showFilters && <>
               <div className="fixed inset-0 z-40 bg-black/30 sm:bg-transparent" onClick={() => setShowFilters(false)} />
-              <section aria-label="Contact filters" className="fixed inset-x-0 bottom-0 z-50 max-h-[75dvh] overflow-y-auto rounded-t-xl border border-subtle bg-canvas p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:rounded-lg">
+              <section aria-label="Contact filters" className="fixed inset-x-0 bottom-0 z-50 max-h-[75dvh] overflow-y-auto rounded-t-xl border border-subtle bg-canvas p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:max-w-[calc(100vw-2rem)] sm:rounded-lg">
                 <div className="flex items-center justify-between mb-3"><h2 className="font-semibold text-primary">Filters</h2><button type="button" aria-label="Close filters" onClick={() => setShowFilters(false)} className="p-2"><X className="w-5 h-5" /></button></div>
                 <p className="text-xs text-muted mb-2">Assigned contacts</p>
           <div className="inline-flex rounded-md border border-strong bg-canvas p-0.5 flex-shrink-0">
@@ -496,7 +498,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
           </button>
 
           <button
-            onClick={() => setShowContactTypesHelp(true)}
+            onClick={() => { setShowFilters(false); setShowContactTypesHelp(true); }}
             className="p-1 text-muted hover:text-secondary rounded transition-all"
             title="Learn about contact types"
             aria-label="Learn about contact types"
@@ -524,6 +526,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
                 }`}
               >
                 <Flame className="w-3 h-3" />
+                <span>On fire</span>
                 {temperatureCounts.on_fire > 0 && <span>{temperatureCounts.on_fire}</span>}
               </button>
               <button
@@ -577,7 +580,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
             </button>
             {showColumnSettings && <>
               <div className="fixed inset-0 z-40 bg-black/30 sm:bg-transparent" onClick={() => setShowColumnSettings(false)} />
-              <section aria-label="Contact page settings" className="fixed inset-x-0 bottom-0 z-50 max-h-[75dvh] overflow-y-auto rounded-t-xl border border-subtle bg-canvas p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:rounded-lg">
+              <section aria-label="Contact page settings" className="fixed inset-x-0 bottom-0 z-50 max-h-[75dvh] overflow-y-auto rounded-t-xl border border-subtle bg-canvas p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:max-w-[calc(100vw-2rem)] sm:rounded-lg">
                 <div className="flex items-center justify-between mb-3"><h2 className="font-semibold text-primary">Page settings</h2><button type="button" aria-label="Close page settings" onClick={() => setShowColumnSettings(false)} className="p-2"><X className="w-5 h-5" /></button></div>
                 <p className="text-xs text-muted mb-2">Visible table columns</p>
                   {(Object.keys(COLUMN_LABELS) as ColumnKey[]).map((key) => (
@@ -588,10 +591,11 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
                       <input
                         type="checkbox"
                         checked={visibleColumns[key]}
+                        disabled={key === 'name'}
                         onChange={() => toggleColumn(key)}
                         className="w-4 h-4 rounded border-strong text-blue-600 focus:ring-1 focus:ring-blue-500"
                       />
-                      <span className="text-secondary">{COLUMN_LABELS[key]}</span>
+                      <span className="text-secondary">{COLUMN_LABELS[key]}{key === 'name' && <span className="ml-2 text-xs text-muted">(required)</span>}</span>
                     </label>
                   ))}
 
@@ -622,9 +626,9 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
               temperatureFilter !== 'all' ? `No ${typeFilter === 'all' ? 'prospects or leads' : typeFilter + 's'} match the "${temperatureFilter.replace('_', ' ')}" temperature filter` :
               typeFilter !== 'all' ? `No ${typeFilter}s match your current filters` : 'Create your first contact to get started'}
           </p>
-          {(temperatureFilter !== 'all' || typeFilter !== 'all') && (
+          {(viewFilter !== 'all' || temperatureFilter !== 'all' || typeFilter !== 'all') && (
             <button
-              onClick={() => { setTemperatureFilter('all'); setTypeFilter('all'); }}
+              onClick={() => { setViewFilter('all'); handleTypeFilterChange('all'); setTemperatureFilter('all'); }}
               className="text-sm text-blue-600 hover:text-blue-800 font-medium"
             >
               Clear filters
