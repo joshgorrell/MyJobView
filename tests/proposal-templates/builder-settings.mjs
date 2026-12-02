@@ -277,3 +277,30 @@ assert.deepEqual(roomCreateTables, ['proposals']);
 assert.match(roomCreateNotices[0], /Fixture lookup failed/);
 
 assert.equal(failedRoomContext.areaMutationLock.current, false);
+
+let roomSearch = 'Patio';
+let roomSelection = new Set(['living']);
+let createdRooms;
+const successfulRoomContext = vm.createContext({
+  newAreaName:'Patio', areaMutationLock:{current:false}, exactArea:null,
+  proposalId:'proposal', localRooms:[{id:'living'}],
+  setCreatingArea() {},
+  setLocalRooms(rooms) { createdRooms = rooms; },
+  onRoomsUpdate:undefined,
+  setSelectedRooms(update) { roomSelection = update(roomSelection); },
+  setNewAreaName(update) { roomSearch = update(roomSearch); },
+  notify(message) { assert.fail(message); },
+  supabase:{from(table) {
+    return {select() { return this; }, eq() { return this; }, insert() { return this; },
+      async single() {
+        if (table === 'proposals') return {data:{organization_id:'org'}};
+        roomSearch = 'Garage';
+        roomSelection.add('office');
+        return {data:{id:'patio'}};
+      }};
+  }},
+});
+await vm.runInContext(handler('handleCreateArea', addAst) + '; handleCreateArea()', successfulRoomContext);
+assert.equal(roomSearch, 'Garage');
+assert.deepEqual(Array.from(roomSelection), ['living', 'office', 'patio']);
+assert.equal(createdRooms.length, 2);
