@@ -141,11 +141,23 @@ Deno.serve(async (req: Request) => {
     }
 
     const twilioData = await twilioResponse.json();
+    const { error: historyError } = await supabase.from('review_requests').insert({
+      organization_id: destination.organizationId,
+      contact_id: contactId,
+      sent_by: user.id,
+      method: 'sms',
+      request_type: 'customer_review',
+      recipient_name: recipientName,
+      review_url: destination.url,
+      auto_followup_enabled: false,
+    });
+    if (historyError) console.error('Review SMS accepted but history could not be saved', historyError.code);
 
     return new Response(
       JSON.stringify({
         success: true,
         messageId: twilioData.sid,
+        historyWarning: historyError ? 'SMS sent but review history could not be saved' : undefined,
         sentAt: new Date().toISOString(),
       }),
       {
