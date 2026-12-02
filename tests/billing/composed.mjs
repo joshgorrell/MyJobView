@@ -98,3 +98,6 @@ assert.match(editor, /invalidateDraftPreview\(\);setDays\(/);
 assert.match(editor, /templates\.length >= 32 \|\| \(templates\[templates\.length - 1\]\?\.offset \?\? -1\) >= 365/);
 
 assert.match(editor, /\.lte\('invoice_date', asOf\)\s*\.lte\('due_date', cutoff\)/);
+
+assert.match(editor, /select\('portal_invoices_enabled'\)\.eq\('organization_id', organizationId\)/);
+assert.match(editor, /portalInvoiceAvailability !== 'enabled'/);

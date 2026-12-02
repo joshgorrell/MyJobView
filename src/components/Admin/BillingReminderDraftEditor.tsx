@@ -15,6 +15,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [contactReadiness,setContactReadiness]=useState<ReturnType<typeof describeDraftPreviewContacts>>(new Map());
   const [templates,setTemplates]=useState<BillingTemplate[]>([]);
   const [days,setDays]=useState(7);
+  const [portalInvoiceAvailability, setPortalInvoiceAvailability] = useState<'enabled' | 'disabled' | 'unknown'>('unknown');
   const [previewDate,setPreviewDate]=useState<string|null>(null);
   const [accountPreview,setAccountPreview]=useState<ReturnType<typeof composeBillingDraftPreview>|null>(null);
   const [reviewOnly, setReviewOnly] = useState(false);
@@ -39,6 +40,15 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       if(timezoneError||!dealer?.timezone)throw new Error('Dealer timezone unavailable. Cannot calculate reminder stages.');
       const asOf=formatDateInTimezone(new Date().toISOString(),dealer.timezone);
       if(!asOf)throw new Error('Invalid dealer timezone.');
+
+      const { data: portalSettings, error: portalSettingsError } = await supabase.from('company_settings')
+        .select('portal_invoices_enabled').eq('organization_id', organizationId).maybeSingle();
+      if (!isCurrent()) return;
+      setPortalInvoiceAvailability(
+        portalSettingsError || typeof portalSettings?.portal_invoices_enabled !== 'boolean'
+          ? 'unknown'
+          : portalSettings.portal_invoices_enabled ? 'enabled' : 'disabled',
+      );
 
       const cutoff = latestReminderDueDate(asOf, templates.map(template => template.offset));
       if (cutoff === null) {
@@ -278,6 +288,11 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       {previewBusy && <p role="status" className="text-sm text-gray-600">Loading invoice preview…</p>}
       {accountPreview?.length === 0 && <p role="status" className="text-sm text-gray-600">No eligible invoices match this preview.</p>}
       {accountPreview && accountPreview.length > 0 && <div className="rounded border p-3 space-y-2">
+        {portalInvoiceAvailability !== 'enabled' && <p role="status" className="text-sm text-amber-900">
+          {portalInvoiceAvailability === 'disabled'
+            ? 'Customer portal invoices are turned off for this dealer.'
+            : 'Customer portal invoice availability could not be verified.'}
+        </p>}
         <p className="font-medium">Illustrative candidates: {accountPreview.length} accounts · as of {previewDate}</p>
         <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Confirmed invoice stages are skipped. Payment settlement and disputes are still unverified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
         {canFilterReview && <label className="flex items-center gap-2 text-sm">
