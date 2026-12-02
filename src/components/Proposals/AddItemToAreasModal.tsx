@@ -302,10 +302,12 @@ export default function AddItemToAreasModal({
     }
     setCreatingArea(true);
     try {
-      const { data: prop } = await supabase.from('proposals').select('organization_id').eq('id', proposalId).single();
+      const { data: prop, error: proposalError } = await supabase.from('proposals').select('organization_id').eq('id', proposalId).single();
+      if (proposalError) throw proposalError;
+      if (!prop?.organization_id) throw new Error('Proposal organization is unavailable.');
       const { data, error } = await supabase
         .from('proposal_rooms')
-        .insert({ proposal_id: proposalId, organization_id: prop?.organization_id, name: newAreaName.trim(), sort_order: localRooms.length })
+        .insert({ proposal_id: proposalId, organization_id: prop.organization_id, name: newAreaName.trim(), sort_order: localRooms.length })
         .select()
         .single();
       if (error) throw error;
