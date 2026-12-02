@@ -22,7 +22,7 @@ Deno.serve(async (req) => {
       // Only completed investigations may generate an outcome email.
       if (row.event_key !== "outcome" || row.recipient !== "MJV@ksav.com") throw new Error("Unsupported event");
       const { data: report, error: readError } = await db.from("tell_us_submissions")
-        .select("id,feedback_type,created_at,message,outcome_text").eq("id", row.submission_id).single();
+        .select("id,feedback_type,created_at,message,outcome_text,attachments").eq("id", row.submission_id).single();
       if (readError || !report || !report.outcome_text) throw new Error("Report unavailable");
       // Plain-text report and outcome delivered only to the global admin mailbox.
       const response = await sendSystemEmail({
@@ -31,6 +31,7 @@ Deno.serve(async (req) => {
         body: JSON.stringify({
           from: `MyJobView <${sender}>`,
           to: ["MJV@ksav.com"],
+          attachments: (report.attachments ?? []).map((a: {filename:string;content:string;contentType:string}) => ({filename:a.filename,content:a.content,content_type:a.contentType})),
           subject: `[MJV Tell Us] Outcome ${report.id}`,
           text: `Report: ${report.id}\nType: ${report.feedback_type}\nReceived: ${report.created_at}\nOutcome: ${report.outcome_text}\n\nOriginal report:\n${report.message}`,
         }),
