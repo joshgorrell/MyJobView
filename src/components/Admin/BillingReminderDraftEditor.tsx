@@ -20,6 +20,11 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [previewDate,setPreviewDate]=useState<string|null>(null);
   const [accountPreview,setAccountPreview]=useState<ReturnType<typeof composeBillingDraftPreview>|null>(null);
   const [reviewOnly, setReviewOnly] = useState(false);
+  const [savedRun, setSavedRun] = useState<{
+    contact_id: string; invoice_ids: string[]; amount_due: number | string;
+    stage_offset: number; as_of: string; outcome: string;
+  }[] | null>(null);
+  const [showSavedRun, setShowSavedRun] = useState(false);
   const [previewBusy,setPreviewBusy]=useState(false);
   const [previewInvoiceNumber, setPreviewInvoiceNumber] = useState('');
   const [pendingContacts,setPendingContacts]=useState<string[]>([]);
@@ -31,6 +36,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
     const request = ++previewRequest.current;
     const isCurrent = () => request === previewRequest.current;
     setHeldInvoices([]);
+    setSavedRun(null);
     setAccountPreview(null);setPreviewDate(null);setPendingContacts([]);setContactReadiness(new Map());setError('');setPreviewBusy(true);
     try{
       validateBillingTemplates(templates);
@@ -163,6 +169,26 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           priorStages.set(stage.invoice_id, stage.last_stage_offset);
         }
       }
+      const { data: savedAccounts, count: savedCount, error: savedError } = await supabase.rpc(
+        'billing_reminder_account_dry_run',
+        { p_organization_id: organizationId, p_invoice_ids: matchingInvoices.map(invoice => invoice.id) },
+        { count: 'exact' },
+      );
+      if (!isCurrent()) return;
+      if (!savedError && Array.isArray(savedAccounts) && savedCount === savedAccounts.length) {
+        const requested = new Set(matchingInvoices.map(invoice => invoice.id));
+        try {
+          if (savedAccounts.every(account => Array.isArray(account.invoice_ids) && account.invoice_ids.length > 0
+            && account.invoice_ids.every((id: string) => requested.has(id))
+            && draftPreviewBalanceCents(account.amount_due) > 0
+            && ['internal-review', 'cadence-hold', 'history-unavailable', 'timing-clear'].includes(account.outcome))) {
+            setSavedRun(savedAccounts);
+          }
+        } catch {
+          setSavedRun(null);
+        }
+      }
+
       setHeldInvoices(holdCandidates.filter(invoice => heldInvoiceIds.has(invoice.id)));
       setPreviewDate(asOf);
       setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},previewInvoices.filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:priorStages.get(i.id) ?? null})),history,asOf));
@@ -347,8 +373,25 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           </li>)}
         </ul>
       </section>}
-      {accountPreview?.length === 0 && <p role="status" className="text-sm text-gray-600">No eligible invoices match this preview.</p>}
-      {accountPreview && accountPreview.length > 0 && <div className="rounded border p-3 space-y-2">
+      {accountPreview && <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={showSavedRun} onChange={event => setShowSavedRun(event.target.checked)} />
+        Use saved rules
+      </label>}
+      {accountPreview && showSavedRun && <section aria-label="Saved reminder dry run" className="rounded border p-3 text-sm">
+        {savedRun === null ? <p>Saved-rule results are unavailable for this preview.</p>
+          : savedRun.length === 0 ? <p>No accounts matched the saved rules.</p>
+          : <ul className="space-y-2">{savedRun.map(account => <li key={account.contact_id}>
+            {account.invoice_ids.length} invoice(s) · {formatReminderBalance(draftPreviewBalanceCents(account.amount_due))}
+            {' · '}Stage {account.stage_offset} · {account.as_of} · {
+              account.outcome === 'internal-review' ? 'Staff review required'
+                : account.outcome === 'cadence-hold' ? 'Minimum interval has not elapsed'
+                : account.outcome === 'history-unavailable' ? 'Reminder history unavailable'
+                : 'Timing checks passed'
+            }
+          </li>)}</ul>}
+      </section>}
+      {!showSavedRun && accountPreview?.length === 0 && <p role="status" className="text-sm text-gray-600">No eligible invoices match this preview.</p>}
+      {!showSavedRun && accountPreview && accountPreview.length > 0 && <div className="rounded border p-3 space-y-2">
         {portalInvoiceAvailability !== 'enabled' && <p role="status" className="text-sm text-amber-900">
           {portalInvoiceAvailability === 'disabled'
             ? 'Customer portal invoices are turned off for this dealer.'
