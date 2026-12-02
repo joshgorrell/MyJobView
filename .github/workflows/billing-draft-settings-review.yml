@@ -14,7 +14,7 @@ on:
       - 'tests/billing/cadence.mjs'
       - 'tests/billing/templates.mjs'
       - 'tests/billing/composed.mjs'
-      - 'supabase/migrations/**/\*billing_reminder\*.sql'
+      - 'supabase/migrations/*billing_reminder*.sql'
       - 'tests/billing/draft-settings-database.mjs'
       - '.github/workflows/billing-draft-settings-review.yml'
 jobs:
