@@ -89,6 +89,7 @@ export default function TellUsModal({ isOpen, onClose }: TellUsModalProps) {
   const { user, profile, companySettings } = useAuth();
   const [mobileViewport, setMobileViewport] = useState<{ height: number; top: number } | null>(null);
   const messageRef = useRef<HTMLTextAreaElement | null>(null);
+  const requestRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [feedbackType, setFeedbackType] = useState<FeedbackType>('bug');
   const [message, setMessage] = useState('');
@@ -139,6 +140,7 @@ export default function TellUsModal({ isOpen, onClose }: TellUsModalProps) {
   if (!isOpen) return null;
 
   const reset = () => {
+    requestRef.current = null;
     setFeedbackType('bug');
     setMessage('');
     setFiles([]);
@@ -205,7 +207,12 @@ export default function TellUsModal({ isOpen, onClose }: TellUsModalProps) {
         content: await fileToBase64(file),
       })));
 
+      const fingerprint = JSON.stringify([user.id, profile.organization_id, feedbackType, message.trim(), attachments]);
+      if (requestRef.current?.fingerprint !== fingerprint) {
+        requestRef.current = { fingerprint, key: crypto.randomUUID() };
+      }
       const { error: invokeError } = await supabase.functions.invoke('send-mjv-feedback', {
+        headers: { 'X-Tell-Us-Request-Key': requestRef.current.key },
         body: {
           type: feedbackType,
           message: message.trim(),
@@ -222,6 +229,7 @@ export default function TellUsModal({ isOpen, onClose }: TellUsModalProps) {
 
       if (invokeError) throw invokeError;
 
+      requestRef.current = null;
       setSuccess(true);
       setMessage('');
       setFiles([]);
