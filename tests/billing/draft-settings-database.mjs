@@ -355,7 +355,23 @@ await assert.rejects((async () => {
   await db.exec('set role authenticated');
   await confirm();
 })(), { code: '42501' });
+await db.exec('reset role');
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202154500_billing_reminder_store_acknowledgment.sql', import.meta.url), 'utf8'));
+const storeAcknowledgment = (dealer = org, date = today, id = deliveryId) =>
+  db.query('select billing_reminder_store_acknowledgment($1,$2,$3,$4,$5) as stored',
+    [dealer, contact, date, id, sentAt]);
+await db.exec('set role authenticated');
+await assert.rejects(storeAcknowledgment(), { code: '42501' });
 await db.exec('set role service_role');
+assert.equal((await storeAcknowledgment(other)).rows[0].stored, false);
+assert.equal((await storeAcknowledgment(org, yesterday)).rows[0].stored, false);
+assert.equal((await storeAcknowledgment()).rows[0].stored, true);
+assert.equal((await storeAcknowledgment()).rows[0].stored, true);
+assert.equal((await storeAcknowledgment(org, today, differentDelivery)).rows[0].stored, false);
+const storedAcknowledgments = await db.query(
+  'select acknowledged_delivery_id from billing_reminder_delivery_queue where confirmed_delivery_id is null and acknowledged_delivery_id is not null');
+assert.deepEqual(storedAcknowledgments.rows, [{ acknowledged_delivery_id: deliveryId }]);
+assert.equal((await confirm(org, contact, today, differentDelivery)).rows[0].confirmed, false);
 assert.equal((await confirm(other)).rows[0].confirmed, false);
 assert.equal((await confirm(org, contact, yesterday)).rows[0].confirmed, false);
 assert.equal((await confirm()).rows[0].confirmed, true);
