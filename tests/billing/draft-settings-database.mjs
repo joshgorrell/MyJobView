@@ -277,5 +277,49 @@ for (const role of ['anon', 'authenticated']) {
   await assert.rejects(db.query('select * from billing_reminder_delivery_queue'), { code: '42501' });
   await assert.rejects(enqueue(org, contact, '2026-12-04'), { code: '42501' });
 }
+await db.exec('reset role');
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202144500_billing_reminder_queue_recheck.sql', import.meta.url), 'utf8'));
+await db.query('delete from billing_reminder_delivery_queue');
+const [{ today, yesterday }] = (await db.query(`select
+  timezone('America/Chicago', now())::date::text as today,
+  (timezone('America/Chicago', now())::date - 1)::text as yesterday`)).rows;
+const recheck = (dealer = org, account = contact, date = today) =>
+  db.query('select * from billing_reminder_queue_recheck($1,$2,$3)', [dealer, account, date]);
+await db.exec('set role service_role');
+assert.deepEqual((await recheck()).rows, []);
+await enqueue(org, contact, today);
+await enqueue(org, contact, yesterday);
+assert.deepEqual((await recheck(org, contact, yesterday)).rows, []);
+assert.deepEqual((await recheck(other, contact)).rows, []);
+assert.deepEqual((await recheck()).rows, []); // Internal review stage.
+await db.exec('reset role');
+await db.query('update billing_reminder_drafts set templates=$1 where organization_id=$2',
+  [JSON.stringify([{offset:30,subject:'Reminder',body:'Balance due'}]),org]);
+await db.exec('set role service_role');
+assert.deepEqual((await recheck()).rows, []); // Cadence hold.
+await db.exec('reset role');
+await db.query("update billing_reminder_confirmed_history set sent_at=now()-interval '45 days' where organization_id=$1",[org]);
+await db.query('update invoices set amount_due=23.45 where id=$1',[priorInvoice]);
+await db.exec('set role service_role');
+assert.deepEqual((await recheck()).rows, [{
+  invoice_ids:[priorInvoice], amount_due:'23.45', stage_offset:30,
+  template_subject:'Reminder', template_body:'Balance due',
+}]); // Existing invoice hold excludes secondInvoice.
+await db.exec('reset role');
+await pause(org, contact);
+await db.exec('set role service_role');
+assert.deepEqual((await recheck()).rows, []);
+await db.exec('reset role');
+await resume(org, contact);
+await db.query("insert into pending_payments values ($1,$2,'invoice','awaiting_payment')",[org,contact]);
+await db.exec('set role service_role');
+assert.deepEqual((await recheck()).rows, []);
+await db.exec('reset role');
+await db.query('delete from pending_payments where organization_id=$1 and contact_id=$2',[org,contact]);
+await db.query("update invoices set amount_due=0,status='paid' where id=$1",[priorInvoice]);
+await db.exec('set role service_role');
+assert.deepEqual((await recheck()).rows, []);
+await db.exec('set role authenticated');
+await assert.rejects(recheck(), { code: '42501' });
 await db.close();
 console.log('Billing draft migration and role fixture passed');
