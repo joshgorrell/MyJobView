@@ -16,7 +16,7 @@ export function composeBillingDraftPreview(settings: DraftPreviewSettings, invoi
   return applyAccountReminderCadence(candidates,history,asOf,settings.minimumDays).map(candidate=>{
     const template=stages.get(candidate.stage);
     if(!template)throw new Error('Missing stage template');
-    return {...candidate, messagePreview:renderBillingTemplatePreview(template,'Sample Customer',candidate.balanceCents), deliveryAuthorized:false as const};
+    return {...candidate, requiresInternalReview: candidate.stage >= 60, messagePreview:renderBillingTemplatePreview(template,'Sample Customer',candidate.balanceCents), deliveryAuthorized:false as const};
   });
 }
 
