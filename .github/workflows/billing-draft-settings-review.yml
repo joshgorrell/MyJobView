@@ -2,6 +2,8 @@ name: Billing draft settings review
 on:
   pull_request:
     paths:
+      - 'supabase/functions/billing-reminder-webhook/index.ts'
+      - 'supabase/config.toml'
       - 'src/lib/billingReminderPreview.ts'
       - 'src/lib/billingReminderTemplates.ts'
       - 'src/lib/billingDraftPreview.ts'
@@ -38,3 +40,7 @@ jobs:
       - run: npm ci
       - run: node --test tests/billing/cadence.mjs tests/billing/templates.mjs tests/billing/composed.mjs tests/billing/delivery.mjs
       - run: node tests/billing/draft-settings-database.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check supabase/functions/billing-reminder-webhook/index.ts
