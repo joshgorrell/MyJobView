@@ -97,6 +97,10 @@ export function applyAccountReminderCadence(
     const key = JSON.stringify([candidate.organizationId, candidate.contactId]);
     const last = records.get(key);
     const reason = last === undefined ? 'history-unavailable' : last !== null && currentDay - last < minimumDays ? 'cadence-hold' : 'preview-ready';
-    return {...candidate, reason};
+    const cadenceHoldUntil = reason === 'cadence-hold' && typeof last === 'number'
+      ? new Date((last + minimumDays) * 86400000).toISOString().slice(0, 10)
+      : null;
+    if (cadenceHoldUntil) dayNumber(cadenceHoldUntil);
+    return {...candidate, reason, cadenceHoldUntil};
   });
 }
