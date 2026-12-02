@@ -6,6 +6,8 @@ on:
       - 'src/lib/billingReminderTemplates.ts'
       - 'src/lib/billingDraftPreview.ts'
       - 'src/components/Admin/BillingReminderDraftEditor.tsx'
+      - 'supabase/functions/_shared/billing-reminder-delivery.ts'
+      - 'tests/billing/delivery.mjs'
       - 'tests/billing/cadence.mjs'
       - 'tests/billing/templates.mjs'
       - 'tests/billing/composed.mjs'
@@ -34,5 +36,5 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: node --test tests/billing/cadence.mjs tests/billing/templates.mjs tests/billing/composed.mjs
+      - run: node --test tests/billing/cadence.mjs tests/billing/templates.mjs tests/billing/composed.mjs tests/billing/delivery.mjs
       - run: node tests/billing/draft-settings-database.mjs
