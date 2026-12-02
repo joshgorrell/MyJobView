@@ -304,3 +304,19 @@ await vm.runInContext(handler('handleCreateArea', addAst) + '; handleCreateArea(
 assert.equal(roomSearch, 'Garage');
 assert.deepEqual(Array.from(roomSelection), ['living', 'office', 'patio']);
 assert.equal(createdRooms.length, 2);
+
+const renameNotices = [];
+const staleRenameContext = vm.createContext({
+  editingAreaId: 'removed-area', editingAreaName: 'Patio',
+  proposalId: 'proposal', areaMutationLock: {current:false},
+  setCreatingArea() {},
+  notify(message) { renameNotices.push(message); },
+  setLocalRooms() { assert.fail('A missing room must not update the picker'); },
+  supabase: {from() {
+    return {update() {return this;}, eq() {return this;}, select() {return this;},
+      async maybeSingle() {return {data:null, error:null};}};
+  }},
+});
+await vm.runInContext(handler('handleRenameArea', addAst) + '; handleRenameArea()', staleRenameContext);
+assert.match(renameNotices[0], /area could not be found or updated/);
+assert.equal(staleRenameContext.areaMutationLock.current, false);
