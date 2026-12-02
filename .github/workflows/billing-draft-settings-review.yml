@@ -1,5 +1,6 @@
 name: Billing draft settings review
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'supabase/functions/billing-reminder-webhook/index.ts'
