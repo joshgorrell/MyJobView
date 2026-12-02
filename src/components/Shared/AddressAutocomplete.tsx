@@ -18,6 +18,7 @@ interface AddressAutocompleteProps {
   placeholder?: string;
   className?: string;
   required?: boolean;
+  maxLength?: number;
 }
 
 export function AddressAutocomplete({
@@ -25,7 +26,8 @@ export function AddressAutocomplete({
   onChange,
   placeholder = 'Enter address',
   className = '',
-  required = false
+  required = false,
+  maxLength
 }: AddressAutocompleteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const onChangeRef = useRef(onChange);
@@ -212,6 +214,7 @@ export function AddressAutocomplete({
       placeholder={placeholder}
       className={className}
       required={required}
+      maxLength={maxLength}
       autoComplete="street-address"
     />
   );
