@@ -375,8 +375,26 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   return (
     <div className="w-full">
       <div className="mb-3 space-y-2">
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-          <div className="relative flex-1 min-w-0 basis-full sm:basis-auto">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-lg font-semibold text-primary">Contacts</h1>
+          {canEdit ? (
+            <button
+              onClick={() => setShowContactForm(true)}
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-1.5 text-sm bg-blue-600 text-primary rounded-md hover:bg-blue-700 active:bg-blue-800 transition-colors font-medium flex-shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">New Contact</span>
+              <span className="sm:hidden">New</span>
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-1 px-3 py-1.5 text-muted text-xs bg-surface rounded-md flex-shrink-0">
+              <Lock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">View Only</span>
+            </div>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
             {searchLoading ? (
               <div className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
             ) : (
@@ -581,21 +599,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
               </section>
             </>}
           </div>
-          {canEdit ? (
-            <button
-              onClick={() => setShowContactForm(true)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-1.5 text-sm bg-blue-600 text-primary rounded-md hover:bg-blue-700 active:bg-blue-800 transition-colors font-medium flex-shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">New Contact</span>
-              <span className="sm:hidden">New</span>
-            </button>
-          ) : (
-            <div className="inline-flex items-center gap-1 px-3 py-1.5 text-muted text-xs bg-surface rounded-md flex-shrink-0">
-              <Lock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">View Only</span>
-            </div>
-          )}
+
         </div>
         <div className="text-xs text-muted" aria-live="polite">{viewFilter === 'my' ? 'My contacts' : 'All contacts'} · {typeFilter === 'all' ? 'All types' : typeFilter} {temperatureFilter !== 'all' ? '· ' + temperatureFilter.replace('_', ' ') : ''}</div>
       </div>
