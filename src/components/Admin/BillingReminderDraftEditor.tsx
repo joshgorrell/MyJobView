@@ -23,6 +23,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [savedRun, setSavedRun] = useState<{
     contact_id: string; invoice_ids: string[]; amount_due: number | string;
     stage_offset: number; as_of: string; outcome: string;
+    message: { subject: string; body: string };
   }[] | null>(null);
   const [showSavedRun, setShowSavedRun] = useState(false);
   const [previewBusy,setPreviewBusy]=useState(false);
@@ -170,7 +171,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         }
       }
       const { data: savedAccounts, count: savedCount, error: savedError } = await supabase.rpc(
-        'billing_reminder_account_dry_run',
+        'billing_reminder_message_dry_run',
         { p_organization_id: organizationId, p_invoice_ids: matchingInvoices.map(invoice => invoice.id) },
         { count: 'exact' },
       );
@@ -182,7 +183,14 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
             && account.invoice_ids.every((id: string) => requested.has(id))
             && draftPreviewBalanceCents(account.amount_due) > 0
             && ['internal-review', 'cadence-hold', 'history-unavailable', 'timing-clear'].includes(account.outcome))) {
-            setSavedRun(savedAccounts);
+            setSavedRun(savedAccounts.map(account => ({
+              ...account,
+              message: renderBillingTemplatePreview(
+                { offset: account.stage_offset, subject: account.template_subject, body: account.template_body },
+                'Sample Customer',
+                draftPreviewBalanceCents(account.amount_due),
+              ),
+            })));
           }
         } catch {
           setSavedRun(null);
@@ -388,6 +396,11 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
                 : account.outcome === 'history-unavailable' ? 'Reminder history unavailable'
                 : 'Timing checks passed'
             }
+            <details className="mt-1">
+              <summary className="cursor-pointer">Preview saved message</summary>
+              <p className="font-medium">{account.message.subject}</p>
+              <p className="whitespace-pre-wrap">{account.message.body}</p>
+            </details>
           </li>)}</ul>}
       </section>}
       {!showSavedRun && accountPreview?.length === 0 && <p role="status" className="text-sm text-gray-600">No eligible invoices match this preview.</p>}
