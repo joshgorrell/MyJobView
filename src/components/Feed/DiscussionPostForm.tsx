@@ -24,7 +24,7 @@ export function DiscussionPostForm({ onSuccess }: DiscussionPostFormProps) {
   const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [suggestions, setSuggestions] = useState<Array<{ type: 'user' | 'lead'; username: string; name: string; id: string }>>([]);
+  const [suggestions, setSuggestions] = useState<Array<{ type: 'user'; username: string; name: string; id: string }>>([]);
   const [cursorPosition, setCursorPosition] = useState(0);
   const [route, setRoute] = useState<FlowTarget | null>(null);
   const [routeToken, setRouteToken] = useState('');
@@ -53,35 +53,15 @@ export function DiscussionPostForm({ onSuccess }: DiscussionPostFormProps) {
 
   async function loadSuggestions(search: string) {
     try {
-      const [usersResult, leadsResult] = await Promise.all([
-        supabase
-          .from('profiles')
-          .select('id, username, full_name')
-          .ilike('username', `${search}%`)
-          .eq('is_active', true)
-          .limit(5),
-        supabase
-          .from('leads')
-          .select('id, username, contact_name')
-          .ilike('username', `${search}%`)
-          .limit(5),
-      ]);
-
-      const userSuggestions = (usersResult.data || []).map(u => ({
-        type: 'user' as const,
-        username: u.username,
-        name: u.full_name,
-        id: u.id,
-      }));
-
-      const leadSuggestions = (leadsResult.data || []).map(l => ({
-        type: 'lead' as const,
-        username: l.username,
-        name: l.contact_name,
-        id: l.id,
-      }));
-
-      setSuggestions([...userSuggestions, ...leadSuggestions]);
+      if (!profile?.organization_id) return;
+      const { data } = await supabase.from('profiles')
+        .select('id, username, full_name')
+        .eq('organization_id', profile.organization_id)
+        .eq('is_active', true)
+        .ilike('username', `${search}%`).limit(5);
+      setSuggestions((data || []).filter(u => u.username).map(u => ({
+        type: 'user' as const, username: u.username, name: u.full_name, id: u.id,
+      })));
       setShowSuggestions(true);
     } catch (error) {
       console.error('Error loading suggestions:', error);
@@ -131,7 +111,7 @@ export function DiscussionPostForm({ onSuccess }: DiscussionPostFormProps) {
 
     setLoading(true);
     try {
-      const { userMentions, leadMentions } = await resolveMentions(content, supabase);
+      const { userMentions, leadMentions } = await resolveMentions(content, supabase, profile.organization_id);
       const hashtags = parseHashtags(content);
 
       let assignedToId = null;
@@ -274,12 +254,12 @@ export function DiscussionPostForm({ onSuccess }: DiscussionPostFormProps) {
         onSelect={(e) => setCursorPosition((e.target as HTMLTextAreaElement).selectionStart)}
         onClick={(e) => setCursorPosition((e.target as HTMLTextAreaElement).selectionStart)}
         onKeyUp={(e) => setCursorPosition((e.target as HTMLTextAreaElement).selectionStart)}
-        placeholder="Write your message… Use @ to mention someone or # to link a job."
+        placeholder="Write your message… Use @ to mention staff or # to link a contact or job."
         rows={5}
         className="w-full min-h-40 resize-y rounded-xl border border-slate-600 bg-slate-900/70 px-4 py-4 text-slate-100 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
       />
 
-      <div className="-mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400"><span>@ Mention a person &nbsp; · &nbsp; # Link a job</span><span>{content.length} characters</span></div>
+      <div className="-mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400"><span>@ Mention staff &nbsp; · &nbsp; # Link a contact or job</span><span>{content.length} characters</span></div>
 
       {tag?.symbol === '#' && <div className="flow flow-tag-results" role="listbox" aria-label="Matching customers and jobs">{choices.filter(c => c.kind !== 'person').map((choice, index) => <button type="button" role="option" aria-selected={index === highlight} key={`${choice.kind}:${choice.id}`} onClick={() => chooseRoute(choice as FlowTarget)}>{choice.label} · {choice.kind.replace('_', ' ')}</button>)}</div>}
       {route && <p className="text-sm text-blue-700 my-2">Posting to {route.label} <button type="button" onClick={() => { setRoute(null); setRouteToken(''); }}>Remove</button></p>}
