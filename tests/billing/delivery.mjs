@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  billingReminderAcknowledgmentFromResendEvent, billingReminderCorrelationTag,
   BillingReminderConfirmationError, deliverClaimedBillingReminder, reconcileBillingReminderDelivery,
 } from '../../supabase/functions/_shared/billing-reminder-delivery.ts';
 
@@ -81,4 +82,20 @@ test('storage failure retains the acknowledgment and prevents confirmation', asy
     confirm: assert.fail,
   }), error => error instanceof BillingReminderConfirmationError &&
     error.acknowledgment === acknowledgment && error.cause === failure);
+});
+
+test('a verified Resend sent event must match the full billing intent', () => {
+  const deliveryId = '56761188-7520-42d8-8898-ff6fc54ce618';
+  const sentAt = '2026-12-02T15:00:00.000123+00:00';
+  const event = {
+    type: 'email.sent',
+    created_at: sentAt,
+    data: { email_id: deliveryId, tags: { billing_reminder_intent: billingReminderCorrelationTag(intent) } },
+  };
+  const read = event => billingReminderAcknowledgmentFromResendEvent(intent, event);
+  assert.deepEqual(read(event), { deliveryId, sentAt });
+  assert.equal(read({ ...event, type: 'email.delivered' }), null);
+  assert.equal(read({ ...event, created_at: '2026-12-02' }), null);
+  assert.equal(read({ ...event, data: { ...event.data, email_id: 'bad-id' } }), null);
+  assert.equal(billingReminderAcknowledgmentFromResendEvent({ ...intent, organizationId: 'other' }, event), null);
 });

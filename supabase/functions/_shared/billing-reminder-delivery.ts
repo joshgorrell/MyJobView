@@ -62,3 +62,27 @@ export class BillingReminderConfirmationError extends Error {
     this.acknowledgment = acknowledgment;
   }
 }
+
+export function billingReminderCorrelationTag(intent: ReminderIntent): string {
+  return `${intent.organizationId}_${intent.contactId}_${intent.cadenceDate}`;
+}
+
+/** Map an already verified Resend event to the acknowledgment for this intent. */
+export function billingReminderAcknowledgmentFromResendEvent(
+  intent: ReminderIntent,
+  event: unknown,
+): DeliveryAcknowledgment | null {
+  if (!event || typeof event !== 'object') return null;
+  const { type, created_at: sentAt, data } = event as Record<string, unknown>;
+  if (type !== 'email.sent' || typeof sentAt !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(sentAt) ||
+    !Number.isFinite(Date.parse(sentAt)) || !data || typeof data !== 'object') return null;
+
+  const { email_id: deliveryId, tags } = data as Record<string, unknown>;
+  if (typeof deliveryId !== 'string' ||
+    !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(deliveryId) ||
+    !tags || typeof tags !== 'object' ||
+    (tags as Record<string, unknown>).billing_reminder_intent !== billingReminderCorrelationTag(intent)) return null;
+
+  return { deliveryId, sentAt };
+}
