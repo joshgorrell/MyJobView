@@ -52,6 +52,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         .eq('portal_visible', true)
         .in('status', ['submitted', 'sent', 'partial', 'overdue'])
         .gt('amount_due', 0)
+        .lte('invoice_date', asOf)
         .lte('due_date', cutoff)
         .is('security_billing_cycle_id', null)
         .not('contact_id', 'is', null);

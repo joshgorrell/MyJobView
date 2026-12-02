@@ -96,3 +96,5 @@ assert.match(editor, /const canFilterReview = !previewInvoiceNumber\.trim\(\)/);
 assert.match(editor, /function invalidateDraftPreview\(\) \{\s*previewRequest\.current\+\+/);
 assert.match(editor, /invalidateDraftPreview\(\);setDays\(/);
 assert.match(editor, /templates\.length >= 32 \|\| \(templates\[templates\.length - 1\]\?\.offset \?\? -1\) >= 365/);
+
+assert.match(editor, /\.lte\('invoice_date', asOf\)\s*\.lte\('due_date', cutoff\)/);
