@@ -116,6 +116,7 @@ export default function AddItemToAreasModal({
   const areaQuery = newAreaName.trim().toLowerCase();
   const matchingAreas = localRooms.filter(room => room.name.toLowerCase().includes(areaQuery));
   const exactArea = localRooms.find(room => room.name.trim().toLowerCase() === areaQuery);
+  const areaMutationLock = useRef(false);
   const [creatingArea, setCreatingArea] = useState(false);
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
   const [editingAreaName, setEditingAreaName] = useState('');
@@ -294,12 +295,13 @@ export default function AddItemToAreasModal({
   }
 
   async function handleCreateArea() {
-    if (!newAreaName.trim() || creatingArea) return;
+    if (!newAreaName.trim() || areaMutationLock.current) return;
     if (exactArea) {
       setSelectedRooms(previous => new Set([...previous, exactArea.id]));
       setNewAreaName('');
       return;
     }
+    areaMutationLock.current = true;
     setCreatingArea(true);
     try {
       const { data: prop, error: proposalError } = await supabase.from('proposals').select('organization_id').eq('id', proposalId).single();
@@ -319,12 +321,14 @@ export default function AddItemToAreasModal({
     } catch (err: any) {
       notify('Failed to create area: ' + err.message, { theme: 'violet', tone: 'error' });
     } finally {
+      areaMutationLock.current = false;
       setCreatingArea(false);
     }
   }
 
   async function handleRenameArea() {
-    if (!editingAreaId || !editingAreaName.trim()) return;
+    if (!editingAreaId || !editingAreaName.trim() || areaMutationLock.current) return;
+    areaMutationLock.current = true;
     setCreatingArea(true);
     try {
       const { error } = await supabase.from('proposal_rooms').update({ name: editingAreaName.trim() })
@@ -338,6 +342,7 @@ export default function AddItemToAreasModal({
     } catch (err: any) {
       notify('Failed to rename area: ' + err.message, { theme: 'violet', tone: 'error' });
     } finally {
+      areaMutationLock.current = false;
       setCreatingArea(false);
     }
   }
