@@ -31,5 +31,5 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check supabase/functions/billing-reminder-webhook/index.ts
-      - run: deno test tests/billing/resend-signature.test.ts
+      - run: deno check --node-modules-dir=none supabase/functions/billing-reminder-webhook/index.ts
+      - run: deno test --node-modules-dir=none tests/billing/resend-signature.test.ts
