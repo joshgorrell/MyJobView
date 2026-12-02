@@ -29,6 +29,7 @@ interface Contact {
 }
 
 interface ReviewRequest {
+  review_url?: string | null;
   id: string;
   contact_id: string;
   sent_by: string;
@@ -687,12 +688,12 @@ export default function ReviewsView() {
   }
 
   async function resendReviewRequest(request: ReviewRequest) {
-    if (!canRequestGoogleReviews || !REVIEW_URL) { toast.warning('Configure a Google review link first.'); return; }
+    if (!canRequestGoogleReviews || !request.review_url) { toast.warning('Original review link unavailable. Send a new request instead.'); return; }
     toast.confirm('Resend review request to this customer?', async () => {
       setSending(true);
       try {
         const requestBody: any = {
-          reviewUrl: REVIEW_URL
+          reviewUrl: request.review_url, resendId: request.id
         };
 
         if (request.contact_id && request.contacts) {
@@ -860,7 +861,7 @@ export default function ReviewsView() {
         {activeTab === 'dashboard' && canManageCustomerFeedback && <button type="button" onClick={() => { setGoogleOnlyMode(false); setLifecycleType('manual'); setSendMethod('satisfaction'); setActiveTab('send'); }} className="ml-auto min-h-11 rounded-lg border border-gray-600 px-3 text-sm font-semibold text-white hover:bg-gray-800">Request feedback</button>}
         {canRequestGoogleReviews && <button type="button" onClick={() => { setReviewExpanded(false); setQrLarge(false); setReviewOpen(true); }} className="inline-flex min-h-11 max-w-full items-center justify-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-gray-950 hover:bg-amber-300 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm"><Star className="h-4 w-4" />Ask for a Google Review</button>}
       </header>
-      {canRequestGoogleReviews && <dialog ref={reviewDialog} onCancel={() => setReviewOpen(false)} onClose={() => setReviewOpen(false)} aria-labelledby="quick-review-title" className="m-auto w-[calc(100%-2rem)] max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-gray-700 bg-gray-900 p-4 text-white backdrop:bg-black/70">
+      {canRequestGoogleReviews && <dialog ref={reviewDialog} onCancel={() => setReviewOpen(false)} onClose={() => setReviewOpen(false)} aria-labelledby="quick-review-title" className="m-auto w-[calc(100%_-_2rem)] max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-gray-700 bg-gray-900 p-4 text-white backdrop:bg-black/70">
         <div className="flex items-center justify-between gap-2"><h2 id="quick-review-title" className="font-bold text-lg">Ask for a Google Review</h2><button type="button" aria-label="Close review popup" onClick={() => setReviewOpen(false)} className="min-h-11 min-w-11"><X className="mx-auto h-5 w-5" /></button></div>
         {reviewLocations.length > 1 && <label className="block text-sm mt-2">Review location<select value={reviewLocationId} onChange={e => setReviewLocationId(e.target.value)} className="block w-full rounded-lg bg-gray-800 p-3 mt-1">{reviewLocations.map(o => <option key={o.id} value={o.id}>{o.office_name}</option>)}</select></label>}
         {REVIEW_URL ? <div className="space-y-3 mt-3">
@@ -914,7 +915,7 @@ export default function ReviewsView() {
           <div className="bg-gray-800 rounded-lg p-4 sm:p-6 border border-gray-700">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between mb-5">
               <div><h2 className="text-xl font-bold text-white">{googleOnlyMode ? 'Ask for a Google Review' : 'Ask About Their Experience'}</h2></div>
-              {googleOnlyMode && canRequestGoogleReviews && qrCodeUrl && <div className="flex items-center gap-3 rounded-xl border border-gray-700 bg-gray-900/70 p-3 lg:shrink-0"><img src={qrCodeUrl} alt="Google review QR code" className="w-24 h-24 shrink-0 rounded bg-white p-1" /><div><div className="font-semibold text-white text-sm">Scan to review</div><div className="text-xs text-gray-400 mt-1 max-w-40">Customer scans this from your screen.</div></div></div>}
+              {googleOnlyMode && <button type="button" onClick={() => { setReviewExpanded(false); setReviewOpen(true); }} className="min-h-11 rounded-lg border border-gray-600 px-3 text-sm">Back to review link</button>}
             </div>
             {!googleOnlyMode && <div className="mb-5 flex items-center justify-between gap-3"><h3 className="text-base font-semibold text-amber-200">{jobReviewEmails.find(email => email.type === lifecycleType)?.title}</h3><button type="button" onClick={() => setActiveTab('dashboard')} className="min-h-11 rounded-lg border border-gray-600 px-3 text-sm text-gray-300">Back to emails</button></div>}
 

@@ -1,3 +1,4 @@
+import { resolveReviewDestination } from '../_shared/google-review-destination.mjs';
 import { sendSystemEmail } from '../_shared/system-email.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import { getCompanySettings } from '../_shared/emailTemplates.ts';
@@ -134,8 +135,10 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { contactId, email, name, reviewUrl, personalNote, customSubject, previewOnly = false } = await req.json();
+    const { contactId, email, name, reviewUrl, personalNote, customSubject, resendId, previewOnly = false } = await req.json();
 
+    const destination = await resolveReviewDestination(supabaseAdmin, user.id, reviewUrl, resendId);
+    if (!destination) return new Response(JSON.stringify({error:'Review destination not authorized'}), {status:403,headers:{...corsHeaders,'Content-Type':'application/json'}});
     if (!reviewUrl) {
       return new Response(JSON.stringify({ error: 'Review URL required' }), {
         status: 400,
@@ -157,6 +160,7 @@ Deno.serve(async (req: Request) => {
         .from('contacts')
         .select('contact_name, full_name, first_name, last_name, email, company_name')
         .eq('id', contactId)
+        .eq('organization_id', destination.organizationId)
         .single();
 
       if (contactError) {
@@ -233,6 +237,8 @@ Deno.serve(async (req: Request) => {
     const { data: reviewRecord, error: insertError } = await supabaseAdmin
       .from('review_requests')
       .insert({
+        organization_id: destination.organizationId,
+        review_url: destination.url,
         contact_id: contactId || null,
         sent_by: user.id,
         method: 'email',
