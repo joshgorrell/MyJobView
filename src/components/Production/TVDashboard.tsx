@@ -65,7 +65,7 @@ async function loadProductionSnapshot(orgId: string) {
     supabase.from('organizations').select('name, logo_url').eq('id', orgId).maybeSingle(),
     supabase.from('daily_clock_entries')
       .select('technician_id, clock_in, profiles:technician_id!inner(first_name, last_name)')
-      .eq('profiles.organization_id', orgId).is('clock_out', null).order('clock_in'),
+      .eq('organization_id', orgId).eq('profiles.organization_id', orgId).is('clock_out', null).order('clock_in'),
     supabase.from('work_orders').select('work_order_number, assigned_to, status')
       .eq('organization_id', orgId).in('status', ['in_progress', 'traveling', 'on_site'])
       .order('updated_at', { ascending: false }),
@@ -74,8 +74,8 @@ async function loadProductionSnapshot(orgId: string) {
     supabase.from('service_requests').select('id, created_at', { count: 'exact' })
       .eq('organization_id', orgId).eq('status', 'open').is('work_order_id', null)
       .order('created_at').limit(7),
-    supabase.from('punchlist_tasks').select('id, created_at, projects!inner(id)', { count: 'exact' })
-      .eq('projects.organization_id', orgId).in('status', ['pending', 'submitted', 'in_progress'])
+    supabase.from('punchlist_tasks').select('id, created_at', { count: 'exact' })
+      .eq('organization_id', orgId).in('status', ['pending', 'submitted', 'in_progress'])
       .order('created_at').limit(7),
     supabase.from('projects').select('id, project_number, status, created_at', { count: 'exact' })
       .eq('organization_id', orgId).not('status', 'in', CLOSED_PROJECT)
@@ -83,9 +83,11 @@ async function loadProductionSnapshot(orgId: string) {
     supabase.rpc('production_tv_service_schedule_average').single(),
   ]);
 
-  for (const result of [org, clocks, active, current, previous, service, punch, projects, wait]) {
-    if (result.error) throw result.error;
+  const sources = { org, clocks, active, current, previous, service, punch, projects };
+  for (const [source, result] of Object.entries(sources)) {
+    if (result.error) throw new Error(`Production TV ${source}: ${result.error.message}`);
   }
+  if (wait.error) console.warn('Production TV scheduling average unavailable:', wait.error.message);
 
   const techs = new Map<string, Tech>();
   for (const entry of clocks.data || []) {
