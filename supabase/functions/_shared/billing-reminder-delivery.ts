@@ -86,3 +86,56 @@ export function billingReminderAcknowledgmentFromResendEvent(
 
   return { deliveryId, sentAt };
 }
+
+type ReminderAcknowledgmentRpc = (
+  name: 'billing_reminder_store_acknowledgment' | 'billing_reminder_confirm_delivery',
+  args: {
+    p_organization_id: string;
+    p_contact_id: string;
+    p_cadence_date: string;
+    p_delivery_id: string;
+    p_sent_at: string;
+  },
+) => PromiseLike<{ data: unknown; error: unknown }>;
+
+/** Process an already signature-verified event. This path only writes acknowledgment and history. */
+export async function reconcileVerifiedResendBillingReminder(
+  event: unknown,
+  rpc: ReminderAcknowledgmentRpc,
+): Promise<'ignored' | 'confirmed'> {
+  if (!event || typeof event !== 'object') return 'ignored';
+  const notification = event as { type?: unknown; data?: { tags?: Record<string, unknown> } };
+  const correlation = notification.data?.tags?.billing_reminder_intent;
+  if (notification.type !== 'email.sent' || typeof correlation !== 'string') return 'ignored';
+
+  const [organizationId, contactId, cadenceDate, trailing] = correlation.split('_');
+  const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+  if (trailing !== undefined || !uuid.test(organizationId) || !uuid.test(contactId) ||
+    !cadenceDate || !/^\d{4}-\d{2}-\d{2}$/.test(cadenceDate)) return 'ignored';
+  const parsedDate = new Date(cadenceDate);
+  if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== cadenceDate) {
+    return 'ignored';
+  }
+
+  const intent = { organizationId, contactId, cadenceDate };
+  const acknowledgment = billingReminderAcknowledgmentFromResendEvent(intent, event);
+  if (!acknowledgment) return 'ignored';
+
+  const args = {
+    p_organization_id: organizationId,
+    p_contact_id: contactId,
+    p_cadence_date: cadenceDate,
+    p_delivery_id: acknowledgment.deliveryId,
+    p_sent_at: acknowledgment.sentAt,
+  };
+  const write = async (name: Parameters<ReminderAcknowledgmentRpc>[0]) => {
+    const { data, error } = await rpc(name, args);
+    if (error) throw error;
+    return data === true;
+  };
+  await reconcileBillingReminderDelivery(intent, acknowledgment, {
+    storeAcknowledgment: () => write('billing_reminder_store_acknowledgment'),
+    confirm: () => write('billing_reminder_confirm_delivery'),
+  });
+  return 'confirmed';
+}
