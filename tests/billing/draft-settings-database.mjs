@@ -321,5 +321,22 @@ await db.exec('set role service_role');
 assert.deepEqual((await recheck()).rows, []);
 await db.exec('set role authenticated');
 await assert.rejects(recheck(), { code: '42501' });
+await db.exec('reset role');
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202150000_billing_reminder_claim.sql', import.meta.url), 'utf8'));
+const claim = (date = today) =>
+  db.query('select * from billing_reminder_claim($1,$2,$3)', [org, contact, date]);
+await db.exec('set role service_role');
+assert.deepEqual((await claim()).rows, []); // Paid before the first claim.
+assert.equal((await db.query('select count(*)::int as count from billing_reminder_delivery_queue where claimed_at is not null')).rows[0].count, 0);
+await db.exec('reset role');
+await db.query("update invoices set amount_due=23.45,status='sent' where id=$1",[priorInvoice]);
+await db.exec('set role service_role');
+assert.deepEqual((await claim(yesterday)).rows, []);
+const eligible = (await recheck()).rows;
+assert.equal(eligible.length, 1);
+const claims = await Promise.all([claim(), claim()]);
+assert.deepEqual(claims.flatMap(result => result.rows), eligible);
+await db.exec('set role authenticated');
+await assert.rejects(claim(), { code: '42501' });
 await db.close();
 console.log('Billing draft migration and role fixture passed');
