@@ -253,5 +253,29 @@ assert.equal(messages[0].template_body, 'Review balance');
 assert.equal(messages[0].amount_due, '100');
 await db.query("select set_config('test.uid',$1,false)", [otherAdmin]);
 await assert.rejects(messageDryRun(), /Dealer administrator access required/);
+// Exercise the queue as a trusted backend and as each client-facing role.
+await db.exec('reset role; alter role service_role bypassrls');
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202143000_billing_reminder_delivery_queue.sql', import.meta.url), 'utf8'));
+
+const enqueue = (dealer, account, date) => db.query(
+  `insert into billing_reminder_delivery_queue(organization_id, contact_id, cadence_date)
+   values ($1, $2, $3)
+   on conflict (organization_id, contact_id, cadence_date) do nothing
+   returning cadence_date`,
+  [dealer, account, date],
+);
+
+await db.exec('set role service_role');
+assert.equal((await enqueue(org, contact, '2026-12-02')).rows.length, 1);
+assert.equal((await enqueue(org, contact, '2026-12-02')).rows.length, 0);
+assert.equal((await enqueue(org, contact, '2026-12-03')).rows.length, 1);
+assert.equal((await enqueue(other, otherContact, '2026-12-02')).rows.length, 1);
+await assert.rejects(enqueue(org, otherContact, '2026-12-03'), { code: '23503' });
+await assert.rejects(db.query('update billing_reminder_delivery_queue set queued_at = now()'), { code: '42501' });
+for (const role of ['anon', 'authenticated']) {
+  await db.exec(`set role ${role}`);
+  await assert.rejects(db.query('select * from billing_reminder_delivery_queue'), { code: '42501' });
+  await assert.rejects(enqueue(org, contact, '2026-12-04'), { code: '42501' });
+}
 await db.close();
 console.log('Billing draft migration and role fixture passed');
