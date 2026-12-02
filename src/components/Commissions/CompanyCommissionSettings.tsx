@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { DollarSign, Save, RefreshCw, Loader2, CheckCircle, AlertCircle, Users } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { CompensationPlanPreview } from './CompensationPlanPreview';
+import { CompensationProgramDraftSettings } from './CompensationProgramDraftSettings';
 
 interface CommissionSettings {
   id: string;
@@ -165,6 +166,8 @@ export function CompanyCommissionSettings() {
           Settings saved successfully
         </div>
       )}
+
+      <CompensationProgramDraftSettings />
 
       <CompensationPlanPreview maximumServiceRate={settings.default_service_sales_rate} />
 
