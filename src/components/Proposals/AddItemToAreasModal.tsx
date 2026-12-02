@@ -281,10 +281,12 @@ export default function AddItemToAreasModal({
   }
 
   function toggleRoom(roomId: string) {
-    const next = new Set(selectedRooms);
-    if (next.has(roomId)) next.delete(roomId);
-    else next.add(roomId);
-    setSelectedRooms(next);
+    setSelectedRooms(previous => {
+      const next = new Set(previous);
+      if (next.has(roomId)) next.delete(roomId);
+      else next.add(roomId);
+      return next;
+    });
   }
 
   async function handleCreateArea() {
