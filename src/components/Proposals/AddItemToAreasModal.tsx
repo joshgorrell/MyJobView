@@ -317,7 +317,7 @@ export default function AddItemToAreasModal({
       setLocalRooms(updated);
       if (onRoomsUpdate) onRoomsUpdate(updated);
       setSelectedRooms(previous => new Set([...previous, data.id]));
-      setNewAreaName('');
+      setNewAreaName(current => current === newAreaName ? '' : current);
     } catch (err: any) {
       notify('Failed to create area: ' + err.message, { theme: 'violet', tone: 'error' });
     } finally {
