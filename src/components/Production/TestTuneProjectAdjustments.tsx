@@ -151,7 +151,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
   const hasTasks = projects.some(p => p.tasks.length > 0);
   return <section className="min-w-0 space-y-2" aria-label="Test and Tune punchlist feed">
     <div data-testid="punchlist-toolbar" className="flex min-w-0 items-center gap-2">
-      <input aria-label="Search Test and Tune punchlist" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search tasks, customers or sales orders" className="min-h-11 min-w-0 flex-1 rounded-xl border border-subtle bg-surface px-3 text-primary" />
+      <input aria-label="Search Test and Tune punchlist" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search tasks..." className="min-h-11 min-w-0 flex-1 rounded-xl border border-subtle bg-surface px-3 text-primary" />
       <button type="button" aria-label="Filter Test and Tune tasks" aria-haspopup="dialog" aria-expanded={showAdvancedFilters} onClick={() => setShowAdvancedFilters(true)} className="relative inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-subtle bg-surface px-3 text-sm font-medium text-primary">
         <SlidersHorizontal className="h-4 w-4" aria-hidden="true" /><span className="hidden sm:inline">Filters</span>
         {[statusFilter, visibilityFilter, customerFilter, projectFilter, sourceFilter, dateFilter].filter(value => value !== 'all').length > 0 && <span className="rounded-full bg-blue-600 px-1.5 text-xs text-white">{[statusFilter, visibilityFilter, customerFilter, projectFilter, sourceFilter, dateFilter].filter(value => value !== 'all').length}</span>}
@@ -182,7 +182,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
       </section>
     </div>}
     <div className="flex items-center justify-between gap-2 text-xs text-secondary" aria-live="polite">
-      <span>{rows.length} {rows.length === 1 ? 'task' : 'tasks'} shown</span>
+      {rows.length > 0 && <span>{rows.length} {rows.length === 1 ? 'task' : 'tasks'} shown</span>}
 
     </div>
     {loading && <p role="status">Loading punchlist…</p>}
@@ -192,7 +192,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
     {(taskId || requestId) && !loading && !error && !rows.length && <p role="alert">This punchlist item or request is unavailable in the selected project.</p>}
     {lastRequestId && canViewServiceRequests && <a href={`/service-requests?serviceRequestId=${encodeURIComponent(lastRequestId)}`} className="inline-flex min-h-11 items-center text-sm text-info">View service request →</a>}
     {selected.length > 0 && <div className="flex flex-wrap items-center gap-2 text-sm"><span>{selected.length} selected · {selectedProject?.customer}</span><button disabled={busy || !selectedProject?.can_submit} onClick={() => void submit()} className="min-h-11 rounded-lg bg-blue-600 px-3 text-white disabled:opacity-50">{busy ? 'Submitting…' : 'Request service'}</button><button disabled={busy} onClick={() => setSelected([])} className="min-h-11 px-3 text-info">Clear selection</button></div>}
-    {!loading && !error && !rows.length && <div className="rounded-xl border border-subtle bg-surface px-5 py-10 text-center"><h2 className="text-base font-semibold text-primary">{hasTasks ? 'No matching Test & Tune tasks' : 'No Test & Tune tasks yet'}</h2><p className="mt-2 text-sm text-secondary">{hasTasks ? 'Try adjusting your search or filters.' : 'Tasks created by customers or your team during Test & Tune will appear here.'}</p></div>}
+    {!loading && !error && !rows.length && <div className="rounded-xl border border-subtle bg-surface px-4 py-4 sm:px-5 sm:py-10 text-center"><h2 className="text-base font-semibold text-primary">{hasTasks ? 'No matching Test & Tune tasks' : 'No Test & Tune tasks yet'}</h2><p className="mt-2 text-sm text-secondary">{hasTasks ? 'Try adjusting your search or filters.' : 'Tasks created by customers or your team during Test & Tune will appear here.'}</p></div>}
     <div className="space-y-2 md:hidden" aria-label="Mobile Test and Tune tasks">
       {rows.map(({ p, t }) => {
         const description = t.customer_description || t.title;

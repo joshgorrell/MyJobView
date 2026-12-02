@@ -943,7 +943,7 @@ function AppContent() {
 
       <div className={`flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden transition-all duration-300 ${!isStandalone && sidebarPinned ? 'sm:pl-64' : ''}`}>
         {!isStandalone && bookmarksVisible && starredModules.length > 0 && (
-          <div className="border-b border-subtle bg-canvas px-3 sm:px-4 lg:px-5 py-1.5">
+          <div className="hidden sm:block border-b border-subtle bg-canvas px-3 sm:px-4 lg:px-5 py-1.5">
             <QuickAccessNavigation activeModule={activeTab} onModuleChange={setActiveTab} />
           </div>
         )}
@@ -1216,13 +1216,13 @@ function AppContent() {
       </div>
 
       {!isStandalone && (
-        <footer className="bg-canvas/50 border-t border-subtle mt-8 sm:mt-12 py-4 sm:py-6">
+        <footer className="bg-canvas/50 border-t border-subtle mt-0 sm:mt-12 py-0 sm:py-6">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row items-center justify-end gap-3 sm:gap-4">
             <div className="flex flex-wrap gap-2 sm:gap-3 justify-center items-center">
               <button
                 onClick={signOut}
-                className="inline-flex items-center gap-2 px-4 py-2 text-secondary hover:text-primary hover:bg-elevated rounded-lg transition-colors justify-center"
+                className="inline-flex min-h-11 items-center gap-2 px-4 py-2 text-secondary hover:text-primary hover:bg-elevated rounded-lg transition-colors justify-center"
                 title="Sign out"
               >
                 <LogOut className="w-4 h-4 flex-shrink-0" />
