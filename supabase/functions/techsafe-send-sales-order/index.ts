@@ -67,23 +67,24 @@ Deno.serve(withTechsafeBrowserCors(async (request: Request)=>{
    .eq('id',data.user.id).maybeSingle();
   if(profile.error||profile.data?.role!=='admin')
    return new Response(null,{status:403});
-  let sandboxVaultCredentialsPresent=false;
-  if(environment==='sandbox'&&sql&&profile.data.organization_id){
+  let vaultCredentialsPresent=false;
+  if(environment&&sql&&profile.data.organization_id){
    let client;
    try{client=await pool.connect();
     const rows=(await client.query(`SELECT EXISTS(SELECT 1 FROM techsafe_source.sandbox_receiver_credentials b
      JOIN techsafe_source.integration_connections c ON c.connection_id=b.connection_id AND c.organization_id=b.organization_id
      AND c.connection_generation=b.generation WHERE b.organization_id=$1 AND b.status='active'
-     AND c.dispatch_environment='sandbox' AND c.enabled=true AND c.status='active') AS present`,[profile.data.organization_id])).rows;
-    sandboxVaultCredentialsPresent=rows[0]?.present===true;
+     AND b.environment=$2 AND c.dispatch_environment=$2 AND c.enabled=true AND c.status='active') AS present`,[profile.data.organization_id,environment])).rows;
+    vaultCredentialsPresent=rows[0]?.present===true;
    }catch{/* Readiness reveals no SQL errors or secret material. */}finally{if(client)client.release();}
   }
   return new Response(JSON.stringify({
    senderEnabled:enabled,
    environment:environment??'unconfigured',
    privateDatabaseConfigured:sql!==null,
-   receiverCredentialsPresent:Boolean(Deno.env.get('TECHSAFE_RECEIVER_CREDENTIALS'))||sandboxVaultCredentialsPresent,
-   sandboxVaultCredentialsPresent,
+   receiverCredentialsPresent:Boolean(Deno.env.get('TECHSAFE_RECEIVER_CREDENTIALS'))||vaultCredentialsPresent,
+   vaultCredentialsPresent,
+   sandboxVaultCredentialsPresent:environment==='sandbox'&&vaultCredentialsPresent,
    senderReady:configured
   }),{headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
  }
