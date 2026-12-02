@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {isGoogleReviewUrl,resolveReviewDestination} from '../../supabase/functions/_shared/google-review-destination.mjs';
+const a='https://g.page/r/dealer-a/review', b='https://g.page/r/dealer-b/review';
+const rows={profiles:[{id:'u',organization_id:'a',can_request_google_reviews:true},{id:'denied',organization_id:'a',can_request_google_reviews:false}],company_offices:[{id:'1',organization_id:'a',is_active:true,google_review_url:a},{id:'2',organization_id:'b',is_active:true,google_review_url:b}],review_requests:[{id:'old',organization_id:'a',review_url:a},{id:'foreign',organization_id:'b',review_url:b},{id:'legacy',organization_id:'a',review_url:null}]};
+const db={from(table){let data=rows[table];return {select(){return this},eq(k,v){data=data.filter(r=>r[k]===v);return this},async maybeSingle(){return {data:data[0]||null}},async limit(n){return {data:data.slice(0,n)}}}}};
+assert.equal(isGoogleReviewUrl(a),true);
+for(const url of ['http://g.page/r/a','https://g.page.evil.test/r/a','https://g.page/r/a"','https://user@g.page/r/a'])assert.equal(isGoogleReviewUrl(url),false);
+assert.deepEqual(await resolveReviewDestination(db,'u',a),{organizationId:'a',url:a});
+assert.equal(await resolveReviewDestination(db,'u',b),null);
+assert.equal(await resolveReviewDestination(db,'denied',a),null);
+assert.equal(await resolveReviewDestination(db,'u',b,'foreign'),null);
+assert.equal(await resolveReviewDestination(db,'u',b,'old'),null);
+assert.equal(await resolveReviewDestination(db,'u',a,'legacy'),null);
+rows.company_offices[0].google_review_url='https://g.page/r/new/review';
+assert.equal(await resolveReviewDestination(db,'u',a),null);
+assert.deepEqual(await resolveReviewDestination(db,'u',a,'old'),{organizationId:'a',url:a});
+console.log('Google review destination tests passed');
