@@ -419,7 +419,7 @@ const addCallback = ts.transpileModule('const addItems = ' + onItemsAdded.getTex
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const existingUnassigned = { id: 'existing', line_total: 10 };
-const newUnassigned = { id: 'new', quantity: 2, unit_price: 40, line_total: 80, labor_total: 15 };
+const newUnassigned = { id: 'new', quantity: 2, unit_price: 40, line_total: 80, labor_total: 15, labor_hours: 0.5, labor_rate: 15, labor_phase_id: 'trim' };
 const changeEvents = [];
 const changeContext = vm.createContext({
   isCoMode: true, changeOrderId: 'change', rooms: [], unassignedItems: [existingUnassigned],
@@ -427,7 +427,7 @@ const changeContext = vm.createContext({
   async loadData() { return { rooms: [], unassignedItems: [existingUnassigned, newUnassigned] }; },
   async loadCOLineItems() { return []; },
   async recordCOAction(changeId, itemId, action, values, roomName) {
-    changeEvents.push([changeId, itemId, action, values.line_total, values.labor_total, roomName]);
+    changeEvents.push([changeId, itemId, action, values.line_total, values.labor_total, values.labor_hours, values.labor_rate, values.labor_phase_id, roomName]);
   },
   onCORefresh() {},
   async updateCOTotals(changeId) { changeEvents.push(['totals', changeId]); },
@@ -435,7 +435,7 @@ const changeContext = vm.createContext({
 });
 await vm.runInContext(addCallback + '\naddItems()', changeContext);
 assert.deepEqual(changeEvents, [
-  ['change', 'new', 'add', 80, 15, 'Unassigned'],
+  ['change', 'new', 'add', 80, 15, 0.5, 15, 'trim', 'Unassigned'],
   ['totals', 'change'],
   ['refresh'],
 ]);
