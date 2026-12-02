@@ -139,3 +139,33 @@ export async function reconcileVerifiedResendBillingReminder(
   });
   return 'confirmed';
 }
+
+/** Verify the original request body before allowing any billing RPC. */
+export async function handleBillingReminderWebhook(
+  request: Request,
+  verify: (body: string, headers: Record<string, string>) => unknown,
+  rpc: ReminderAcknowledgmentRpc,
+): Promise<Response> {
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+
+  const headers: Record<string, string> = {};
+  for (const name of ['svix-id', 'svix-timestamp', 'svix-signature']) {
+    const value = request.headers.get(name);
+    if (!value) return new Response(null, { status: 400 });
+    headers[name] = value;
+  }
+
+  let event: unknown;
+  try {
+    event = await verify(await request.text(), headers);
+  } catch {
+    return new Response(null, { status: 400 });
+  }
+
+  try {
+    await reconcileVerifiedResendBillingReminder(event, rpc);
+    return new Response(null, { status: 204 });
+  } catch {
+    return new Response(null, { status: 503 });
+  }
+}

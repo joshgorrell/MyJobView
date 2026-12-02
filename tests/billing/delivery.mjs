@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  handleBillingReminderWebhook,
   billingReminderAcknowledgmentFromResendEvent, billingReminderCorrelationTag,
   BillingReminderConfirmationError, deliverClaimedBillingReminder, reconcileBillingReminderDelivery, reconcileVerifiedResendBillingReminder,
 } from '../../supabase/functions/_shared/billing-reminder-delivery.ts';
@@ -142,4 +143,17 @@ test('verified Resend recovery stores and confirms the same receipt on replay', 
     assert.equal(name, 'billing_reminder_store_acknowledgment');
     return { data: false, error: null };
   }), BillingReminderConfirmationError);
+});
+
+test('billing webhook verifies the raw request before processing', async () => {
+  const headers = { 'svix-id': 'event', 'svix-timestamp': '1796223600', 'svix-signature': 'v1,signature' };
+  const body = '{ "type": "unrelated" }\n';
+  const post = (headers) => new Request('https://example.test/', { method: 'POST', headers, body });
+  assert.equal((await handleBillingReminderWebhook(post({}), assert.fail, assert.fail)).status, 400);
+  assert.equal((await handleBillingReminderWebhook(post(headers), () => { throw new Error('invalid'); }, assert.fail)).status, 400);
+  assert.equal((await handleBillingReminderWebhook(post(headers), (raw, received) => {
+    assert.equal(raw, body);
+    assert.deepEqual(received, headers);
+    return JSON.parse(raw);
+  }, assert.fail)).status, 204);
 });
