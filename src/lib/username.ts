@@ -55,28 +55,12 @@ export function parseMentions(content: string): { userMentions: string[]; leadMe
 
 export async function resolveMentions(
   content: string,
-  supabase: any
+  supabase: any,
+  organizationId?: string | null
 ): Promise<{ userMentions: string[]; leadMentions: string[] }> {
-  const mentionRegex = /@([a-z0-9]+)/gi;
-  const matches = content.matchAll(mentionRegex);
-  const allMentions = Array.from(new Set(Array.from(matches).map(match => match[1].toLowerCase())));
-
-  if (allMentions.length === 0) {
-    return { userMentions: [], leadMentions: [] };
-  }
-
-  const { data: users } = await supabase
-    .from('profiles')
-    .select('id, username')
-    .in('username', allMentions);
-
-  const { data: leads } = await supabase
-    .from('leads')
-    .select('id, username')
-    .in('username', allMentions);
-
-  const userMentions = (users || []).map((u: any) => u.id);
-  const leadMentions = (leads || []).map((l: any) => l.id);
-
-  return { userMentions, leadMentions };
+  const allMentions = Array.from(new Set(Array.from(content.matchAll(/(?:^|[^\w])@([a-z0-9]+)/gi), match => match[1].toLowerCase())));
+  if (!allMentions.length || !organizationId) return { userMentions: [], leadMentions: [] };
+  const { data: users } = await supabase.from('profiles').select('id, username')
+    .eq('organization_id', organizationId).eq('is_active', true).in('username', allMentions);
+  return { userMentions: (users || []).map((u: any) => u.id), leadMentions: [] };
 }

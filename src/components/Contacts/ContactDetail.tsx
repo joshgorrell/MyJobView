@@ -317,7 +317,7 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
     const { data } = await supabase
       .from('discussion_posts')
       .select('*, profiles(full_name, username)')
-      .contains('mentions', [contact.id])
+      .or(`mentions.cs.{${contact.id}},contact_id.eq.${contact.id}`)
       .order('created_at', { ascending: false })
       .limit(10);
 
@@ -1197,7 +1197,7 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
                   )}
                 </>
               )}
-              <p className="text-xs sm:text-sm text-gray-500 mt-2">@{contact.username}</p>
+              <p className="text-xs sm:text-sm text-gray-500 mt-2">#{contact.username}</p>
             </div>
             <div className="flex flex-wrap gap-1.5 sm:gap-2 w-full sm:w-auto justify-end">
               {editing ? (

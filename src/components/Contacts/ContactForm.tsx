@@ -1,7 +1,7 @@
 import { missingContactFields } from '../../lib/contactCompleteness';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
-import { X, AtSign, AlertCircle, Upload, Scan, FileText, CircleUser as UserCircle2, Zap, Users, TrendingUp, UserCheck, ExternalLink, ChevronDown, ChevronRight } from 'lucide-react';
+import { X, AlertCircle, Upload, Scan, FileText, CircleUser as UserCircle2, Zap, Users, TrendingUp, UserCheck, ExternalLink, ChevronDown, ChevronRight } from 'lucide-react';
 import { QuickActionModal } from '../Shared/QuickActionModal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -93,8 +93,6 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
   const [processingOCR, setProcessingOCR] = useState(false);
   const [ocrConfidence, setOcrConfidence] = useState<any>(null);
   const [lookingUpTaxRate, setLookingUpTaxRate] = useState(false);
-  const [checkingUsername, setCheckingUsername] = useState(false);
-  const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null);
   const [selectedCompetitorIds, setSelectedCompetitorIds] = useState<string[]>(draft?.selectedCompetitorIds ?? []);
   const [electricianName, setElectricianName] = useState(draft?.electricianName ?? '');
   const [electricianNotes, setElectricianNotes] = useState(draft?.electricianNotes ?? '');
@@ -234,35 +232,6 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
     const timeoutId = setTimeout(lookupTaxRate, 500);
     return () => clearTimeout(timeoutId);
   }, [formData.zip_code, formData.is_tax_exempt]);
-
-  // Check username availability in real-time
-  useEffect(() => {
-    async function checkUsername() {
-      if (!formData.username || !navigator.onLine) {
-        setUsernameAvailable(null);
-        return;
-      }
-
-      setCheckingUsername(true);
-      try {
-        const { data, error: _error } = await supabase
-          .from('contacts')
-          .select('username')
-          .eq('username', formData.username)
-          .maybeSingle();
-
-        setUsernameAvailable(!data);
-      } catch (error) {
-        console.error('Error checking username:', error);
-        setUsernameAvailable(null);
-      } finally {
-        setCheckingUsername(false);
-      }
-    }
-
-    const timeoutId = setTimeout(checkUsername, 500);
-    return () => clearTimeout(timeoutId);
-  }, [formData.username]);
 
   // Reset duplicates when contact type changes
   useEffect(() => {
@@ -451,28 +420,6 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
     }
   }
 
-  async function handleUsernameBlur() {
-    // If username field is empty, auto-generate one
-    if (!formData.username && navigator.onLine) {
-      const displayName = formData.contact_type === 'business'
-        ? formData.company_name
-        : `${formData.first_name} ${formData.last_name}`.trim();
-
-      if (displayName) {
-        setCheckingUsername(true);
-        try {
-          const uniqueUsername = await generateUniqueUsername(displayName, supabase);
-          setFormData(prev => ({ ...prev, username: uniqueUsername }));
-          setUsernameAvailable(true);
-        } catch (error) {
-          console.error('Error generating username:', error);
-        } finally {
-          setCheckingUsername(false);
-        }
-      }
-    }
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
@@ -518,12 +465,6 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
     // Validate sales rep is selected
     if (!salesRepId) {
       notify('Sales Rep is required. Please select a sales rep.', { theme: 'blue', tone: 'warning' });
-      return;
-    }
-
-    // Check if username is taken before submitting
-    if (usernameAvailable === false) {
-      notify('Username is already taken. Please choose a different username or clear the field to auto-generate one.', { theme: 'blue', tone: 'warning' });
       return;
     }
 
@@ -984,66 +925,6 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
               </ul>
             </div>
           )}
-
-          <div>
-            <label className="block text-sm font-medium text-secondary mb-1">
-              Username (@ mention name)
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-                <AtSign className="w-4 h-4 text-muted" />
-              </div>
-              <input
-                type="text"
-                value={formData.username}
-                onChange={(e) => {
-                  setFormData({ ...formData, username: e.target.value.toLowerCase().replace(/[^a-z0-9]/g, '') });
-                  setUsernameAvailable(null);
-                }}
-                onBlur={handleUsernameBlur}
-                className={`w-full pl-10 pr-10 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-surface text-primary placeholder:text-muted ${
-                  usernameAvailable === false ? 'border-red-500' :
-                  usernameAvailable === true ? 'border-green-500' :
-                  'border-strong'
-                }`}
-                placeholder={formData.first_name ? `${formData.first_name}${formData.last_name}`.toLowerCase().replace(/[^a-z0-9]/g, '') : 'johndoe'}
-              />
-              {checkingUsername && (
-                <div className="absolute inset-y-0 right-0 flex items-center pr-3">
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-600"></div>
-                </div>
-              )}
-              {!checkingUsername && usernameAvailable === true && (
-                <div className="absolute inset-y-0 right-0 flex items-center pr-3">
-                  <div className="w-4 h-4 rounded-full bg-green-500 flex items-center justify-center">
-                    <svg className="w-3 h-3 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
-                    </svg>
-                  </div>
-                </div>
-              )}
-              {!checkingUsername && usernameAvailable === false && (
-                <div className="absolute inset-y-0 right-0 flex items-center pr-3">
-                  <div className="w-4 h-4 rounded-full bg-red-500 flex items-center justify-center">
-                    <svg className="w-3 h-3 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </div>
-                </div>
-              )}
-            </div>
-            <p className="text-xs mt-1">
-              {checkingUsername ? (
-                <span className="text-blue-400">Checking availability...</span>
-              ) : usernameAvailable === false ? (
-                <span className="text-red-400">Username already taken. Clear field and tab out to auto-generate an alternative.</span>
-              ) : usernameAvailable === true ? (
-                <span className="text-green-400">Username available!</span>
-              ) : (
-                <span className="text-muted">Leave blank to auto-generate from contact name. Used for @mentions in discussions.</span>
-              )}
-            </p>
-          </div>
 
           <div>
             <label className="block text-sm font-medium text-secondary mb-1">

@@ -29,3 +29,21 @@ assert.match(coworker, /\.eq\('organization_id', organizationId\)\.eq\('is_activ
 assert.match(composer, /const canMentionStaff = selectedThread\?\.source === 'coworker';/);
 assert.deepEqual(Array.from('Hello @lgarcia, @tmiller and email@external.com'.matchAll(/(?:^|[^\w])@([a-z0-9]+)/gi), m => m[1]), ['lgarcia', 'tmiller']);
 console.log('PASS: natural, spoken, ambiguous and absent names; scoped confirmed mention notifications');
+
+
+const contactForm = await readFile('src/components/Contacts/ContactForm.tsx', 'utf8');
+assert.ok(!contactForm.includes('Username (@ mention name)'));
+assert.match(contactForm, /await generateUniqueUsername\(displayName, supabase\)/);
+const identifierSource = await readFile('src/lib/username.ts', 'utf8');
+const identifierModule = await transform(identifierSource, { loader: 'ts', format: 'cjs' });
+const identifierContext = { module: { exports: {} }, exports: {} };
+vm.runInNewContext(identifierModule.code, identifierContext);
+const { resolveMentions } = identifierContext.module.exports;
+const calls = [];
+const mock = { from(table) { calls.push(table); return { select() { return this; }, eq(key, value) { calls.push([key, value]); return this; }, in(key, values) { calls.push([key, Array.from(values)]); return Promise.resolve({ data: [{ id: 'staff' }] }); } }; } };
+const resolved = await resolveMentions('@staff #customer email@external.com', mock, 'dealer');
+assert.deepEqual(Array.from(resolved.userMentions), ['staff']);
+assert.equal(resolved.leadMentions.length, 0);
+assert.deepEqual(calls, ['profiles', ['organization_id', 'dealer'], ['is_active', true], ['username', ['staff']]]);
+assert.equal((await resolveMentions('#customer', mock, 'dealer')).userMentions.length, 0);
+console.log('PASS: automatic contact identifiers and staff-only scoped @mentions');
