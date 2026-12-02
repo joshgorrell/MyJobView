@@ -75,7 +75,6 @@ interface EmailPreview {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const REVIEW_URL = 'https://g.page/r/CZzvVUth7kuyEBM/review';
 
 
 function injectNoteIntoHtml(html: string, note: string): string {
@@ -132,7 +131,40 @@ export default function ReviewsView() {
   const [activityType, setActivityType] = useState<'all' | 'google' | 'feedback'>('all');
   const [_loading, _setLoading] = useState(false);
   const [sending, setSending] = useState(false);
-  const [qrCodeUrl, setQrCodeUrl] = useState('');
+  const [reviewLocations, setReviewLocations] = useState<{id:string; office_name:string; google_review_url:string}[]>([]);
+  const [reviewLocationId, setReviewLocationId] = useState('');
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewExpanded, setReviewExpanded] = useState(false);
+  const [qrLarge, setQrLarge] = useState(false);
+  const reviewDialog = useRef<HTMLDialogElement>(null);
+  const REVIEW_URL = reviewLocations.find(o => o.id === reviewLocationId)?.google_review_url || '';
+  const qrCodeUrl = REVIEW_URL ? `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(REVIEW_URL)}` : '';
+  useEffect(() => {
+    let live = true;
+    setReviewLocations([]); setReviewLocationId('');
+    if (profile?.organization_id) void supabase.from('company_offices').select('id,office_name,google_review_url').eq('organization_id', profile.organization_id).eq('is_active', true).order('display_order').then(({data}) => {
+      if (!live) return;
+      const rows = (data || []).filter(o => /^https:\/\/(g\.page|search\.google\.com|maps\.app\.goo\.gl|www\.google\.com)\//i.test(o.google_review_url || ''));
+      setReviewLocations(rows); setReviewLocationId(rows[0]?.id || '');
+    });
+    return () => { live = false; };
+  }, [profile?.organization_id]);
+  useEffect(() => {
+    const dialog = reviewDialog.current;
+    if (reviewOpen && dialog && !dialog.open) dialog.showModal();
+    if (!reviewOpen && dialog?.open) dialog.close();
+  }, [reviewOpen]);
+  async function copyReviewLink() {
+    if (!REVIEW_URL) return;
+    try { await navigator.clipboard.writeText(REVIEW_URL); toast.success('Review link copied'); }
+    catch { toast.warning('Copy the review link from the field below.'); }
+  }
+  async function shareReviewLink() {
+    if (!REVIEW_URL) return;
+    if (!navigator.share) { await copyReviewLink(); return; }
+    try { await navigator.share({ url: REVIEW_URL }); }
+    catch (error) { if (!(error instanceof Error && error.name === 'AbortError')) await copyReviewLink(); }
+  }
   const [useManualEntry, setUseManualEntry] = useState(false);
   const [manualEmail, setManualEmail] = useState('');
   const [manualName, setManualName] = useState('');
@@ -186,12 +218,11 @@ export default function ReviewsView() {
   }, []);
 
   useEffect(() => {
-    if (profile && !canViewCustomerFeedback && canRequestGoogleReviews && activeTab === 'dashboard') { setGoogleOnlyMode(true); setSendMethod('email'); setActiveTab('send', { replace: true }); }
+    if (profile && !canViewCustomerFeedback && canRequestGoogleReviews && activeTab === 'dashboard') { setGoogleOnlyMode(true); setSendMethod('email'); setActiveTab('send', { replace: true }); setReviewOpen(true); }
   }, [profile?.id, canViewCustomerFeedback, canRequestGoogleReviews, activeTab, setActiveTab]);
 
   useEffect(() => {
     loadReviewRequests();
-    generateQRCode();
     loadStaffProfiles();
   }, []);
 
@@ -446,10 +477,6 @@ export default function ReviewsView() {
     });
   }
 
-  async function generateQRCode() {
-    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(REVIEW_URL)}`;
-    setQrCodeUrl(qrUrl);
-  }
 
   function getRecipientInfo() {
     if (useManualEntry) {
@@ -493,6 +520,7 @@ export default function ReviewsView() {
   }
 
   async function sendReviewRequest() {
+    if (!canRequestGoogleReviews || !REVIEW_URL) { toast.warning('Configure a Google review link first.'); return; }
     const isEmail = sendMethod === 'email';
 
     if (isEmail) {
@@ -659,6 +687,7 @@ export default function ReviewsView() {
   }
 
   async function resendReviewRequest(request: ReviewRequest) {
+    if (!canRequestGoogleReviews || !REVIEW_URL) { toast.warning('Configure a Google review link first.'); return; }
     toast.confirm('Resend review request to this customer?', async () => {
       setSending(true);
       try {
@@ -829,8 +858,20 @@ export default function ReviewsView() {
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700 pb-2 sm:pb-3">
         <div className="flex items-center gap-2"><MessageSquare className="h-5 w-5 text-cyan-300" /><h1 className="text-xl font-bold text-white">Feedback</h1></div>
         {activeTab === 'dashboard' && canManageCustomerFeedback && <button type="button" onClick={() => { setGoogleOnlyMode(false); setLifecycleType('manual'); setSendMethod('satisfaction'); setActiveTab('send'); }} className="ml-auto min-h-11 rounded-lg border border-gray-600 px-3 text-sm font-semibold text-white hover:bg-gray-800">Request feedback</button>}
-        {canRequestGoogleReviews && <button type="button" onClick={() => { setGoogleOnlyMode(true); setSendMethod('email'); setActiveTab('send'); }} className="inline-flex min-h-11 max-w-full items-center justify-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-gray-950 hover:bg-amber-300 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm"><Star className="h-4 w-4" />Ask for a Google Review</button>}
+        {canRequestGoogleReviews && <button type="button" onClick={() => { setReviewExpanded(false); setQrLarge(false); setReviewOpen(true); }} className="inline-flex min-h-11 max-w-full items-center justify-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-gray-950 hover:bg-amber-300 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm"><Star className="h-4 w-4" />Ask for a Google Review</button>}
       </header>
+      {canRequestGoogleReviews && <dialog ref={reviewDialog} onCancel={() => setReviewOpen(false)} onClose={() => setReviewOpen(false)} aria-labelledby="quick-review-title" className="m-auto w-[calc(100%-2rem)] max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-gray-700 bg-gray-900 p-4 text-white backdrop:bg-black/70">
+        <div className="flex items-center justify-between gap-2"><h2 id="quick-review-title" className="font-bold text-lg">Ask for a Google Review</h2><button type="button" aria-label="Close review popup" onClick={() => setReviewOpen(false)} className="min-h-11 min-w-11"><X className="mx-auto h-5 w-5" /></button></div>
+        {reviewLocations.length > 1 && <label className="block text-sm mt-2">Review location<select value={reviewLocationId} onChange={e => setReviewLocationId(e.target.value)} className="block w-full rounded-lg bg-gray-800 p-3 mt-1">{reviewLocations.map(o => <option key={o.id} value={o.id}>{o.office_name}</option>)}</select></label>}
+        {REVIEW_URL ? <div className="space-y-3 mt-3">
+          <button type="button" onClick={() => setQrLarge(v => !v)} className="block mx-auto" aria-label="Enlarge or reduce review QR code"><img src={qrCodeUrl} alt="Google review QR code" className={qrLarge ? 'w-64 max-w-full rounded bg-white p-2' : 'w-32 rounded bg-white p-2'} /></button>
+          <p className="text-center text-sm">Scan to leave a Google review</p>
+          <button type="button" onClick={copyReviewLink} className="w-full min-h-11 rounded-lg bg-amber-400 text-gray-950 font-semibold">Copy Review Link</button>
+          <button type="button" onClick={shareReviewLink} className="w-full min-h-11 rounded-lg border border-gray-600">Share Review Link</button>
+          <input aria-label="Google review link" readOnly value={REVIEW_URL} onFocus={e => e.target.select()} className="w-full rounded bg-gray-800 p-2 text-xs" />
+          <button type="button" onClick={() => { setReviewOpen(false); setReviewExpanded(true); setGoogleOnlyMode(true); setSendMethod('email'); setActiveTab('send'); }} className="w-full min-h-11 rounded-lg border border-gray-600">Send Review Request</button>
+        </div> : <p role="status" className="py-4 text-gray-300">No Google review link configured. Add one in Company Settings under Offices.</p>}
+      </dialog>}
 
       <nav aria-label="Feedback sections" className="flex gap-0.5 overflow-x-auto border-b border-gray-700 sm:gap-1">
         {(canViewCustomerFeedback || canManageCustomerFeedback || canViewLostOpportunities) && <button type="button" onClick={() => setActiveTab('inbox')} aria-current={activeTab === 'inbox' ? 'page' : undefined} className={`min-h-11 shrink-0 whitespace-nowrap border-b-2 px-2 py-1 text-xs font-semibold sm:rounded-t-lg sm:px-3 sm:py-2 sm:text-sm ${activeTab === 'inbox' ? 'border-cyan-400 sm:bg-cyan-950/30 text-white' : 'border-transparent text-gray-300 hover:bg-gray-800'}`}>Overview</button>}
@@ -868,7 +909,7 @@ export default function ReviewsView() {
        {activeTab === 'lost' && (canViewLostOpportunities || canSendLostOpportunities) && <section aria-label="Lost Opportunities" className="space-y-4"><LostOpportunityReviews /></section>}
 
       {/* Send Request Tab */}
-      {activeTab === 'send' && (
+      {activeTab === 'send' && (!googleOnlyMode || reviewExpanded) && (
         <div className="space-y-6">
           <div className="bg-gray-800 rounded-lg p-4 sm:p-6 border border-gray-700">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between mb-5">
