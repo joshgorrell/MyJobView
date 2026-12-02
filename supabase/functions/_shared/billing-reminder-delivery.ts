@@ -20,6 +20,7 @@ interface DeliveryAcknowledgment {
 interface ReminderDeliveryDependencies {
   claim(intent: ReminderIntent): Promise<ClaimedReminder | null>;
   deliver(intent: ReminderIntent, reminder: ClaimedReminder, idempotencyKey: string): Promise<DeliveryAcknowledgment>;
+  storeAcknowledgment(intent: ReminderIntent, delivery: DeliveryAcknowledgment): Promise<boolean>;
   confirm(intent: ReminderIntent, delivery: DeliveryAcknowledgment): Promise<boolean>;
 }
 
@@ -33,7 +34,7 @@ export async function deliverClaimedBillingReminder(
 
   const key = `billing-reminder/${intent.organizationId}/${intent.contactId}/${intent.cadenceDate}`;
   const acknowledgment = await dependencies.deliver(intent, reminder, key);
-  await reconcileBillingReminderDelivery(intent, acknowledgment, dependencies.confirm);
+  await reconcileBillingReminderDelivery(intent, acknowledgment, dependencies);
   return 'confirmed';
 }
 
@@ -41,11 +42,12 @@ export async function deliverClaimedBillingReminder(
 export async function reconcileBillingReminderDelivery(
   intent: ReminderIntent,
   acknowledgment: DeliveryAcknowledgment,
-  confirm: ReminderDeliveryDependencies['confirm'],
+  dependencies: Pick<ReminderDeliveryDependencies, 'storeAcknowledgment' | 'confirm'>,
 ): Promise<void> {
   // If confirmation fails, preserve the acknowledgment for reconciliation rather than sending again.
   try {
-    if (await confirm(intent, acknowledgment)) return;
+    if (await dependencies.storeAcknowledgment(intent, acknowledgment)
+      && await dependencies.confirm(intent, acknowledgment)) return;
   } catch (cause) {
     throw new BillingReminderConfirmationError(acknowledgment, { cause });
   }
