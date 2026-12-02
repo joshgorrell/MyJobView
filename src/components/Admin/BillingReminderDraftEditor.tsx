@@ -20,6 +20,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [previewDate,setPreviewDate]=useState<string|null>(null);
   const [accountPreview,setAccountPreview]=useState<ReturnType<typeof composeBillingDraftPreview>|null>(null);
   const [reviewOnly, setReviewOnly] = useState(false);
+  const [savedTiming, setSavedTiming] = useState<Map<string, string> | null>(null);
   const [previewBusy,setPreviewBusy]=useState(false);
   const [previewInvoiceNumber, setPreviewInvoiceNumber] = useState('');
   const [pendingContacts,setPendingContacts]=useState<string[]>([]);
@@ -31,6 +32,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
     const request = ++previewRequest.current;
     const isCurrent = () => request === previewRequest.current;
     setHeldInvoices([]);
+    setSavedTiming(null);
     setAccountPreview(null);setPreviewDate(null);setPendingContacts([]);setContactReadiness(new Map());setError('');setPreviewBusy(true);
     try{
       validateBillingTemplates(templates);
@@ -163,6 +165,32 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           priorStages.set(stage.invoice_id, stage.last_stage_offset);
         }
       }
+      if (invoiceIds.length) {
+        const { data: serverRows, count: serverCount, error: serverError } = await supabase.rpc(
+          'billing_reminder_dry_run_timing',
+          { p_organization_id: organizationId, p_invoice_ids: invoiceIds },
+          { count: 'exact' },
+        );
+        if (!isCurrent()) return;
+        if (!serverError && Array.isArray(serverRows) && serverCount === serverRows.length) {
+          const expected = new Set(invoiceIds);
+          const results = new Map<string, string>();
+          for (const row of serverRows) {
+            if (!expected.has(row.invoice_id) || results.has(row.invoice_id)
+              || !Number.isInteger(row.stage_offset) || Math.abs(row.stage_offset) > 365
+              || !['timing-clear', 'cadence-hold', 'history-unavailable'].includes(row.timing_status)
+              || typeof row.requires_internal_review !== 'boolean') {
+              results.clear();
+              break;
+            }
+            const status = row.timing_status === 'cadence-hold' ? 'Cadence hold'
+              : row.timing_status === 'history-unavailable' ? 'History unavailable' : 'Timing checks passed';
+            results.set(row.invoice_id, `Stage ${row.stage_offset} · ${status}${row.requires_internal_review ? ' · Internal review required' : ''}`);
+          }
+          if (results.size === serverRows.length) setSavedTiming(results);
+        }
+      }
+
       setHeldInvoices(holdCandidates.filter(invoice => heldInvoiceIds.has(invoice.id)));
       setPreviewDate(asOf);
       setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},previewInvoices.filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:priorStages.get(i.id) ?? null})),history,asOf));
@@ -354,6 +382,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
             ? 'Customer portal invoices are turned off for this dealer.'
             : 'Customer portal invoice availability could not be verified.'}
         </p>}
+        <p className="text-sm text-gray-600">The saved-rule check uses the last saved settings and current invoice data. The draft preview uses the settings above.</p>
         <p className="font-medium">Illustrative candidates: {accountPreview.length} accounts · as of {previewDate}</p>
         <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Confirmed invoice stages are skipped. Payment settlement and disputes are still unverified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
         {canFilterReview && <label className="flex items-center gap-2 text-sm">
@@ -385,6 +414,9 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
                 <span>{invoice.invoiceNumber ? `Invoice ${invoice.invoiceNumber}` : 'Invoice number unavailable'}</span>
                 <span>Due {invoice.dueDate}</span>
                 <span>Preview stage {invoice.stage}</span>
+                <span className="text-gray-600">Saved-rule check: {savedTiming
+                  ? savedTiming.get(invoice.id) ?? 'No candidate under saved rules'
+                  : 'Unavailable'}</span>
                 {invoice.lastReminderOffset !== null && <span>Last confirmed stage {invoice.lastReminderOffset}</span>}
                 <span>{formatReminderBalance(invoice.balanceCents)}</span>
                 <button type="button" className="rounded border px-2 py-1 text-blue-700" onClick={() => void updateInvoiceHold(invoice.id, true)}>
