@@ -239,3 +239,14 @@ const invalidPackageSave = await exercisePackageSave({...configuredPackage, pack
 assert.equal(invalidPackageSave.writes.length, 0);
 assert.equal(invalidPackageSave.completed, 0);
 assert.match(invalidPackageSave.notices[0], /saved total/);
+
+const roomUpdates = [];
+const existingSelection = new Set(['living', 'office']);
+const roomContext = vm.createContext({
+  selectedRooms: existingSelection,
+  setSelectedRooms(update) { roomUpdates.push(update); },
+});
+vm.runInContext(handler('toggleRoom', addAst) + "; toggleRoom('patio'); toggleRoom('office');", roomContext);
+const finalSelection = roomUpdates.reduce((selection, update) => update(selection), existingSelection);
+assert.deepEqual(Array.from(finalSelection), ['living', 'patio']);
+assert.deepEqual(Array.from(existingSelection), ['living', 'office']);
