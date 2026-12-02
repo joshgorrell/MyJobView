@@ -380,3 +380,7 @@ verify_jwt = false
 
 [functions.website-analytics]
 verify_jwt = false
+
+# Resend callbacks are verified with a dedicated signing secret in the function.
+[functions.billing-reminder-webhook]
+verify_jwt = false
