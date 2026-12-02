@@ -480,22 +480,14 @@ export async function fetchTvDashboardData(orgId: string): Promise<TvDashboardDa
 
   const companyKpis: SalesKpis = companyKpisResult.data || { averageSale: 0, averageMarginPct: 0, salesOrderCount: 0 };
 
-  // Monthly revenue: 3-tier fallback matching SalesDashboard
-  // 1) sales_monthly_stats (includes manual uploads)  2) sales_orders  3) approved proposals
+  // Reported sales use monthly stats when available, otherwise sales orders.
   const monthlyStatsRows = monthlyStatsResult.data || [];
   const monthlyStatsTotal = monthlyStatsRows.reduce(
     (sum: number, r: any) => sum + parseFloat(String(r.total_sales || 0)), 0
   );
   const salesOrdersRevenue = companyKpis.averageSale * companyKpis.salesOrderCount;
   const approvedProposalsThisMonth = approvedProposalsThisMonthResult.data || [];
-  const approvedProposalRevenue = approvedProposalsThisMonth.reduce(
-    (sum: number, p: any) => sum + parseFloat(String(p.total || 0)), 0
-  );
-  const monthlyRevenue = monthlyStatsTotal > 0
-    ? monthlyStatsTotal
-    : salesOrdersRevenue > 0
-      ? salesOrdersRevenue
-      : approvedProposalRevenue;
+  const monthlyRevenue = monthlyStatsRows.length > 0 ? monthlyStatsTotal : salesOrdersRevenue;
 
   // YTD: start with sales_monthly_stats, then supplement with sales_orders for months not covered
   const ytdStatsRows = ytdStatsResult.data || [];

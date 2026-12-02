@@ -3,32 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchAllRepGoalProgress, fetchTvDashboardData, type RepGoalProgress, type TvDashboardData } from '../../lib/salesKpis';
-import { Award, BarChart3, DollarSign, FileCheck2, ReceiptText, Target, TrendingDown, TrendingUp, Wrench, Settings2, X } from 'lucide-react';
+import { Award, DollarSign, FileCheck2, Target, Settings2, X } from 'lucide-react';
 
 interface RecentSale {
   id: string;
-  customer: string;
-  rep: string;
-  total: number;
+  repId: string | null;
+  creator: string | null;
   bookedAt: string;
-}
-
-interface BilledService {
-  id: string;
-  workOrder: string;
-  title: string;
-  customer: string;
-  invoiceNumber: string;
-  total: number;
-  invoicedAt: string;
-}
-
-interface UnbilledService {
-  id: string;
-  workOrder: string;
-  title: string;
-  tech: string;
-  completedAt: string;
 }
 
 const EMPTY: TvDashboardData = {
@@ -54,13 +35,6 @@ const EMPTY: TvDashboardData = {
 const money = (v: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(v || 0);
 const compact = (v: number) => v >= 1000000 ? `$${(v / 1000000).toFixed(2)}M` : v >= 1000 ? `$${Math.round(v / 1000)}K` : money(v);
 const pct = (v: number) => `${Math.round(v || 0)}%`;
-const age = (s: string) => {
-  const minutes = Math.max(0, Math.floor((Date.now() - new Date(s).getTime()) / 60000));
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
-  return `${Math.floor(minutes / 1440)}d`;
-};
-
 const formatSalesTvError = (error: unknown): string => {
   if (error && typeof error === 'object') {
     const e = error as Record<string, unknown>;
@@ -78,8 +52,6 @@ export default function SalesTVDashboard() {
   const [data, setData] = useState<TvDashboardData>(EMPTY);
   const [reps, setReps] = useState<RepGoalProgress[]>([]);
   const [recentSales, setRecentSales] = useState<RecentSale[]>([]);
-  const [billedService, setBilledService] = useState<BilledService[]>([]);
-  const [unbilledService, setUnbilledService] = useState<UnbilledService[]>([]);
   const [orgName, setOrgName] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [officeOptions, setOfficeOptions] = useState<Array<{ id: string; name: string }>>([]);
@@ -109,77 +81,21 @@ export default function SalesTVDashboard() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const loadRevenueLists = useCallback(async (orgId: string) => {
-    const [salesResult, billedResult, completedBillableResult, billingLinksResult] = await Promise.all([
-      supabase
-        .from('sales_orders')
-        .select('id, contract_total, created_by_name, booked_at, created_at, contacts(full_name)')
-        .eq('organization_id', orgId)
-        .not('status', 'in', '("cancelled","voided")')
-        .order('booked_at', { ascending: false, nullsFirst: false })
-        .order('created_at', { ascending: false })
-        .limit(12),
-      supabase
-        .from('service_billing_queue')
-        .select('id, work_order_id, invoice_id, invoiced_at, completed_at, work_orders(work_order_number,title,assigned_to_name), contacts(full_name), invoices(invoice_number,total,invoice_date,status)')
-        .eq('organization_id', orgId)
-        .not('invoice_id', 'is', null)
-        .order('invoiced_at', { ascending: false, nullsFirst: false })
-        .limit(12),
-      supabase
-        .from('work_orders')
-        .select('id, work_order_number, title, assigned_to_name, actual_completion_date, updated_at')
-        .eq('organization_id', orgId)
-        .eq('is_billable', true)
-        .eq('status', 'completed')
-        .order('actual_completion_date', { ascending: false, nullsFirst: false })
-        .limit(60),
-      supabase
-        .from('service_billing_queue')
-        .select('work_order_id, invoice_id, invoiced_at')
-        .eq('organization_id', orgId),
-    ]);
-
-    if (salesResult.error) throw salesResult.error;
-    if (billedResult.error) throw billedResult.error;
-    if (completedBillableResult.error) throw completedBillableResult.error;
-    if (billingLinksResult.error) throw billingLinksResult.error;
-
-    const recentSales = (salesResult.data || []).map((row: any) => ({
+  const loadRecentSales = useCallback(async (orgId: string): Promise<RecentSale[]> => {
+    const { data, error } = await supabase.from('sales_orders')
+      .select('id, sales_rep_id, created_by_name, booked_at')
+      .eq('organization_id', orgId)
+      .not('status', 'in', '("cancelled","voided")')
+      .not('booked_at', 'is', null)
+      .order('booked_at', { ascending: false })
+      .limit(7);
+    if (error) throw error;
+    return (data || []).map(row => ({
       id: row.id,
-      customer: row.contacts?.full_name || 'Customer',
-      rep: row.created_by_name || 'Sales',
-      total: Number(row.contract_total || 0),
-      bookedAt: row.booked_at || row.created_at,
+      repId: row.sales_rep_id,
+      creator: row.created_by_name,
+      bookedAt: row.booked_at,
     }));
-
-    const billedService = (billedResult.data || []).map((row: any) => ({
-      id: row.id,
-      workOrder: row.work_orders?.work_order_number || 'WO',
-      title: row.work_orders?.title || 'Service Call',
-      customer: row.contacts?.full_name || 'Customer',
-      invoiceNumber: row.invoices?.invoice_number || 'Invoice',
-      total: Number(row.invoices?.total || 0),
-      invoicedAt: row.invoiced_at || row.invoices?.invoice_date || row.completed_at || new Date().toISOString(),
-    }));
-
-    const billedIds = new Set(
-      (billingLinksResult.data || [])
-        .filter((row: any) => row.work_order_id && (row.invoice_id || row.invoiced_at))
-        .map((row: any) => row.work_order_id)
-    );
-
-    const unbilledService = (completedBillableResult.data || [])
-      .filter((row: any) => !billedIds.has(row.id))
-      .slice(0, 12)
-      .map((row: any) => ({
-        id: row.id,
-        workOrder: row.work_order_number || 'WO',
-        title: row.title || 'Service Call',
-        tech: row.assigned_to_name || 'Unassigned',
-        completedAt: row.actual_completion_date || row.updated_at,
-      }));
-    return { recentSales, billedService, unbilledService };
   }, []);
 
   const load = useCallback(async () => {
@@ -187,18 +103,16 @@ export default function SalesTVDashboard() {
     loadingRef.current = true;
     try {
       const orgId = profile.organization_id;
-      const [{ data: org, error: orgError }, tv, repData, lists] = await Promise.all([
+      const [{ data: org, error: orgError }, tv, repData, recent] = await Promise.all([
         supabase.from('organizations').select('name, logo_url').eq('id', orgId).maybeSingle(),
         fetchTvDashboardData(orgId).catch(error => { throw new Error(`Dashboard KPI query: ${formatSalesTvError(error)}`); }),
         fetchAllRepGoalProgress(orgId).catch(error => { throw new Error(`Leaderboard query: ${formatSalesTvError(error)}`); }),
-        loadRevenueLists(orgId).catch(error => { throw new Error(`Recent sales/service query: ${formatSalesTvError(error)}`); }),
+        loadRecentSales(orgId).catch(error => { throw new Error(`Recent bookings query: ${formatSalesTvError(error)}`); }),
       ]);
       if (orgError) throw new Error(`Organization query: ${formatSalesTvError(orgError)}`);
       // Publish one complete refresh only after every source succeeds.
       // A failed query must not mix fresh lists with stale KPI/leaderboard data.
-      setRecentSales(lists.recentSales);
-      setBilledService(lists.billedService);
-      setUnbilledService(lists.unbilledService);
+      setRecentSales(recent);
       setOrgName(org?.name || '');
       setOrgLogo(org?.logo_url || '');
       setData(tv);
@@ -214,7 +128,7 @@ export default function SalesTVDashboard() {
     } finally {
       loadingRef.current = false;
     }
-  }, [loadRevenueLists, profile?.organization_id]);
+  }, [loadRecentSales, profile?.organization_id]);
 
   useEffect(() => {
     const orgId = profile?.organization_id;
@@ -227,7 +141,7 @@ export default function SalesTVDashboard() {
     void load();
     const interval = window.setInterval(() => { void load(); }, 30000);
     const channel = supabase.channel(`sales-tv-${orgId}`);
-    for (const table of ['sales_orders', 'proposals', 'invoices', 'service_billing_queue', 'work_orders', 'sales_monthly_stats', 'profiles']) {
+    for (const table of ['sales_orders', 'proposals', 'sales_monthly_stats', 'profiles']) {
       channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `organization_id=eq.${orgId}` }, refreshSoon);
     }
     channel.subscribe(status => {
@@ -263,10 +177,8 @@ export default function SalesTVDashboard() {
   const totals = useMemo(() => {
     const annualGoal = reps.reduce((s, r) => s + (r.annualQuota || 0), 0);
     const monthlyGoal = reps.reduce((s, r) => s + (r.monthlyQuota || 0), 0);
-    const repYtd = reps.reduce((s, r) => s + (r.ytdSales || 0), 0);
-    const repMonth = reps.reduce((s, r) => s + (r.thisMonthSales || 0), 0);
-    const ytd = data.ytdTotal || repYtd;
-    const month = data.monthlyRevenue || repMonth;
+    const ytd = data.ytdTotal;
+    const month = data.monthlyRevenue;
     return {
       annualGoal,
       monthlyGoal,
@@ -323,18 +235,17 @@ export default function SalesTVDashboard() {
           }
         />
 
-        <section className="grid h-[13.5vh] min-h-[132px] shrink-0 grid-cols-4 gap-[.65vw] p-[.65vw] pb-0">
-          <TopKpi label="Sales This Month" value={compact(totals.month)} sub={totals.monthlyGoal > 0 ? `${pct(totals.monthProgress)} of ${compact(totals.monthlyGoal)} goal` : `${data.salesOrderCount} sales orders`} tone={totals.monthProgress >= expectedMonthPace ? 'green' : 'amber'} icon={<DollarSign />} />
-          <TopKpi label="YTD Sales" value={compact(totals.ytd)} sub={data.yoyPct !== null ? `${data.yoyPct > 0 ? '+' : ''}${Math.round(data.yoyPct)}% vs last year` : totals.annualGoal > 0 ? `${pct(totals.annualProgress)} of annual goal` : 'Year to date'} tone={data.yoyDir === 'down' ? 'red' : 'green'} icon={data.yoyDir === 'down' ? <TrendingDown /> : <TrendingUp />} />
-          <TopKpi label="Pipeline" value={compact(data.pipelineValue)} sub={`${data.proposalsOut} proposals out`} tone="blue" icon={<Target />} />
-          <TopKpi label="Avg Margin" value={pct(data.averageMarginPct)} sub={`${compact(data.averageSale)} average sale`} tone={data.averageMarginPct >= 40 ? 'green' : data.averageMarginPct >= 25 ? 'amber' : 'red'} icon={<BarChart3 />} />
+        <section className="grid h-[13.5vh] min-h-[132px] shrink-0 grid-cols-3 gap-[.65vw] p-[.65vw] pb-0">
+          <TopKpi label="Reported Sales · MTD" value={hasLoaded ? compact(totals.month) : '—'} sub={totals.monthlyGoal > 0 ? `${pct(totals.monthProgress)} of ${compact(totals.monthlyGoal)} goal` : `${data.salesOrderCount} sales orders`} tone={totals.monthProgress >= expectedMonthPace ? 'green' : 'amber'} icon={<DollarSign />} />
+          <TopKpi label="Reported Sales · YTD" value={hasLoaded ? compact(totals.ytd) : '—'} sub={totals.annualGoal > 0 ? `${pct(totals.annualProgress)} of annual goal` : 'Year to date'} tone="green" icon={<DollarSign />} />
+          <TopKpi label="Pipeline" value={hasLoaded ? compact(data.pipelineValue) : '—'} sub={`${data.proposalsOut} proposals out`} tone="blue" icon={<Target />} />
         </section>
 
-        <main className="grid min-h-0 flex-1 grid-cols-12 grid-rows-[minmax(0,46fr)_minmax(0,54fr)] gap-[.65vw] p-[.65vw]">
-          <section className={`col-span-8 ${tvPanelClass}`}>
+        <main className="grid min-h-0 flex-1 grid-cols-[1.25fr_1fr] grid-rows-1 gap-[.65vw] p-[.65vw]">
+          <section className={tvPanelClass}>
             <PanelHeader title="Sales Team Leaderboard" icon={<Award />} right={`${reps.length} CONTRIBUTORS${leaderboardPages > 1 ? ` · PAGE ${visibleLeaderboardPage + 1}/${leaderboardPages}` : ""}`} />
-            <div className="grid h-[3vh] min-h-[32px] shrink-0 grid-cols-[.35fr_1.7fr_1fr_1fr_.7fr_1fr_.7fr] items-center border-b border-slate-800 px-[.75vw] text-[clamp(10px,.68vw,26px)] font-black uppercase tracking-wider text-slate-400">
-              <span>#</span><span>Rep</span><span>MTD Sales</span><span>Monthly Goal</span><span>MTD %</span><span>YTD Sales</span><span>YTD %</span>
+            <div className="grid h-[3vh] min-h-[32px] shrink-0 grid-cols-[.4fr_2fr_1fr_1fr] items-center border-b border-slate-800 px-[.75vw] text-[clamp(10px,.68vw,26px)] font-black uppercase tracking-wider text-slate-400">
+              <span>#</span><span>Rep</span><span>Monthly Goal</span><span>Annual Goal</span>
             </div>
             <div className="min-h-0 flex-1">
               {reps.length ? reps.slice(visibleLeaderboardPage * 7, (visibleLeaderboardPage + 1) * 7).map((rep, index) => {
@@ -342,41 +253,28 @@ export default function SalesTVDashboard() {
                 const monthPct = rep.monthlyQuota > 0 ? (rep.thisMonthSales / rep.monthlyQuota) * 100 : 0;
                 const onMonthPace = monthPct >= expectedMonthPace;
                 const onAnnualPace = rep.quotaProgress >= expectedAnnualPace;
-                return <div key={rep.repId} className="grid h-[calc(100%/7)] grid-cols-[.35fr_1.7fr_1fr_1fr_.7fr_1fr_.7fr] items-center border-b border-slate-800/70 px-[.75vw] text-[clamp(12px,.91vw,35px)]">
+                return <div key={rep.repId} className="grid h-[calc(100%/7)] grid-cols-[.4fr_2fr_1fr_1fr] items-center border-b border-slate-800/70 px-[.75vw] text-[clamp(12px,.91vw,35px)]">
                   <span className={`font-black ${globalRank === 0 ? 'text-amber-300' : globalRank === 1 ? 'text-slate-300' : globalRank === 2 ? 'text-orange-300' : 'text-slate-400'}`}>{globalRank + 1}</span>
                   <div className="min-w-0"><div className="truncate font-black">{rep.repName}</div><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-800"><div className={`h-full rounded-full ${onMonthPace ? 'bg-emerald-400' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, monthPct)}%` }} /></div></div>
-                  <b className="text-sky-300">{compact(rep.thisMonthSales)}</b><span className="text-slate-400">{compact(rep.monthlyQuota)}</span><b className={onMonthPace ? 'text-emerald-400' : 'text-amber-400'}>{pct(monthPct)}</b><b>{compact(rep.ytdSales)}</b><b className={onAnnualPace ? 'text-emerald-400' : 'text-amber-400'}>{pct(rep.quotaProgress)}</b>
+                  <b className={onMonthPace ? 'text-emerald-400' : 'text-amber-400'}>{rep.monthlyQuota > 0 ? pct(monthPct) : '—'}</b><b className={onAnnualPace ? 'text-emerald-400' : 'text-amber-400'}>{rep.annualQuota > 0 ? pct(rep.quotaProgress) : '—'}</b>
                 </div>;
               }) : <Empty text="No sales reps with goals configured" />}
             </div>
           </section>
 
-          <section className={`col-span-4 ${tvPanelClass}`}>
-            <PanelHeader title="Company Pace" icon={<Target />} />
-            <div className="grid flex-1 grid-cols-2 gap-[.65vw] p-[.65vw]">
-              <PaceCard label="Monthly Goal" actual={totals.month} goal={totals.monthlyGoal} progress={totals.monthProgress} expected={expectedMonthPace} />
-              <PaceCard label="Annual Goal" actual={totals.ytd} goal={totals.annualGoal} progress={totals.annualProgress} expected={expectedAnnualPace} />
-              <Mini label="Win Rate" value={pct(data.winRate)} sub="proposal wins" />
-              <Mini label="Proposals Out" value={String(data.proposalsOut)} sub={compact(data.pipelineValue)} />
+          <section className={tvPanelClass}>
+            <PanelHeader title="Recent Wins" icon={<FileCheck2 />} />
+            <div className="grid h-[3vh] min-h-[32px] shrink-0 grid-cols-[2fr_1fr] items-center border-b border-slate-800 px-[.75vw] text-[clamp(10px,.68vw,26px)] font-black uppercase tracking-wider text-slate-400">
+              <span>Sales Rep</span><span>Booked</span>
             </div>
-          </section>
-
-          <section className={`col-span-4 ${tvPanelClass}`}>
-            <PanelHeader title="Recent Sales" icon={<FileCheck2 />} right="NEWEST FIRST" />
-            <div className="grid h-[3vh] min-h-[30px] shrink-0 grid-cols-[1.65fr_1fr_.9fr_.85fr] items-center border-b border-slate-800 px-[.7vw] text-[clamp(10px,.65vw,25px)] font-black uppercase text-slate-400"><span>Customer</span><span>Rep</span><span>Date</span><span className="text-right">Sale</span></div>
-            <div className="min-h-0 flex-1">{recentSales.length ? recentSales.slice(0, 7).map(s => <div key={s.id} className="grid h-[calc(100%/7)] grid-cols-[1.65fr_1fr_.9fr_.85fr] items-center border-b border-slate-800/70 px-[.7vw] text-[clamp(11px,.88vw,34px)]"><div className="min-w-0"><div className="truncate font-bold">{s.customer}</div></div><span className="truncate text-slate-400">{s.rep}</span><span className="text-slate-400">{new Date(s.bookedAt).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit' })}</span><b className="text-right text-emerald-400">{compact(s.total)}</b></div>) : <Empty text="No recent sales orders" />}</div>
-          </section>
-
-          <section className={`col-span-4 ${tvPanelClass}`}>
-            <PanelHeader title="Recent Billed Service" icon={<ReceiptText />} right="INVOICED" />
-            <div className="grid h-[3vh] min-h-[30px] shrink-0 grid-cols-[.7fr_1.55fr_.85fr_.75fr] items-center border-b border-slate-800 px-[.7vw] text-[clamp(10px,.65vw,25px)] font-black uppercase text-slate-400"><span>WO</span><span>Customer / Call</span><span>Invoice</span><span className="text-right">Billed</span></div>
-            <div className="min-h-0 flex-1">{billedService.length ? billedService.slice(0, 7).map(s => <div key={s.id} className="grid h-[calc(100%/7)] grid-cols-[.7fr_1.55fr_.85fr_.75fr] items-center border-b border-slate-800/70 px-[.7vw] text-[clamp(11px,.88vw,34px)]"><b className="font-mono text-sky-300">{s.workOrder}</b><div className="min-w-0"><div className="truncate font-bold">{s.customer}</div><div className="truncate text-[.8em] text-slate-400">{s.title} · {age(s.invoicedAt)} ago</div></div><span className="truncate text-slate-400">{s.invoiceNumber}</span><b className="text-right text-emerald-400">{compact(s.total)}</b></div>) : <Empty text="No billed service calls yet" />}</div>
-          </section>
-
-          <section className="col-span-4 flex min-h-0 flex-col overflow-hidden rounded-xl border border-amber-500/25 bg-slate-900/50">
-            <PanelHeader title="Unbilled Service" icon={<Wrench />} right={`${unbilledService.length} WAITING`} warning />
-            <div className="grid h-[3vh] min-h-[30px] shrink-0 grid-cols-[.75fr_1.65fr_1fr_.65fr] items-center border-b border-slate-800 px-[.7vw] text-[clamp(10px,.65vw,25px)] font-black uppercase text-slate-400"><span>WO</span><span>Service Call</span><span>Tech</span><span className="text-right">Age</span></div>
-            <div className="min-h-0 flex-1">{unbilledService.length ? unbilledService.slice(0, 7).map(s => <div key={s.id} className="grid h-[calc(100%/7)] grid-cols-[.75fr_1.65fr_1fr_.65fr] items-center border-b border-slate-800/70 bg-amber-500/[.025] px-[.7vw] text-[clamp(11px,.88vw,34px)]"><b className="font-mono text-amber-300">{s.workOrder}</b><span className="truncate font-bold">{s.title}</span><span className="truncate text-slate-400">{s.tech}</span><b className="text-right text-amber-400">{age(s.completedAt)}</b></div>) : <Empty text="No completed billable work orders waiting to be billed" />}</div>
+            <div className="min-h-0 flex-1">
+              {recentSales.length ? recentSales.map(sale => (
+                <div key={sale.id} className="grid h-[calc(100%/7)] grid-cols-[2fr_1fr] items-center border-b border-slate-800/70 px-[.75vw] text-[clamp(12px,.91vw,35px)]">
+                  <b className="truncate">{sale.repId ? reps.find(rep => rep.repId === sale.repId)?.repName || 'Sales team' : sale.creator || 'Sales team'}</b>
+                  <span className="text-slate-400">{new Date(sale.bookedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+                </div>
+              )) : <Empty text={hasLoaded ? 'No recent bookings' : 'Waiting for sales data'} />}
+            </div>
           </section>
         </main>
       </div>
@@ -391,15 +289,6 @@ function TopKpi({ label, value, sub, tone, icon }: { label: string; value: strin
 
 function PanelHeader({ title, icon, right, warning = false }: { title: string; icon: React.ReactNode; right?: string; warning?: boolean }) {
   return <div className={tvPanelHeaderClass}><span className={`${warning ? 'text-amber-400' : 'text-sky-400'} [&>svg]:h-[1.05vw] [&>svg]:w-[1.05vw]`}>{icon}</span><h2 className={tvPanelTitleClass}>{title}</h2>{right ? <span className={`ml-auto text-[clamp(9px,.5vw,19px)] font-black tracking-wider ${warning ? 'text-amber-400' : 'text-slate-400'}`}>{right}</span> : null}</div>;
-}
-
-function PaceCard({ label, actual, goal, progress, expected }: { label: string; actual: number; goal: number; progress: number; expected: number }) {
-  const onPace = progress >= expected;
-  return <div className="flex flex-col justify-center rounded-lg border border-slate-800 bg-slate-950/60 p-[.65vw]"><div className="text-[clamp(10px,.68vw,26px)] font-black uppercase text-slate-400">{label}</div><div className="mt-1 text-[clamp(20px,1.25vw,47px)] font-black">{compact(actual)}</div><div className="text-[clamp(10px,.55vw,20px)] font-bold text-slate-400">of {compact(goal)} · <span className={onPace ? 'text-emerald-400' : 'text-amber-400'}>{pct(progress)}</span></div><div className="mt-[.4vw] h-[.65vh] min-h-[7px] overflow-hidden rounded-full bg-slate-800"><div className={`h-full rounded-full ${onPace ? 'bg-emerald-400' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, progress)}%` }} /></div><div className="mt-1 text-[clamp(9px,.46vw,17px)] font-bold text-slate-400">Expected pace {pct(expected)}</div></div>;
-}
-
-function Mini({ label, value, sub }: { label: string; value: string; sub: string }) {
-  return <div className="flex flex-col justify-center rounded-lg border border-slate-800 bg-slate-950/60 p-[.65vw]"><div className="text-[clamp(9px,.5vw,18px)] font-black uppercase text-slate-400">{label}</div><div className="text-[clamp(20px,1.2vw,45px)] font-black text-sky-300">{value}</div><div className="text-[clamp(10px,.65vw,25px)] font-semibold text-slate-400">{sub}</div></div>;
 }
 
 function Empty({ text }: { text: string }) {
