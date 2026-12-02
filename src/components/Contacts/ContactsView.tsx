@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Users, Plus, Search, ArrowRight, Lock, Camera, Shield, Target, Sparkles, UserCheck, Flame, Thermometer, HelpCircle, X, Building2, ChevronRight, Columns3, AlertCircle, RotateCw } from 'lucide-react';
+import { Users, Plus, Search, ArrowRight, Lock, Camera, Shield, Target, Sparkles, UserCheck, Flame, Thermometer, HelpCircle, X, Building2, ChevronRight, Filter, Settings, AlertCircle, RotateCw } from 'lucide-react';
 import { notify } from '../../lib/feedback';
 import { supabase } from '../../lib/supabase';
 import { Contact } from '../../lib/types';
@@ -78,6 +78,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   const [_totalCount, setTotalCount] = useState(0);
   const [displayLimit, setDisplayLimit] = useState(50);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
   const [showColumnSettings, setShowColumnSettings] = useState(false);
   const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(() => {
     try {
@@ -362,8 +363,36 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   return (
     <div className="w-full">
       <div className="mb-3 space-y-2">
-        {/* Row 1: View toggle, Search, Column settings, Action button */}
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0 ">
+            {searchLoading ? (
+              <div className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
+            ) : (
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+            )}
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                typeFilter === 'all' ? 'Search contacts...' :
+                typeFilter === 'customer' ? 'Search customers...' :
+                typeFilter === 'prospect' ? 'Search prospects...' : 'Search leads...'
+              }
+              className="w-full min-h-[44px] sm:min-h-0 pl-9 pr-3 py-1.5 text-sm bg-surface text-primary placeholder:text-muted border border-strong rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+            />
+          </div>
+
+
+          <div className="relative shrink-0">
+            <button type="button" aria-label="Filters" title="Filters" aria-expanded={showFilters} onClick={() => { setShowFilters(!showFilters); setShowColumnSettings(false); }} className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md border border-strong bg-canvas text-secondary hover:bg-surface ${viewFilter !== 'all' || typeFilter !== 'all' || temperatureFilter !== 'all' ? 'ring-2 ring-blue-500' : ''}`}>
+              <Filter className="w-5 h-5" />
+            </button>
+            {showFilters && <>
+              <div className="fixed inset-0 z-40 bg-black/30 sm:bg-transparent" onClick={() => setShowFilters(false)} />
+              <section aria-label="Contact filters" className="fixed inset-x-0 bottom-0 z-50 max-h-[75dvh] overflow-y-auto rounded-t-xl border border-subtle bg-canvas p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:rounded-lg">
+                <div className="flex items-center justify-between mb-3"><h2 className="font-semibold text-primary">Filters</h2><button type="button" aria-label="Close filters" onClick={() => setShowFilters(false)} className="p-2"><X className="w-5 h-5" /></button></div>
+                <p className="text-xs text-muted mb-2">Assigned contacts</p>
           <div className="inline-flex rounded-md border border-strong bg-canvas p-0.5 flex-shrink-0">
             <button
               onClick={() => setViewFilter('my')}
@@ -383,80 +412,8 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
             </button>
           </div>
 
-          <div className="relative flex-1 min-w-0 basis-full order-first sm:basis-auto sm:order-none">
-            {searchLoading ? (
-              <div className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
-            ) : (
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-            )}
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                typeFilter === 'all' ? 'Search contacts...' :
-                typeFilter === 'customer' ? 'Search customers...' :
-                typeFilter === 'prospect' ? 'Search prospects...' : 'Search leads...'
-              }
-              className="w-full min-h-[44px] sm:min-h-0 pl-9 pr-3 py-1.5 text-sm bg-surface text-primary placeholder:text-muted border border-strong rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-            />
-          </div>
 
-          {/* Column show/hide toggle */}
-          <div className="relative flex-shrink-0">
-            <button
-              onClick={() => setShowColumnSettings(!showColumnSettings)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-sm rounded-md border transition-colors ${
-                showColumnSettings ? 'bg-infoSoft border-blue-300 text-info' : 'bg-canvas border-strong text-secondary hover:bg-surface'
-              }`}
-              title="Show or hide columns"
-            >
-              <Columns3 className="w-4 h-4" />
-            </button>
-            {showColumnSettings && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setShowColumnSettings(false)} />
-                <div className="absolute right-0 top-full mt-1 z-20 bg-canvas rounded-lg border border-subtle shadow-lg min-w-[180px] py-1">
-                  <div className="px-3 py-1.5 text-xs font-semibold text-muted uppercase tracking-wide border-b border-subtle">
-                    Toggle Columns
-                  </div>
-                  {(Object.keys(COLUMN_LABELS) as ColumnKey[]).map((key) => (
-                    <label
-                      key={key}
-                      className="flex items-center gap-2 px-3 py-1.5 hover:bg-surface cursor-pointer text-sm"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={visibleColumns[key]}
-                        onChange={() => toggleColumn(key)}
-                        className="w-3.5 h-3.5 rounded border-strong text-blue-600 focus:ring-1 focus:ring-blue-500"
-                      />
-                      <span className="text-secondary">{COLUMN_LABELS[key]}</span>
-                    </label>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-
-          {canEdit ? (
-            <button
-              onClick={() => setShowContactForm(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-blue-600 text-primary rounded-md hover:bg-blue-700 active:bg-blue-800 transition-colors font-medium flex-shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">New Contact</span>
-              <span className="sm:hidden">New</span>
-            </button>
-          ) : (
-            <div className="inline-flex items-center gap-1 px-3 py-1.5 text-muted text-xs bg-surface rounded-md flex-shrink-0">
-              <Lock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">View Only</span>
-            </div>
-          )}
-        </div>
-
-        {/* Row 2: Type filters + Temperature filters */}
+                <p className="text-xs text-muted mt-4 mb-2">Contact type and temperature</p>
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             onClick={() => handleTypeFilterChange('all')}
@@ -477,8 +434,8 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
             }`}
           >
             <UserCheck className="w-3 h-3" />
-            <span className="hidden sm:inline">Customers</span>
-            <span className="sm:hidden">Cust</span>
+            <span className="inline">Customers</span>
+            
           </button>
 
           <button
@@ -488,8 +445,8 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
             }`}
           >
             <Target className="w-3 h-3" />
-            <span className="hidden sm:inline">Prospects</span>
-            <span className="sm:hidden">Pros</span>
+            <span className="inline">Prospects</span>
+            
             <span className={`ml-0.5 text-xs ${typeFilter === 'prospect' ? 'text-blue-200' : 'text-muted'}`}>
               {typeCounts.prospect}
             </span>
@@ -548,7 +505,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
                 }`}
               >
                 <Thermometer className="w-3 h-3" />
-                <span className="hidden sm:inline">Hot</span>
+                <span className="inline">Hot</span>
                 {temperatureCounts.hot > 0 && <span>{temperatureCounts.hot}</span>}
               </button>
               <button
@@ -560,7 +517,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
                 }`}
               >
                 <Thermometer className="w-3 h-3" />
-                <span className="hidden sm:inline">Warm</span>
+                <span className="inline">Warm</span>
                 {temperatureCounts.warm > 0 && <span>{temperatureCounts.warm}</span>}
               </button>
               <button
@@ -572,12 +529,63 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
                 }`}
               >
                 <Thermometer className="w-3 h-3" />
-                <span className="hidden sm:inline">Cold</span>
+                <span className="inline">Cold</span>
                 {temperatureCounts.cold > 0 && <span>{temperatureCounts.cold}</span>}
               </button>
             </>
           )}
         </div>
+
+                <button type="button" onClick={() => { setViewFilter('all'); handleTypeFilterChange('all'); setTemperatureFilter('all'); }} className="mt-4 text-sm text-info">Reset filters</button>
+                <button type="button" onClick={() => setShowFilters(false)} className="mt-3 w-full rounded-md bg-blue-600 py-2 text-white">Done</button>
+              </section>
+            </>}
+          </div>
+          <div className="relative shrink-0">
+            <button type="button" aria-label="Page settings" title="Page settings" aria-expanded={showColumnSettings} onClick={() => { setShowColumnSettings(!showColumnSettings); setShowFilters(false); }} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md border border-strong bg-canvas text-secondary hover:bg-surface">
+              <Settings className="w-5 h-5" />
+            </button>
+            {showColumnSettings && <>
+              <div className="fixed inset-0 z-40 bg-black/30 sm:bg-transparent" onClick={() => setShowColumnSettings(false)} />
+              <section aria-label="Contact page settings" className="fixed inset-x-0 bottom-0 z-50 max-h-[75dvh] overflow-y-auto rounded-t-xl border border-subtle bg-canvas p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:rounded-lg">
+                <div className="flex items-center justify-between mb-3"><h2 className="font-semibold text-primary">Page settings</h2><button type="button" aria-label="Close page settings" onClick={() => setShowColumnSettings(false)} className="p-2"><X className="w-5 h-5" /></button></div>
+                <p className="text-xs text-muted mb-2">Visible table columns</p>
+                  {(Object.keys(COLUMN_LABELS) as ColumnKey[]).map((key) => (
+                    <label
+                      key={key}
+                      className="flex items-center gap-2 px-3 py-3 hover:bg-surface cursor-pointer text-sm"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={visibleColumns[key]}
+                        onChange={() => toggleColumn(key)}
+                        className="w-4 h-4 rounded border-strong text-blue-600 focus:ring-1 focus:ring-blue-500"
+                      />
+                      <span className="text-secondary">{COLUMN_LABELS[key]}</span>
+                    </label>
+                  ))}
+
+                <button type="button" onClick={() => setShowColumnSettings(false)} className="mt-3 w-full rounded-md bg-blue-600 py-2 text-white">Done</button>
+              </section>
+            </>}
+          </div>
+          {canEdit ? (
+            <button
+              onClick={() => setShowContactForm(true)}
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-1.5 text-sm bg-blue-600 text-primary rounded-md hover:bg-blue-700 active:bg-blue-800 transition-colors font-medium flex-shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">New Contact</span>
+              <span className="sm:hidden">New</span>
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-1 px-3 py-1.5 text-muted text-xs bg-surface rounded-md flex-shrink-0">
+              <Lock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">View Only</span>
+            </div>
+          )}
+        </div>
+        <div className="text-xs text-muted" aria-live="polite">{viewFilter === 'my' ? 'My contacts' : 'All contacts'} · {typeFilter === 'all' ? 'All types' : typeFilter} {temperatureFilter !== 'all' ? '· ' + temperatureFilter.replace('_', ' ') : ''}</div>
       </div>
 
       {loading && !searchLoading ? (
