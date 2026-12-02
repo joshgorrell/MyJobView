@@ -1,8 +1,9 @@
+import { TvChannelHeader, tvPanelClass, tvPanelHeaderClass, tvPanelTitleClass } from '../Shared/TvChannelHeader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchAllRepGoalProgress, fetchTvDashboardData, type RepGoalProgress, type TvDashboardData } from '../../lib/salesKpis';
-import { Award, BarChart3, DollarSign, FileCheck2, ReceiptText, Target, TrendingDown, TrendingUp, Wifi, WifiOff, Wrench, Settings2, X } from 'lucide-react';
+import { Award, BarChart3, DollarSign, FileCheck2, ReceiptText, Target, TrendingDown, TrendingUp, Wrench, Settings2, X } from 'lucide-react';
 
 interface RecentSale {
   id: string;
@@ -291,15 +292,14 @@ export default function SalesTVDashboard() {
           <button type="button" onClick={() => void load()} className="mt-3 rounded-md bg-sky-700 px-4 py-2 font-semibold text-white hover:bg-sky-600">Retry data load</button>
         </div>}
 
-        <header className="flex h-[8vh] min-h-[82px] shrink-0 items-center justify-between border-b border-slate-800 px-[1.3vw]">
-          <div className="flex items-center gap-[1vw]">
-            {orgLogo ? <img src={orgLogo} alt="" className="h-[4.8vh] max-h-16 max-w-[12vw] object-contain" /> : <div className="rounded-xl bg-sky-500/15 p-3 text-sky-400"><TrendingUp /></div>}
-            <div>
-              <div className="text-[clamp(12px,.65vw,25px)] font-bold uppercase tracking-[.2em] text-slate-400">{orgName || 'MyJobView'}</div>
-              <h1 className="text-[clamp(28px,1.65vw,62px)] font-black leading-none">Sales Scoreboard</h1>
-            </div>
-          </div>
-          <div className="flex items-center gap-[2vw]">
+        <TvChannelHeader
+          title="Sales Scoreboard"
+          dealerName={orgName}
+          dealerLogo={orgLogo}
+          now={now}
+          status={!hasLoaded ? 'LOADING' : !connected ? 'DATA ERROR' : realtimeConnected ? 'LIVE' : 'POLLING'}
+          refreshAge={`${Math.max(0, Math.floor((Date.now() - lastUpdate.getTime()) / 1000))}s`}
+          actions={
             <div className="relative">
               <button type="button" aria-label="Sales TV settings" title="Sales TV settings"
                 aria-expanded={settingsOpen} onClick={() => setSettingsOpen(open => !open)}
@@ -320,16 +320,8 @@ export default function SalesTVDashboard() {
                 <p className="mt-2 text-xs leading-relaxed text-amber-300">Office-specific totals are unavailable until all sales and invoice sources can be filtered reliably. Company-wide data is shown.</p>
               </div>}
             </div>
-            <div className={`flex items-center gap-2 rounded-full border px-[.65vw] py-[.3vw] text-[clamp(12px,.6vw,23px)] font-bold ${connected && realtimeConnected ? 'border-emerald-500/30 text-emerald-300' : connected ? 'border-amber-500/30 text-amber-300' : 'border-red-500/30 text-red-300'}`}>
-              {connected ? <Wifi className="h-5 w-5" /> : <WifiOff className="h-5 w-5" />}{!hasLoaded ? 'LOADING' : !connected ? 'DATA ERROR' : realtimeConnected ? 'LIVE' : 'POLLING'}
-              <span className="text-slate-400">· {Math.max(0, Math.floor((Date.now() - lastUpdate.getTime()) / 1000))}s</span>
-            </div>
-            <div className="text-right">
-              <div className="font-mono text-[clamp(28px,1.65vw,64px)] font-black leading-none">{now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</div>
-              <div className="text-[clamp(12px,.65vw,25px)] font-semibold uppercase text-slate-400">{now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</div>
-            </div>
-          </div>
-        </header>
+          }
+        />
 
         <section className="grid h-[13.5vh] min-h-[132px] shrink-0 grid-cols-4 gap-[.65vw] p-[.65vw] pb-0">
           <TopKpi label="Sales This Month" value={compact(totals.month)} sub={totals.monthlyGoal > 0 ? `${pct(totals.monthProgress)} of ${compact(totals.monthlyGoal)} goal` : `${data.salesOrderCount} sales orders`} tone={totals.monthProgress >= expectedMonthPace ? 'green' : 'amber'} icon={<DollarSign />} />
@@ -339,7 +331,7 @@ export default function SalesTVDashboard() {
         </section>
 
         <main className="grid min-h-0 flex-1 grid-cols-12 grid-rows-[minmax(0,46fr)_minmax(0,54fr)] gap-[.65vw] p-[.65vw]">
-          <section className="col-span-8 flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/50">
+          <section className={`col-span-8 ${tvPanelClass}`}>
             <PanelHeader title="Sales Team Leaderboard" icon={<Award />} right={`${reps.length} CONTRIBUTORS${leaderboardPages > 1 ? ` · PAGE ${visibleLeaderboardPage + 1}/${leaderboardPages}` : ""}`} />
             <div className="grid h-[3vh] min-h-[32px] shrink-0 grid-cols-[.35fr_1.7fr_1fr_1fr_.7fr_1fr_.7fr] items-center border-b border-slate-800 px-[.75vw] text-[clamp(10px,.68vw,26px)] font-black uppercase tracking-wider text-slate-400">
               <span>#</span><span>Rep</span><span>MTD Sales</span><span>Monthly Goal</span><span>MTD %</span><span>YTD Sales</span><span>YTD %</span>
@@ -359,7 +351,7 @@ export default function SalesTVDashboard() {
             </div>
           </section>
 
-          <section className="col-span-4 flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/50">
+          <section className={`col-span-4 ${tvPanelClass}`}>
             <PanelHeader title="Company Pace" icon={<Target />} />
             <div className="grid flex-1 grid-cols-2 gap-[.65vw] p-[.65vw]">
               <PaceCard label="Monthly Goal" actual={totals.month} goal={totals.monthlyGoal} progress={totals.monthProgress} expected={expectedMonthPace} />
@@ -369,13 +361,13 @@ export default function SalesTVDashboard() {
             </div>
           </section>
 
-          <section className="col-span-4 flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/50">
+          <section className={`col-span-4 ${tvPanelClass}`}>
             <PanelHeader title="Recent Sales" icon={<FileCheck2 />} right="NEWEST FIRST" />
             <div className="grid h-[3vh] min-h-[30px] shrink-0 grid-cols-[1.65fr_1fr_.9fr_.85fr] items-center border-b border-slate-800 px-[.7vw] text-[clamp(10px,.65vw,25px)] font-black uppercase text-slate-400"><span>Customer</span><span>Rep</span><span>Date</span><span className="text-right">Sale</span></div>
             <div className="min-h-0 flex-1">{recentSales.length ? recentSales.slice(0, 7).map(s => <div key={s.id} className="grid h-[calc(100%/7)] grid-cols-[1.65fr_1fr_.9fr_.85fr] items-center border-b border-slate-800/70 px-[.7vw] text-[clamp(11px,.88vw,34px)]"><div className="min-w-0"><div className="truncate font-bold">{s.customer}</div></div><span className="truncate text-slate-400">{s.rep}</span><span className="text-slate-400">{new Date(s.bookedAt).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit' })}</span><b className="text-right text-emerald-400">{compact(s.total)}</b></div>) : <Empty text="No recent sales orders" />}</div>
           </section>
 
-          <section className="col-span-4 flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/50">
+          <section className={`col-span-4 ${tvPanelClass}`}>
             <PanelHeader title="Recent Billed Service" icon={<ReceiptText />} right="INVOICED" />
             <div className="grid h-[3vh] min-h-[30px] shrink-0 grid-cols-[.7fr_1.55fr_.85fr_.75fr] items-center border-b border-slate-800 px-[.7vw] text-[clamp(10px,.65vw,25px)] font-black uppercase text-slate-400"><span>WO</span><span>Customer / Call</span><span>Invoice</span><span className="text-right">Billed</span></div>
             <div className="min-h-0 flex-1">{billedService.length ? billedService.slice(0, 7).map(s => <div key={s.id} className="grid h-[calc(100%/7)] grid-cols-[.7fr_1.55fr_.85fr_.75fr] items-center border-b border-slate-800/70 px-[.7vw] text-[clamp(11px,.88vw,34px)]"><b className="font-mono text-sky-300">{s.workOrder}</b><div className="min-w-0"><div className="truncate font-bold">{s.customer}</div><div className="truncate text-[.8em] text-slate-400">{s.title} · {age(s.invoicedAt)} ago</div></div><span className="truncate text-slate-400">{s.invoiceNumber}</span><b className="text-right text-emerald-400">{compact(s.total)}</b></div>) : <Empty text="No billed service calls yet" />}</div>
@@ -398,7 +390,7 @@ function TopKpi({ label, value, sub, tone, icon }: { label: string; value: strin
 }
 
 function PanelHeader({ title, icon, right, warning = false }: { title: string; icon: React.ReactNode; right?: string; warning?: boolean }) {
-  return <div className="flex h-[4.5vh] min-h-[46px] shrink-0 items-center gap-[.5vw] border-b border-slate-800 px-[.75vw]"><span className={`${warning ? 'text-amber-400' : 'text-sky-400'} [&>svg]:h-[1.05vw] [&>svg]:w-[1.05vw]`}>{icon}</span><h2 className="text-[clamp(14px,1vw,38px)] font-black uppercase tracking-wide">{title}</h2>{right ? <span className={`ml-auto text-[clamp(9px,.5vw,19px)] font-black tracking-wider ${warning ? 'text-amber-400' : 'text-slate-400'}`}>{right}</span> : null}</div>;
+  return <div className={tvPanelHeaderClass}><span className={`${warning ? 'text-amber-400' : 'text-sky-400'} [&>svg]:h-[1.05vw] [&>svg]:w-[1.05vw]`}>{icon}</span><h2 className={tvPanelTitleClass}>{title}</h2>{right ? <span className={`ml-auto text-[clamp(9px,.5vw,19px)] font-black tracking-wider ${warning ? 'text-amber-400' : 'text-slate-400'}`}>{right}</span> : null}</div>;
 }
 
 function PaceCard({ label, actual, goal, progress, expected }: { label: string; actual: number; goal: number; progress: number; expected: number }) {
