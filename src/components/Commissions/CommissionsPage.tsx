@@ -265,14 +265,14 @@ export function CommissionsPage() {
   const showManagementHeader = managementTabs.includes(activeTab) && activeTab !== 'pay-period-report' && activeTab !== 'contract-report';
 
   return (
-    <div className="space-y-0">
+    <div className="min-w-0 space-y-0">
       {/* Page Header */}
-      <div className="bg-gray-800 rounded-t-lg border border-gray-700 border-b-0 p-5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <DollarSign className="w-6 h-6 text-green-400" />
+      <div className="bg-gray-800 rounded-t-lg border border-gray-700 border-b-0 p-3 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <DollarSign className="w-6 h-6 shrink-0 text-green-400" />
             <div>
-              <h1 className="text-2xl font-bold text-white">Commissions Management</h1>
+              <h1 className="text-xl sm:text-2xl font-bold text-white">Commissions &amp; Incentives</h1>
               <p className="text-sm text-gray-400">Configure rates, approve earnings, and manage all employee commissions</p>
             </div>
           </div>
@@ -281,6 +281,7 @@ export function CommissionsPage() {
               <>
                 <button
                   onClick={() => setShowFilters(!showFilters)}
+                  aria-expanded={showFilters}
                   className={`flex items-center gap-2 px-3 py-2 text-sm rounded-lg border transition-colors ${
                     showFilters
                       ? 'bg-blue-600 border-blue-500 text-white'
@@ -298,6 +299,7 @@ export function CommissionsPage() {
                 <button
                   onClick={loadManagementData}
                   className="p-2 text-gray-300 hover:text-white bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
+                  aria-label="Refresh data"
                   title="Refresh data"
                 >
                   <RefreshCw className="w-4 h-4" />
@@ -307,6 +309,7 @@ export function CommissionsPage() {
             <button
               onClick={() => setShowHelp(true)}
               className="p-2 text-gray-300 hover:text-white bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
+              aria-label="Commission system guide"
               title="Commission system guide"
             >
               <HelpCircle className="w-5 h-5" />
@@ -317,14 +320,15 @@ export function CommissionsPage() {
 
       {/* Tab Bar */}
       <div className="bg-gray-800/50 border-x border-gray-700 px-1">
-        <div className="flex gap-1 overflow-x-auto">
+        <nav aria-label="Compensation navigation" className="flex flex-wrap gap-1">
           {visibleTabs.map(tab => {
             const Icon = tab.icon;
             return (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
+                aria-current={activeTab === tab.id ? 'page' : undefined}
+                className={`flex items-center gap-2 px-3 sm:px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400 ${
                   activeTab === tab.id
                     ? 'border-blue-500 text-blue-400'
                     : 'border-transparent text-gray-400 hover:text-gray-200 hover:border-gray-600'
@@ -340,12 +344,12 @@ export function CommissionsPage() {
               </button>
             );
           })}
-        </div>
+        </nav>
       </div>
 
       {/* Filters Panel (admin management tabs only) */}
       {showManagementHeader && showFilters && (
-        <div className="bg-gray-800 border-x border-gray-700 px-6 py-5 border-b border-gray-700/50">
+        <div className="bg-gray-800 border-x border-gray-700 px-3 sm:px-6 py-5 border-b border-gray-700/50">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-semibold text-white">Filter Records</h3>
             <button onClick={clearFilters} className="text-xs text-blue-400 hover:text-blue-300">
