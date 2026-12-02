@@ -13,7 +13,7 @@ const links=[
  {poItemId:'po1',salesOrderId:'job3',salesOrderLineId:'c',productId:'speaker',quantity:5}
 ];
 let r=allocateCommittedPOCosts('job1',lines,[po],links);
-assert.equal(r.allocations[0].orderedQuantity,4);
+assert.equal(r.allocations[0].orderedQuantity,4, `Valid multi-job allocation: ${JSON.stringify(r)}`);
 assert.equal(r.allocations[0].orderedUnitCost,90);
 assert.equal(r.needsReview.length,0);
 r=allocateCommittedPOCosts('job1',lines,[po],[...links,{...links[0],quantity:1}]);
