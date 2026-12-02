@@ -121,4 +121,38 @@ try {
  assert.equal(await rowDisplay(),'table-row');
  assert.equal(await item.locator('[data-column="laborHrs"]').isVisible(),true);
  console.log('Proposal grid retains desktop rows when Areas opens; narrow tablet and phone retain responsive cards');
+
+ // Use the builder's actual utility classes and the built application stylesheet.
+ const builderContainerClass = builderSource.match(/const containerClass = "([^"]+)"/)?.[1];
+ const pricingDetailsClass = builderSource.match(/id="proposal-pricing-details"[^>]*className="([^"]+)"/)?.[1];
+ const pricingFooterClass = builderSource.split('{/* Footer - Pricing Summary */}')[1]?.match(/className="([^"]+)"/)?.[1];
+ assert.ok(builderContainerClass && pricingDetailsClass && pricingFooterClass);
+ const appCss = await readFile(join(dir,'style.css'),'utf8');
+ for (const width of [390, 820, 1366]) {
+   await page.setViewportSize({width,height:800});
+   await page.setContent('<main class="'+builderContainerClass+'"><div style="height:1200px">Items</div><section hidden id="pricing-fixture" class="'+pricingDetailsClass+'"><div style="height:850px">Pricing details</div><p id="last-pricing-detail">Final price</p></section><footer class="'+pricingFooterClass+'"><button aria-expanded="false">Pricing</button></footer></main>');
+   await page.addStyleTag({content:appCss});
+   const footer = page.locator('footer');
+   const toggle = footer.getByRole('button',{name:'Pricing'});
+   await toggle.evaluate(button => button.addEventListener('click', () => {
+     document.querySelector('#pricing-fixture').hidden = false;
+     button.setAttribute('aria-expanded', 'true');
+   }));
+   await toggle.click();
+   assert.equal(await footer.evaluate(el=>getComputedStyle(el).position),'fixed');
+   await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+   const geometry = await page.evaluate(()=>({
+     scroll:window.scrollY,
+     footerTop:document.querySelector('footer').getBoundingClientRect().top,
+     footerBottom:document.querySelector('footer').getBoundingClientRect().bottom,
+     lastBottom:document.querySelector('#last-pricing-detail').getBoundingClientRect().bottom,
+     detailOverflow:getComputedStyle(document.querySelector('#pricing-fixture')).overflowY,
+     horizontalOverflow:document.documentElement.scrollWidth>innerWidth,
+   }));
+   assert.ok(geometry.scroll>0);
+   assert.equal(geometry.footerBottom,800);
+   assert.ok(geometry.lastBottom<=geometry.footerTop);
+   assert.equal(geometry.detailOverflow,'visible');
+   assert.equal(geometry.horizontalOverflow,false);
+ }
 } finally {await browser?.close();server.close();await rm(dir,{recursive:true,force:true});}
