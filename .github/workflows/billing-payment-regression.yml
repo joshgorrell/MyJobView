@@ -6,6 +6,7 @@ on:
       - 'src/lib/bulkPaymentFeeAllocation.ts'
       - 'src/lib/convenienceFee.ts'
       - 'src/components/Invoices/**'
+      - 'src/components/Portal/PortalInvoices.tsx'
       - 'supabase/functions/_shared/recorded-payment-breakdown.ts'
       - 'supabase/functions/_shared/qbo-invoice-payment-classification.ts'
       - 'supabase/functions/send-payment-receipt/**'
