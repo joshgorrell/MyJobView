@@ -33,9 +33,19 @@ export async function deliverClaimedBillingReminder(
 
   const key = `billing-reminder/${intent.organizationId}/${intent.contactId}/${intent.cadenceDate}`;
   const acknowledgment = await dependencies.deliver(intent, reminder, key);
+  await reconcileBillingReminderDelivery(intent, acknowledgment, dependencies.confirm);
+  return 'confirmed';
+}
+
+/** Reconcile a retained acknowledgment without claiming or sending again. */
+export async function reconcileBillingReminderDelivery(
+  intent: ReminderIntent,
+  acknowledgment: DeliveryAcknowledgment,
+  confirm: ReminderDeliveryDependencies['confirm'],
+): Promise<void> {
   // If confirmation fails, preserve the acknowledgment for reconciliation rather than sending again.
   try {
-    if (await dependencies.confirm(intent, acknowledgment)) return 'confirmed';
+    if (await confirm(intent, acknowledgment)) return;
   } catch (cause) {
     throw new BillingReminderConfirmationError(acknowledgment, { cause });
   }

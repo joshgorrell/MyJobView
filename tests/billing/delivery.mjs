@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  BillingReminderConfirmationError, deliverClaimedBillingReminder,
+  BillingReminderConfirmationError, deliverClaimedBillingReminder, reconcileBillingReminderDelivery,
 } from '../../supabase/functions/_shared/billing-reminder-delivery.ts';
 
 const intent = { organizationId: 'dealer', contactId: 'account', cadenceDate: '2026-12-02' };
@@ -49,4 +49,12 @@ test('a transport error never records confirmed history', async () => {
     deliver: async () => { throw failure; },
     confirm: assert.fail,
   }), failure);
+});
+
+test('a retained acknowledgment can be reconciled without the claim or transport', async () => {
+  await reconcileBillingReminderDelivery(intent, acknowledgment, async (scope, receipt) => {
+    assert.deepEqual(scope, intent);
+    assert.deepEqual(receipt, acknowledgment);
+    return true;
+  });
 });
