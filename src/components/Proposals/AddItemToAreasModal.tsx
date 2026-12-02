@@ -712,7 +712,8 @@ export default function AddItemToAreasModal({
                             {editingAreaId !== room.id && <span className="text-xs text-gray-700 truncate">{room.name}</span>}
                           </label>
                           {editingAreaId === room.id && (
-                              <input type="text" value={editingAreaName} autoFocus
+                              <input type="text" value={editingAreaName} autoFocus disabled={creatingArea}
+                                aria-label={`New name for ${room.name} area`}
                                 onChange={event => setEditingAreaName(event.target.value)}
                                 onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void handleRenameArea(); } }}
                                 className="flex-1 min-w-0 px-2 py-1 text-xs border border-blue-300 rounded bg-white" />
@@ -727,7 +728,7 @@ export default function AddItemToAreasModal({
                             <button type="button" onClick={() => void handleRenameArea()} disabled={creatingArea || !editingAreaName.trim()}
                               aria-label={`Save ${room.name} area name`} className="p-1 text-blue-700 disabled:opacity-40"><Check className="w-3.5 h-3.5" /></button>
                           ) : (
-                            <button type="button" onClick={() => { setEditingAreaId(room.id); setEditingAreaName(room.name); }}
+                            <button type="button" disabled={creatingArea} onClick={() => { setEditingAreaId(room.id); setEditingAreaName(room.name); }}
                               aria-label={`Rename ${room.name} area`} className="p-1 text-gray-500 hover:text-blue-700"><Pencil className="w-3.5 h-3.5" /></button>
                           )}
                         </div>

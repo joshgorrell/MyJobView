@@ -320,3 +320,6 @@ const staleRenameContext = vm.createContext({
 await vm.runInContext(handler('handleRenameArea', addAst) + '; handleRenameArea()', staleRenameContext);
 assert.match(renameNotices[0], /area could not be found or updated/);
 assert.equal(staleRenameContext.areaMutationLock.current, false);
+
+assert.match(addSource, /value=\{editingAreaName\} autoFocus disabled=\{creatingArea\}/);
+assert.match(addSource, /disabled=\{creatingArea\} onClick=\{\(\) => \{ setEditingAreaId\(room\.id\)/);
