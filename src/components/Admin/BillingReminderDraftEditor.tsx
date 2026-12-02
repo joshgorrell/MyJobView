@@ -1,5 +1,5 @@
 import { latestReminderDueDate, type AccountReminderHistory } from '../../lib/billingReminderPreview';
-import { composeBillingDraftPreview, draftPreviewBalanceCents, describeDraftPreviewContacts, draftPreviewHoldReasons, invoiceNumberSearchPattern } from '../../lib/billingDraftPreview';
+import { composeBillingDraftPreview, draftPreviewBalanceCents, describeDraftPreviewContacts, draftPreviewHoldReasons, invoiceNumberSearchPattern, reminderPortalLink } from '../../lib/billingDraftPreview';
 import { formatDateInTimezone } from '../../lib/timezoneUtils';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -17,6 +17,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [portalInvoiceAvailability, setPortalInvoiceAvailability] = useState<'enabled' | 'disabled' | 'unknown'>('unknown');
   const [heldInvoices, setHeldInvoices] = useState<{id: string; invoice_number: string | null}[]>([]);
   const [invoiceHoldBusy, setInvoiceHoldBusy] = useState(false);
+  const [savedPortalLink, setSavedPortalLink] = useState<string | null>(null);
   const [previewDate,setPreviewDate]=useState<string|null>(null);
   const [accountPreview,setAccountPreview]=useState<ReturnType<typeof composeBillingDraftPreview>|null>(null);
   const [reviewOnly, setReviewOnly] = useState(false);
@@ -38,6 +39,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
     const isCurrent = () => request === previewRequest.current;
     setHeldInvoices([]);
     setSavedRun(null);
+    setSavedPortalLink(null);
     setAccountPreview(null);setPreviewDate(null);setPendingContacts([]);setContactReadiness(new Map());setError('');setPreviewBusy(true);
     try{
       validateBillingTemplates(templates);
@@ -51,8 +53,11 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       if(!asOf)throw new Error('Invalid dealer timezone.');
 
       const { data: portalSettings, error: portalSettingsError } = await supabase.from('company_settings')
-        .select('portal_invoices_enabled').eq('organization_id', organizationId).maybeSingle();
+        .select('portal_invoices_enabled,portal_url').eq('organization_id', organizationId).maybeSingle();
       if (!isCurrent()) return;
+      if (!portalSettingsError && portalSettings?.portal_invoices_enabled === true) {
+        setSavedPortalLink(reminderPortalLink(portalSettings.portal_url));
+      }
       setPortalInvoiceAvailability(
         portalSettingsError || typeof portalSettings?.portal_invoices_enabled !== 'boolean'
           ? 'unknown'
@@ -400,6 +405,9 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
               <summary className="cursor-pointer">Preview saved message</summary>
               <p className="font-medium">{account.message.subject}</p>
               <p className="whitespace-pre-wrap">{account.message.body}</p>
+              {savedPortalLink
+                ? <a className="text-blue-700 underline" href={savedPortalLink} target="_blank" rel="noopener noreferrer">View and pay invoices in the customer portal</a>
+                : <p className="text-amber-900">Customer portal payment link unavailable.</p>}
             </details>
           </li>)}</ul>}
       </section>}

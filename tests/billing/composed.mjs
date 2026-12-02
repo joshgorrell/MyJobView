@@ -99,7 +99,7 @@ assert.match(editor, /templates\.length >= 32 \|\| \(templates\[templates\.lengt
 
 assert.match(editor, /\.lte\('invoice_date', asOf\)\s*\.lte\('due_date', cutoff\)/);
 
-assert.match(editor, /select\('portal_invoices_enabled'\)\.eq\('organization_id', organizationId\)/);
+assert.match(editor, /select\('portal_invoices_enabled,portal_url'\)\.eq\('organization_id', organizationId\)/);
 assert.match(editor, /portalInvoiceAvailability !== 'enabled'/);
 
 assert.match(detailed.messagePreview.body, /Invoices in this reminder\n- Invoice INV-101 · Due 2026-11-01 · \$123\.45/);
@@ -116,3 +116,9 @@ assert.match(editor, /if \(hold\) setHeldInvoices\(\[exactInvoice\]\)/);
 
 assert.match(editor, /billing_reminder_message_dry_run/);
 assert.match(editor, /!showSavedRun && accountPreview && accountPreview.length > 0/);
+
+import { reminderPortalLink } from '../../src/lib/billingDraftPreview.ts';
+assert.equal(reminderPortalLink('https://dealer.myjobview.com'), 'https://dealer.myjobview.com/');
+for (const url of ['http://dealer.myjobview.com', 'https://u:p@dealer.myjobview.com', 'https://dealer.myjobview.com/?token=x', '//dealer.myjobview.com', null]) {
+  assert.equal(reminderPortalLink(url), null);
+}
