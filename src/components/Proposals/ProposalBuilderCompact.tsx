@@ -4900,6 +4900,9 @@ lineTotal: (
                     unit_price: item.unit_price,
                     line_total: item.line_total,
                     labor_total: (item as any).labor_total ?? 0,
+                    labor_hours: item.labor_hours ?? undefined,
+                    labor_rate: item.labor_rate ?? undefined,
+                    labor_phase_id: item.labor_phase_id ?? null,
                     item_type: (item as any).item_type || 'material',
                     is_taxable: (item as any).is_taxable ?? true,
                   }, (item as any).roomName || '', freshRecords);
