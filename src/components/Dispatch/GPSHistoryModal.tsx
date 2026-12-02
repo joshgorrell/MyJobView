@@ -61,11 +61,14 @@ export function GPSHistoryModal({ entry, technicianName, onClose }: GPSHistoryMo
 
   async function loadApiKey() {
     try {
-      const { data: settings } = await supabase
+      const platformKey = import.meta.env.VITE_GOOGLE_MAPS_BROWSER_KEY?.trim();
+      if (platformKey) { setApiKey(platformKey); return; }
+      const { data: settings, error } = await supabase
         .from('company_settings')
         .select('google_maps_api_key')
-        .single();
+        .maybeSingle();
 
+      if (error) throw error;
       if (settings?.google_maps_api_key) {
         setApiKey(settings.google_maps_api_key);
       }
