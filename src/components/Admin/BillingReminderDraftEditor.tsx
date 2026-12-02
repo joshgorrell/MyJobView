@@ -15,7 +15,8 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [templates,setTemplates]=useState<BillingTemplate[]>([]);
   const [days,setDays]=useState(7);
   const [portalInvoiceAvailability, setPortalInvoiceAvailability] = useState<'enabled' | 'disabled' | 'unknown'>('unknown');
-  const [heldInvoiceCount, setHeldInvoiceCount] = useState(0);
+  const [heldInvoices, setHeldInvoices] = useState<{id: string; invoice_number: string | null}[]>([]);
+  const [invoiceHoldBusy, setInvoiceHoldBusy] = useState(false);
   const [previewDate,setPreviewDate]=useState<string|null>(null);
   const [accountPreview,setAccountPreview]=useState<ReturnType<typeof composeBillingDraftPreview>|null>(null);
   const [reviewOnly, setReviewOnly] = useState(false);
@@ -29,7 +30,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const previewAccounts = useCallback(async (search: string) => {
     const request = ++previewRequest.current;
     const isCurrent = () => request === previewRequest.current;
-    setHeldInvoiceCount(0);
+    setHeldInvoices([]);
     setAccountPreview(null);setPreviewDate(null);setPendingContacts([]);setContactReadiness(new Map());setError('');setPreviewBusy(true);
     try{
       validateBillingTemplates(templates);
@@ -156,7 +157,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           priorStages.set(stage.invoice_id, stage.last_stage_offset);
         }
       }
-      setHeldInvoiceCount(matchingInvoices.length - previewInvoices.length);
+      setHeldInvoices(matchingInvoices.filter(invoice => heldInvoiceIds.has(invoice.id)));
       setPreviewDate(asOf);
       setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},previewInvoices.filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:priorStages.get(i.id) ?? null})),history,asOf));
     } catch (e) {
@@ -260,6 +261,32 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
     }
   }
 
+  async function updateInvoiceHold(invoiceId: string, held: boolean) {
+    if (invoiceHoldBusy || pauseUpdate || previewBusy) return;
+    setInvoiceHoldBusy(true);
+    setPauseFeedback(null);
+    try {
+      const holds = supabase.from('billing_reminder_invoice_holds');
+      const { error: writeError } = held
+        ? await holds.upsert({ invoice_id: invoiceId, organization_id: organizationId }, {
+          onConflict: 'invoice_id', ignoreDuplicates: true,
+        })
+        : await holds.delete().eq('organization_id', organizationId).eq('invoice_id', invoiceId);
+      if (writeError) throw writeError;
+
+      const { data, error: readError } = await supabase.from('billing_reminder_invoice_holds')
+        .select('invoice_id').eq('organization_id', organizationId).eq('invoice_id', invoiceId).maybeSingle();
+      if (readError || Boolean(data) !== held) throw new Error('Invoice hold change could not be confirmed.');
+      await previewAccounts(previewInvoiceNumber);
+      setPauseFeedback({ message: held ? 'Invoice reminder hold saved.' : 'Invoice reminder hold lifted.', error: false });
+    } catch {
+      await previewAccounts(previewInvoiceNumber);
+      setPauseFeedback({ message: 'Could not confirm the invoice hold change. Check the refreshed preview before retrying.', error: true });
+    } finally {
+      setInvoiceHoldBusy(false);
+    }
+  }
+
   const reviewCount = accountPreview?.filter(account => account.requiresInternalReview).length ?? 0;
   const canFilterReview = !previewInvoiceNumber.trim();
   const visibleAccounts = reviewOnly && canFilterReview
@@ -271,7 +298,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
     <p className="text-sm text-gray-600">Draft only — no automatic emails are active. Negative days are before the invoice due date.</p>
     {error&&<p role="alert" className="text-red-700">{error}</p>}
     {loading&&<p>Loading reminder settings…</p>}
-    {loaded&&<fieldset disabled={saving || pauseUpdate !== null} className="space-y-4">
+    {loaded&&<fieldset disabled={saving || pauseUpdate !== null || invoiceHoldBusy} className="space-y-4">
       <label className="block text-sm font-medium">Minimum days between account reminders<input type="number" min={1} max={365} value={days} onChange={e=>{invalidateDraftPreview();setDays(Number(e.target.value));}} className="block border rounded p-2 w-28"/></label>
       <p className="text-sm text-gray-600">Variables: {'{{customer_name}}'} and {'{{reminder_balance}}'}</p>
       {templates.map((t,i)=><div key={i} className="border rounded-lg p-3 space-y-2">
@@ -303,9 +330,17 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       <p className="text-sm text-gray-600">Type part of a number to filter eligible invoices, or paste a full invoice number.</p>
       {!previewInvoiceNumber.trim() && <button type="button" disabled={previewBusy} onClick={() => { setPauseFeedback(null); void previewAccounts(''); }} className="block border rounded px-4 py-2">Preview all invoice candidates</button>}
       {previewBusy && <p role="status" className="text-sm text-gray-600">Loading invoice preview…</p>}
-      {accountPreview && heldInvoiceCount > 0 && <p role="status" className="text-sm text-amber-900">
-        {heldInvoiceCount} {heldInvoiceCount === 1 ? 'invoice excluded' : 'invoices excluded'} because of an invoice reminder hold.
-      </p>}
+      {accountPreview && heldInvoices.length > 0 && <section aria-label="Invoices on reminder hold" className="rounded border p-3">
+        <p className="text-sm font-medium">Invoices on reminder hold ({heldInvoices.length})</p>
+        <ul className="mt-2 space-y-2 text-sm">
+          {heldInvoices.map(invoice => <li key={invoice.id} className="flex flex-wrap items-center justify-between gap-2">
+            <span>{invoice.invoice_number ? `Invoice ${invoice.invoice_number}` : 'Invoice number unavailable'}</span>
+            <button type="button" className="rounded border px-2 py-1 text-blue-700" onClick={() => void updateInvoiceHold(invoice.id, false)}>
+              Lift reminder hold
+            </button>
+          </li>)}
+        </ul>
+      </section>}
       {accountPreview?.length === 0 && <p role="status" className="text-sm text-gray-600">No eligible invoices match this preview.</p>}
       {accountPreview && accountPreview.length > 0 && <div className="rounded border p-3 space-y-2">
         {portalInvoiceAvailability !== 'enabled' && <p role="status" className="text-sm text-amber-900">
@@ -346,6 +381,9 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
                 <span>Preview stage {invoice.stage}</span>
                 {invoice.lastReminderOffset !== null && <span>Last confirmed stage {invoice.lastReminderOffset}</span>}
                 <span>{formatReminderBalance(invoice.balanceCents)}</span>
+                <button type="button" className="rounded border px-2 py-1 text-blue-700" onClick={() => void updateInvoiceHold(invoice.id, true)}>
+                  Hold invoice reminders
+                </button>
               </li>)}
             </ul>
             <div className="bg-gray-50 rounded p-3 mt-2"><p className="text-xs font-semibold text-gray-500">Illustrative message (not sent)</p><strong>{a.messagePreview.subject}</strong><p className="whitespace-pre-wrap">{a.messagePreview.body}</p></div>
