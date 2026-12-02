@@ -10,6 +10,7 @@ on:
       - 'src/components/Admin/BillingReminderDraftEditor.tsx'
       - 'supabase/functions/_shared/billing-reminder-delivery.ts'
       - 'tests/billing/delivery.mjs'
+      - 'tests/billing/resend-signature.test.ts'
       - 'tests/billing/cadence.mjs'
       - 'tests/billing/templates.mjs'
       - 'tests/billing/composed.mjs'
@@ -44,3 +45,4 @@ jobs:
         with:
           deno-version: v2.x
       - run: deno check supabase/functions/billing-reminder-webhook/index.ts
+      - run: deno test tests/billing/resend-signature.test.ts
