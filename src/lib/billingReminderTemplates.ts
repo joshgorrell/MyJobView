@@ -29,11 +29,22 @@ export function validateBillingTemplates(templates: readonly BillingTemplate[]):
   }
 }
 
+const reminderCurrency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+export function formatReminderBalance(balanceCents: number): string {
+  if (!Number.isSafeInteger(balanceCents) || balanceCents <= 0) throw new Error('Invalid reminder balance');
+  const cents = BigInt(balanceCents);
+  const fraction = (cents % 100n).toString().padStart(2, '0');
+  return reminderCurrency.formatToParts(cents / 100n)
+    .map(part => part.type === 'fraction' ? fraction : part.value)
+    .join('');
+}
+
 export function renderBillingTemplatePreview(template: BillingTemplate, customerName: string, balanceCents: number) {
   validateBillingTemplates([template]);
-  if (!Number.isSafeInteger(balanceCents) || balanceCents <= 0) throw new Error('Invalid reminder balance');
+  const balance = formatReminderBalance(balanceCents);
   if (!customerName.trim() || /[\r\n]/.test(customerName)) throw new Error('Invalid customer name');
-  const values = {customer_name: customerName, reminder_balance: new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(balanceCents / 100)};
+  const values = {customer_name: customerName, reminder_balance: balance};
   const render = (value: string) => value.replace(/\{\{(customer_name|reminder_balance)\}\}/g, (_, key: keyof typeof values) => values[key]);
   return {subject: render(template.subject), body: render(template.body)};
 }

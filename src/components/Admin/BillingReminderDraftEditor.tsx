@@ -3,9 +3,8 @@ import { composeBillingDraftPreview, draftPreviewBalanceCents, describeDraftPrev
 import { formatDateInTimezone } from '../../lib/timezoneUtils';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
-import { BILLING_TEMPLATE_DEFAULTS, validateBillingTemplates, renderBillingTemplatePreview, type BillingTemplate } from '../../lib/billingReminderTemplates';
+import { BILLING_TEMPLATE_DEFAULTS, validateBillingTemplates, renderBillingTemplatePreview, formatReminderBalance, type BillingTemplate } from '../../lib/billingReminderTemplates';
 
-const previewMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 export function BillingReminderDraftEditor({ organizationId }: { organizationId: string }) {
   return <BillingReminderDraftEditorScoped key={organizationId} organizationId={organizationId}/>;
@@ -304,7 +303,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           const paused = pausedContacts.has(a.contactId);
           const contact = contactReadiness.get(a.contactId);
           return <details open={previewInvoiceNumber.trim() ? true : undefined} key={a.contactId} className="border-t py-2 text-sm">
-            <summary className="cursor-pointer">{a.invoices.length} invoice(s) · {previewMoney.format(a.balanceCents / 100)} · Stage {a.stage} · {paused ? 'Account paused' : 'Held'}{a.requiresInternalReview && ' · Internal review required'}</summary>
+            <summary className="cursor-pointer">{a.invoices.length} invoice(s) · {formatReminderBalance(a.balanceCents)} · Stage {a.stage} · {paused ? 'Account paused' : 'Held'}{a.requiresInternalReview && ' · Internal review required'}</summary>
             <ul className="list-disc pl-5 mt-2 text-amber-900">
               {a.lastConfirmedReminderDate && <li>Last confirmed reminder on <time dateTime={a.lastConfirmedReminderDate}>{a.lastConfirmedReminderDate}</time> (dealer local date).</li>}
               {a.cadenceHoldUntil && <li>Minimum interval ends on <time dateTime={a.cadenceHoldUntil}>{a.cadenceHoldUntil}</time> (dealer local date).</li>}
@@ -325,7 +324,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
                 <span>Due {invoice.dueDate}</span>
                 <span>Preview stage {invoice.stage}</span>
                 {invoice.lastReminderOffset !== null && <span>Last confirmed stage {invoice.lastReminderOffset}</span>}
-                <span>{previewMoney.format(invoice.balanceCents / 100)}</span>
+                <span>{formatReminderBalance(invoice.balanceCents)}</span>
               </li>)}
             </ul>
             <div className="bg-gray-50 rounded p-3 mt-2"><p className="text-xs font-semibold text-gray-500">Illustrative message (not sent)</p><strong>{a.messagePreview.subject}</strong><p className="whitespace-pre-wrap">{a.messagePreview.body}</p></div>

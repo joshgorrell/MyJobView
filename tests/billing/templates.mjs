@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { BILLING_TEMPLATE_DEFAULTS as defaults, validateBillingTemplates as validate, renderBillingTemplatePreview as render } from '../../src/lib/billingReminderTemplates.ts';
+import { BILLING_TEMPLATE_DEFAULTS as defaults, validateBillingTemplates as validate, renderBillingTemplatePreview as render, formatReminderBalance } from '../../src/lib/billingReminderTemplates.ts';
 validate(defaults);
 assert.equal(defaults.length,7);
 assert.match(render(defaults[0],'Volland Foundation',250000).body,/Volland Foundation/);
@@ -10,4 +10,7 @@ assert.throws(()=>validate([{...defaults[0],subject:'Hi\nthere'}]));
 assert.throws(()=>render(defaults[0],'Customer',0));
 assert.throws(()=>render(defaults[0],'A\nB',100));
 assert.match(render(defaults[0],'{{reminder_balance}}',100).body,/\{\{reminder_balance\}\}/);
+assert.equal(formatReminderBalance(Number.MAX_SAFE_INTEGER), '$90,071,992,547,409.91');
+assert.equal(formatReminderBalance(1), '$0.01');
+assert.match(render(defaults[0], 'Customer', Number.MAX_SAFE_INTEGER).body, /\$90,071,992,547,409\.91/);
 console.log('Billing template preview tests passed');
