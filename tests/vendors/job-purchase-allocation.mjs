@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 const module={exports:{}};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/jobPurchaseOrderAllocation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module,exports:module.exports});
+vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/jobPurchaseOrderAllocation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports});
 const {allocateCommittedPOCosts}=module.exports;
 const po={id:'po1',productId:'speaker',quantity:12,unitPrice:90,documentType:'po',status:'submitted'};
 const lines=[{id:'a',productId:'speaker',quantity:4}];
