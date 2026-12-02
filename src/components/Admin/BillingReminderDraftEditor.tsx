@@ -261,8 +261,9 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           const paused = pausedContacts.has(a.contactId);
           const contact = contactReadiness.get(a.contactId);
           return <details open={previewInvoiceNumber.trim() ? true : undefined} key={a.contactId} className="border-t py-2 text-sm">
-            <summary className="cursor-pointer">{a.invoices.length} invoice(s) · {previewMoney.format(a.balanceCents / 100)} · Stage {a.stage} · {paused ? 'Account paused' : 'Held'}</summary>
+            <summary className="cursor-pointer">{a.invoices.length} invoice(s) · {previewMoney.format(a.balanceCents / 100)} · Stage {a.stage} · {paused ? 'Account paused' : 'Held'}{a.requiresInternalReview && ' · Internal review required'}</summary>
             <ul className="list-disc pl-5 mt-2 text-amber-900">
+              {a.requiresInternalReview && <li>Billing staff review is required at day 60 or later.</li>}
               {paused && <li>Reminders are paused for all invoices on this account.</li>}
               {draftPreviewHoldReasons(contact, pendingContacts.includes(a.contactId), a.reason).map(reason => <li key={reason}>{reason}</li>)}
             </ul>

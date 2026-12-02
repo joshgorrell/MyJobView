@@ -70,3 +70,8 @@ assert.match(editor, /invoiceQuery = invoiceQuery\.eq\('id', matches\[0\]\.id\)/
 assert.match(editor, /invoiceQuery = invoiceQuery\.ilike\('invoice_number', invoiceNumberSearchPattern\(invoiceNumber, true\)\)/);
 assert.match(editor, /window\.setTimeout\(\(\) => void previewAccounts\(previewInvoiceNumber\), 250\)/);
 assert.match(editor, /count !== \(data \?\? \[\]\)\.length \|\| count > 100/);
+
+const escalation = compose({...settings, templates: [...settings.templates, {...settings.templates[0], offset: 60}]}, [invoice], history, '2027-01-02')[0];
+assert.equal(escalation.requiresInternalReview, true);
+assert.equal(escalation.deliveryAuthorized, false);
+assert.equal(run()[0].requiresInternalReview, false);
