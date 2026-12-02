@@ -68,7 +68,7 @@ export function NewTeamMessage({ inline = false, scope, threads, canTeam, canCus
         await sendCoworkerReply(profile.organization_id, profile.id, existing.id, body.trim());
         sentId = existing.id;
       } else {
-        const { userMentions } = await resolveMentions(body, supabase);
+        const { userMentions } = await resolveMentions(body, supabase, profile.organization_id);
         const { data, error: saveError } = await supabase.from('discussion_posts').insert({
           organization_id: profile.organization_id, user_id: profile.id, parent_id: null, content: body.trim(), post_type: 'general',
           audience_type: kind, audience_user_ids: kind === 'direct' ? selected.map(p => p.id) : [],

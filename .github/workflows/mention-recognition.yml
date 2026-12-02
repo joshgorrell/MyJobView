@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'src/lib/flow/mentionCandidates.ts'
+      - 'src/lib/username.ts'
+      - 'src/components/Flow/NewTeamMessage.tsx'
+      - 'src/components/Contacts/ContactForm.tsx'
+      - 'src/components/Feed/DiscussionPostForm.tsx'
       - 'src/components/Flow/CustomerConversations.tsx'
       - 'src/components/Flow/coworkerConversations.ts'
       - 'tests/flow/mention-candidates.mjs'

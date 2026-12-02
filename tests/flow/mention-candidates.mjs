@@ -47,3 +47,6 @@ assert.equal(resolved.leadMentions.length, 0);
 assert.deepEqual(calls, ['profiles', ['organization_id', 'dealer'], ['is_active', true], ['username', ['staff']]]);
 assert.equal((await resolveMentions('#customer', mock, 'dealer')).userMentions.length, 0);
 console.log('PASS: automatic contact identifiers and staff-only scoped @mentions');
+
+const newTeamMessage = await readFile('src/components/Flow/NewTeamMessage.tsx', 'utf8');
+assert.match(newTeamMessage, /resolveMentions\(body, supabase, profile\.organization_id\)/);
