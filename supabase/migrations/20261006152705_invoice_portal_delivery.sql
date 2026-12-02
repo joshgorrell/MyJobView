@@ -43,4 +43,5 @@ DECLARE endpoint text; credential text; BEGIN
  RETURN net.http_post(url:=endpoint||'/functions/v1/invoice-portal-delivery',headers:=jsonb_build_object('Content-Type','application/json','Authorization','Bearer '||credential),body:='{}'::jsonb,timeout_milliseconds:=60000);
 END $$;
 REVOKE ALL ON FUNCTION private.invoke_invoice_portal_delivery() FROM PUBLIC,anon,authenticated,service_role;
--- Intentionally unscheduled. Customer delivery requires a separately reviewed rollout\n-- after sender, merchant, reconciliation, and dealer activation checks pass.
+-- Intentionally unscheduled. Customer delivery requires a separately reviewed rollout
+-- after sender, merchant, reconciliation, and dealer activation checks pass.
