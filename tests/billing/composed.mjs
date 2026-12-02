@@ -105,3 +105,8 @@ assert.match(editor, /portalInvoiceAvailability !== 'enabled'/);
 assert.match(detailed.messagePreview.body, /Invoices in this reminder\n- Invoice INV-101 · Due 2026-11-01 · \$123\.45/);
 assert.match(detailed.messagePreview.body, /Invoice number unavailable · Due 2026-11-01 · \$0\.55/);
 assert.doesNotMatch(detailed.messagePreview.body, /INV-103/);
+
+assert.match(editor, /from\('billing_reminder_invoice_holds'\)[\s\S]*?eq\('organization_id', organizationId\)/);
+assert.match(editor, /holdCount !== holds\.length/);
+assert.match(editor, /previewInvoices = matchingInvoices\.filter\(invoice => !heldInvoiceIds\.has\(invoice\.id\)\)/);
+assert.match(editor, /composeBillingDraftPreview\([^\n]*previewInvoices\.filter/);

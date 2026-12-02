@@ -15,6 +15,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const [templates,setTemplates]=useState<BillingTemplate[]>([]);
   const [days,setDays]=useState(7);
   const [portalInvoiceAvailability, setPortalInvoiceAvailability] = useState<'enabled' | 'disabled' | 'unknown'>('unknown');
+  const [heldInvoiceCount, setHeldInvoiceCount] = useState(0);
   const [previewDate,setPreviewDate]=useState<string|null>(null);
   const [accountPreview,setAccountPreview]=useState<ReturnType<typeof composeBillingDraftPreview>|null>(null);
   const [reviewOnly, setReviewOnly] = useState(false);
@@ -28,6 +29,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
   const previewAccounts = useCallback(async (search: string) => {
     const request = ++previewRequest.current;
     const isCurrent = () => request === previewRequest.current;
+    setHeldInvoiceCount(0);
     setAccountPreview(null);setPreviewDate(null);setPendingContacts([]);setContactReadiness(new Map());setError('');setPreviewBusy(true);
     try{
       validateBillingTemplates(templates);
@@ -93,7 +95,22 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         throw new Error('Preview is incomplete or exceeds 100 invoices. Enter more of the invoice number.');
       }
 
-      const contacts=[...new Set((data??[]).map(i=>i.contact_id).filter((id):id is string=>Boolean(id)))];
+      const matchingInvoices = data ?? [];
+      const heldInvoiceIds = new Set<string>();
+      if (matchingInvoices.length) {
+        const { data: holds, count: holdCount, error: holdError } = await supabase
+          .from('billing_reminder_invoice_holds')
+          .select('invoice_id', { count: 'exact' })
+          .eq('organization_id', organizationId)
+          .in('invoice_id', matchingInvoices.map(invoice => invoice.id));
+        if (!isCurrent()) return;
+        if (holdError || !Array.isArray(holds) || holdCount !== holds.length) {
+          throw new Error('Invoice reminder holds could not be verified. Cannot preview accounts.');
+        }
+        for (const hold of holds) heldInvoiceIds.add(hold.invoice_id);
+      }
+      const previewInvoices = matchingInvoices.filter(invoice => !heldInvoiceIds.has(invoice.id));
+      const contacts=[...new Set(previewInvoices.map(i=>i.contact_id).filter((id):id is string=>Boolean(id)))];
       const history: AccountReminderHistory[] = [];
       if(contacts.length){
         const { data: readiness, count: readinessCount, error: readinessError } = await supabase.rpc(
@@ -118,7 +135,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         setPausedContacts(new Set(readiness.filter(account => account.account_paused).map(account => account.contact_id)));
         setPendingContacts(readiness.filter(account => account.pending_payment).map(account => account.contact_id));
       }
-      const invoiceIds = (data ?? []).map(invoice => invoice.id);
+      const invoiceIds = previewInvoices.map(invoice => invoice.id);
       const priorStages = new Map<string, number>();
       if (invoiceIds.length) {
         const { data: stages, count: stageCount, error: stageError } = await supabase.rpc(
@@ -139,8 +156,9 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           priorStages.set(stage.invoice_id, stage.last_stage_offset);
         }
       }
+      setHeldInvoiceCount(matchingInvoices.length - previewInvoices.length);
       setPreviewDate(asOf);
-      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:priorStages.get(i.id) ?? null})),history,asOf));
+      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},previewInvoices.filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:priorStages.get(i.id) ?? null})),history,asOf));
     } catch (e) {
       if (isCurrent()) setError(e instanceof Error ? e.message : 'Unable to preview invoices.');
     } finally {
@@ -285,6 +303,9 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       <p className="text-sm text-gray-600">Type part of a number to filter eligible invoices, or paste a full invoice number.</p>
       {!previewInvoiceNumber.trim() && <button type="button" disabled={previewBusy} onClick={() => { setPauseFeedback(null); void previewAccounts(''); }} className="block border rounded px-4 py-2">Preview all invoice candidates</button>}
       {previewBusy && <p role="status" className="text-sm text-gray-600">Loading invoice preview…</p>}
+      {accountPreview && heldInvoiceCount > 0 && <p role="status" className="text-sm text-amber-900">
+        {heldInvoiceCount} {heldInvoiceCount === 1 ? 'invoice excluded' : 'invoices excluded'} because of an invoice reminder hold.
+      </p>}
       {accountPreview?.length === 0 && <p role="status" className="text-sm text-gray-600">No eligible invoices match this preview.</p>}
       {accountPreview && accountPreview.length > 0 && <div className="rounded border p-3 space-y-2">
         {portalInvoiceAvailability !== 'enabled' && <p role="status" className="text-sm text-amber-900">
