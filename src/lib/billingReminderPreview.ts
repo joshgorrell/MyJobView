@@ -88,20 +88,20 @@ export function applyAccountReminderCadence(
 ) {
   if (!Number.isSafeInteger(minimumDays) || minimumDays < 1) throw new Error('Invalid reminder cadence');
   const currentDay = dayNumber(asOf);
-  const records = new Map<string, number | null>();
+  const records = new Map<string, { date: string; day: number } | null>();
   for (const entry of history) {
     const key = JSON.stringify([entry.organizationId, entry.contactId]);
     if (!entry.organizationId || !entry.contactId || records.has(key)) throw new Error('Invalid account history');
-    records.set(key, entry.lastSentDate === null ? null : dayNumber(entry.lastSentDate));
+    records.set(key, entry.lastSentDate === null ? null : { date: entry.lastSentDate, day: dayNumber(entry.lastSentDate) });
   }
   return candidates.map(candidate => {
     const key = JSON.stringify([candidate.organizationId, candidate.contactId]);
     const last = records.get(key);
-    const reason = last === undefined ? 'history-unavailable' : last !== null && currentDay - last < minimumDays ? 'cadence-hold' : 'preview-ready';
-    const cadenceHoldUntil = reason === 'cadence-hold' && typeof last === 'number'
-      ? new Date((last + minimumDays) * 86400000).toISOString().slice(0, 10)
+    const reason = last === undefined ? 'history-unavailable' : last !== null && currentDay - last.day < minimumDays ? 'cadence-hold' : 'preview-ready';
+    const cadenceHoldUntil = reason === 'cadence-hold' && last
+      ? new Date((last.day + minimumDays) * 86400000).toISOString().slice(0, 10)
       : null;
     if (cadenceHoldUntil) dayNumber(cadenceHoldUntil);
-    return {...candidate, reason, cadenceHoldUntil};
+    return {...candidate, reason, cadenceHoldUntil, lastConfirmedReminderDate: last?.date ?? null};
   });
 }

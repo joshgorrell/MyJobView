@@ -33,3 +33,7 @@ const rollover = applyAccountReminderCadence(candidates, [{...history[0],lastSen
 assert.equal(rollover[0].cadenceHoldUntil, '2027-01-05');
 assert.equal(rollover[1].cadenceHoldUntil, null);
 assert.equal(applyAccountReminderCadence(candidates, [{...history[0],lastSentDate:'2026-12-29'}], '2027-01-05', 7)[0].cadenceHoldUntil, null);
+
+assert.equal(rollover[0].lastConfirmedReminderDate, '2026-12-29');
+assert.equal(rollover[1].lastConfirmedReminderDate, null);
+assert.equal(applyAccountReminderCadence(candidates, [{...history[0],lastSentDate:'2026-12-29'}], '2027-01-05', 7)[0].lastConfirmedReminderDate, '2026-12-29');
