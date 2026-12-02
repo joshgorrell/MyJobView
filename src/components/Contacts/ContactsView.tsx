@@ -88,6 +88,18 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
     return DEFAULT_COLUMNS;
   });
 
+  useEffect(() => {
+    if (!showFilters && !showColumnSettings) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowFilters(false);
+        setShowColumnSettings(false);
+      }
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [showFilters, showColumnSettings]);
+
   const hasLoadedOnce = useRef(false);
   const currentRequestId = useRef(0);
   const contactRequestId = useRef(0);
@@ -363,8 +375,8 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   return (
     <div className="w-full">
       <div className="mb-3 space-y-2">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 min-w-0 ">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+          <div className="relative flex-1 min-w-0 basis-full sm:basis-auto">
             {searchLoading ? (
               <div className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
             ) : (
@@ -379,7 +391,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
                 typeFilter === 'customer' ? 'Search customers...' :
                 typeFilter === 'prospect' ? 'Search prospects...' : 'Search leads...'
               }
-              className="w-full min-h-[44px] sm:min-h-0 pl-9 pr-3 py-1.5 text-sm bg-surface text-primary placeholder:text-muted border border-strong rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+              className="w-full min-h-[44px] pl-9 pr-3 py-1.5 text-sm bg-surface text-primary placeholder:text-muted border border-strong rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
             />
           </div>
 
