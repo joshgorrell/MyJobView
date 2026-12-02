@@ -122,3 +122,5 @@ assert.equal(reminderPortalLink('https://dealer.myjobview.com'), 'https://dealer
 for (const url of ['http://dealer.myjobview.com', 'https://u:p@dealer.myjobview.com', 'https://dealer.myjobview.com/?token=x', '//dealer.myjobview.com', null]) {
   assert.equal(reminderPortalLink(url), null);
 }
+
+assert.match(editor, /lastConfirmedDate: confirmedDates\.get\(account\.contact_id\) \?\? null/);
