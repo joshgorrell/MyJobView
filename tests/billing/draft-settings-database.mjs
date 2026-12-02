@@ -415,6 +415,7 @@ const pilotDependencies = {
     assert.deepEqual(scope, pilotIntent);
     assert.deepEqual(message.invoiceIds, [pilotInvoice]);
     assert.equal(message.stageOffset, 15);
+    assert.equal(Number(message.amountDue),37.50,'Transport uses the current partial balance');
     assert.equal(key, `billing-reminder/${org}/${pilotContact}/${today}`);
     const [{ sentAt }] = (await db.query('select clock_timestamp()::text as "sentAt"')).rows;
     return { deliveryId:pilotDelivery, sentAt };
@@ -432,6 +433,12 @@ await db.exec('set role service_role');
 assert.equal(await deliverClaimedBillingReminder(pilotIntent,pilotDependencies), 'skipped');
 await db.exec('reset role');
 await resume(org,pilotContact);
+await db.query("update invoices set amount_due=0,status='paid' where id=$1",[pilotInvoice]);
+await db.exec('set role service_role');
+assert.equal(await deliverClaimedBillingReminder(pilotIntent,pilotDependencies), 'skipped');
+assert.equal(attempts,0,'A payment after enqueue suppresses transport');
+await db.exec('reset role');
+await db.query("update invoices set amount_due=37.50,status='partial' where id=$1",[pilotInvoice]);
 await db.exec('set role service_role');
 let retainedReceipt;
 await assert.rejects(deliverClaimedBillingReminder(pilotIntent,{
