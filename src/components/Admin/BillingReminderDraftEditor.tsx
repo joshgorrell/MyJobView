@@ -25,6 +25,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
     contact_id: string; invoice_ids: string[]; amount_due: number | string;
     stage_offset: number; as_of: string; outcome: string;
     message: { subject: string; body: string };
+    lastConfirmedDate: string | null;
   }[] | null>(null);
   const [showSavedRun, setShowSavedRun] = useState(false);
   const [previewBusy,setPreviewBusy]=useState(false);
@@ -188,8 +189,10 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
             && account.invoice_ids.every((id: string) => requested.has(id))
             && draftPreviewBalanceCents(account.amount_due) > 0
             && ['internal-review', 'cadence-hold', 'history-unavailable', 'timing-clear'].includes(account.outcome))) {
+            const confirmedDates = new Map(history.map(entry => [entry.contactId, entry.lastSentDate]));
             setSavedRun(savedAccounts.map(account => ({
               ...account,
+              lastConfirmedDate: confirmedDates.get(account.contact_id) ?? null,
               message: renderBillingTemplatePreview(
                 { offset: account.stage_offset, subject: account.template_subject, body: account.template_body },
                 'Sample Customer',
@@ -401,6 +404,9 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
                 : account.outcome === 'history-unavailable' ? 'Reminder history unavailable'
                 : 'Timing checks passed'
             }
+            {account.lastConfirmedDate && <p className="text-gray-600">
+              Last confirmed reminder on <time dateTime={account.lastConfirmedDate}>{account.lastConfirmedDate}</time>
+            </p>}
             <details className="mt-1">
               <summary className="cursor-pointer">Preview saved message</summary>
               <p className="font-medium">{account.message.subject}</p>
