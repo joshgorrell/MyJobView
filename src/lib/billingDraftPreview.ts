@@ -12,7 +12,9 @@ export function composeBillingDraftPreview(settings: DraftPreviewSettings, invoi
   if (!settings.organizationId || invoices.some(i=>i.organizationId!==settings.organizationId) || history.some(h=>h.organizationId!==settings.organizationId)) throw new Error('Mixed dealer scope');
   validateBillingTemplates(settings.templates);
   const stages = new Map(settings.templates.map(t=>[t.offset,t]));
-  const candidates = previewAccountReminders(invoices,asOf,[...stages.keys()]);
+  const candidates = previewAccountReminders(invoices, asOf, [...stages.keys()])
+    .sort((left, right) => right.stage - left.stage || right.balanceCents - left.balanceCents
+      || left.contactId.localeCompare(right.contactId));
   return applyAccountReminderCadence(candidates,history,asOf,settings.minimumDays).map(candidate=>{
     const template=stages.get(candidate.stage);
     if(!template)throw new Error('Missing stage template');
