@@ -202,5 +202,28 @@ await db.exec('set role authenticated');
 assert.deepEqual((await dryRun()).rows,[]);
 await db.query("select set_config('test.uid',$1,false)", [employee]);
 await assert.rejects(dryRun(), /Dealer administrator access required/);
+await db.exec(`reset role;
+  alter table organizations add column timezone text default 'America/Chicago';
+  grant select on organizations to authenticated;
+  alter table invoices add column invoice_date date default current_date - 100,
+  add column due_date date default current_date - 90;`);
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202124500_billing_reminder_dry_run_timing.sql', import.meta.url), 'utf8'));
+await db.query("update invoices set amount_due=100,status='sent' where id=$1",[priorInvoice]);
+await db.query('update billing_reminder_drafts set templates=$1 where organization_id=$2',
+  [JSON.stringify([{offset:60,subject:'Review',body:'Review balance'}]),org]);
+await db.query("update billing_reminder_confirmed_history set sent_at = now() - interval '45 days' where organization_id=$1",[org]);
+const timing = () => db.query('select * from billing_reminder_dry_run_timing($1,$2::uuid[])',[org,[priorInvoice,foreignInvoice]]);
+await db.exec('set role authenticated');
+await db.query("select set_config('test.uid',$1,false)", [admin]);
+assert.deepEqual((await timing()).rows.map(row => [row.invoice_id,row.stage_offset,row.timing_status,row.requires_internal_review]),
+  [[priorInvoice,60,'timing-clear',true]]);
+await db.exec('reset role');
+await db.query("update billing_reminder_confirmed_history set sent_at=now() where organization_id=$1",[org]);
+await db.exec('set role authenticated');
+assert.equal((await timing()).rows[0].timing_status,'cadence-hold');
+await db.exec('reset role');
+await db.query("update billing_reminder_confirmed_invoice_stages set stage_offset=60 where invoice_id=$1",[priorInvoice]);
+await db.exec('set role authenticated');
+assert.deepEqual((await timing()).rows,[]);
 await db.close();
 console.log('Billing draft migration and role fixture passed');
