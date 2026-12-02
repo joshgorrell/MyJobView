@@ -28,6 +28,7 @@ on:
       - 'supabase/migrations/20261202144500_billing_reminder_queue_recheck.sql'
       - 'supabase/migrations/20261202150000_billing_reminder_claim.sql'
       - 'supabase/migrations/20261202152500_billing_reminder_confirm_delivery.sql'
+      - 'supabase/migrations/20261202162000_billing_reminder_first_cadence.sql'
       - 'tests/billing/draft-settings-database.mjs'
       - '.github/workflows/billing-draft-settings-review.yml'
 jobs:

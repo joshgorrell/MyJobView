@@ -1,3 +1,4 @@
+import { deliverClaimedBillingReminder, reconcileBillingReminderDelivery } from '../../supabase/functions/_shared/billing-reminder-delivery.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
@@ -380,5 +381,65 @@ assert.equal((await confirm(org, contact, today, differentDelivery)).rows[0].con
 assert.deepEqual((await db.query('select invoice_id,stage_offset from billing_reminder_confirmed_invoice_stages where delivery_id=$1 order by invoice_id',[deliveryId])).rows,
   [{ invoice_id:priorInvoice, stage_offset:30 }, { invoice_id:secondInvoice, stage_offset:15 }]);
 assert.equal((await db.query('select count(*)::int as count from billing_reminder_confirmed_history where delivery_id=$1',[deliveryId])).rows[0].count, 1);
+// Exercise first-reminder delivery with real database RPCs and a transport that only returns a fixture receipt.
+await db.exec('reset role');
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202162000_billing_reminder_first_cadence.sql', import.meta.url), 'utf8'));
+const pilotContact = '00000000-0000-0000-0000-000000000081';
+const pilotInvoice = '00000000-0000-0000-0000-000000000082';
+const pilotDelivery = '00000000-0000-0000-0000-000000000083';
+await db.query("insert into contacts(id, organization_id, email) values ($1,$2,'fixture@example.test')",[pilotContact,org]);
+await db.query('insert into invoices(id, organization_id, contact_id, due_date) values ($1,$2,$3,$4::date-16)',[pilotInvoice,org,pilotContact,today]);
+const pilotIntent = { organizationId:org, contactId:pilotContact, cadenceDate:today };
+const pilotKey = [org,pilotContact,today];
+const pilotRpc = (name, receipt) => db.query(
+  `select public.${name}($1,$2,$3,$4,$5) as accepted`,
+  [...pilotKey, receipt.deliveryId, receipt.sentAt],
+).then(result => result.rows[0].accepted);
+let attempts = 0;
+const pilotDependencies = {
+  claim: async () => {
+    const [row] = (await db.query('select * from billing_reminder_claim($1,$2,$3)',pilotKey)).rows;
+    return row && { invoiceIds:row.invoice_ids, amountDue:row.amount_due, stageOffset:row.stage_offset,
+      subjectTemplate:row.template_subject, bodyTemplate:row.template_body };
+  },
+  deliver: async (scope, message, key) => {
+    attempts++;
+    assert.deepEqual(scope, pilotIntent);
+    assert.deepEqual(message.invoiceIds, [pilotInvoice]);
+    assert.equal(message.stageOffset, 15);
+    assert.equal(key, `billing-reminder/${org}/${pilotContact}/${today}`);
+    const [{ sentAt }] = (await db.query('select clock_timestamp()::text as "sentAt"')).rows;
+    return { deliveryId:pilotDelivery, sentAt };
+  },
+  storeAcknowledgment: (_, receipt) => pilotRpc('billing_reminder_store_acknowledgment', receipt),
+  confirm: (_, receipt) => pilotRpc('billing_reminder_confirm_delivery', receipt),
+};
+await db.exec('set role service_role');
+await enqueue(org,pilotContact,today);
+assert.equal(await deliverClaimedBillingReminder(pilotIntent,pilotDependencies), 'skipped'); // No catch-up.
+await db.exec('reset role');
+await db.query('update invoices set due_date=$1::date-15 where id=$2',[today,pilotInvoice]);
+await pause(org,pilotContact);
+await db.exec('set role service_role');
+assert.equal(await deliverClaimedBillingReminder(pilotIntent,pilotDependencies), 'skipped');
+await db.exec('reset role');
+await resume(org,pilotContact);
+await db.exec('set role service_role');
+let retainedReceipt;
+await assert.rejects(deliverClaimedBillingReminder(pilotIntent,{
+  ...pilotDependencies, confirm: async () => { throw new Error('Simulated history outage'); },
+}), error => {
+  retainedReceipt = error.acknowledgment;
+  return retainedReceipt?.deliveryId === pilotDelivery;
+});
+assert.equal((await db.query(
+  'select acknowledged_delivery_id from billing_reminder_delivery_queue where organization_id=$1 and contact_id=$2 and cadence_date=$3',pilotKey,
+)).rows[0].acknowledged_delivery_id,pilotDelivery);
+await reconcileBillingReminderDelivery(pilotIntent,retainedReceipt,pilotDependencies);
+assert.equal(await deliverClaimedBillingReminder(pilotIntent,pilotDependencies), 'skipped');
+assert.equal(attempts,1);
+assert.deepEqual((await db.query(
+  'select invoice_id,stage_offset from billing_reminder_confirmed_invoice_stages where delivery_id=$1',[pilotDelivery],
+)).rows,[{ invoice_id:pilotInvoice, stage_offset:15 }]);
 await db.close();
 console.log('Billing draft migration and role fixture passed');
