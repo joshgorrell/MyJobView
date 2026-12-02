@@ -28,3 +28,8 @@ assert.throws(() => latestReminderDueDate('2026-12-01', [1.5]));
 const boundary = { ...row, dueDate: '2026-12-06' };
 assert.equal(previewAccountReminders([boundary], '2026-12-01')[0].stage, -5);
 assert.deepEqual(previewAccountReminders([{ ...boundary, dueDate: '2026-12-07' }], '2026-12-01'), []);
+
+const rollover = applyAccountReminderCadence(candidates, [{...history[0],lastSentDate:'2026-12-29'}], '2026-12-31', 7);
+assert.equal(rollover[0].cadenceHoldUntil, '2027-01-05');
+assert.equal(rollover[1].cadenceHoldUntil, null);
+assert.equal(applyAccountReminderCadence(candidates, [{...history[0],lastSentDate:'2026-12-29'}], '2027-01-05', 7)[0].cadenceHoldUntil, null);
