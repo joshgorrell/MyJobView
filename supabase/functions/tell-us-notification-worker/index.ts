@@ -19,20 +19,20 @@ Deno.serve(async (req) => {
   for (const row of rows ?? []) {
     let delivered = false;
     try {
-      // Only receipt events exist at this stage. Never silently acknowledge unknown outcomes.
-      if (row.event_key !== "receipt" || row.recipient !== "MJV@ksav.com") throw new Error("Unsupported event");
+      // Only completed investigations may generate an outcome email.
+      if (row.event_key !== "outcome" || row.recipient !== "MJV@ksav.com") throw new Error("Unsupported event");
       const { data: report, error: readError } = await db.from("tell_us_submissions")
-        .select("id,feedback_type,created_at").eq("id", row.submission_id).single();
-      if (readError || !report) throw new Error("Report unavailable");
-      // No raw user text, URLs, attachments or secrets in this initial receipt.
+        .select("id,feedback_type,created_at,message,outcome_text").eq("id", row.submission_id).single();
+      if (readError || !report || !report.outcome_text) throw new Error("Report unavailable");
+      // Plain-text report and outcome delivered only to the global admin mailbox.
       const response = await sendSystemEmail({
         headers: { "Idempotency-Key": `tell-us-${row.id}` },
         signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
           from: `MyJobView <${sender}>`,
           to: ["MJV@ksav.com"],
-          subject: `[MJV Tell Us] Receipt ${report.id}`,
-          text: `Report: ${report.id}\nType: ${report.feedback_type}\nReceived: ${report.created_at}\nStatus: received. Investigation not yet completed.`,
+          subject: `[MJV Tell Us] Outcome ${report.id}`,
+          text: `Report: ${report.id}\nType: ${report.feedback_type}\nReceived: ${report.created_at}\nOutcome: ${report.outcome_text}\n\nOriginal report:\n${report.message}`,
         }),
       });
       delivered = response.ok;
