@@ -462,9 +462,9 @@ export function CommissionsPage() {
                 iconBg="bg-green-500/10"
               />
               <MetricCard
-                title="Paid This Period"
+                title="Paid on New Records"
                 amount={metrics.paidThisPeriod}
-                sub="Current month"
+                sub="Records created this month"
                 icon={DollarSign}
                 iconColor="text-blue-400"
                 iconBg="bg-blue-500/10"
@@ -694,7 +694,7 @@ export function CommissionsPage() {
                       <th className="px-5 py-3 text-right">Amount Earned</th>
                       <th className="px-5 py-3 text-right">Amount Paid</th>
                       <th className="px-5 py-3 text-left">Pay Period</th>
-                      <th className="px-5 py-3 text-left">Paid Date</th>
+                      <th className="px-5 py-3 text-left">Approval Date</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-700/50">
@@ -719,7 +719,7 @@ export function CommissionsPage() {
                                 ? `${new Date(c.pay_period_start).toLocaleDateString()} – ${new Date(c.pay_period_end).toLocaleDateString()}`
                                 : '-'}
                             </td>
-                            <td className="px-5 py-3 text-xs text-gray-500">{formatDateTime(c.approved_at || c.created_at)}</td>
+                            <td className="px-5 py-3 text-xs text-gray-500">{c.approved_at ? formatDateTime(c.approved_at) : '-'}</td>
                           </tr>
                         ))
                     )}
