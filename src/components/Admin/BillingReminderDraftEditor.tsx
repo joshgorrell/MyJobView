@@ -52,9 +52,30 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           : portalSettings.portal_invoices_enabled ? 'enabled' : 'disabled',
       );
 
+      const invoiceNumber = search.trim();
+      let exactInvoice: { id: string; invoice_number: string | null } | undefined;
+      if (invoiceNumber) {
+        const lookup = supabase.from('invoices').select('id,invoice_number').eq('organization_id', organizationId);
+        const exactLookup = invoiceNumber.includes('*')
+          ? lookup.eq('invoice_number', invoiceNumber)
+          : lookup.ilike('invoice_number', invoiceNumberSearchPattern(invoiceNumber));
+        const { data: matches, error: lookupError } = await exactLookup.limit(2);
+        if (!isCurrent()) return;
+        if (lookupError) throw new Error('Unable to look up the invoice number.');
+        if ((matches?.length ?? 0) > 1) throw new Error('More than one invoice has this number.');
+        exactInvoice = matches?.[0];
+      }
+
       const cutoff = latestReminderDueDate(asOf, templates.map(template => template.offset));
-      if (cutoff === null) {
-        setAccountPreview(composeBillingDraftPreview({ organizationId, minimumDays: days, templates }, [], [], asOf));
+      if (cutoff === null || (invoiceNumber.includes('*') && !exactInvoice)) {
+        if (exactInvoice) {
+          const { data: hold, error: holdError } = await supabase.from('billing_reminder_invoice_holds')
+            .select('invoice_id').eq('organization_id', organizationId).eq('invoice_id', exactInvoice.id).maybeSingle();
+          if (!isCurrent()) return;
+          if (holdError) throw new Error('Invoice reminder hold could not be verified.');
+          if (hold) setHeldInvoices([exactInvoice]);
+        }
+        setAccountPreview([]);
         setPreviewDate(asOf);
         return;
       }
@@ -68,26 +89,10 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         .lte('due_date', cutoff)
         .is('security_billing_cycle_id', null)
         .not('contact_id', 'is', null);
-
-      const invoiceNumber = search.trim();
-      if (invoiceNumber) {
-        const lookup = supabase.from('invoices').select('id').eq('organization_id', organizationId);
-        const exactLookup = invoiceNumber.includes('*')
-          ? lookup.eq('invoice_number', invoiceNumber)
-          : lookup.ilike('invoice_number', invoiceNumberSearchPattern(invoiceNumber));
-        const { data: matches, error: lookupError } = await exactLookup.limit(2);
-        if (!isCurrent()) return;
-        if (lookupError) throw new Error('Unable to look up the invoice number.');
-        if ((matches?.length ?? 0) > 1) throw new Error('More than one invoice has this number.');
-        if (matches?.length === 1) {
-          invoiceQuery = invoiceQuery.eq('id', matches[0].id);
-        } else if (invoiceNumber.includes('*')) {
-          setAccountPreview([]);
-          setPreviewDate(asOf);
-          return;
-        } else {
-          invoiceQuery = invoiceQuery.ilike('invoice_number', invoiceNumberSearchPattern(invoiceNumber, true));
-        }
+      if (exactInvoice) {
+        invoiceQuery = invoiceQuery.eq('id', exactInvoice.id);
+      } else if (invoiceNumber) {
+        invoiceQuery = invoiceQuery.ilike('invoice_number', invoiceNumberSearchPattern(invoiceNumber, true));
       }
       const { data, error, count } = await invoiceQuery.order('id').limit(101);
       if (!isCurrent()) return;
@@ -97,13 +102,14 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       }
 
       const matchingInvoices = data ?? [];
+      const holdCandidates = exactInvoice ? [exactInvoice] : matchingInvoices;
       const heldInvoiceIds = new Set<string>();
-      if (matchingInvoices.length) {
+      if (holdCandidates.length) {
         const { data: holds, count: holdCount, error: holdError } = await supabase
           .from('billing_reminder_invoice_holds')
           .select('invoice_id', { count: 'exact' })
           .eq('organization_id', organizationId)
-          .in('invoice_id', matchingInvoices.map(invoice => invoice.id));
+          .in('invoice_id', holdCandidates.map(invoice => invoice.id));
         if (!isCurrent()) return;
         if (holdError || !Array.isArray(holds) || holdCount !== holds.length) {
           throw new Error('Invoice reminder holds could not be verified. Cannot preview accounts.');
@@ -157,7 +163,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
           priorStages.set(stage.invoice_id, stage.last_stage_offset);
         }
       }
-      setHeldInvoices(matchingInvoices.filter(invoice => heldInvoiceIds.has(invoice.id)));
+      setHeldInvoices(holdCandidates.filter(invoice => heldInvoiceIds.has(invoice.id)));
       setPreviewDate(asOf);
       setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},previewInvoices.filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:priorStages.get(i.id) ?? null})),history,asOf));
     } catch (e) {

@@ -65,8 +65,8 @@ assert.equal(invoiceNumberSearchPattern('A%_\\B', true), '%A\\%\\_\\\\B%');
 
 import { readFileSync } from 'node:fs';
 const editor = readFileSync(new URL('../../src/components/Admin/BillingReminderDraftEditor.tsx', import.meta.url), 'utf8');
-assert.match(editor, /select\('id'\)\.eq\('organization_id', organizationId\)/);
-assert.match(editor, /invoiceQuery = invoiceQuery\.eq\('id', matches\[0\]\.id\)/);
+assert.match(editor, /select\('id,invoice_number'\)\.eq\('organization_id', organizationId\)/);
+assert.match(editor, /invoiceQuery = invoiceQuery\.eq\('id', exactInvoice\.id\)/);
 assert.match(editor, /invoiceQuery = invoiceQuery\.ilike\('invoice_number', invoiceNumberSearchPattern\(invoiceNumber, true\)\)/);
 assert.match(editor, /window\.setTimeout\(\(\) => void previewAccounts\(previewInvoiceNumber\), 250\)/);
 assert.match(editor, /count !== \(data \?\? \[\]\)\.length \|\| count > 100/);
@@ -110,3 +110,6 @@ assert.match(editor, /from\('billing_reminder_invoice_holds'\)[\s\S]*?eq\('organ
 assert.match(editor, /holdCount !== holds\.length/);
 assert.match(editor, /previewInvoices = matchingInvoices\.filter\(invoice => !heldInvoiceIds\.has\(invoice\.id\)\)/);
 assert.match(editor, /composeBillingDraftPreview\([^\n]*previewInvoices\.filter/);
+
+assert.match(editor, /const holdCandidates = exactInvoice \? \[exactInvoice\] : matchingInvoices/);
+assert.match(editor, /if \(hold\) setHeldInvoices\(\[exactInvoice\]\)/);
