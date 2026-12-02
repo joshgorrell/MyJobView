@@ -1,7 +1,8 @@
+import { TvChannelHeader, tvPanelClass, tvPanelHeaderClass, tvPanelTitleClass } from '../Shared/TvChannelHeader';
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
-import { AlertTriangle, CheckCircle2, Clock3, ListTodo, Users, Wifi, WifiOff, Wrench } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock3, ListTodo, Users, Wrench } from 'lucide-react';
 
 type TechStatus = 'available' | 'on_job' | 'traveling';
 interface Tech { id:string; name:string; clockInTime:string; status:TechStatus; currentJob:string|null; jobTitle:string|null }
@@ -36,10 +37,14 @@ export default function TVDashboard(){
  useEffect(()=>{refresh();const fallback=window.setInterval(refresh,30000);const ch=[['daily_clock_entries','clock'],['work_orders','wo'],['service_requests','service'],['punchlist_tasks','punch'],['projects','projects']].map(([table,key])=>supabase.channel(`production-tv-${key}`).on('postgres_changes',{event:'*',schema:'public',table},refresh).subscribe());return()=>{window.clearInterval(fallback);ch.forEach(c=>supabase.removeChannel(c))}},[refresh]);
  const incompleteYesterday=yesterday.filter(w=>!['completed','complete','closed'].includes(norm(w.status))).length;
  return <div data-type-scale="display" className="fixed inset-0 overflow-hidden bg-slate-950 text-white"><div className="mx-auto flex h-full w-full max-w-[3840px] flex-col">
-  <header className="flex h-[8.5vh] min-h-[86px] shrink-0 items-center justify-between border-b border-slate-800 px-[1.4vw]">
-   <div className="flex items-center gap-[1vw]">{orgLogo&&<img src={orgLogo} alt="" className="h-[5vh] max-h-16 max-w-[12vw] object-contain"/>}<div><div className="text-[clamp(12px,.75vw,28px)] font-bold uppercase tracking-[.2em] text-slate-400">{orgName||'MyJobView'}</div><h1 className="text-[clamp(26px,1.75vw,64px)] font-black leading-none">Production</h1></div></div>
-   <div className="flex items-center gap-[2vw]"><div className={`flex items-center gap-2 rounded-full border px-[.7vw] py-[.35vw] text-[clamp(12px,.65vw,24px)] font-bold ${connected?'border-emerald-500/30 text-emerald-300':'border-red-500/30 text-red-300'}`}>{connected?<Wifi/>:<WifiOff/>}{connected?'LIVE':'OFFLINE'} · {age(lastUpdate.toISOString())}</div><div className="text-right"><div className="font-mono text-[clamp(28px,1.8vw,68px)] font-black leading-none">{now.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}</div><div className="text-[clamp(12px,.7vw,26px)] font-semibold uppercase text-slate-400">{now.toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</div></div></div>
-  </header>
+  <TvChannelHeader
+    title="Production"
+    dealerName={orgName}
+    dealerLogo={orgLogo}
+    now={now}
+    status={connected ? 'LIVE' : 'OFFLINE'}
+    refreshAge={age(lastUpdate.toISOString())}
+  />
   <div className="flex h-[4.8vh] min-h-[48px] shrink-0 items-center gap-[2vw] border-b border-slate-800 bg-slate-900/70 px-[1.4vw] text-[clamp(13px,.78vw,30px)] font-bold"><Stat n={techs.length} label="TECHS CLOCKED IN"/><Stat n={today.length} label="TODAY"/><Stat n={service.length} label="OPEN SERVICE" warn={service.some(s=>Date.now()-new Date(s.created_at).getTime()>86400000)}/><Stat n={punch.length} label="PUNCHLIST" warn={punch.some(p=>Date.now()-new Date(p.created_at).getTime()>604800000)}/><Stat n={projects.length} label="ACTIVE PROJECTS"/><span className="ml-auto text-slate-400">AUTO-REFRESH 30 SEC</span></div>
   <main className="grid min-h-0 flex-1 grid-cols-2 grid-rows-3 gap-[.7vw] p-[.7vw]">
    <Panel title="Today's Work Orders" count={today.length} icon={<ListTodo/>}><WOList items={today} empty="No work orders scheduled today"/></Panel>
@@ -52,7 +57,7 @@ export default function TVDashboard(){
  </div></div>
 }
 function Stat({n,label,warn=false}:{n:number;label:string;warn?:boolean}){return <div className="flex items-baseline gap-2"><b className={warn?'text-amber-400':'text-sky-400'}>{n}</b><span className="text-slate-300">{label}</span></div>}
-function Panel({title,count,subtitle,badge,icon,children}:{title:string;count:number;subtitle?:string;badge?:string;icon:React.ReactNode;children:React.ReactNode}){return <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/45"><div className="flex h-[4.8vh] min-h-[48px] shrink-0 items-center gap-[.55vw] border-b border-slate-800 px-[.8vw]"><span className="text-sky-400 [&>svg]:h-[1.15vw] [&>svg]:w-[1.15vw]">{icon}</span><h2 className="text-[clamp(15px,1.08vw,41px)] font-black uppercase tracking-wide">{title}</h2><span className="rounded bg-slate-800 px-2 py-1 text-[clamp(12px,.65vw,24px)] font-black text-slate-300">{count}</span>{subtitle&&<span className="text-[clamp(10px,.55vw,20px)] font-bold tracking-wider text-slate-400">{subtitle}</span>}{badge&&<span className="ml-auto rounded bg-red-500/15 px-2 py-1 text-[clamp(10px,.6vw,22px)] font-black text-red-400">{badge}</span>}</div><div className="min-h-0 flex-1 overflow-hidden">{children}</div></section>}
+function Panel({title,count,subtitle,badge,icon,children}:{title:string;count:number;subtitle?:string;badge?:string;icon:React.ReactNode;children:React.ReactNode}){return <section className={tvPanelClass}><div className={tvPanelHeaderClass}><span className="text-sky-400 [&>svg]:h-[1.15vw] [&>svg]:w-[1.15vw]">{icon}</span><h2 className={tvPanelTitleClass}>{title}</h2><span className="rounded bg-slate-800 px-2 py-1 text-[clamp(12px,.65vw,24px)] font-black text-slate-300">{count}</span>{subtitle&&<span className="text-[clamp(10px,.55vw,20px)] font-bold tracking-wider text-slate-400">{subtitle}</span>}{badge&&<span className="ml-auto rounded bg-red-500/15 px-2 py-1 text-[clamp(10px,.6vw,22px)] font-black text-red-400">{badge}</span>}</div><div className="min-h-0 flex-1 overflow-hidden">{children}</div></section>}
 const row='grid h-[2.85vh] min-h-[24px] items-center border-b border-slate-800/70 px-[.8vw] text-[clamp(12px,.98vw,38px)] leading-tight';
 function WOList({items,yesterday=false,empty}:{items:WorkOrder[];yesterday?:boolean;empty:string}){if(!items.length)return <Empty text={empty}/>;return <div>{items.slice(0,7).map(w=>{const done=['completed','complete','closed'].includes(norm(w.status));const problem=w.needs_info||norm(w.status)==='blocked'||(yesterday&&!done);return <div key={w.id} className={`${row} grid-cols-[.7fr_2.1fr_1.2fr_1fr] ${problem?'bg-red-500/5':''}`}><b className="font-mono text-sky-300">{w.work_order_number}</b><span className="truncate font-semibold">{w.title}</span><span className="truncate text-slate-400">{w.assigned_to_name||'UNASSIGNED'}</span><Status status={done?'complete':w.status} problem={problem}/></div>})}{items.length>7&&<More n={items.length-7}/>}</div>}
 function TechList({items}:{items:Tech[]}){if(!items.length)return <Empty text="No technicians currently clocked in"/>;return <div>{items.slice(0,7).map(t=><div key={t.id} className={`${row} grid-cols-[1.5fr_.7fr_1fr_1.6fr]`}><b className="truncate">{t.name}</b><span className="font-mono text-slate-400">{clock(t.clockInTime)}</span><Status status={t.status}/><span className="truncate text-slate-400">{t.currentJob?`${t.currentJob} · ${t.jobTitle||''}`:'No active work order'}</span></div>)}{items.length>7&&<More n={items.length-7}/>}</div>}
