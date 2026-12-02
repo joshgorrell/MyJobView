@@ -28,7 +28,7 @@ const survey = {
   survey_type: 'job_completion',
 };
 const records=Array.from({length:10},(_,i)=>({id:'notice-'+i,type:i===0?'auto_clock_out':'work_order_assignment',related_id:'wo-'+i,title:i===0?'Auto Clock-Out: Needs Approval':'Work order assigned',body:'Technicians completed the installation. Follow up with the customer regarding remaining programming and additional equipment before returning to the project.',created_at:new Date(Date.now()-i*60000).toISOString(),is_read:i>1}));
-export const supabase={auth:{getSession:async()=>({data:{session:{access_token:'test'}}})},from(table){const q=new Proxy({},{get(_,key){if(key==='then'){let data=table==='notifications'?records:table==='customer_satisfaction'?[survey]:table==='organizations'?{header_logo_url:'/logo.svg'}:table==='company_settings'?{}:table==='business_cards'?{}:table==='daily_clock_entries'?null:[];return(a,b)=>Promise.resolve({data,error:null}).then(a,b);}return()=>q;}});return q;},channel(){const q={on(){return q;},subscribe(){return q;},unsubscribe(){}};return q;},removeChannel(){}};
+export const supabase={auth:{getSession:async()=>({data:{session:{access_token:'test'}}})},from(table){const q=new Proxy({},{get(_,key){if(key==='then'){let data=table==='company_offices'?[{id:'a',office_name:'North',google_review_url:'https://g.page/r/north/review'},{id:'b',office_name:'South',google_review_url:'https://g.page/r/south/review'}]:table==='notifications'?records:table==='customer_satisfaction'?[survey]:table==='organizations'?{header_logo_url:'/logo.svg'}:table==='company_settings'?{}:table==='business_cards'?{}:table==='daily_clock_entries'?null:[];return(a,b)=>Promise.resolve({data,error:null}).then(a,b);}return()=>q;}});return q;},channel(){const q={on(){return q;},subscribe(){return q;},unsubscribe(){}};return q;},removeChannel(){}};
 `;
 const source = `import React from 'react';import {createRoot} from 'react-dom/client';import {Header} from './src/components/Layout/Header';import {QuickAccessNavigation} from './src/components/Layout/QuickAccessNavigation';import ReviewsView from './src/components/Sales/ReviewsView';import {ToastProvider} from './src/components/Shared/Toast';createRoot(document.getElementById('root')).render(<ToastProvider><Header activeTab="reviews" isAdmin onCreateContact={()=>{}} onCreateLead={()=>{}} onCreateServiceRequest={()=>{}} onCreateTask={()=>{}} onLeadClick={()=>{}} onTabChange={()=>{}} onMenuToggle={()=>{}}/><div className="px-3 py-1.5"><QuickAccessNavigation activeModule="reviews" onModuleChange={()=>{}}/></div><main className="px-3 py-3"><ReviewsView/></main></ToastProvider>);`;
 const server = createServer(async (req, res) => {
@@ -77,6 +77,20 @@ try {
     await section.locator('article').nth(1).locator('button').first().click();await page.getByRole('heading',{name:'Ask About Their Experience'}).waitFor();
     await page.getByRole('button',{name:'Back to emails',exact:true}).click();
     await page.getByRole('button',{name:'Ask for a Google Review',exact:true}).click();await page.getByRole('heading',{name:'Ask for a Google Review',exact:true}).waitFor();
+    const quick=page.getByRole('dialog',{name:'Ask for a Google Review'});
+    await quick.getByRole('button',{name:'Copy Review Link'}).waitFor();
+    const bounds=await quick.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width&&bounds.y>=0&&bounds.y+bounds.height<=height,'review popup containment '+width);
+    await quick.getByRole('combobox').selectOption('b');
+    assert.equal(await quick.getByRole('textbox',{name:'Google review link'}).inputValue(),'https://g.page/r/south/review');
+    await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedReview=value}}});Object.defineProperty(navigator,'share',{configurable:true,value:async value=>{window.sharedReview=value.url}});});
+    await quick.getByRole('button',{name:'Copy Review Link'}).click();
+    assert.equal(await page.evaluate(()=>window.copiedReview),'https://g.page/r/south/review');
+    await quick.getByRole('button',{name:'Share Review Link'}).click();
+    assert.equal(await page.evaluate(()=>window.sharedReview),'https://g.page/r/south/review');
+    await quick.getByRole('button',{name:'Enlarge or reduce review QR code'}).click();
+    assert.ok((await quick.getByRole('img',{name:'Google review QR code'}).getAttribute('src')).includes(encodeURIComponent('https://g.page/r/south/review')));
+    await quick.getByRole('button',{name:'Close review popup'}).click();
+    await quick.waitFor({state:'hidden'});
     console.log(width+'x'+height+': header, compact cards, favorites, tabs, preview and review actions pass');
   }
   await page.goto(url);
