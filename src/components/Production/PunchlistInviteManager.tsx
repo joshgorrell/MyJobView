@@ -1213,7 +1213,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-3 sm:space-y-6">
 
       {/* ── Upcoming Projects Section ──────────────────────────────────────── */}
       <div className="bg-gray-800/60 border border-gray-700 rounded-2xl overflow-hidden">
@@ -1366,19 +1366,19 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       </div>
 
       <div>
-        <div className="flex items-center justify-between gap-3 mb-3">
+        <div className="flex min-w-0 flex-col gap-2 mb-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:mb-3">
           <h3 className="text-xl font-bold text-white flex items-center gap-2">
             <Mail className="w-5 h-5" />
-            Punchlist Customers
+            Customers
           </h3>
           {/* Compact filter bar */}
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
             {/* Type dropdown */}
             <div className="relative">
               <select
                 value={accessTypeFilter}
                 onChange={e => { setAccessTypeFilter(e.target.value as typeof accessTypeFilter); setSelectedTab('all'); }}
-                className="appearance-none pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
+                className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
               >
                 <option value="all">All Types</option>
                 <option value="vip_membership">VIP ({allCustomers.filter(c => c.access_type === 'vip_membership').length})</option>
@@ -1393,7 +1393,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               <select
                 value={selectedTab}
                 onChange={e => setSelectedTab(e.target.value as typeof selectedTab)}
-                className="appearance-none pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
+                className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
               >
                 <option value="all">All Statuses ({allCustomers.length})</option>
                 <option value="pending">Pending Review ({pendingInvites.length})</option>
@@ -1409,7 +1409,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               <button
                 type="button"
                 onClick={() => { setAccessTypeFilter('all'); setSelectedTab('all'); }}
-                className="flex items-center gap-1 px-2 py-1.5 text-xs text-gray-400 hover:text-white bg-gray-800 border border-gray-700 rounded-lg transition-colors"
+                className="flex min-h-11 sm:min-h-0 items-center gap-1 px-2 py-1.5 text-xs text-gray-400 hover:text-white bg-gray-800 border border-gray-700 rounded-lg transition-colors"
               >
                 <X className="w-3 h-3" />
                 Clear
