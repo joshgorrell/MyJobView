@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  BillingReminderConfirmationError, deliverClaimedBillingReminder, reconcileBillingReminderDelivery,
+} from '../../supabase/functions/_shared/billing-reminder-delivery.ts';
+
+const intent = { organizationId: 'dealer', contactId: 'account', cadenceDate: '2026-12-02' };
+const reminder = { invoiceIds: ['invoice'], amountDue: '10.00', stageOffset: 7,
+  subjectTemplate: 'Reminder', bodyTemplate: 'Balance due' };
+const acknowledgment = { deliveryId: 'confirmed-id', sentAt: '2026-12-02T15:00:00Z' };
+
+test('a missing claim never calls the transport', async () => {
+  assert.equal(await deliverClaimedBillingReminder(intent, {
+    claim: async () => null, deliver: assert.fail, confirm: assert.fail,
+  }), 'skipped');
+});
+
+test('the transport uses the intent key and the acknowledgment is confirmed', async () => {
+  assert.equal(await deliverClaimedBillingReminder(intent, {
+    claim: async () => reminder,
+    deliver: async (scope, message, key) => {
+      assert.deepEqual(scope, intent);
+      assert.deepEqual(message, reminder);
+      assert.equal(key, 'billing-reminder/dealer/account/2026-12-02');
+      return acknowledgment;
+    },
+    confirm: async (scope, receipt) => {
+      assert.deepEqual(scope, intent);
+      assert.deepEqual(receipt, acknowledgment);
+      return true;
+    },
+  }), 'confirmed');
+});
+
+test('confirmation failure preserves the acknowledgment without resending', async () => {
+  let attempts = 0;
+  await assert.rejects(deliverClaimedBillingReminder(intent, {
+    claim: async () => reminder,
+    deliver: async () => { attempts++; return acknowledgment; },
+    confirm: async () => false,
+  }), error => error instanceof BillingReminderConfirmationError && error.acknowledgment === acknowledgment);
+  assert.equal(attempts, 1);
+});
+
+test('a transport error never records confirmed history', async () => {
+  const failure = new Error('Transport unavailable');
+  await assert.rejects(deliverClaimedBillingReminder(intent, {
+    claim: async () => reminder,
+    deliver: async () => { throw failure; },
+    confirm: assert.fail,
+  }), failure);
+});
+
+test('a retained acknowledgment can be reconciled without the claim or transport', async () => {
+  await reconcileBillingReminderDelivery(intent, acknowledgment, async (scope, receipt) => {
+    assert.deepEqual(scope, intent);
+    assert.deepEqual(receipt, acknowledgment);
+    return true;
+  });
+});
