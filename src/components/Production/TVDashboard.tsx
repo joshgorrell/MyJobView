@@ -21,10 +21,30 @@ const yesterdayKey=()=>{const d=new Date();d.setDate(d.getDate()-1);return dateK
 const age=(s:string)=>{const m=Math.max(0,Math.floor((Date.now()-new Date(s).getTime())/60000));return m<60?`${m}m`:m<1440?`${Math.floor(m/60)}h`:`${Math.floor(m/1440)}d`};
 const clock=(s:string)=>new Date(s).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
 
+function formatScheduleWait(minutes: number | null) {
+  if (minutes === null) return '—';
+  const rounded = Math.round(minutes);
+  if (rounded === 0) return '<1m';
+  if (rounded < 60) return `${rounded}m`;
+  if (rounded < 1440) return `${Math.floor(rounded / 60)}h ${rounded % 60}m`;
+  return `${Math.floor(rounded / 1440)}d ${Math.floor((rounded % 1440) / 60)}h`;
+}
+
 export default function TVDashboard(){
  const { profile } = useAuth();
  const [techs,setTechs]=useState<Tech[]>([]); const [today,setToday]=useState<WorkOrder[]>([]); const [yesterday,setYesterday]=useState<WorkOrder[]>([]);
  const [service,setService]=useState<ServiceRequest[]>([]); const [punch,setPunch]=useState<PunchItem[]>([]); const [projects,setProjects]=useState<Project[]>([]);
+ const [averageScheduleWait, setAverageScheduleWait] = useState<number | null>(null);
+ const loadScheduleWait = useCallback(async () => {
+   const { data, error } = await supabase.rpc('production_tv_service_schedule_average').single();
+   if (error) {
+     setAverageScheduleWait(null);
+     console.error('Production TV scheduling metric refresh failed', error);
+     return;
+   }
+   const result = data as { average_minutes: number | null } | null;
+   setAverageScheduleWait(result?.average_minutes ?? null);
+ }, []);
  const [orgName,setOrgName]=useState(''); const [orgLogo,setOrgLogo]=useState(''); const [connected,setConnected]=useState(true); const [lastUpdate,setLastUpdate]=useState(new Date()); const [now,setNow]=useState(new Date());
  useEffect(()=>{const t=window.setInterval(()=>setNow(new Date()),1000);return()=>window.clearInterval(t)},[]);
  const loadOrg=useCallback(async()=>{if(!profile?.organization_id)return;const {data,error}=await supabase.from('organizations').select('name,logo_url').eq('id',profile.organization_id).maybeSingle();if(error)throw error;if(data){setOrgName(data.name||'');setOrgLogo(data.logo_url||'')}},[profile?.organization_id]);
@@ -34,7 +54,7 @@ export default function TVDashboard(){
  const loadPunch=useCallback(async()=>{const {data,error}=await supabase.from('punchlist_tasks').select('id,title,details,status,created_at,projects(name)').in('status',PUNCH_STATUSES).order('created_at',{ascending:true}).limit(40);if(error)throw error;setPunch((data||[]).map((x:any)=>({...x,project_name:x.projects?.name||null})))},[]);
  const loadProjects=useCallback(async()=>{const {data,error}=await supabase.from('projects').select('id,name,status,created_at,target_completion_date,contacts(full_name)').not('status','in',CLOSED_PROJECT).order('created_at',{ascending:false}).limit(40);if(error)throw error;setProjects((data||[]).map((x:any)=>({...x,contact_name:x.contacts?.full_name||null})))},[]);
  const refresh=useCallback(async()=>{try{await Promise.all([loadOrg(),loadTechs(),loadWorkOrders(),loadService(),loadPunch(),loadProjects()]);setConnected(true);setLastUpdate(new Date())}catch(e){console.error('Production TV refresh failed',e);setConnected(false)}},[loadOrg,loadTechs,loadWorkOrders,loadService,loadPunch,loadProjects]);
- useEffect(()=>{refresh();const fallback=window.setInterval(refresh,30000);const ch=[['daily_clock_entries','clock'],['work_orders','wo'],['service_requests','service'],['punchlist_tasks','punch'],['projects','projects']].map(([table,key])=>supabase.channel(`production-tv-${key}`).on('postgres_changes',{event:'*',schema:'public',table},refresh).subscribe());return()=>{window.clearInterval(fallback);ch.forEach(c=>supabase.removeChannel(c))}},[refresh]);
+ useEffect(()=>{const reload=()=>{void refresh();void loadScheduleWait()};reload();const fallback=window.setInterval(reload,30000);const ch=[['daily_clock_entries','clock'],['work_orders','wo'],['service_requests','service'],['punchlist_tasks','punch'],['projects','projects']].map(([table,key])=>supabase.channel(`production-tv-${key}`).on('postgres_changes',{event:'*',schema:'public',table},reload).subscribe());return()=>{window.clearInterval(fallback);ch.forEach(c=>supabase.removeChannel(c))}},[refresh,loadScheduleWait]);
  const incompleteYesterday=yesterday.filter(w=>!['completed','complete','closed'].includes(norm(w.status))).length;
  return <div data-type-scale="display" className="fixed inset-0 overflow-hidden bg-slate-950 text-white"><div className="mx-auto flex h-full w-full max-w-[3840px] flex-col">
   <TvChannelHeader
@@ -45,7 +65,10 @@ export default function TVDashboard(){
     status={connected ? 'LIVE' : 'OFFLINE'}
     refreshAge={age(lastUpdate.toISOString())}
   />
-  <div className="flex h-[4.8vh] min-h-[48px] shrink-0 items-center gap-[2vw] border-b border-slate-800 bg-slate-900/70 px-[1.4vw] text-[clamp(13px,.78vw,30px)] font-bold"><Stat n={techs.length} label="TECHS CLOCKED IN"/><Stat n={today.length} label="TODAY"/><Stat n={service.length} label="OPEN SERVICE" warn={service.some(s=>Date.now()-new Date(s.created_at).getTime()>86400000)}/><Stat n={punch.length} label="PUNCHLIST" warn={punch.some(p=>Date.now()-new Date(p.created_at).getTime()>604800000)}/><Stat n={projects.length} label="ACTIVE PROJECTS"/><span className="ml-auto text-slate-400">AUTO-REFRESH 30 SEC</span></div>
+  <div className="flex h-[4.8vh] min-h-[48px] shrink-0 items-center gap-[2vw] border-b border-slate-800 bg-slate-900/70 px-[1.4vw] text-[clamp(13px,.78vw,30px)] font-bold"><Stat n={techs.length} label="TECHS CLOCKED IN"/><Stat n={today.length} label="TODAY"/><Stat n={service.length} label="OPEN SERVICE" warn={service.some(s=>Date.now()-new Date(s.created_at).getTime()>86400000)}/><Stat n={punch.length} label="PUNCHLIST" warn={punch.some(p=>Date.now()-new Date(p.created_at).getTime()>604800000)}/><Stat n={projects.length} label="ACTIVE PROJECTS"/><div className="ml-auto flex items-baseline gap-2 whitespace-nowrap">
+    <b className="text-sky-400">{formatScheduleWait(averageScheduleWait)}</b>
+    <span className="text-slate-300">AVG TO SCHEDULE · 30D</span>
+  </div></div>
   <main className="grid min-h-0 flex-1 grid-cols-2 grid-rows-3 gap-[.7vw] p-[.7vw]">
    <Panel title="Today's Work Orders" count={today.length} icon={<ListTodo/>}><WOList items={today} empty="No work orders scheduled today"/></Panel>
    <Panel title="Techs Clocked In" count={techs.length} icon={<Users/>}><TechList items={techs}/></Panel>
