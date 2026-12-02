@@ -281,6 +281,7 @@ export interface CompanySettings {
 }
 
 export interface CompanyOffice {
+  google_review_url?: string | null;
   id: string;
   office_name: string;
   phone: string | null;
