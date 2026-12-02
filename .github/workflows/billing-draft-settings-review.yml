@@ -15,6 +15,7 @@ on:
       - 'supabase/migrations/20261201211000_billing_reminder_confirmed_history.sql'
       - 'supabase/migrations/20261201231000_billing_reminder_invoice_stages.sql'
       - 'supabase/migrations/20261202110500_billing_reminder_invoice_holds.sql'
+      - 'supabase/migrations/20261202120500_billing_reminder_dry_run_candidates.sql'
       - 'tests/billing/draft-settings-database.mjs'
       - '.github/workflows/billing-draft-settings-review.yml'
 jobs:
