@@ -75,3 +75,17 @@ const escalation = compose({...settings, templates: [...settings.templates, {...
 assert.equal(escalation.requiresInternalReview, true);
 assert.equal(escalation.deliveryAuthorized, false);
 assert.equal(run()[0].requiresInternalReview, false);
+
+const prioritized = compose(
+  {...settings, templates: [...settings.templates, {...settings.templates[0], offset: 60}]},
+  [
+    invoice,
+    {...invoice, id: 'aged-low', contactId: 'aged-low', dueDate: '2026-10-01', balanceCents: 400},
+    {...invoice, id: 'aged-z', contactId: 'aged-z', dueDate: '2026-10-01', balanceCents: 500},
+    {...invoice, id: 'aged-a', contactId: 'aged-a', dueDate: '2026-10-01', balanceCents: 500},
+  ],
+  [],
+  '2026-12-02',
+);
+assert.deepEqual(prioritized.map(account => account.contactId), ['aged-a', 'aged-z', 'aged-low', 'c']);
+assert.ok(prioritized.every(account => account.deliveryAuthorized === false));
