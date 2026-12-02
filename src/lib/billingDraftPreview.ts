@@ -1,5 +1,5 @@
 import { previewAccountReminders, applyAccountReminderCadence, type AccountPreviewInvoice, type AccountReminderHistory } from './billingReminderPreview.ts';
-import { validateBillingTemplates, renderBillingTemplatePreview, type BillingTemplate } from './billingReminderTemplates.ts';
+import { validateBillingTemplates, renderBillingTemplatePreview, formatReminderBalance, type BillingTemplate } from './billingReminderTemplates.ts';
 
 export interface DraftPreviewSettings {
   organizationId: string;
@@ -18,7 +18,16 @@ export function composeBillingDraftPreview(settings: DraftPreviewSettings, invoi
   return applyAccountReminderCadence(candidates,history,asOf,settings.minimumDays).map(candidate=>{
     const template=stages.get(candidate.stage);
     if(!template)throw new Error('Missing stage template');
-    return {...candidate, requiresInternalReview: candidate.stage >= 60, messagePreview:renderBillingTemplatePreview(template,'Sample Customer',candidate.balanceCents), deliveryAuthorized:false as const};
+    const message = renderBillingTemplatePreview(template, 'Sample Customer', candidate.balanceCents);
+    const invoiceLines = candidate.invoices.map(invoice =>
+      `- ${invoice.invoiceNumber ? `Invoice ${invoice.invoiceNumber.replace(/[\r\n]+/g, ' ')}` : 'Invoice number unavailable'} · Due ${invoice.dueDate} · ${formatReminderBalance(invoice.balanceCents)}`
+    );
+    return {
+      ...candidate,
+      requiresInternalReview: candidate.stage >= 60,
+      messagePreview: { ...message, body: [message.body, '', 'Invoices in this reminder', ...invoiceLines].join('\n') },
+      deliveryAuthorized: false as const,
+    };
   });
 }
 
