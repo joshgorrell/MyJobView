@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { missingContactFields } from '../../lib/contactCompleteness';
 import { useEffect, useState, lazy, Suspense } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -185,7 +186,12 @@ export function ManualIntake({ onClose, onCreated, serviceOnly = false }: { onCl
       {type === 'service' && <div className="space-y-3 rounded-lg border border-gray-700 p-3" aria-label="Service request details">
         <h4 className="font-medium text-white">Service location & billing</h4>
         <label className="block space-y-1 text-sm text-gray-300">Job address
-          <input value={jobAddress} onChange={e => setJobAddress(e.target.value)} maxLength={300} className="w-full min-h-11 rounded-lg border border-gray-700 bg-gray-800 px-3 text-white" />
+          <AddressAutocomplete value={jobAddress} onChange={(value, components) => {
+            setJobAddress(value);
+            if (components?.city) setJobCity(components.city);
+            if (components?.state) setJobState(components.state);
+            if (components?.zip) setJobZip(components.zip);
+          }} maxLength={300} className="w-full min-h-11 rounded-lg border border-gray-700 bg-gray-800 px-3 text-white" />
         </label>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="space-y-1 text-sm text-gray-300">City<input value={jobCity} onChange={e => setJobCity(e.target.value)} maxLength={100} className="w-full min-h-11 rounded-lg border border-gray-700 bg-gray-800 px-3 text-white" /></label>

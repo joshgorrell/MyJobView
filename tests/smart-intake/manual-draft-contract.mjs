@@ -18,3 +18,15 @@ assert.match(form, /type !== 'service' \|\| !draftValidation.ok \|\| submitting/
 assert.match(draft, /if \(service && \(!jobAddress \|\| jobAddress\.length > 300\)\)/);
 assert.doesNotMatch(draft, /\.from\(|\.insert\(|\.update\(|fetch\(/);
 console.log('Manual intake validation contract passed');
+
+const autocomplete = readFileSync('src/components/Shared/AddressAutocomplete.tsx', 'utf8');
+assert.match(form, /<AddressAutocomplete value=\{jobAddress\}/);
+assert.match(form, /setJobAddress\(value\)/);
+for (const [field, setter] of [['city','City'],['state','State'],['zip','Zip']]) {
+  assert.ok(form.includes('if (components?.'+field+') setJob'+setter+'(components.'+field+')'));
+  assert.ok(form.includes('onChange={e => setJob'+setter+'(e.target.value)}'));
+}
+assert.match(form, /maxLength=\{300\}/);
+assert.match(autocomplete, /maxLength=\{maxLength\}/);
+assert.match(autocomplete, /onChange=\{e => onChange\(e.target.value\)\}/);
+assert.match(autocomplete, /VITE_GOOGLE_MAPS_BROWSER_KEY/);
