@@ -1,0 +1,27 @@
+import { PGlite } from '@electric-sql/pglite';
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const db = new PGlite();
+const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
+await db.exec(`CREATE ROLE authenticated; CREATE ROLE anon; CREATE SCHEMA auth;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$SELECT nullif(current_setting('test.uid',true),'')::uuid$$;
+CREATE TABLE profiles(id uuid PRIMARY KEY,organization_id uuid,role text,is_active boolean);
+INSERT INTO profiles VALUES ('${id(1)}','${id(10)}','admin',true),('${id(2)}','${id(20)}','admin',true),('${id(3)}','${id(10)}','tech',true);
+GRANT SELECT ON profiles TO authenticated;`);
+for(const p of ['supabase/migrations/20261202115500_compensation_program_drafts.sql','supabase/migrations/20261202120000_compensation_program_versions.sql','supabase/migrations/20261202122500_compensation_current_program_settings.sql']) await db.exec(await readFile(p,'utf8'));
+async function as(actor,sql){await db.exec(`RESET ROLE; SELECT set_config('test.uid','${actor}',false); SET ROLE authenticated;`);return db.query(sql);}
+const save=(s,i,a,r)=>`SELECT public.save_compensation_program_settings(${s},${i},${a},${r})`;
+await as(id(1),save(true,false,1000,0));
+await as(id(1),save(false,true,1000,1));
+await assert.rejects(()=>as(id(1),save(true,true,500,1)));
+await assert.rejects(()=>as(id(1),save(true,true,10001,2)));
+await assert.rejects(()=>as(id(3),save(true,true,500,2)));
+assert.equal((await as(id(2),'SELECT * FROM compensation_current_program_settings')).rows.length,0);
+await as(id(2),save(true,false,500,0));
+const current=(await as(id(1),'SELECT sales_commissions_enabled,project_incentives_enabled,pm_allowance_bps FROM compensation_current_program_settings')).rows;
+assert.deepEqual(current,[{sales_commissions_enabled:false,project_incentives_enabled:true,pm_allowance_bps:1000}]);
+assert.equal((await as(id(1),'SELECT * FROM compensation_program_audit')).rows.length,2);
+await assert.rejects(()=>as(id(1),'DELETE FROM compensation_program_audit'));
+await assert.rejects(()=>as(id(1),"SELECT public.publish_compensation_program_preview(now()+interval '1 day')"));
+await db.close();
+console.log('Immediate settings, audit, stale revision and tenant isolation passed');
