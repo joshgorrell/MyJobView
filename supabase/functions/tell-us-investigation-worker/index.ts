@@ -1,3 +1,5 @@
+import { assessTellUs } from "../_shared/tell-us-assessment.ts";
+import { redactTellUsReport } from "../_shared/tell-us-redaction.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 Deno.serve(async (req) => {
@@ -18,10 +20,15 @@ Deno.serve(async (req) => {
   const aiKey = Deno.env.get("TELL_US_OPENAI_API_KEY");
   if (Deno.env.get("TELL_US_AI_ENABLED") === "true" && aiKey) {
     try {
-      // Conservative initial assessment: omit identity, URLs and attachments.
-      // Free-form reports require a verified redaction pipeline before model access.
-      // Until then, fail closed rather than transmit potentially sensitive text.
-      outcome = "AI assessment deferred: report redaction has not been verified. Admin review required.";
+      // Explicit platform opt-in is required for sending minimized free-form text.
+      if (Deno.env.get("TELL_US_REPORT_AI_ALLOWED") !== "true") {
+        outcome = "AI report processing not authorized. Admin review required.";
+      } else {
+        const assessment = await assessTellUs(aiKey, redactTellUsReport(report.message));
+        outcome = "Initial AI assessment (not a verified code investigation):\n" +
+          assessment.category + "\n" + redactTellUsReport(assessment.summary) +
+          "\nRecommended action: " + redactTellUsReport(assessment.nextAction);
+      }
     } catch {
       outcome = "AI assessment failed. Admin review required.";
     }
