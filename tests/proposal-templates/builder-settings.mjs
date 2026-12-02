@@ -404,3 +404,38 @@ for (const recalculate of [false, true]) {
   assert.deepEqual(rpcCalls, recalculate ? [['calculate_proposal_totals', 'proposal']] : []);
   assert.deepEqual(proposals, recalculate ? [savedProposal, refreshedProposal] : [savedProposal]);
 }
+
+let onItemsAdded;
+function findAddCallback(node) {
+  if (ts.isJsxAttribute(node) && node.name.getText(ast) === 'onItemsAdded') {
+    assert.equal(onItemsAdded, undefined, 'Expected one proposal add callback');
+    onItemsAdded = node.initializer?.expression;
+  }
+  ts.forEachChild(node, findAddCallback);
+}
+findAddCallback(ast);
+assert.ok(onItemsAdded);
+const addCallback = ts.transpileModule('const addItems = ' + onItemsAdded.getText(ast), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const existingUnassigned = { id: 'existing', line_total: 10 };
+const newUnassigned = { id: 'new', quantity: 2, unit_price: 40, line_total: 80, labor_total: 15 };
+const changeEvents = [];
+const changeContext = vm.createContext({
+  isCoMode: true, changeOrderId: 'change', rooms: [], unassignedItems: [existingUnassigned],
+  setShowAddItemToAreasModal() {},
+  async loadData() { return { rooms: [], unassignedItems: [existingUnassigned, newUnassigned] }; },
+  async loadCOLineItems() { return []; },
+  async recordCOAction(changeId, itemId, action, values, roomName) {
+    changeEvents.push([changeId, itemId, action, values.line_total, values.labor_total, roomName]);
+  },
+  onCORefresh() {},
+  async updateCOTotals(changeId) { changeEvents.push(['totals', changeId]); },
+  async refreshCOLineItems() { changeEvents.push(['refresh']); },
+});
+await vm.runInContext(addCallback + '\naddItems()', changeContext);
+assert.deepEqual(changeEvents, [
+  ['change', 'new', 'add', 80, 15, 'Unassigned'],
+  ['totals', 'change'],
+  ['refresh'],
+]);
