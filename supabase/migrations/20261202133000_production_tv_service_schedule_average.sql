@@ -1,7 +1,7 @@
 ALTER TABLE public.service_requests
-  ADD COLUMN first_scheduled_at timestamptz;
+  ADD COLUMN IF NOT EXISTS first_scheduled_at timestamptz;
 
-CREATE FUNCTION public.record_service_request_first_schedule()
+CREATE OR REPLACE FUNCTION public.record_service_request_first_schedule()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = ''
@@ -25,15 +25,15 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER record_service_request_first_schedule
+CREATE OR REPLACE TRIGGER record_service_request_first_schedule
 BEFORE INSERT OR UPDATE ON public.service_requests
 FOR EACH ROW EXECUTE FUNCTION public.record_service_request_first_schedule();
 
-CREATE INDEX service_requests_org_first_schedule_idx
+CREATE INDEX IF NOT EXISTS service_requests_org_first_schedule_idx
   ON public.service_requests (organization_id, first_scheduled_at)
   WHERE first_scheduled_at IS NOT NULL;
 
-CREATE FUNCTION public.production_tv_service_schedule_average()
+CREATE OR REPLACE FUNCTION public.production_tv_service_schedule_average()
 RETURNS TABLE (average_minutes numeric, request_count bigint)
 LANGUAGE sql
 STABLE
