@@ -113,3 +113,6 @@ assert.match(editor, /composeBillingDraftPreview\([^\n]*previewInvoices\.filter/
 
 assert.match(editor, /const holdCandidates = exactInvoice \? \[exactInvoice\] : matchingInvoices/);
 assert.match(editor, /if \(hold\) setHeldInvoices\(\[exactInvoice\]\)/);
+
+assert.match(editor, /billing_reminder_account_dry_run/);
+assert.match(editor, /!showSavedRun && accountPreview && accountPreview.length > 0/);
