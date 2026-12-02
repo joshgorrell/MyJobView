@@ -1317,7 +1317,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
   }
 
-  async function loadData(recalculate = true): Promise<RoomWithItems[]> {
+  async function loadData(recalculate = true) {
     try {
       console.log('Loading proposal:', proposalId);
       setLoading(true);
@@ -1337,7 +1337,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       if (propError) {
         console.error('Error loading proposal:', propError);
         notify('Failed to load proposal: ' + propError.message, { theme: 'violet', tone: 'error' });
-        return [];
+        return null;
       }
 
       setProposal(proposalRes);
@@ -1369,7 +1369,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       if (roomsError) {
         console.error('Error loading rooms:', roomsError);
         notify('Failed to load areas: ' + roomsError.message, { theme: 'violet', tone: 'error' });
-        return [];
+        return null;
       }
 
       const { data: itemsRes, error: itemsError } = await supabase
@@ -1396,7 +1396,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       if (itemsError) {
         console.error('Error loading items:', itemsError);
         notify('Failed to load line items: ' + itemsError.message, { theme: 'violet', tone: 'error' });
-        return [];
+        return null;
       }
 
       const roomsWithItems: RoomWithItems[] = (roomsRes || []).map(room => ({
@@ -1410,7 +1410,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       setUnassignedItems(orphaned);
 
       // Initial hydration is read-only; mutation callbacks retain the existing recalculation path.
-      if (!recalculate) return roomsWithItems;
+      if (!recalculate) return { rooms: roomsWithItems, unassignedItems: orphaned };
 
       // Recalculate totals to ensure they're current
       const { error: calcError } = await supabase.rpc('calculate_proposal_totals', {
@@ -1434,11 +1434,11 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
           setProposal(updatedProposal);
         }
       }
-      return roomsWithItems;
+      return { rooms: roomsWithItems, unassignedItems: orphaned };
     } catch (error: any) {
       console.error('Error in loadData:', error);
       notify('Failed to load data: ' + error.message, { theme: 'violet', tone: 'error' });
-      return [];
+      return null;
     } finally {
       setLoading(false);
       loadProposalReadiness();
@@ -4881,12 +4881,17 @@ lineTotal: (
           onItemsAdded={async () => {
             setShowAddItemToAreasModal(false);
             if (isCoMode && changeOrderId) {
-              const existingIds = new Set(rooms.flatMap(r => r.line_items.map(i => i.id)));
-              const freshRooms = await loadData();
+              const existingIds = new Set([
+                ...rooms.flatMap(room => room.line_items.map(item => item.id)),
+                ...unassignedItems.map(item => item.id),
+              ]);
+              const fresh = await loadData();
+              if (!fresh) return;
               const freshRecords = await loadCOLineItems(changeOrderId);
-              const allItemsAfter = freshRooms.flatMap(r =>
-                r.line_items.map(item => ({ ...item, roomName: r.name }))
-              );
+              const allItemsAfter = [
+                ...fresh.rooms.flatMap(room => room.line_items.map(item => ({ ...item, roomName: room.name }))),
+                ...fresh.unassignedItems.map(item => ({ ...item, roomName: 'Unassigned' })),
+              ];
               for (const item of allItemsAfter) {
                 if (!existingIds.has(item.id)) {
                   await recordCOAction(changeOrderId, item.id, 'add', {
