@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   billingReminderAcknowledgmentFromResendEvent, billingReminderCorrelationTag,
-  BillingReminderConfirmationError, deliverClaimedBillingReminder, reconcileBillingReminderDelivery,
+  BillingReminderConfirmationError, deliverClaimedBillingReminder, reconcileBillingReminderDelivery, reconcileVerifiedResendBillingReminder,
 } from '../../supabase/functions/_shared/billing-reminder-delivery.ts';
 
 const intent = { organizationId: 'dealer', contactId: 'account', cadenceDate: '2026-12-02' };
@@ -98,4 +98,48 @@ test('a verified Resend sent event must match the full billing intent', () => {
   assert.equal(read({ ...event, created_at: '2026-12-02' }), null);
   assert.equal(read({ ...event, data: { ...event.data, email_id: 'bad-id' } }), null);
   assert.equal(billingReminderAcknowledgmentFromResendEvent({ ...intent, organizationId: 'other' }, event), null);
+});
+
+test('verified Resend recovery stores and confirms the same receipt on replay', async () => {
+  const scope = {
+    organizationId: '00000000-0000-0000-0000-000000000001',
+    contactId: '00000000-0000-0000-0000-000000000021',
+    cadenceDate: '2026-12-02',
+  };
+  const event = {
+    type: 'email.sent',
+    created_at: '2026-12-02T15:00:00.000123Z',
+    data: {
+      email_id: '56761188-7520-42d8-8898-ff6fc54ce618',
+      tags: { billing_reminder_intent: billingReminderCorrelationTag(scope) },
+    },
+  };
+  const calls = [];
+  const rpc = async (name, args) => {
+    calls.push(name);
+    assert.deepEqual(args, {
+      p_organization_id: scope.organizationId,
+      p_contact_id: scope.contactId,
+      p_cadence_date: scope.cadenceDate,
+      p_delivery_id: event.data.email_id,
+      p_sent_at: event.created_at,
+    });
+    return { data: true, error: null };
+  };
+  assert.equal(await reconcileVerifiedResendBillingReminder(event, rpc), 'confirmed');
+  assert.equal(await reconcileVerifiedResendBillingReminder(event, rpc), 'confirmed');
+  assert.deepEqual(calls, [
+    'billing_reminder_store_acknowledgment', 'billing_reminder_confirm_delivery',
+    'billing_reminder_store_acknowledgment', 'billing_reminder_confirm_delivery',
+  ]);
+  assert.equal(await reconcileVerifiedResendBillingReminder({
+    ...event,
+    data: { ...event.data, tags: { billing_reminder_intent: billingReminderCorrelationTag({
+      ...scope, cadenceDate: '2026-02-30',
+    }) } },
+  }, assert.fail), 'ignored');
+  await assert.rejects(reconcileVerifiedResendBillingReminder(event, async name => {
+    assert.equal(name, 'billing_reminder_store_acknowledgment');
+    return { data: false, error: null };
+  }), BillingReminderConfirmationError);
 });
