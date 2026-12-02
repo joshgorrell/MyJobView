@@ -104,8 +104,29 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
         setPausedContacts(new Set(readiness.filter(account => account.account_paused).map(account => account.contact_id)));
         setPendingContacts(readiness.filter(account => account.pending_payment).map(account => account.contact_id));
       }
+      const invoiceIds = (data ?? []).map(invoice => invoice.id);
+      const priorStages = new Map<string, number>();
+      if (invoiceIds.length) {
+        const { data: stages, count: stageCount, error: stageError } = await supabase.rpc(
+          'billing_reminder_invoice_stages',
+          { p_organization_id: organizationId, p_invoice_ids: invoiceIds },
+          { count: 'exact' },
+        );
+        if (!isCurrent()) return;
+        if (stageError || !Array.isArray(stages) || stageCount !== stages.length) {
+          throw new Error('Invoice reminder stages unavailable. Cannot preview accounts.');
+        }
+        const expectedInvoices = new Set(invoiceIds);
+        for (const stage of stages) {
+          if (!expectedInvoices.has(stage.invoice_id) || priorStages.has(stage.invoice_id)
+            || !Number.isInteger(stage.last_stage_offset) || Math.abs(stage.last_stage_offset) > 365) {
+            throw new Error('Invalid invoice reminder history.');
+          }
+          priorStages.set(stage.invoice_id, stage.last_stage_offset);
+        }
+      }
       setPreviewDate(asOf);
-      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:null})),history,asOf));
+      setAccountPreview(composeBillingDraftPreview({organizationId,minimumDays:days,templates},(data??[]).filter(i=>i.contact_id).map(i=>({id:i.id,organizationId:i.organization_id,contactId:i.contact_id,invoiceNumber:i.invoice_number,dueDate:i.due_date,balanceCents:draftPreviewBalanceCents(i.amount_due),eligible:true,lastReminderOffset:priorStages.get(i.id) ?? null})),history,asOf));
     } catch (e) {
       if (isCurrent()) setError(e instanceof Error ? e.message : 'Unable to preview invoices.');
     } finally {
@@ -235,7 +256,7 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
       {accountPreview?.length === 0 && <p role="status" className="text-sm text-gray-600">No eligible invoices match this preview.</p>}
       {accountPreview && accountPreview.length > 0 && <div className="rounded border p-3 space-y-2">
         <p className="font-medium">Illustrative candidates: {accountPreview.length} accounts · as of {previewDate}</p>
-        <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Payment settlement, disputes, and prior invoice stages are still unverified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
+        <p className="text-sm text-gray-600">All candidates are held. Pending payment records are flagged when available; absence of a record does not prove settlement. Confirmed invoice stages are skipped. Payment settlement and disputes are still unverified. Results are not payable statements or a delivery queue. Run again after editing settings.</p>
         {accountPreview.map(a => {
           const paused = pausedContacts.has(a.contactId);
           const contact = contactReadiness.get(a.contactId);
