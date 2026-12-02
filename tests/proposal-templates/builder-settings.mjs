@@ -368,6 +368,7 @@ for (const recalculate of [false, true]) {
   const savedProposal = { id: 'proposal', total: 625, tax_amount: 25 };
   const refreshedProposal = { ...savedProposal, total: 650 };
   const settings = { proposal_id: 'proposal', tax_rate: 0.05 };
+  const unassignedItem = { id: 'item-without-room', room_id: null };
   const rpcCalls = [];
   const proposals = [];
   const hydratedSettings = [];
@@ -391,13 +392,14 @@ for (const recalculate of [false, true]) {
             assert.equal(table, 'proposal_settings');
             return { data: settings };
           },
-          order() { return { data: [] }; },
+          order() { return { data: table === 'proposal_line_items' ? [unassignedItem] : [] }; },
         };
       },
       rpc(name, params) { rpcCalls.push([name, params.p_proposal_id]); return {}; },
     },
   });
-  await vm.runInContext(handler('loadData') + '\nloadData(recalculate)', context);
+  const loaded = await vm.runInContext(handler('loadData') + '\nloadData(recalculate)', context);
+  assert.equal(loaded.unassignedItems[0], unassignedItem);
   assert.deepEqual(hydratedSettings, [settings]);
   assert.deepEqual(rpcCalls, recalculate ? [['calculate_proposal_totals', 'proposal']] : []);
   assert.deepEqual(proposals, recalculate ? [savedProposal, refreshedProposal] : [savedProposal]);
