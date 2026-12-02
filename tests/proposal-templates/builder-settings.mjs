@@ -439,3 +439,5 @@ assert.deepEqual(changeEvents, [
   ['totals', 'change'],
   ['refresh'],
 ]);
+
+await import('../proposals/item-inline-picker-contract.mjs');

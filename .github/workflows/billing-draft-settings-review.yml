@@ -8,6 +8,8 @@ on:
       - 'src/components/Admin/BillingReminderDraftEditor.tsx'
       - 'supabase/functions/_shared/billing-reminder-delivery.ts'
       - 'tests/billing/delivery.mjs'
+      - 'supabase/functions/_shared/billing-reminder-delivery.ts'
+      - 'tests/billing/delivery.mjs'
       - 'tests/billing/cadence.mjs'
       - 'tests/billing/templates.mjs'
       - 'tests/billing/composed.mjs'
