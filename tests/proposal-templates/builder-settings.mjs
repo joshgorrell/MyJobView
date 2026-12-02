@@ -250,3 +250,12 @@ vm.runInContext(handler('toggleRoom', addAst) + "; toggleRoom('patio'); toggleRo
 const finalSelection = roomUpdates.reduce((selection, update) => update(selection), existingSelection);
 assert.deepEqual(Array.from(finalSelection), ['living', 'patio']);
 assert.deepEqual(Array.from(existingSelection), ['living', 'office']);
+
+const initialRoomContext = vm.createContext({});
+vm.runInContext(handler('initialRoomSelection', addAst), initialRoomContext);
+const initialRooms = [{id:'living'}, {id:'patio'}];
+const selectInitialRooms = initialRoomContext.initialRoomSelection;
+assert.deepEqual(Array.from(selectInitialRooms(initialRooms, [], 'living')), []);
+assert.deepEqual(Array.from(selectInitialRooms(initialRooms, undefined, 'living')), ['living']);
+assert.deepEqual(Array.from(selectInitialRooms(initialRooms, undefined, 'stale')), []);
+assert.deepEqual(Array.from(selectInitialRooms(initialRooms, ['patio', 'stale', 'patio'], 'living')), ['patio']);

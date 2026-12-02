@@ -67,6 +67,11 @@ interface PendingAccessory {
   description: string;
 }
 
+function initialRoomSelection(rooms: ProposalRoom[], defaults?: string[], activeAreaId?: string) {
+  const candidates = defaults ?? (activeAreaId ? [activeAreaId] : []);
+  return new Set(candidates.filter(id => rooms.some(room => room.id === id)));
+}
+
 export default function AddItemToAreasModal({
   proposalId,
   rooms: initialRooms,
@@ -104,8 +109,7 @@ export default function AddItemToAreasModal({
   const [classes, setClasses] = useState<ProposalClass[]>([]);
   const [localRooms, setLocalRooms] = useState<ProposalRoom[]>(initialRooms);
   const [selectedRooms, setSelectedRooms] = useState<Set<string>>(
-    new Set(defaultAreaIds?.length ? defaultAreaIds.filter(id => initialRooms.some(room => room.id === id))
-      : activeAreaId ? [activeAreaId] : [])
+    () => initialRoomSelection(initialRooms, defaultAreaIds, activeAreaId)
   );
   const [newAreaName, setNewAreaName] = useState('');
   const [areaPickerOpen, setAreaPickerOpen] = useState(false);
