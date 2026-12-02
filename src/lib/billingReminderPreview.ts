@@ -46,7 +46,7 @@ export interface AccountPreviewInvoice extends BillingPreviewInvoice {
 }
 
 export function previewAccountReminders(invoices: readonly AccountPreviewInvoice[], asOf: string, offsets: readonly number[] = DEFAULT_BILLING_TIMELINE) {
-  const groups = new Map<string, {organizationId: string; contactId: string; stage: number; balanceCents: number; invoices: {id: string; invoiceNumber: string | null; dueDate: string | null; stage: number; balanceCents: number}[]}>();
+  const groups = new Map<string, {organizationId: string; contactId: string; stage: number; balanceCents: number; invoices: {id: string; invoiceNumber: string | null; dueDate: string | null; stage: number; lastReminderOffset: number | null; balanceCents: number}[]}>();
   const seen = new Set<string>();
   for (const invoice of invoices) {
     if (!invoice.organizationId || !invoice.contactId || !invoice.id) throw new Error('Missing invoice scope');
@@ -65,6 +65,7 @@ export function previewAccountReminders(invoices: readonly AccountPreviewInvoice
       invoiceNumber: invoice.invoiceNumber?.trim() || null,
       dueDate: invoice.dueDate,
       stage,
+      lastReminderOffset: invoice.lastReminderOffset,
       balanceCents: invoice.balanceCents,
     });
     groups.set(key, group);

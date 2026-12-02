@@ -279,6 +279,8 @@ function BillingReminderDraftEditorScoped({ organizationId }: { organizationId: 
               {a.invoices.map(invoice => <li key={invoice.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b pb-2">
                 <span>{invoice.invoiceNumber ? `Invoice ${invoice.invoiceNumber}` : 'Invoice number unavailable'}</span>
                 <span>Due {invoice.dueDate}</span>
+                <span>Preview stage {invoice.stage}</span>
+                {invoice.lastReminderOffset !== null && <span>Last confirmed stage {invoice.lastReminderOffset}</span>}
                 <span>{previewMoney.format(invoice.balanceCents / 100)}</span>
               </li>)}
             </ul>
