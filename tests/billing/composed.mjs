@@ -101,3 +101,7 @@ assert.match(editor, /\.lte\('invoice_date', asOf\)\s*\.lte\('due_date', cutoff\
 
 assert.match(editor, /select\('portal_invoices_enabled'\)\.eq\('organization_id', organizationId\)/);
 assert.match(editor, /portalInvoiceAvailability !== 'enabled'/);
+
+assert.match(detailed.messagePreview.body, /Invoices in this reminder\n- Invoice INV-101 · Due 2026-11-01 · \$123\.45/);
+assert.match(detailed.messagePreview.body, /Invoice number unavailable · Due 2026-11-01 · \$0\.55/);
+assert.doesNotMatch(detailed.messagePreview.body, /INV-103/);
