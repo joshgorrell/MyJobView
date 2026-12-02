@@ -27,6 +27,9 @@ await db.exec(await readFile('supabase/migrations/20261006150553_work_order_invo
 await db.exec(`create table company_settings(organization_id uuid,portal_invoices_enabled boolean);insert into company_settings values('${org}',true);create table quickbooks_settings(id uuid);create table profiles(id uuid primary key);insert into profiles values('${org}');
 alter table invoices add column invoice_number text,add column tax_snapshot_id uuid,add column tax_jurisdiction_id uuid,add column jobsite_address text,add column jobsite_city text,add column jobsite_state text,add column jobsite_zip text,add column security_billing_cycle_id uuid;`);
 const deliverySql=await readFile('supabase/migrations/20261006152705_invoice_portal_delivery.sql','utf8');
+assert.doesNotMatch(deliverySql,/cron\.schedule\s*\(\s*['"]invoice-portal-delivery-every-minute/,'Legacy migration must not activate customer email delivery');
+const deliveryScheduleCleanup=await readFile('supabase/migrations/20261202170000_disable_invoice_portal_delivery_schedule.sql','utf8');
+assert.match(deliveryScheduleCleanup,/cron\.unschedule\s*\(\s*['"]invoice-portal-delivery-every-minute/,'Cleanup must disable an already-applied scheduler');
 await db.exec(deliverySql.slice(0,deliverySql.indexOf('-- Reuse')));
 await db.exec(await readFile('supabase/migrations/20261006153642_invoice_submission_unlock.sql','utf8'));
 await db.exec('create table payments(id uuid default gen_random_uuid(),invoice_id uuid references invoices,amount numeric);grant all on payments to authenticated');

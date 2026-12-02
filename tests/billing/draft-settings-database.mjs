@@ -325,6 +325,7 @@ await assert.rejects(recheck(), { code: '42501' });
 await db.exec('reset role');
 await db.exec(readFileSync(new URL('../../supabase/migrations/20261202150000_billing_reminder_claim.sql', import.meta.url), 'utf8'));
 await db.exec(readFileSync(new URL('../../supabase/migrations/20261202152500_billing_reminder_confirm_delivery.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202161000_billing_reminder_unresolved_claim_guard.sql', import.meta.url), 'utf8'));
 const claim = (date = today) =>
   db.query('select * from billing_reminder_claim($1,$2,$3)', [org, contact, date]);
 await db.exec('set role service_role');
@@ -339,6 +340,13 @@ await db.query('update billing_reminder_drafts set templates=$1 where organizati
     {offset:30,subject:'Reminder',body:'Balance due'}]),org]);
 await db.exec('set role service_role');
 assert.deepEqual((await claim(yesterday)).rows, []);
+await db.query('update billing_reminder_delivery_queue set claimed_at = now() where organization_id=$1 and contact_id=$2 and cadence_date=$3',[org,contact,yesterday]);
+assert.deepEqual((await claim()).rows, []);
+await assert.rejects(db.query('update billing_reminder_delivery_queue set claimed_at = now() where organization_id=$1 and contact_id=$2 and cadence_date=$3',[org,contact,today]), { code: '23505' });
+await db.exec('reset role');
+await db.query('update billing_reminder_delivery_queue set confirmed_delivery_id = $1 where organization_id=$2 and contact_id=$3 and cadence_date=$4',
+  ['00000000-0000-0000-0000-000000000071',org,contact,yesterday]);
+await db.exec('set role service_role');
 const eligible = (await recheck()).rows;
 assert.equal(eligible.length, 1);
 const claims = await Promise.all([claim(), claim()]);
