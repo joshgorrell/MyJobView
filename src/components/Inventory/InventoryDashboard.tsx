@@ -135,7 +135,7 @@ export function InventoryDashboard() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-3 sm:space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-white">Inventory Management</h1>
         <p className="text-gray-300">Track stock levels, manage warehouses, and process orders</p>
