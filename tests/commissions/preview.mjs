@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+const source = readFileSync(new URL('../../src/lib/compensationPreview.ts', import.meta.url), 'utf8');
+const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const { previewGoalQualifiedCommission: goal, previewLaborBudget: labor } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+const base = { eligibleRevenueCents: 100000, maximumRateBps: 300, bookedSalesCents: 750000, goalCents: 1000000 };
+assert.deepEqual(goal(base), { status: 'preview', attainment: .75, qualifiedRateBps: 225, maximumCents: 3000, qualifiedCents: 2250, missedOpportunityCents: 750 });
+assert.equal(goal({...base, bookedSalesCents: 2000000}).qualifiedCents, 3000);
+assert.equal(goal({...base, bookedSalesCents: 0}).qualifiedCents, 0);
+assert.equal(goal({...base, goalCents: 0}).status, 'policy_required');
+assert.throws(() => goal({...base, maximumRateBps: 10001}), RangeError);
+assert.throws(() => goal({...base, eligibleRevenueCents: NaN}), RangeError);
+assert.deepEqual(labor({approvedLaborMinutes: 6000, pmAllowanceBps: 1000, actualFieldMinutes: 4800}), {pmReserveMinutes: 600, fieldBudgetMinutes: 5400, fieldSavingsMinutes: 600, fieldOverrunMinutes: 0});
+assert.equal(labor({approvedLaborMinutes: 6000, pmAllowanceBps: 1000, actualFieldMinutes: 5700}).fieldOverrunMinutes, 300);
+assert.equal(labor({approvedLaborMinutes: 6000, pmAllowanceBps: 0, actualFieldMinutes: 6000}).fieldSavingsMinutes, 0);
+assert.throws(() => labor({approvedLaborMinutes: 6000, pmAllowanceBps: -1, actualFieldMinutes: 0}), RangeError);
+console.log('Compensation preview tests passed');

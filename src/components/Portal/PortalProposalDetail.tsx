@@ -223,7 +223,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   const [declineReason, setDeclineReason] = useState('');
   const [declineNotes, setDeclineNotes] = useState('');
   const [declinePromiseAcknowledged, setDeclinePromiseAcknowledged] = useState(false);
-  const [repContact, setRepContact] = useState<{ name: string; email: string | null; phone: string | null; phone_kind?: 'office' | 'rep' } | null>(null);
+  const [repContact, setRepContact] = useState<{ name: string; email: string | null; phone: string | null; phone_kind?: 'office' | 'rep'; office_phone?: string | null; rep_phone?: string | null } | null>(null);
   const [activeDecisionForm, setActiveDecisionForm] = useState<'changes' | 'decline' | null>(null);
   const [showApprovalModal, setShowApprovalModal] = useState(false);
   const [showQA, setShowQA] = useState(false);
@@ -1186,9 +1186,10 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
 
               {repContact && <section aria-label="Your representative" className="mb-6 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
                 <p className="font-semibold text-gray-900 break-words">Your representative: {repContact.name}</p>
-                <div className="mt-3 flex flex-wrap gap-4">
-                  {repContact.phone && <a className="text-blue-700 underline" href={`tel:${repContact.phone.replace(/[^+0-9]/g, '')}`}>{repContact.phone_kind === 'office' ? 'Call the office' : 'Call your representative'}</a>}
-                  {repContact.email && <a className="text-blue-700 underline" href={`mailto:${repContact.email}`}>Email your representative</a>}
+                <div className="mt-3 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                  {(repContact.office_phone || (repContact.phone_kind === 'office' ? repContact.phone : null)) && <a className="min-w-0 whitespace-nowrap text-blue-700 underline" href={`tel:${(repContact.office_phone || repContact.phone || '').replace(/[^+0-9]/g, '')}`}>Call the Office</a>}
+                  {(repContact.rep_phone || (repContact.phone_kind === 'rep' ? repContact.phone : null)) && <a className="min-w-0 whitespace-nowrap text-blue-700 underline" href={`tel:${(repContact.rep_phone || repContact.phone || '').replace(/[^+0-9]/g, '')}`}>Call your Rep</a>}
+                  {repContact.email && <a className="min-w-0 whitespace-nowrap text-blue-700 underline" href={`mailto:${repContact.email}`}>Email your Rep</a>}
                 </div>
               </section>}
 

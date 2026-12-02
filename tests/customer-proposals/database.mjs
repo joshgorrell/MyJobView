@@ -61,7 +61,7 @@ const seed=async(n, overrides={})=>{
  await as(portal); return id(n);
 };
 const decide=(proposal,action,details={},request=id(900),version=2)=>scalar('select submit_customer_proposal_decision($1,$2,$3,$4,$5)',[proposal,version,request,action,JSON.stringify(details)]);
-let proposal=await seed(100);
+let proposal=await seed(100,{total:567.19});
 const contactCard=await scalar('select get_customer_proposal_representative($1)',[proposal]);assert.equal(contactCard.phone,'5551234');assert.equal(contactCard.phone_kind,'office');assert.equal(contactCard.email,'owner@example.com');
 assert.equal(await scalar("select record_proposal_decision_step($1,'decline_started')",[proposal]),true);
 assert.equal(await scalar("select record_proposal_decision_step($1,NULL)",[proposal]),false);
@@ -70,6 +70,9 @@ assert.deepEqual(await decide(proposal,'approve',{method:'payment'}),receipt,'Re
 await denied('select submit_customer_proposal_decision($1,2,$2,\'decline\',$3)',[proposal,id(900),JSON.stringify({reason:'other',promise_acknowledged:true})]);
 await db.exec('RESET ROLE');
 assert.equal(await scalar('select count(*)::int from sales_orders'),1);assert.equal(await scalar('select count(*)::int from invoices'),1);
+assert.equal(await scalar('select proposal_id from sales_orders where id=$1',[receipt.sales_order_id]),proposal);
+assert.equal(await scalar('select contract_total::text from sales_orders where id=$1',[receipt.sales_order_id]),'567.19','Sales order carries the approved total, including cents');
+assert.equal(await scalar('select sales_order_id from invoices where id=$1',[receipt.deposit_invoice_id]),receipt.sales_order_id);
 assert.equal(Number(await scalar('select amount_due from invoices')),250);assert.equal(await scalar('select status from invoices'),'submitted');assert.equal(await scalar('select deposit_paid from proposals where id=$1',[proposal]),false);
 assert.deepEqual(await scalar('select job_site_address from projects'),{street:'123 Main',city:'Wichita',state:'KS',zip:'67201'});
 assert.equal(await scalar('select user_id from notifications where type=\'proposal_approval\''),rep,'Approval notifies customer owner instead of author');

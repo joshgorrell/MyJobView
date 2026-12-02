@@ -36,6 +36,7 @@ const ReactivateProposalModal = lazy(() => import('./ReactivateProposalModal').t
 const ProposalQA = lazy(() => import('./ProposalQA').then(m => ({ default: m.ProposalQA })));
 import MatchingItemActionDialog from './MatchingItemActionDialog';
 import { proposalSubstitutionUpdate } from './proposalItemChanges';
+import { orderProposalGroup } from './proposalGroupOrder';
 import BulkUpdateConfirmationModal from './BulkUpdateConfirmationModal';
 import BulkUpdateProjectInfoModal from './BulkUpdateProjectInfoModal';
 const TwoPhaseLaborEditor = lazy(() => import('./TwoPhaseLaborEditor'));
@@ -487,6 +488,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const canManageCompanyTemplates = ['admin', 'owner', 'super_admin'].includes(profile?.role || '');
   const [proposal, setProposal] = useState<any>(null);
   const [proposalSettings, setProposalSettings] = useState<any>(null);
+  const [groupByRoom, setGroupByRoom] = useState(true);
+  const [groupByClass, setGroupByClass] = useState(false);
   const [builderClasses, setBuilderClasses] = useState<{ id: string; name: string }[]>([]);
   const [rooms, setRooms] = useState<RoomWithItems[]>([]);
   const [unassignedItems, setUnassignedItems] = useState<(ProposalLineItem & { products?: Product })[]>([]);
@@ -530,6 +533,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [showAddItemToAreasModal, setShowAddItemToAreasModal] = useState(false);
   const [_showQuickAddProduct, _setShowQuickAddProduct] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true); // Start collapsed for max screen space
+  const [expandedMobileItems, setExpandedMobileItems] = useState<Set<string>>(new Set());
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
   const [editingAreaName, setEditingAreaName] = useState('');
@@ -569,7 +573,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [substituteItemId, setSubstituteItemId] = useState<string | null>(null);
   const [substituteSearchQuery, setSubstituteSearchQuery] = useState('');
   const [substituteProducts, setSubstituteProducts] = useState<Product[]>([]);
-  const [columnOrder, setColumnOrder] = useState<string[]>(["description","manufacturer","sku","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"]);
+  const [columnOrder, setColumnOrder] = useState<string[]>(["sku","description","manufacturer","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"]);
   const [visibleColumns, setVisibleColumns] = useState<Set<string>>(new Set([
     'description', 'manufacturer', 'sku', 'qty', 'cost', 'price',
     'laborPhase', 'laborHrs', 'laborRate', 'laborTotal', 'lineTotal'
@@ -598,6 +602,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [showSaveTemplateModal, setShowSaveTemplateModal] = useState(false);
+  const [editingReportTemplateId, setEditingReportTemplateId] = useState<string | null>(null);
   const [showEditCustomerModal, setShowEditCustomerModal] = useState(false);
   const [showCustomerQuickView, setShowCustomerQuickView] = useState(false);
   const [showManualApprovalModal, setShowManualApprovalModal] = useState(false);
@@ -627,7 +632,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
   };
   const [showReactivateModal, setShowReactivateModal] = useState(false);
-  const [activeSettingsTab, setActiveSettingsTab] = useState<ValidationSection['name']>('details');
+  const [activeSettingsTab, setActiveSettingsTab] = useState<ValidationSection['name'] | 'visibility'>('details');
   const [newTemplateName, setNewTemplateName] = useState('');
   const [newTemplateDescription, setNewTemplateDescription] = useState('');
   const [newTemplateIsPersonal, setNewTemplateIsPersonal] = useState(true);
@@ -637,6 +642,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [_showPortalDropdown, _setShowPortalDropdown] = useState(false);
   const [previewHideCosts, setPreviewHideCosts] = useState(false);
   const [showPortalPreview, setShowPortalPreview] = useState(false);
+  const [draftPreviewTemplateId, setDraftPreviewTemplateId] = useState<string | null>(null);
   const [showMoreOptionsMenu, setShowMoreOptionsMenu] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showUnlockWarningModal, setShowUnlockWarningModal] = useState(false);
@@ -911,7 +917,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
   }
 
-  async function loadPdfTemplates() {
+  async function loadPdfTemplates(preferredTemplateId?: string) {
     try {
       if (!profile?.id) {
         console.log('Profile not loaded yet, skipping template load');
@@ -932,29 +938,18 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
       setPdfTemplates(data || []);
 
-      // Auto-select template based on priority:
-      // 1. Proposal's saved template (if already sent)
-      // 2. User's default template preference
-      // 3. Company default template
-      // 4. First available template
-      let templateToSelect = null;
+      // Explicitly saved templates remain selected for the current report.
+      // Opening the report normally still prefers the proposal's saved template.
+      const available = data || [];
+      const requestedId = preferredTemplateId ?? proposal?.report_template_id;
+      const templateToSelect = requestedId
+        ? available.find(t => t.id === requestedId) ?? null
+        : available.find(t => t.id === profile?.default_proposal_report_template_id) ??
+          available.find(t => t.is_default && !t.is_personal) ??
+          available[0] ?? null;
 
-      if (proposal?.report_template_id) {
-        // Use the proposal's saved template
-        templateToSelect = data?.find(t => t.id === proposal.report_template_id);
-      } else if (profile?.default_proposal_report_template_id) {
-        // Use user's default template
-        templateToSelect = data?.find(t => t.id === profile.default_proposal_report_template_id);
-      } else {
-        // Fall back to company default or first available
-        const defaultTemplate = data?.find(t => t.is_default && !t.is_personal);
-        templateToSelect = defaultTemplate || (data && data.length > 0 ? data[0] : null);
-      }
-
-      if (templateToSelect) {
-        setSelectedTemplateId(templateToSelect.id);
-        applyTemplateSettings(templateToSelect);
-      }
+      setSelectedTemplateId(templateToSelect?.id ?? null);
+      if (templateToSelect) applyTemplateSettings(templateToSelect);
     } catch (error: any) {
       console.error('Error loading PDF templates:', error);
       notify('Failed to load PDF templates: ' + (error.message || 'Unknown error'), { theme: 'violet', tone: 'error' });
@@ -1113,25 +1108,31 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         include_appendix: pdfDisplayOptions.showPackageItems
       };
 
-      // Check if we're editing an existing template
-      const isEditing = selectedTemplateId && pdfTemplates.find(t => t.id === selectedTemplateId && t.created_by === profile?.id && (t.is_personal || canManageCompanyTemplates) && t.is_personal === newTemplateIsPersonal);
+      // Only an explicit Edit action may update an existing template.
+      const isEditing = editingReportTemplateId && pdfTemplates.find(t => t.id === editingReportTemplateId && t.created_by === profile?.id && (t.is_personal || canManageCompanyTemplates) && t.is_personal === newTemplateIsPersonal);
+      if (editingReportTemplateId && !isEditing) throw new Error('Template is no longer available for editing');
 
+      let savedTemplateId: string;
       if (isEditing) {
         // Update existing template
         const { error } = await supabase
           .from('proposal_report_templates')
           .update(templateData)
-          .eq('id', selectedTemplateId);
+          .eq('id', editingReportTemplateId);
 
         if (error) throw error;
+        savedTemplateId = isEditing.id;
         notify('Template updated successfully!', { theme: 'violet', tone: 'success' });
       } else {
         // Insert new template
-        const { error } = await supabase
+        const { data: insertedTemplate, error } = await supabase
           .from('proposal_report_templates')
-          .insert({ ...templateData, organization_id: profile.organization_id, created_by: profile.id, company_id: companyData.id, color_scheme: 'default', is_personal: newTemplateIsPersonal, is_default: false });
+          .insert({ ...templateData, organization_id: profile.organization_id, created_by: profile.id, company_id: companyData.id, color_scheme: 'default', is_personal: newTemplateIsPersonal, is_default: false })
+          .select('id')
+          .single();
 
         if (error) throw error;
+        savedTemplateId = insertedTemplate.id;
         notify('Template saved successfully!', { theme: 'violet', tone: 'success' });
       }
 
@@ -1139,7 +1140,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       setNewTemplateName('');
       setNewTemplateDescription('');
       setNewTemplateIsPersonal(true);
-      loadPdfTemplates();
+      await loadPdfTemplates(savedTemplateId);
     } catch (error) {
       console.error('Error saving template:', error);
       notify('Failed to save template', { theme: 'violet', tone: 'error' });
@@ -1316,7 +1317,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
   }
 
-  async function loadData(recalculate = true): Promise<RoomWithItems[]> {
+  async function loadData(recalculate = true) {
     try {
       console.log('Loading proposal:', proposalId);
       setLoading(true);
@@ -1336,7 +1337,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       if (propError) {
         console.error('Error loading proposal:', propError);
         notify('Failed to load proposal: ' + propError.message, { theme: 'violet', tone: 'error' });
-        return [];
+        return null;
       }
 
       setProposal(proposalRes);
@@ -1352,10 +1353,10 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         console.error('Error loading proposal settings:', settingsError);
       }
       setProposalSettings(settingsRes);
-      if (settingsRes?.show_classes_in_builder) {
+      {
         const { data: choices } = await supabase.from('proposal_classes').select('id, name').order('name');
         setBuilderClasses(choices || []);
-      } else setBuilderClasses([]);
+      }
 
       const { data: roomsRes, error: roomsError } = await supabase
         .from('proposal_rooms')
@@ -1368,7 +1369,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       if (roomsError) {
         console.error('Error loading rooms:', roomsError);
         notify('Failed to load areas: ' + roomsError.message, { theme: 'violet', tone: 'error' });
-        return [];
+        return null;
       }
 
       const { data: itemsRes, error: itemsError } = await supabase
@@ -1395,7 +1396,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       if (itemsError) {
         console.error('Error loading items:', itemsError);
         notify('Failed to load line items: ' + itemsError.message, { theme: 'violet', tone: 'error' });
-        return [];
+        return null;
       }
 
       const roomsWithItems: RoomWithItems[] = (roomsRes || []).map(room => ({
@@ -1409,7 +1410,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       setUnassignedItems(orphaned);
 
       // Initial hydration is read-only; mutation callbacks retain the existing recalculation path.
-      if (!recalculate) return roomsWithItems;
+      if (!recalculate) return { rooms: roomsWithItems, unassignedItems: orphaned };
 
       // Recalculate totals to ensure they're current
       const { error: calcError } = await supabase.rpc('calculate_proposal_totals', {
@@ -1433,11 +1434,11 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
           setProposal(updatedProposal);
         }
       }
-      return roomsWithItems;
+      return { rooms: roomsWithItems, unassignedItems: orphaned };
     } catch (error: any) {
       console.error('Error in loadData:', error);
       notify('Failed to load data: ' + error.message, { theme: 'violet', tone: 'error' });
-      return [];
+      return null;
     } finally {
       setLoading(false);
       loadProposalReadiness();
@@ -1484,7 +1485,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         return;
       }
 
-      const knownColumns = ["description","manufacturer","sku","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"];
+      const knownColumns = ["sku","description","manufacturer","qty","cost","price","laborPhase","laborHrs","laborRate","laborTotal","partsTax","laborTax","lineTotal"];
       const savedOrder = Array.isArray(data?.column_settings?.columnOrder) ? data.column_settings.columnOrder : [];
       setColumnOrder([...new Set<string>([...savedOrder.filter((id: string) => knownColumns.includes(id)), ...knownColumns])]);
       if (data?.column_settings?.visibleColumns) {
@@ -2995,9 +2996,9 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       {/* Header */}
       <div className="sticky top-0 bg-surface border-b border-subtle flex-shrink-0 z-30">
         {/* Compact Header — single row */}
-        <div className="px-2 sm:px-4 py-2 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+        <div className="px-2 sm:px-4 py-1 sm:py-2 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
           {/* Left: Back + Title + Customer */}
-          <div className="flex items-center gap-2.5 min-w-0 w-full xl:w-auto flex-1">
+          <div className="flex items-center gap-2 min-w-0 w-full xl:w-auto flex-1">
               <button
                 type="button"
                 onClick={(e) => {
@@ -3013,7 +3014,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-base font-semibold text-primary truncate">
+                  <h1 className="text-sm sm:text-base font-semibold text-primary truncate">
                     {proposal?.title || proposal?.proposal_number || 'Proposal Builder'}
                   </h1>
                 </div>
@@ -3127,7 +3128,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     setShowSubmissionModal(true);
                   }
                 }}
-                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 transition-colors"
+                className="inline-flex h-10 shrink-0 items-center gap-1 sm:gap-2 rounded-lg bg-blue-600 px-2 sm:px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 transition-colors"
                 title={presentation.expired ? 'Reopen the proposal for customer submission' : 'Review submission and delivery options'}
               >
                 <Send className="h-4 w-4" />
@@ -3155,11 +3156,19 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <span className="hidden sm:inline">Add</span>
             </button>}
 
+            {proposal && <button type="button" onClick={() => { setDraftPreviewTemplateId(null); setPreviewHideCosts(false); setShowPortalPreview(true); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
+              <Eye className="w-4 h-4" /><span className="hidden sm:inline">Preview</span>
+            </button>}
+            {proposal && !presentation.locked && <button type="button" onClick={() => { void loadPdfTemplates(); setShowPdfModal(true); }} className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors" title="Report Template & PDF" aria-label="Report Template & PDF">
+              <FileText className="w-4 h-4" />
+            </button>}
+
+            <button type="button" onClick={() => { setActiveSettingsTab("visibility"); setShowSettings(true); }} className="hidden sm:flex h-10 shrink-0 items-center gap-1.5 px-2 text-muted hover:text-primary hover:bg-elevated rounded-lg" aria-label="Customize columns" title="Customize columns"><Layers className="w-4 h-4" /><span className="hidden sm:inline text-sm">Columns</span></button>
             {/* Toolbar icon buttons: Filter, Settings, Pop Out */}
             <button
               type="button"
               onClick={() => setShowFilterModal(true)}
-              className="relative flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              className="hidden sm:flex relative h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
               title="Filter Items"
             >
               <Filter className="w-4 h-4" />
@@ -3172,7 +3181,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
               title="Settings"
             >
               <Settings className="w-4 h-4" />
@@ -3181,7 +3190,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => handlePopOut()}
-                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
                 title="Pop Out"
               >
                 <Maximize2 className="w-4 h-4" />
@@ -3191,7 +3200,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => window.close()}
-                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
                 title="Close Window"
               >
                 <X className="w-4 h-4" />
@@ -3211,7 +3220,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               {showMoreOptionsMenu && (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setShowMoreOptionsMenu(false)} />
-                  <div className="absolute top-full right-0 mt-1 bg-canvas text-primary rounded-lg shadow-xl border border-subtle py-1 z-20 min-w-[200px]">
+                  <div className="absolute top-full right-0 mt-1 bg-canvas text-primary rounded-lg shadow-xl border border-subtle py-1 z-20 min-w-[200px] max-h-[60dvh] overflow-y-auto">
                     {presentation.locked && <button type="button" onClick={() => { setShowUnlockWarningModal(true); setShowMoreOptionsMenu(false); }} className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm">Create revision / Unlock</button>}
                     {(proposal?.current_portal_version ?? 0) > 0 && (
                       <button
@@ -3232,6 +3241,13 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                         <Edit2 className="w-4 h-4" />Return to designing
                       </button>
                     )}
+                    <div className="sm:hidden">
+                      {proposal && !presentation.locked && <button type="button" onClick={() => { setShowMoreOptionsMenu(false); void loadPdfTemplates(); setShowPdfModal(true); }} className="w-full px-3 py-2 text-left text-sm">Report Template &amp; PDF</button>}
+                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setActiveSettingsTab("visibility"); setShowSettings(true); }} className="w-full px-3 py-2 text-left text-sm">Customize columns</button>
+                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowFilterModal(true); }} className="w-full px-3 py-2 text-left text-sm">Filter Items {activeFilterCount > 0 ? '(' + activeFilterCount + ')' : ''}</button>
+                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowSettings(true); }} className="w-full px-3 py-2 text-left text-sm">Settings</button>
+                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); if (isStandalone) window.close(); else handlePopOut(); }} className="w-full px-3 py-2 text-left text-sm">{isStandalone ? 'Close Window' : 'Pop Out'}</button>
+                    </div>
                     <div className="border-t border-subtle my-1" />
 
                     <div className="px-3 py-1.5 text-xs font-semibold text-muted uppercase tracking-wide">View</div>
@@ -3811,13 +3827,18 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             ) : (
               <div style={{ paddingBottom: 'calc(6rem + env(safe-area-inset-bottom))' }}>
                 {/* Collapse/Expand All Button */}
-                <div className="bg-canvas border-b border-subtle px-3 py-2 flex items-center justify-between">
-                  <div className="text-xs text-muted">
+                <div className="bg-canvas border-b border-subtle px-2 sm:px-3 py-1 sm:py-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+                  <div className="flex flex-wrap items-center gap-1 sm:gap-3 text-xs text-secondary" role="group" aria-label="Group proposal items">
+                    <label className="flex items-center gap-1.5 px-2 py-2 sm:p-0 rounded"><input type="checkbox" checked={groupByRoom} onChange={e => setGroupByRoom(e.target.checked)} />By Room</label>
+                    <label className="flex items-center gap-1.5 px-2 py-2 sm:p-0 rounded"><input type="checkbox" checked={groupByClass} onChange={e => setGroupByClass(e.target.checked)} />By Class</label>
+                  </div>
+                  <div className="hidden sm:block text-xs text-muted">
                     {rooms.length > 0 ? `${rooms.length} ${rooms.length === 1 ? 'Area' : 'Areas'}` : 'Unassigned Items'}
                   </div>
                   <button
+                    disabled={!groupByRoom}
                     onClick={() => expandedRooms.size === 0 ? expandAllRooms() : collapseAllRooms()}
-                    className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 px-2 py-1 rounded hover:bg-elevated transition-colors"
+                    className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 px-2 py-2 sm:py-1 rounded hover:bg-elevated transition-colors"
                     title={expandedRooms.size === 0 ? 'Expand All Areas' : 'Collapse All Areas'}
                   >
                     {expandedRooms.size === 0 ? (
@@ -3835,10 +3856,26 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 </div>
                 <div className="max-w-full min-w-0" role="region" aria-label="Proposal line items" style={{ containerType: 'inline-size' }}>
                 <style>{`
+                  .proposal-mobile-details { display: none; }
                   .proposal-adaptive-grid { table-layout: fixed; overflow-wrap: anywhere; }
                   .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: normal; min-width: 0; }
                   .proposal-adaptive-grid input, .proposal-adaptive-grid select { min-width: 0; max-width: 100%; }
-                  @container (max-width: 1199px) {
+                  @container (min-width: 960px) {
+                    .proposal-adaptive-grid th[data-column="description"] { width: 25%; }
+                    .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
+                    .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: nowrap; padding-left: .4rem; padding-right: .4rem; overflow: hidden; text-overflow: ellipsis; }
+                    .proposal-adaptive-grid .proposal-description-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+                  }
+                  /* Keep desktop rows intact when the 256px Areas panel reduces available width. */
+                  @container (960px <= width < 1200px) {
+                    .proposal-adaptive-grid th[data-column="description"] { width: 20%; }
+                    .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
+                    .proposal-adaptive-grid th, .proposal-adaptive-grid td { padding-left: .2rem; padding-right: .2rem; }
+                    .proposal-adaptive-grid thead th { white-space: normal; }
+                    .proposal-adaptive-grid thead th:first-child { width: 3.75rem; }
+                    .proposal-adaptive-grid thead th:last-child { width: 4.75rem; }
+                  }
+                  @container (width < 960px) {
                     .proposal-adaptive-grid, .proposal-adaptive-grid tbody, .proposal-adaptive-grid thead { display: block; width: 100%; }
                     .proposal-adaptive-grid thead tr { display: flex; }
                     .proposal-adaptive-grid thead th:not(:first-child) { display: none; }
@@ -3848,6 +3885,20 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     .proposal-adaptive-grid tbody tr td[data-label]::before { content: attr(data-label); display: block; font-size: 10px; opacity: .75; margin-bottom: .25rem; }
                     .proposal-adaptive-grid tbody tr td:last-child { grid-column: 1 / -1; }
                     .proposal-adaptive-grid tbody tr td > div { flex-wrap: wrap; }
+                  }
+                  @media (max-width: 767px) {
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] { grid-template-columns: repeat(6, minmax(0, 1fr)); height: auto; padding: .25rem .5rem; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td { grid-column: span 3; padding: .25rem; font-size: 12px; overflow-wrap: anywhere; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td:first-child { grid-column: span 2; order: -3; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"] { grid-column: span 4; order: -2; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="description"] { grid-column: 1 / -1; order: -1; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="qty"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="cost"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="price"], .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="lineTotal"] { grid-column: span 3; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td:last-child { grid-column: 1 / -1; order: 10; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"]::before, .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="description"]::before { display: none; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-expanded="false"] td[data-column]:not([data-column="sku"]):not([data-column="description"]):not([data-column="qty"]):not([data-column="cost"]):not([data-column="price"]):not([data-column="lineTotal"]), .proposal-adaptive-grid tbody tr[data-mobile-expanded="false"] .proposal-item-actions { display: none; }
+                    .proposal-mobile-details { display: inline-block; min-height: 44px; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] td[data-column="sku"] { overflow-wrap: anywhere; white-space: normal; }
+                    .proposal-adaptive-grid tbody tr[data-mobile-item] .proposal-item-actions { flex-wrap: wrap; }
                   }
                 `}</style>
                 <table className="proposal-adaptive-grid w-full text-xs sm:text-xs">
@@ -3865,8 +3916,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                         </div>
                       </th>
                       {columnOrder.filter(id => visibleColumns.has(id)).map(id => <React.Fragment key={id}>{({manufacturer: <th className="text-left py-2 px-3 whitespace-nowrap">Manufacturer</th>,
-sku: <th className="text-left py-2 px-3 whitespace-nowrap">SKU</th>,
-description: <th className="text-left py-2 px-3">Description</th>,
+sku: <th data-column="sku" className="text-left py-2 px-2 whitespace-nowrap">Model</th>,
+description: <th data-column="description" className="text-left py-2 px-2">Description</th>,
 qty: <th className="text-right py-2 px-3 whitespace-nowrap">Qty</th>,
 cost: <th className="text-right py-2 px-3 whitespace-nowrap">Cost</th>,
 price: <th className="text-right py-2 px-3 whitespace-nowrap">Price</th>,
@@ -3917,12 +3968,13 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         }),
                       ];
 
+                      if (!groupByRoom) return [{ ...unassignedVirtualRoom, id: "__flat_view__", name: "", line_items: roomsToRender.flatMap(room => room.line_items) }];
                       return roomsToRender;
                     })()
                       .map(room => {
                         // Calculate top-level items for this room in table view
                         const topLevelItems = room.line_items.filter(item => !item.parent_item_id);
-                        const groupClasses = !!proposalSettings?.show_classes_in_builder && room.line_items.some(item => item.class_id);
+                        const groupClasses = groupByClass && displayItems.some(item => !item.parent_item_id && item.class_id);
                         const classKey = (item: typeof room.line_items[number]) => {
                           // Accessories follow their parent class, retaining their existing order.
                           const parent = item.parent_item_id ? room.line_items.find(row => row.id === item.parent_item_id) : undefined;
@@ -3937,10 +3989,13 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         <tr className={`bg-surface/50 border-t-2 border-subtle cursor-pointer hover:bg-surface/70 transition-colors ${room.id === '__unassigned__' ? 'border-amber-700/40' : ''}`}>
                           <td colSpan={visibleColumns.size + 2} className="py-3 px-3">
                             <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
+                              <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                                 <button
                                   onClick={() => toggleRoomExpanded(room.id)}
-                                  className="p-1 hover:bg-elevated rounded transition-colors"
+                                  type="button"
+                                  aria-expanded={room.id === '__unassigned__' || expandedRooms.has(room.id)}
+                                  disabled={room.id === '__unassigned__'}
+                                  className="p-2 sm:p-1 shrink-0 hover:bg-elevated rounded transition-colors disabled:opacity-60"
                                   title={expandedRooms.has(room.id) ? 'Collapse Area' : 'Expand Area'}
                                 >
                                   {expandedRooms.has(room.id) ? (
@@ -3950,14 +4005,14 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                   )}
                                 </button>
                                 <h3
-                                  className={`text-sm font-semibold ${room.id === '__unassigned__' ? 'text-amber-400' : 'text-blue-400'}`}
-                                  onClick={() => toggleRoomExpanded(room.id)}
+                                  className={`min-w-0 break-words text-sm font-semibold ${room.id === '__unassigned__' ? 'text-amber-400' : 'text-blue-400'}`}
+                                  onClick={() => { if (room.id !== '__unassigned__') toggleRoomExpanded(room.id); }}
                                 >
                                   {room.name}
                                 </h3>
 
                                 {room.id !== '__unassigned__' && room.description && room.show_scope && (
-                                  <span className="text-xs text-muted italic">
+                                  <span className="hidden sm:inline text-xs text-muted italic">
                                     {room.description}
                                   </span>
                                 )}
@@ -3983,10 +4038,10 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                 </button>
                                 )}
                                 {room.id === '__unassigned__' && (
-                                  <span className="text-xs text-amber-600 italic">No area assigned</span>
+                                  <span className="hidden sm:inline text-xs text-amber-600 italic">No area assigned</span>
                                 )}
                               </div>
-                              <span className="text-xs text-muted">
+                              <span className="shrink-0 text-right text-xs text-muted">
                                 {topLevelItems.length} items
                                 {room.line_items.length > topLevelItems.length && (
                                   <span className="text-gray-600"> ({room.line_items.length - topLevelItems.length} nested)</span>
@@ -3997,8 +4052,8 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         </tr>
                         )}
                         {/* Items for this area */}
-                        {(expandedRooms.has(room.id) || room.id === '__unassigned__') && (
-                          room.line_items
+                        {(expandedRooms.has(room.id) || room.id === '__unassigned__' || !groupByRoom) && (
+                          orderProposalGroup(room.line_items, room.line_items
                             .filter(item => {
                               // Only show items that passed the filters
                               const itemWithMeta = { ...item, areaId: room.id, areaName: room.name };
@@ -4011,13 +4066,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
 
                               return passedFilter;
                             })
-                            .sort((a, b) => {
-                              if (groupClasses) {
-                                const left = classKey(a), right = classKey(b);
-                                if (left !== right) return !left ? -1 : !right ? 1 : classLabel(left).localeCompare(classLabel(right)) || left.localeCompare(right);
-                              }
-                              return a.sort_order - b.sort_order;
-                            })
+                            , groupClasses, classLabel)
                             .map((item: any, index, orderedItems) => {
                               const showClassHeader = groupClasses && (index === 0 || classKey(item) !== classKey(orderedItems[index - 1]));
                               const isNested = !!item.parent_item_id;
@@ -4040,6 +4089,8 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                             {showClassHeader && <tr><td colSpan={visibleColumns.size + 2} className="px-3 py-2 text-xs font-semibold text-muted bg-elevated/40">{classLabel(classKey(item))}</td></tr>}
                             <tr
                               key={item.id}
+                              data-mobile-item="true"
+                              data-mobile-expanded={expandedMobileItems.has(item.id)}
                               className={`border-t border-subtle hover:bg-surface/50 transition-colors relative ${isNested ? 'h-9 bg-elevated/40' : 'h-10'} ${
                                 isCoRemoved ? 'bg-red-950/30 opacity-60' : ''
                               } ${
@@ -4051,11 +4102,11 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                               } ${
                                 dragOverItem === item.id ? 'border-t-2 border-blue-500 bg-blue-900/20' : ''
                               }`}
-                              draggable={true}
-                              onDragStart={(e) => handleDragStart(e, item.id)}
-                              onDragOver={(e) => handleDragOver(e, item.id)}
-                              onDragLeave={handleDragLeave}
-                              onDrop={(e) => handleDrop(e, item.id, room.id)}
+                              draggable={groupByRoom && !groupByClass}
+                              onDragStart={groupByRoom && !groupByClass ? (e) => handleDragStart(e, item.id) : undefined}
+                              onDragOver={groupByRoom && !groupByClass ? (e) => handleDragOver(e, item.id) : undefined}
+                              onDragLeave={groupByRoom && !groupByClass ? handleDragLeave : undefined}
+                              onDrop={groupByRoom && !groupByClass ? (e) => handleDrop(e, item.id, room.id) : undefined}
                               title={
                                 isNested
                                   ? 'Drag to reorder with siblings or drag to top-level item to unnest'
@@ -4087,7 +4138,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                     {hasChildren && (
                                       <Layers className="w-4 h-4 sm:w-3 sm:h-3 text-cyan-400"><title>{`${childrenCount} nested accessories`}</title></Layers>
                                     )}
-                                    {!hasChildren && (
+                                    {!hasChildren && groupByRoom && !groupByClass && (
                                       <div
                                         className="cursor-move text-muted hover:text-secondary"
                                         title={isNested ? "Drag to reorder within this parent" : "Drag to reorder parent and its accessories"}
@@ -4113,20 +4164,21 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                   {item.products?.manufacturers?.name || '-'}
 </td>),
 sku: (
-<td data-column="sku" data-label="SKU"
+<td data-column="sku" data-label="Model"
                                   className="py-2 px-3 text-cyan-400 whitespace-nowrap overflow-hidden text-ellipsis max-w-[120px] cursor-pointer hover:bg-elevated hover:text-cyan-300 transition-colors underline"
-                                  title={`${item.products?.sku || '-'} (click to edit)`}
+                                  title={`${item.products?.manufacturer_model_number || item.products?.sku || '-'} (click to edit)`}
                                   onClick={() => setShowProductDetail(item.id)}
                                   style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
-                                  {item.products?.sku || '-'}
+                                  {isNested && !isCoRemoved && <span className="inline-block text-emerald-400 font-semibold mr-2 no-underline" aria-hidden="true">↳</span>}
+                                  {item.products?.manufacturer_model_number || item.products?.sku || '-'}
 </td>),
 description: (
 <td data-column="description" data-label="Description"
                                   className="py-2 px-3 text-primary whitespace-nowrap overflow-hidden text-ellipsis max-w-[250px] cursor-pointer hover:bg-elevated"
-                                  title={isNested ? `Nested under: ${parentItem?.description || 'Unknown'}` : "Click to edit description"}
+                                  title={isNested ? `${item.description} — Nested under: ${parentItem?.description || 'Unknown'}` : item.description}
                                   onClick={() => startEditingItem(item.id, 'description', item.description)}
-                                  style={{ paddingLeft: isNested ? '2.5rem' : undefined }}
+                                  
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_description`] !== undefined && !isCoRemoved ? (
                                     <input
@@ -4142,9 +4194,8 @@ description: (
                                       autoFocus
                                     />
                                   ) : (
-                                    <div className="flex items-center gap-2">
-                                      <span className={`${materialStrike}`}>
-                                        {isNested && !isCoRemoved && <span className="text-emerald-400 font-semibold mr-2" aria-hidden="true">↳</span>}
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <span className={`min-w-0 proposal-description-text ${materialStrike}`}>
                                         {item.description}
                                       </span>
                                       <ProductStatusNotice product={item.products} />
@@ -4355,7 +4406,8 @@ lineTotal: (
                                   })()}
 </td>)} as Record<string, React.ReactNode>)[id]}</React.Fragment>)}
                               <td className="py-2 px-3 text-right" style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
-                                <div className="flex items-center justify-end gap-1">
+                                <button type="button" className="proposal-mobile-details text-cyan-400 text-xs py-2" aria-expanded={expandedMobileItems.has(item.id)} onClick={() => setExpandedMobileItems(previous => { const next = new Set(previous); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; })}>{expandedMobileItems.has(item.id) ? "Hide details" : "Edit / details"}</button>
+                                <div className="proposal-item-actions flex items-center justify-end gap-1">
                                   {isCoRemoved ? (
                                     <button
                                       onClick={() => handleRestoreItem(item.id)}
@@ -4648,7 +4700,7 @@ lineTotal: (
             onClick={() => setPricingExpanded(value => !value)}
             aria-expanded={pricingExpanded}
             aria-controls="proposal-pricing-details"
-            className="w-full px-2 sm:px-4 py-2 flex items-center justify-between hover:bg-elevated transition-colors group"
+            className="w-full px-3 sm:px-4 py-2 flex items-center justify-between gap-2 hover:bg-elevated transition-colors group"
           >
             <div className="flex flex-wrap min-w-0 items-center gap-2 sm:gap-4 text-xs sm:text-sm">
               <span className="text-muted">Subtotal: <span className="text-primary font-medium">{formatCurrency(pricing.subtotal)}</span></span>
@@ -4668,6 +4720,7 @@ lineTotal: (
             </div>
             <div className="flex items-center gap-2 sm:gap-3">
               <div className="text-right">
+                <div className="sm:hidden text-[10px] text-muted">Proposal total</div>
                 <div className="text-cyan-400 text-base sm:text-xl font-bold">{displayedTotal}</div>
               </div>
               {pricingExpanded ? <ChevronDown className="w-4 h-4 shrink-0 text-muted" /> : <ChevronUp className="w-4 h-4 shrink-0 text-muted" />}
@@ -4828,12 +4881,17 @@ lineTotal: (
           onItemsAdded={async () => {
             setShowAddItemToAreasModal(false);
             if (isCoMode && changeOrderId) {
-              const existingIds = new Set(rooms.flatMap(r => r.line_items.map(i => i.id)));
-              const freshRooms = await loadData();
+              const existingIds = new Set([
+                ...rooms.flatMap(room => room.line_items.map(item => item.id)),
+                ...unassignedItems.map(item => item.id),
+              ]);
+              const fresh = await loadData();
+              if (!fresh) return;
               const freshRecords = await loadCOLineItems(changeOrderId);
-              const allItemsAfter = freshRooms.flatMap(r =>
-                r.line_items.map(item => ({ ...item, roomName: r.name }))
-              );
+              const allItemsAfter = [
+                ...fresh.rooms.flatMap(room => room.line_items.map(item => ({ ...item, roomName: room.name }))),
+                ...fresh.unassignedItems.map(item => ({ ...item, roomName: 'Unassigned' })),
+              ];
               for (const item of allItemsAfter) {
                 if (!existingIds.has(item.id)) {
                   await recordCOAction(changeOrderId, item.id, 'add', {
@@ -4842,6 +4900,9 @@ lineTotal: (
                     unit_price: item.unit_price,
                     line_total: item.line_total,
                     labor_total: (item as any).labor_total ?? 0,
+                    labor_hours: item.labor_hours ?? undefined,
+                    labor_rate: item.labor_rate ?? undefined,
+                    labor_phase_id: item.labor_phase_id ?? null,
                     item_type: (item as any).item_type || 'material',
                     is_taxable: (item as any).is_taxable ?? true,
                   }, (item as any).roomName || '', freshRecords);
@@ -5136,11 +5197,15 @@ lineTotal: (
                           )}
                         </div>
                       </label>
-                      {template.created_by === profile?.id && (
+                      {template.created_by === profile?.id && (template.is_personal || canManageCompanyTemplates) && (
                         <button
                           onClick={() => {
                             setSelectedTemplateId(template.id);
                             applyTemplateSettings(template);
+                            setEditingReportTemplateId(template.id);
+                            setNewTemplateName(template.name);
+                            setNewTemplateDescription(template.description || '');
+                            setNewTemplateIsPersonal(template.is_personal);
                             setShowSaveTemplateModal(true);
                           }}
                           className="flex-shrink-0 p-1.5 text-blue-400 hover:text-blue-300 hover:bg-blue-900 hover:bg-opacity-30 rounded transition-colors"
@@ -5634,7 +5699,13 @@ lineTotal: (
                 {/* Template Actions */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
-                    onClick={() => setShowSaveTemplateModal(true)}
+                    onClick={() => {
+                      setEditingReportTemplateId(null);
+                      setNewTemplateName('');
+                      setNewTemplateDescription('');
+                      setNewTemplateIsPersonal(true);
+                      setShowSaveTemplateModal(true);
+                    }}
                     className="flex items-center justify-center gap-2 px-3 sm:px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors text-sm font-medium"
                     title="Save current display options as a template"
                   >
@@ -5655,7 +5726,8 @@ lineTotal: (
                 </div>
 
                 {/* Primary Actions */}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {!presentation.locked && selectedTemplateId && <button type="button" onClick={() => { setDraftPreviewTemplateId(selectedTemplateId); setPreviewHideCosts(false); setShowPortalPreview(true); }} className="px-3 py-2 rounded-lg border border-strong text-primary text-sm">Preview Saved Template</button>}
                   <button
                     onClick={() => setShowPdfModal(false)}
                     className="flex-1 sm:flex-initial flex items-center justify-center px-4 py-2 bg-elevated text-primary rounded-lg hover:bg-strong/25 transition-colors text-sm font-medium"
@@ -5679,46 +5751,11 @@ lineTotal: (
 
       {/* Save Template Modal */}
       {showSaveTemplateModal && (() => {
-        const isEditing = selectedTemplateId && pdfTemplates.find(t => t.id === selectedTemplateId && t.created_by === profile?.id && (t.is_personal || canManageCompanyTemplates));
-        const editingTemplate = isEditing ? pdfTemplates.find(t => t.id === selectedTemplateId) : null;
-
-        // Pre-populate form when opening for edit
-        if (isEditing && editingTemplate && !newTemplateName) {
-          setNewTemplateName(editingTemplate.name);
-          setNewTemplateDescription(editingTemplate.description || '');
-          setNewTemplateIsPersonal(editingTemplate.is_personal);
-
-          // Pre-populate PDF display options from the template
-          setPdfDisplayOptions({
-            showProductImages: editingTemplate.show_product_images ?? true,
-            showDescription: editingTemplate.show_line_item_description ?? true,
-            showManufacturer: editingTemplate.show_manufacturer ?? true,
-            showSKU: editingTemplate.show_sku ?? true,
-            showModelNumber: editingTemplate.show_model_number ?? false,
-            showColor: editingTemplate.show_item_color ?? false,
-            showUnitPrice: editingTemplate.show_unit_price ?? true,
-            showLinePrice: editingTemplate.show_line_item_total ?? true,
-            showInstalledPrice: editingTemplate.show_installed_price ?? true,
-            showLaborPerLine: editingTemplate.show_labor_total ?? false,
-            showRoomScope: editingTemplate.show_area_descriptions ?? true,
-            showAreaTotals: editingTemplate.show_area_subtotals ?? true,
-            separatePartsLabor: editingTemplate.show_labor_separate_from_parts ?? false,
-            showSalesTax: editingTemplate.show_tax_breakdown ?? true,
-            showModifiers: editingTemplate.show_discount ?? true,
-            showDeposit: editingTemplate.show_deposit_amount ?? true,
-            showProposalNotes: editingTemplate.show_notes ?? true,
-            showAccessories: editingTemplate.max_product_images > 0,
-            showPackageItems: editingTemplate.include_appendix ?? true,
-            showScopeOfWorkPage: editingTemplate.show_scope_of_work ?? true,
-            showContractPage: editingTemplate.show_contract_terms ?? true,
-            showDepositPage: editingTemplate.show_payment_schedule ?? true,
-            hideAllPrices: !editingTemplate.show_subtotal
-          });
-        }
+        const isEditing = editingReportTemplateId !== null;
 
         return (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
-            <div className="bg-surface rounded-lg shadow-xl max-w-full sm:max-w-3xl w-full my-8">
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-start justify-center z-50 p-2 sm:p-4 overflow-y-auto">
+            <div className="bg-surface rounded-lg shadow-xl max-w-full sm:max-w-3xl w-full my-2 sm:my-8">
               <div className="px-6 py-4 border-b border-subtle flex items-center justify-between">
                 <h3 className="text-lg font-semibold text-primary">
                   {isEditing ? 'Edit Report Template' : 'Save Report Template'}
@@ -5735,7 +5772,7 @@ lineTotal: (
                 </button>
               </div>
 
-              <div className="p-6 space-y-6 max-h-[70vh] overflow-y-auto">
+              <div className="p-4 sm:p-6 space-y-6">
                 <div>
                   <label className="block text-sm font-medium text-secondary mb-2">
                     Template Name
@@ -5768,7 +5805,7 @@ lineTotal: (
                     <input
                       type="checkbox"
                       checked={!newTemplateIsPersonal}
-                      disabled={!canManageCompanyTemplates}
+                      disabled={isEditing || !canManageCompanyTemplates}
                       onChange={(e) => setNewTemplateIsPersonal(!e.target.checked)}
                       className="mt-1"
                     />
@@ -6353,14 +6390,19 @@ lineTotal: (
       {showSubmissionModal && proposal && (
         <Suspense fallback={null}><PreSendValidationModal
           proposalId={proposal.id}
+          contactEmail={proposal.contacts?.email || ''}
           proposalNumber={proposal.proposal_number}
           onClose={() => setShowSubmissionModal(false)}
-          initialPortalVisibility={Boolean(proposal.is_portal_visible)}
+          customerName={proposal.contacts?.company_name || proposal.contacts?.full_name || proposal.contacts?.contact_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ')}
+          proposalTitle={proposal.title || proposal.proposal_name || ''}
+          organizationId={proposal.organization_id}
+          initialPortalVisibility={['sent', 'portal', 'approved', 'accepted', 'approved_pending_action'].includes(proposal.status) ? Boolean(proposal.is_portal_visible) : true}
           onEmailProposal={() => {
             setShowSubmissionModal(false);
             setShowEmailProposalModal(true);
           }}
           onPrintProposal={() => {
+            void loadPdfTemplates();
             setShowSubmissionModal(false);
             setShowPdfModal(true);
           }}
@@ -6387,7 +6429,7 @@ lineTotal: (
           onClose={() => setShowReactivateModal(false)}
           proposalTitle={proposal.title || proposal.proposal_name || ''}
           customerName={proposal.contacts?.company_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ') || ''}
-          onDownloadPdf={() => { setShowReactivateModal(false); setShowPdfModal(true); }}
+          onDownloadPdf={() => { setShowReactivateModal(false); void loadPdfTemplates(); setShowPdfModal(true); }}
           onSuccess={async () => { await loadData(); }}
         /></Suspense>
       )}
@@ -6467,7 +6509,8 @@ lineTotal: (
           <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 bg-canvas border-b border-subtle shrink-0 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap min-w-0">
               <Eye className={`w-4 h-4 ${proposal?.is_portal_visible ? 'text-green-400' : 'text-blue-400'}`} />
-              <span className="text-sm font-semibold text-primary">Customer Preview</span>
+              <span className="text-sm font-semibold text-primary">{draftPreviewTemplateId ? "Draft template preview" : "Customer Preview"}</span>
+              {draftPreviewTemplateId && <span className="text-xs text-muted">Saved template only — unsaved report options not applied</span>}
               <span className="text-xs text-muted">Read only — customer actions disabled</span>
             </div>
             <span className={`text-xs font-medium px-2.5 py-1 rounded-md border ${presentation.expired ? 'text-orange-400 border-orange-500/30 bg-orange-500/10' : 'text-secondary border-subtle bg-elevated'}`}>
@@ -6508,7 +6551,7 @@ lineTotal: (
               proposalId={proposalId}
               onBack={() => setShowPortalPreview(false)}
               previewMode={true}
-              templateOverrideId={proposal?.report_template_id ?? null}
+              templateOverrideId={draftPreviewTemplateId && !presentation.locked ? draftPreviewTemplateId : proposal?.report_template_id ?? null}
               hideCostsOverride={previewHideCosts}
             /></Suspense>
           </div>

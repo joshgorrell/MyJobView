@@ -1,6 +1,7 @@
 import { needsPersonalFollowup } from "../../lib/lostOpportunityFollowup";
 import {RecordLostFeedback} from './RecordLostFeedback';
 import { requestConfirmation } from '../../lib/feedback';
+import SentFeedbackEmailViewer from "./SentFeedbackEmailViewer";
 import { FullEmailPreview } from "./FullEmailPreview";
 import AdminSalesReviewModal from "./AdminSalesReviewModal";
 import React, { useEffect, useState } from "react";
@@ -56,6 +57,7 @@ export default function LostOpportunityReviews(
   { showCreate = true }: { showCreate?: boolean },
 ) {
   const { profile, companySettings } = useAuth();
+  const [sentEmailId, setSentEmailId] = useState<string | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [expandedReview, setExpandedReview] = useState<string | null>(null);
   const [adminReview, setAdminReview] = useState<Review | null>(null);
@@ -545,6 +547,7 @@ export default function LostOpportunityReviews(
           </div>
         </div>
       )}
+      {sentEmailId && org && isAdmin && <SentFeedbackEmailViewer key={org+":"+sentEmailId} organizationId={org} sourceId={sentEmailId} sourceType="lost_opportunity" onClose={()=>setSentEmailId(null)} />}
       {adminReview && <AdminSalesReviewModal requestId={adminReview.request_id} customer={adminReview.recipient || "Customer"} onClose={() => setAdminReview(null)} />}
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold text-white">Send History & Responses</h2>
           <input value={historySearch} onChange={e=>setHistorySearch(e.target.value)} placeholder="Search history" className="min-h-11 w-full sm:w-56 rounded-lg border border-gray-600 bg-gray-900 p-3 text-white" /></div>
@@ -637,6 +640,7 @@ export default function LostOpportunityReviews(
                 {error&&<p role="alert" className="text-sm text-red-300">{error}</p>}
                 <HistoryLine v={v} />
                 {needsPersonalFollowup(v)&&<p className="rounded-lg border border-amber-700 bg-amber-900/20 p-3 text-sm text-amber-200">Needs Personal Follow-up — 30 days or more without customer feedback. No automatic email is sent at day 30.</p>}
+                {isAdmin && org && v.delivery_status === "sent" && <button type="button" className="min-h-11 text-sm font-medium text-cyan-300" onClick={()=>{setExpandedReview(null);setSentEmailId(v.request_id);}}>View Email</button>}
                 {(v.manual_resend_history||[]).map((entry,i)=><p key={i} className="text-sm text-gray-400">Survey manually resent {formatDateTime(entry.sent_at)}</p>)}
                 {!v.responded_at&&canSend&&<button type="button" disabled={busy} className="min-h-11 rounded-lg bg-blue-600 px-4 text-white disabled:opacity-50" onClick={async()=>{
                   const confirmed=await requestConfirmation(`Send the survey again to ${v.recipient||'this customer'}? This keeps the original request date and follow-up flag.`,{title:'Resend feedback survey?',confirmLabel:'Resend survey',theme:'blue'});

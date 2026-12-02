@@ -612,5 +612,50 @@ console.log(
  assert.equal((await ledgerDb.query('SELECT * FROM email_templates WHERE organization_id=$1',[id(150)])).rows.length,7);
  assert.equal((await ledgerDb.query("SELECT subject FROM email_templates WHERE organization_id=$1 AND template_type='feedback_proposal_check'",[id(1)])).rows[0].subject,'Custom subject');
  assert.equal((await ledgerDb.query('SELECT * FROM feedback_timeline_events WHERE organization_id=$1',[id(150)])).rows.length,0);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261130214500_feedback_proposal_viewed_transition.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ INSERT INTO proposals(id,organization_id,status) VALUES('${id(160)}','${id(1)}','draft');
+ UPDATE proposals SET status='sent',sent_at='2026-11-30T12:00Z' WHERE id='${id(160)}';
+ UPDATE proposals SET status='viewed' WHERE id='${id(160)}';
+ UPDATE proposals SET status='sent' WHERE id='${id(160)}';
+ `);
+ const publicationRows=async()=>(await ledgerDb.query("SELECT occurrence_key,cancelled_at FROM feedback_timeline_events WHERE source_id=$1 AND timeline_key='proposal_check'",[id(160)])).rows;
+ assert.equal((await publicationRows()).length,1);
+ assert.equal((await publicationRows())[0].cancelled_at,null,'Viewed to sent without republication preserves event');
+ await ledgerDb.exec(`UPDATE proposals SET status='viewed' WHERE id='${id(160)}'; UPDATE proposals SET status='sent',sent_at='2026-11-30T13:00Z' WHERE id='${id(160)}';`);
+ assert.equal((await publicationRows()).length,2);
+ assert.equal((await publicationRows()).filter(row=>row.cancelled_at===null).length,1,'Actual republication replaces event');
+ await ledgerDb.exec(`
+ ALTER TABLE proposal_check_emails ADD COLUMN sent_at timestamptz, ADD COLUMN created_at timestamptz DEFAULT now();
+ ALTER TABLE lost_review_details ADD COLUMN delivery_status text;
+ INSERT INTO proposals(id,organization_id,status) VALUES('${id(170)}','${id(1)}','sent');
+ INSERT INTO proposal_check_emails(id,organization_id,proposal_id,status,sent_at) VALUES('${id(171)}','${id(1)}','${id(170)}','sent','2026-11-30T12:00Z');
+ `);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261130215000_feedback_proposal_legacy_guard.sql', import.meta.url),'utf8'));
+ const duplicateGuard=async(key,at='2026-11-30T11:00Z')=>(await ledgerDb.query('SELECT public.feedback_proposal_suppression($1,$2,$3,$4) AS reason',[id(1),id(170),key,at])).rows[0].reason;
+ assert.equal(await duplicateGuard('proposal_check'),'legacy_proposal_check_exists');
+ assert.equal(await duplicateGuard('proposal_check','2026-11-30T13:00Z'),null);
+ await ledgerDb.exec(`UPDATE proposal_check_emails SET status='failed' WHERE id='${id(171)}'`);
+ assert.equal(await duplicateGuard('proposal_check'),null);
+ await ledgerDb.exec(`UPDATE proposals SET status='declined' WHERE id='${id(170)}'; INSERT INTO lost_review_details(organization_id,proposal_id,delivery_status) VALUES('${id(1)}','${id(170)}','sent')`);
+ assert.equal(await duplicateGuard('lost_opportunity'),'legacy_lost_review_exists');
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261130220000_feedback_candidate_safety.sql',import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ INSERT INTO feedback_timeline_events(organization_id,timeline_key,source_id,occurrence_key,occurred_at)
+ VALUES('${id(1)}','service_completion','${id(144)}','candidate-test',now()),
+ ('${id(1)}','service_completion','${id(145)}','candidate-test',now());
+ `);
+ const candidate=async(source,template='feedback_service_completion',org=id(1))=>{
+ const event=(await ledgerDb.query("SELECT id FROM feedback_timeline_events WHERE source_id=$1 AND occurrence_key='candidate-test'",[id(source)])).rows[0].id;
+ return (await ledgerDb.query('SELECT public.feedback_candidate_suppression($1,$2,$3) AS reason',[org,event,template])).rows[0].reason;
+ };
+ assert.equal(await candidate(144),'legacy_work_order_feedback_exists');
+ assert.equal(await candidate(145),null);
+ assert.equal(await candidate(145,'invoice_sent'),'incompatible_template');
+ assert.equal(await candidate(145,'feedback_service_completion',id(2)),'missing_event');
+ await ledgerDb.exec(`UPDATE email_templates SET is_active=false WHERE organization_id='${id(1)}' AND template_type='feedback_service_completion'`);
+ assert.equal(await candidate(145),'unavailable_template');
+ await ledgerDb.exec(`UPDATE feedback_timeline_events SET cancelled_at=now(),cancellation_reason='test' WHERE source_id='${id(145)}' AND occurrence_key='candidate-test'`);
+ assert.equal(await candidate(145),'cancelled_event');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');

@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+const sql=readFileSync(new URL('../../supabase/migrations/20261129100000_qbo_invoice_allocation_unique.sql',import.meta.url),'utf8');
+const db=new PGlite();
+await db.exec('create table public.payments(organization_id text not null, invoice_id text not null, qbo_payment_id text)');
+await db.exec(sql);
+await db.exec("insert into payments values ('dealer-a','invoice-1','qbo-1'),('dealer-a','invoice-2','qbo-1'),('dealer-b','invoice-1','qbo-1'),('dealer-a','invoice-1',null),('dealer-a','invoice-1',null),('dealer-a','invoice-1',''),('dealer-a','invoice-1','')");
+await assert.rejects(db.exec("insert into payments values ('dealer-a','invoice-1','qbo-1')"),/duplicate key/);
+assert.equal((await db.query('select count(*)::int n from payments')).rows[0].n,7);
+await db.exec('drop index payments_qbo_invoice_allocation_unique');
+await db.exec("insert into payments values ('dealer-a','invoice-1','qbo-1')");
+await assert.rejects(db.exec(sql),/could not create unique index|duplicate key/);
+assert.equal((await db.query('select count(*)::int n from payments')).rows[0].n,8);
+await db.close();
+console.log('QBO allocation uniqueness SQL regression passed');

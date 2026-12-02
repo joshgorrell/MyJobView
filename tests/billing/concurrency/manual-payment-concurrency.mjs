@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {spawn} from 'node:child_process';
+
+// Only a disposable GitHub Actions service container; never connect to a configured database.
+const container=process.env.BILLING_TEST_CONTAINER;
+if(process.env.GITHUB_ACTIONS!=='true'||!container||! /^[a-f0-9]{12,64}$/.test(container))throw Error('Disposable billing CI postgres container required');
+const sql=(input)=>new Promise((resolve,reject)=>{
+ const child=spawn('docker',['exec','-i',container,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d','billing_test'],{stdio:['pipe','pipe','pipe']});
+ let out='',err='';
+ child.stdout.on('data',data=>out+=data);child.stderr.on('data',data=>err+=data);
+ child.on('error',reject);child.on('close',code=>code===0?resolve(out.trim()):reject(Error(err)));
+ child.stdin.end(input);
+});
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const org=id(1),contact=id(2),invoice=id(3),otherInvoice=id(4);
+await sql(`create role authenticated;
+create table invoices(id uuid primary key,organization_id uuid,contact_id uuid,total numeric(10,2) not null,amount_paid numeric(10,2) default 0,amount_due numeric(10,2),status text,updated_at timestamptz);
+create table payments(id uuid primary key default gen_random_uuid(),organization_id uuid,company_id uuid,invoice_id uuid not null references invoices(id),amount numeric(10,2) not null,payment_method text,payment_date date,reference_number text,notes text,qbo_payment_id text,payment_processor text);
+create function get_user_org_id() returns uuid language sql as 'select current_setting(''test.org'')::uuid';
+insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${invoice}','${org}','${contact}',100,100,'sent'),('${otherInvoice}','${org}','${contact}',50,50,'sent');
+grant select,update on invoices to authenticated; grant select,insert on payments to authenticated;
+alter table invoices enable row level security; alter table payments enable row level security;
+create policy own_invoices on invoices for all to authenticated using (organization_id=get_user_org_id()) with check (organization_id=get_user_org_id());
+create policy own_payments on payments for all to authenticated using (organization_id=get_user_org_id()) with check (organization_id=get_user_org_id());`);
+for(const name of ['20261016145000_separate_payment_convenience_fee.sql','20261129180000_manual_payment_batch_identity.sql','20261129200000_manual_payment_batch_writer.sql'])await sql(readFileSync(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+await sql('create trigger trigger_update_invoice_on_payment after insert or delete or update on payments for each row execute function update_invoice_payment_status();');
+const request=(batch,rows)=>sql(`set statement_timeout='15s'; set role authenticated; set test.org='${org}'; select payment_id from record_manual_invoice_payment_batch('${batch}','${contact}','cash','2026-11-30',null,null,'${JSON.stringify(rows)}'::jsonb) order by invoice_id;`);
+const allocation=(invoice_id,principal_cents,expected_due_cents)=>({invoice_id,principal_cents,expected_due_cents});
+const same=[allocation(invoice,3000,10000),allocation(otherInvoice,1000,5000)];
+const repeat=await Promise.all([request(id(10),same),request(id(10),[...same].reverse())]);
+assert.equal(repeat[0],repeat[1]);
+assert.equal(await sql('select count(*) from payments;'),'2');
+assert.deepEqual((await sql('select amount_due from invoices order by id;')).split('\n').map(Number),[70,40]); 
+const race=await Promise.allSettled([request(id(11),[allocation(invoice,5000,7000)]),request(id(12),[allocation(invoice,5000,7000)])]);
+assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
+assert.match(race.find(x=>x.status==='rejected').reason.message,/Invoice balance or status changed/);
+assert.equal(await sql('select count(*) from payments;'),'3');
+assert.equal(Number(await sql(`select amount_due from invoices where id='${invoice}';`)),20);
+// Independent invoices can be paid simultaneously without blocking unrelated work.
+await Promise.all([request(id(13),[allocation(invoice,500,2000)]),request(id(14),[allocation(otherInvoice,500,4000)])]);
+assert.deepEqual((await sql('select amount_due from invoices order by id;')).split('\n').map(Number),[15,35]);
+// Overlapping multi-invoice requests may arrive in reverse order; exactly one can apply.
+const overlap=[allocation(invoice,1000,1500),allocation(otherInvoice,1000,3500)];
+const competing=await Promise.allSettled([request(id(15),overlap),request(id(16),[...overlap].reverse())]);
+assert.equal(competing.filter(x=>x.status==='fulfilled').length,1);
+assert.match(competing.find(x=>x.status==='rejected').reason.message,/Invoice balance or status changed/);
+assert.deepEqual((await sql('select amount_due from invoices order by id;')).split('\n').map(Number),[5,25]);
+assert.equal(await sql('select count(*) from payments;'),'7');
+assert.deepEqual((await sql("select amount_paid::text || ':' || amount_due::text || ':' || status from invoices order by id;")).split('\n').map(line=>{const [paid,due,status]=line.split(':');return [Number(paid),Number(due),status]}),[[95,5,'partial'],[25,25,'partial']]);
+// Existing historical fee-bearing receipts reduce principal only; the cash/check writer
+// must settle the remaining principal without adding another fee.
+const historicalInvoice=id(5);
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${historicalInvoice}','${org}','${contact}',100,100,'submitted');
+insert into payments(organization_id,company_id,invoice_id,amount,convenience_fee_amount,payment_method,payment_date) values ('${org}','${org}','${historicalInvoice}',61.80,1.80,'credit_card','2026-11-29');`);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${historicalInvoice}';`)),40);
+const settle=[allocation(historicalInvoice,4000,4000)];
+const settled=await Promise.all([request(id(17),settle),request(id(17),settle)]);
+assert.equal(settled[0],settled[1]);
+assert.equal(await sql(`select status from invoices where id='${historicalInvoice}';`),'paid');
+assert.deepEqual((await sql(`select amount_paid,amount_due from invoices where id='${historicalInvoice}';`)).split('|').map(Number),[100,0]);
+assert.deepEqual((await sql(`select count(*),sum(amount),sum(convenience_fee_amount) from payments where invoice_id='${historicalInvoice}';`)).split('|').map(Number),[2,101.8,1.8]);
+// Simulate an accounting integration failure after the principal trigger runs.
+await sql(`create function fixture_accounting_failure() returns trigger language plpgsql as $fixture$begin
+if new.manual_payment_batch_id='${id(18)}' and new.invoice_id='${otherInvoice}' then
+raise exception 'fixture accounting failure'; end if; return new; end$fixture$;
+create trigger zz_fixture_accounting_failure after insert on payments for each row execute function fixture_accounting_failure();`);
+const beforeRetry=[allocation(invoice,500,500),allocation(otherInvoice,500,2500)];
+await assert.rejects(request(id(18),beforeRetry),/fixture accounting failure/);
+assert.equal(await sql(`select count(*) from payments where manual_payment_batch_id='${id(18)}';`),'0');
+assert.deepEqual((await sql(`select amount_due from invoices where id in ('${invoice}','${otherInvoice}') order by id;`)).split('\n').map(Number),[5,25]);
+await sql('drop trigger zz_fixture_accounting_failure on payments;');
+await request(id(18),beforeRetry);
+assert.deepEqual((await sql(`select amount_due from invoices where id in ('${invoice}','${otherInvoice}') order by id;`)).split('\n').map(Number),[0,20]);
+assert.equal(await sql(`select status from invoices where id='${invoice}';`),'paid');
+console.log('Real PostgreSQL concurrency, principal accounting and atomic rollback passed');

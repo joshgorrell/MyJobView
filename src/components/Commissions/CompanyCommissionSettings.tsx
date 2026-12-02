@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { DollarSign, Save, RefreshCw, Loader2, CheckCircle, AlertCircle, Users } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { CompensationPlanPreview } from './CompensationPlanPreview';
+import { CompensationProgramDraftSettings } from './CompensationProgramDraftSettings';
 
 interface CommissionSettings {
   id: string;
@@ -52,13 +54,18 @@ export function CompanyCommissionSettings() {
   }, []);
 
   async function loadSettings() {
+    setLoading(true);
+    setError(null);
+    setSuccess(false);
     try {
       const { data, error } = await supabase
         .from('company_commission_settings')
         .select('*')
         .maybeSingle();
       if (error) throw error;
-      if (data) {
+      if (!data) {
+        setSettings(null);
+      } else {
         setSettings({
           ...data,
           commission_role_user_types: data.commission_role_user_types || {},
@@ -87,7 +94,13 @@ export function CompanyCommissionSettings() {
   }
 
   async function handleSave() {
-    if (!settings) return;
+    if (!settings || saving) return;
+    setSuccess(false);
+    const invalidRate = rateFields.find(({ key }) => !Number.isFinite(settings[key]) || settings[key] < 0 || settings[key] > 100);
+    if (invalidRate) {
+      setError(`${invalidRate.label} must be between 0 and 100%.`);
+      return;
+    }
     setSaving(true);
     setError(null);
     setSuccess(false);
@@ -128,6 +141,8 @@ export function CompanyCommissionSettings() {
       <div className="text-center py-12">
         <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-3" />
         <p className="text-gray-400">Failed to load commission settings</p>
+        {error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
+        <button type="button" onClick={loadSettings} className="mt-4 px-4 py-2 rounded-lg border border-gray-600 text-gray-300">Try again</button>
       </div>
     );
   }
@@ -140,22 +155,27 @@ export function CompanyCommissionSettings() {
       </div>
 
       {error && (
-        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
+        <div role="alert" className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
           {error}
         </div>
       )}
 
       {success && (
-        <div className="flex items-center gap-2 p-3 bg-green-500/10 border border-green-500/30 rounded-lg text-green-400 text-sm">
+        <div role="status" className="flex items-center gap-2 p-3 bg-green-500/10 border border-green-500/30 rounded-lg text-green-400 text-sm">
           <CheckCircle className="w-4 h-4 shrink-0" />
           Settings saved successfully
         </div>
       )}
 
+      <CompensationProgramDraftSettings />
+
+      <CompensationPlanPreview maximumServiceRate={settings.default_service_sales_rate} />
+
       <div className="bg-gray-900/50 rounded-lg border border-gray-700/50 p-5 space-y-5">
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">Commission Basis</label>
+          <label htmlFor="commission-basis" className="block text-sm font-medium text-gray-300 mb-2">Commission Basis</label>
           <select
+            id="commission-basis"
             value={settings.commission_basis}
             onChange={e => setSettings({ ...settings, commission_basis: e.target.value as 'gross' | 'profit' })}
             className="w-full sm:w-64 px-3 py-2 bg-gray-800 border border-gray-600 rounded-lg text-sm text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -179,13 +199,14 @@ export function CompanyCommissionSettings() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {rateFields.filter(f => !f.isContract).map(field => (
               <div key={field.key}>
-                <label className="block text-xs font-medium text-gray-400 mb-1">{field.label}</label>
+                <label htmlFor={`commission-${field.key}`} className="block text-xs font-medium text-gray-400 mb-1">{field.label}</label>
                 <div className="relative">
                   <input
                     type="number"
                     step="0.01"
                     min="0"
                     max="100"
+                    id={`commission-${field.key}`}
                     value={settings[field.key]}
                     onChange={e => setSettings({ ...settings, [field.key]: parseFloat(e.target.value) || 0 })}
                     className="w-full px-3 py-2 pr-8 bg-gray-800 border border-gray-600 rounded-lg text-sm text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -208,13 +229,14 @@ export function CompanyCommissionSettings() {
             <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-lg p-4">
               <div className="flex items-start gap-6 flex-wrap">
                 <div className="w-40">
-                  <label className="block text-xs font-medium text-gray-400 mb-1">Contract Commission Rate</label>
+                  <label htmlFor="commission-contract-rate" className="block text-xs font-medium text-gray-400 mb-1">Contract Commission Rate</label>
                   <div className="relative">
                     <input
                       type="number"
                       step="0.01"
                       min="0"
                       max="100"
+                      id="commission-contract-rate"
                       value={settings.default_contract_commission_rate}
                       onChange={e => setSettings({ ...settings, default_contract_commission_rate: parseFloat(e.target.value) || 0 })}
                       className="w-full px-3 py-2 pr-8 bg-gray-800 border border-gray-600 rounded-lg text-sm text-white focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
@@ -271,6 +293,7 @@ export function CompanyCommissionSettings() {
                         <button
                           key={role.value}
                           type="button"
+                          aria-pressed={isSelected}
                           onClick={() => toggleRoleForType(commType.key, role.value)}
                           className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
                             isSelected
@@ -313,6 +336,7 @@ export function CompanyCommissionSettings() {
         <div className="flex gap-3 pt-1">
           <button
             onClick={loadSettings}
+            disabled={saving}
             className="px-4 py-2 border border-gray-600 text-gray-400 rounded-lg hover:bg-gray-700 transition-colors flex items-center gap-2 text-sm"
           >
             <RefreshCw className="w-4 h-4" />

@@ -8,6 +8,18 @@ function dayNumber(value: string): number {
   return ms / 86400000;
 }
 
+/** Latest due date that can reach any configured stage on the preview date. */
+export function latestReminderDueDate(asOf: string, offsets: readonly number[]): string | null {
+  const asOfDay = dayNumber(asOf);
+  if (offsets.length === 0) return null;
+  if (offsets.some(offset => !Number.isSafeInteger(offset) || Math.abs(offset) > 365)) {
+    throw new Error('Invalid reminder offset');
+  }
+  const cutoff = new Date((asOfDay - Math.min(...offsets)) * 86400000).toISOString().slice(0, 10);
+  dayNumber(cutoff);
+  return cutoff;
+}
+
 export interface BillingPreviewInvoice {
   id: string;
   dueDate: string | null;
@@ -19,6 +31,7 @@ export interface BillingPreviewInvoice {
 export function previewBillingReminder(invoice: BillingPreviewInvoice, asOf: string, offsets: readonly number[] = DEFAULT_BILLING_TIMELINE): number | null {
   if (!invoice.eligible || !invoice.dueDate || !Number.isSafeInteger(invoice.balanceCents) || invoice.balanceCents <= 0) return null;
   if (offsets.some(offset => !Number.isSafeInteger(offset))) throw new Error('Invalid reminder offset');
+  if (invoice.lastReminderOffset !== null && !Number.isSafeInteger(invoice.lastReminderOffset)) return null;
   const age = dayNumber(asOf) - dayNumber(invoice.dueDate);
   // Preview only the newest applicable stage; never replay earlier stages.
   const stage = [...offsets].filter(offset => offset <= age).sort((a, b) => b - a)[0];
@@ -29,10 +42,11 @@ export function previewBillingReminder(invoice: BillingPreviewInvoice, asOf: str
 export interface AccountPreviewInvoice extends BillingPreviewInvoice {
   organizationId: string;
   contactId: string;
+  invoiceNumber?: string | null;
 }
 
 export function previewAccountReminders(invoices: readonly AccountPreviewInvoice[], asOf: string, offsets: readonly number[] = DEFAULT_BILLING_TIMELINE) {
-  const groups = new Map<string, {organizationId: string; contactId: string; stage: number; balanceCents: number; invoices: {id: string; stage: number; balanceCents: number}[]}>();
+  const groups = new Map<string, {organizationId: string; contactId: string; stage: number; balanceCents: number; invoices: {id: string; invoiceNumber: string | null; dueDate: string | null; stage: number; lastReminderOffset: number | null; balanceCents: number}[]}>();
   const seen = new Set<string>();
   for (const invoice of invoices) {
     if (!invoice.organizationId || !invoice.contactId || !invoice.id) throw new Error('Missing invoice scope');
@@ -46,7 +60,14 @@ export function previewAccountReminders(invoices: readonly AccountPreviewInvoice
     group.stage = Math.max(group.stage, stage);
     group.balanceCents += invoice.balanceCents;
     if (!Number.isSafeInteger(group.balanceCents)) throw new Error('Invalid account total');
-    group.invoices.push({id: invoice.id, stage, balanceCents: invoice.balanceCents});
+    group.invoices.push({
+      id: invoice.id,
+      invoiceNumber: invoice.invoiceNumber?.trim() || null,
+      dueDate: invoice.dueDate,
+      stage,
+      lastReminderOffset: invoice.lastReminderOffset,
+      balanceCents: invoice.balanceCents,
+    });
     groups.set(key, group);
   }
   return [...groups.values()];
@@ -67,16 +88,20 @@ export function applyAccountReminderCadence(
 ) {
   if (!Number.isSafeInteger(minimumDays) || minimumDays < 1) throw new Error('Invalid reminder cadence');
   const currentDay = dayNumber(asOf);
-  const records = new Map<string, number | null>();
+  const records = new Map<string, { date: string; day: number } | null>();
   for (const entry of history) {
     const key = JSON.stringify([entry.organizationId, entry.contactId]);
     if (!entry.organizationId || !entry.contactId || records.has(key)) throw new Error('Invalid account history');
-    records.set(key, entry.lastSentDate === null ? null : dayNumber(entry.lastSentDate));
+    records.set(key, entry.lastSentDate === null ? null : { date: entry.lastSentDate, day: dayNumber(entry.lastSentDate) });
   }
   return candidates.map(candidate => {
     const key = JSON.stringify([candidate.organizationId, candidate.contactId]);
     const last = records.get(key);
-    const reason = last === undefined ? 'history-unavailable' : last !== null && currentDay - last < minimumDays ? 'cadence-hold' : 'preview-ready';
-    return {...candidate, reason};
+    const reason = last === undefined ? 'history-unavailable' : last !== null && currentDay - last.day < minimumDays ? 'cadence-hold' : 'preview-ready';
+    const cadenceHoldUntil = reason === 'cadence-hold' && last
+      ? new Date((last.day + minimumDays) * 86400000).toISOString().slice(0, 10)
+      : null;
+    if (cadenceHoldUntil) dayNumber(cadenceHoldUntil);
+    return {...candidate, reason, cadenceHoldUntil, lastConfirmedReminderDate: last?.date ?? null};
   });
 }

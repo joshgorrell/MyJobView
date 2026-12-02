@@ -1,13 +1,21 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { EmailProposalModal } from './EmailProposalModal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { loadProposalDocument, downloadProposalDocument } from '../../lib/proposalDocument';
-import { X, CheckCircle2, AlertCircle, ChevronDown, ChevronUp, ChevronRight, Loader2, Wrench, Copy, Mail, Printer, ShieldCheck, Eye } from 'lucide-react';
+import { X, AlertCircle, Loader2, Copy, Mail, Printer, Eye, CalendarDays, Layers, Monitor, Send } from 'lucide-react';
 import { checkProposalReadiness, markAllSectionsReviewed, type ValidationSection } from '../../lib/proposalValidation';
+
+const previewFields = [["show_line_item_description","Show item descriptions","showDescription",true],["show_model_number","Show model numbers","showModelNumber",false],["show_quantity","Show quantities","showQuantity",true],["show_unit_price","Show unit prices","showUnitPrice",true],["show_line_item_total","Show line totals","showLinePrice",true],["show_area_subtotals","Show room subtotals","showAreaTotals",true],["show_tax_breakdown","Show sales tax","showSalesTax",true],["show_contract_terms","Show contract terms","showContractPage",true],["show_payment_schedule","Show payment schedule","showDepositPage",true],["show_area_descriptions","Show room descriptions","showRoomScope",true],["show_notes","Show proposal notes","showProposalNotes",true],["show_deposit_amount","Show deposit amount","showDeposit",true],["show_sku","Show SKU","showSKU",true],["show_manufacturer","Show manufacturer","showManufacturer",true],["show_item_color","Show item color","showColor",false],["show_installed_price","Show installed price","showInstalledPrice",true],["show_labor_total","Show labor total","showLaborPerLine",true],["show_labor_separate_from_parts","Separate parts and labor","separatePartsLabor",false],["show_scope_of_work","Show scope of work","showScopeOfWorkPage",true]] as const;
 
 interface PreSendValidationModalProps {
   proposalId: string;
   proposalNumber: string;
+  customerName?: string;
+  contactEmail?: string;
+  proposalTitle?: string;
+  organizationId?: string;
   onClose: () => void;
   onSend: (approvalWindow: number, visibleInPortal: boolean) => Promise<void>;
   initialPortalVisibility?: boolean;
@@ -26,9 +34,13 @@ interface PreSendValidationModalProps {
 export function PreSendValidationModal({
   proposalId,
   proposalNumber,
+  customerName,
+  contactEmail = '',
+  proposalTitle,
+  organizationId,
   onClose,
   onSend,
-  initialPortalVisibility = false,
+  initialPortalVisibility = true,
   onEmailProposal,
   onCopyLink,
   copyingLink = false,
@@ -43,58 +55,114 @@ export function PreSendValidationModal({
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [includePromisePage, setIncludePromisePage] = useState(true);
   const [previewing, setPreviewing] = useState(false);
-  const [showReadiness, setShowReadiness] = useState(false);
+  const [previewTab, setPreviewTab] = useState<Window | null>(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewEmailOpen, setPreviewEmailOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(true);
+  const [previewError, setPreviewError] = useState('');
+  const [templateOverrides, setTemplateOverrides] = useState<Record<string, boolean>>({});
+  const [templateRows, setTemplateRows] = useState<Array<Record<string, unknown>>>([]);
+  const [copyName, setCopyName] = useState('');
+  const [savingCopy, setSavingCopy] = useState(false);
+  const hasOverrides = Object.keys(templateOverrides).length > 0;
+  const baseTemplate = templateRows.find(t => t.id === selectedTemplateId);
+  const displayOverrides = Object.fromEntries(previewFields.filter(([field]) => field in templateOverrides).map(([field,,option]) => [option, templateOverrides[field]]));
   const [validationData, setValidationData] = useState<any>(null);
-  const approvalWindow = 30; // Dealer policy is resolved by the submission handler.
+  const [approvalWindow, setApprovalWindow] = useState<number | null>(null);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
   const [visibleInPortal, setVisibleInPortal] = useState(initialPortalVisibility);
   const [sending, setSending] = useState(false);
   const [linkActivated, setLinkActivated] = useState(alreadySubmitted);
   const [submissionError, setSubmissionError] = useState('');
-  const [expandedIssues, setExpandedIssues] = useState<Set<string>>(new Set());
+
 
   useEffect(() => {
     loadAndAutoConfirm();
     void loadTemplates();
-  }, [proposalId, profile?.id]);
+    if (organizationId) void supabase.from('organizations').select('proposal_approval_days').eq('id', organizationId).single().then(({data,error}) => { if (!error) setApprovalWindow(data?.proposal_approval_days ?? 30); });
+  }, [proposalId, profile?.id, organizationId]);
 
   async function loadTemplates() {
-    const [{data: proposal}, {data: available, error}] = await Promise.all([
-      supabase.from('proposals').select('report_template_id,include_promise_page').eq('id', proposalId).maybeSingle(),
-      supabase.from('proposal_report_templates').select('id,name,is_default,is_personal,created_by').or(`is_personal.eq.false,created_by.eq.${profile?.id}`).order('name'),
+    const [{data: proposal, error: proposalError}, {data: available, error}] = await Promise.all([
+      supabase.from('proposals').select('report_template_id,include_promise_page,report_display_overrides').eq('id', proposalId).maybeSingle(),
+      supabase.from('proposal_report_templates').select('*').or(`is_personal.eq.false,created_by.eq.${profile?.id}`).order('name'),
     ]);
-    if (error) { setSubmissionError('Unable to load proposal templates.'); return; }
+    if (error || proposalError || !proposal) { setSubmissionError('Unable to load proposal templates.'); return; }
     setIncludePromisePage(proposal?.include_promise_page ?? true);
+    setTemplateOverrides(proposal?.report_display_overrides || {});
     const choices = available || [];
     setTemplates(choices);
+    setTemplateRows(choices);
+    setTemplatesLoaded(true);
     setSelectedTemplateId(choices.find(t => t.id === proposal?.report_template_id)?.id || choices.find(t => t.is_default)?.id || choices[0]?.id || '');
+  }
+
+  async function savePreviewTemplate() {
+    if (!baseTemplate || !copyName.trim() || !profile?.id || !profile.organization_id || locked || savingCopy) return;
+    setSavingCopy(true);
+    try {
+      const { data: company, error: companyError } = await supabase.from('company_settings').select('id').eq('organization_id', profile.organization_id).single();
+      if (companyError) throw companyError;
+      const copy = Object.fromEntries(Object.entries(baseTemplate).filter(([key]) => key.startsWith('show_') || key.startsWith('include_') || ['group_by_area','page_size','font_family','watermark_text','max_product_images','color_scheme'].includes(key)));
+      const { data, error } = await supabase.from('proposal_report_templates').insert({ ...copy, ...templateOverrides, name: copyName.trim(), organization_id: profile.organization_id, company_id: company.id, created_by: profile.id, is_personal: true, is_default: false }).select('*').single();
+      if (error || !data) throw error || new Error('Template was not saved.');
+      setTemplates(previous => [...previous, data]);
+      setTemplateRows(previous => [...previous, data]);
+      setSelectedTemplateId(data.id);
+      setTemplateOverrides({});
+      setCopyName('');
+      setSubmissionError('');
+    } catch (error) { setSubmissionError(error instanceof Error ? error.message : 'Unable to save template.'); }
+    finally { setSavingCopy(false); }
   }
 
   async function printSelectedDocument() {
     try {
-      const document = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null);
+      const document = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null, displayOverrides);
       downloadProposalDocument(document);
       setSubmissionError('');
     } catch (e: unknown) { setSubmissionError(e instanceof Error ? e.message : 'Unable to generate proposal document.'); }
   }
 
-  async function previewDocument() {
-    if (previewing) return;
+  function previewDocument() {
+    if (previewTab && !previewTab.closed) { previewTab.focus(); return; }
     const tab = window.open('', '_blank');
     if (!tab) { setSubmissionError('Allow popups to preview the proposal.'); return; }
-    tab.document.body.textContent = 'Generating proposal preview…';
-    setPreviewing(true);
-    try {
-      const document = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null);
-      const bytes = Uint8Array.from(atob(document.content), c => c.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], {type: document.mimeType}));
-      tab.location.replace(url);
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      setSubmissionError('');
-    } catch (e: unknown) {
-      tab.close();
-      setSubmissionError(e instanceof Error ? e.message : 'Could not generate preview.');
-    } finally { setPreviewing(false); }
+    tab.document.title = 'Proposal Preview | MyJobView';
+    const base = tab.document.createElement('base');
+    base.href = window.location.origin + '/';
+    tab.document.head.appendChild(base);
+    tab.document.body.style.margin = '0';
+    tab.document.body.style.background = '#0b1724';
+    document.querySelectorAll('link[rel="stylesheet"], style').forEach(node => tab.document.head.appendChild(node.cloneNode(true)));
+    setPreviewTab(tab);
   }
+
+  useEffect(() => {
+    if (!previewTab) return;
+    const timer = window.setInterval(() => { if (previewTab.closed) { setPreviewEmailOpen(false); setPreviewTab(null); } }, 500);
+    return () => { window.clearInterval(timer); if (!previewTab.closed) previewTab.close(); };
+  }, [previewTab]);
+
+  useEffect(() => {
+    if (!previewTab) return;
+    let cancelled = false;
+    let url = '';
+    setPreviewing(true);
+    setPreviewUrl('');
+    setPreviewError('');
+    const timer = window.setTimeout(async () => {
+      try {
+        const file = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null, displayOverrides);
+        if (cancelled) return;
+        url = URL.createObjectURL(new Blob([Uint8Array.from(atob(file.content), c => c.charCodeAt(0))], {type: file.mimeType}));
+        setPreviewUrl(url);
+      } catch (error) {
+        if (!cancelled) setPreviewError(error instanceof Error ? error.message : 'Unable to generate preview.');
+      } finally { if (!cancelled) setPreviewing(false); }
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
+  }, [previewTab, proposalId, proposalNumber, includePromisePage, selectedTemplateId, templateOverrides]);
 
   async function loadAndAutoConfirm() {
     setLoading(true);
@@ -117,26 +185,16 @@ export function PreSendValidationModal({
     }
   }
 
-  function toggleIssues(sectionName: string, e: React.MouseEvent) {
-    e.stopPropagation();
-    setExpandedIssues(prev => {
-      const next = new Set(prev);
-      if (next.has(sectionName)) next.delete(sectionName);
-      else next.add(sectionName);
-      return next;
-    });
-  }
-
   function handleSectionClick(section: ValidationSection) {
     onNavigateToSettings(section.name);
     onClose();
   }
 
   async function handleSend() {
-    if (!allowSubmission || !validationData?.isReady || sending) return;
+    if (savingCopy || !allowSubmission || !validationData?.isReady || sending || !templatesLoaded || approvalWindow === null) return;
     setSending(true);
     try {
-      const {error} = await supabase.from('proposals').update({report_template_id: selectedTemplateId || null, include_promise_page: includePromisePage}).eq('id', proposalId);
+      const {error} = await supabase.from('proposals').update({report_template_id: selectedTemplateId || null, include_promise_page: includePromisePage, report_display_overrides: templateOverrides}).eq('id', proposalId);
       if (error) throw error;
       await onSend(approvalWindow, visibleInPortal);
       setLinkActivated(true);
@@ -150,11 +208,6 @@ export function PreSendValidationModal({
     }
   }
 
-  async function handleActivateLink(checked: boolean) {
-    if (!checked || linkActivated || sending || !allowSubmission || !validationData?.isReady) return;
-    await handleSend();
-  }
-
   if (loading) {
     return (
       <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
@@ -166,196 +219,98 @@ export function PreSendValidationModal({
     );
   }
 
-  const { sections = [], overallProgress = 0, isReady: _isReady = false } = validationData || {};
-  const invalidSections = sections.filter((s: ValidationSection) => !s.isValid);
-
-  return (
+  const invalidSections: ValidationSection[] = (validationData?.sections || []).filter((section: ValidationSection) => !section.isValid);
+  const deliveryClass = "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-gray-600 bg-gray-800 px-3 text-sm font-medium text-white hover:bg-gray-700 disabled:opacity-50";
+  const locked = linkActivated || !allowSubmission || sending;
+  return (<>
     <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-gray-900 border border-gray-700 rounded-t-2xl sm:rounded-2xl shadow-2xl w-full max-w-xl max-h-[95dvh] sm:max-h-[90dvh] overflow-hidden flex flex-col">
-
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-700/60">
-          <div>
-            <h2 className="text-lg font-semibold text-white">Proposal delivery</h2>
-            <p className="text-gray-400 text-xs mt-0.5">#{proposalNumber}</p>
+      <div role="dialog" aria-modal="true" aria-labelledby="submit-proposal-title" className="bg-[#0b1724] border border-slate-600 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90dvh] overflow-hidden flex flex-col">
+        <header className="flex items-center justify-between gap-4 px-6 py-4 border-b border-sky-800 bg-gradient-to-r from-[#0b1724] to-[#10283e]">
+          <img src="/MJV_icon.PNG" alt="" className="h-12 w-12 shrink-0 object-contain" />
+          <div className="min-w-0 flex-1 border-l border-slate-500 pl-4">
+            <h2 id="submit-proposal-title" className="text-2xl font-bold text-white">{linkActivated ? 'Proposal delivery' : 'Submit Proposal'}</h2>
+            <p className="text-sm text-gray-300 mt-1 break-words">{[customerName, proposalTitle].filter(Boolean).join(' | ')}</p>
           </div>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg p-1.5 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="px-4 sm:px-6 py-3 border-b border-gray-700/60 space-y-3">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="min-w-0 flex-1"><label htmlFor="delivery-template" className="mb-1 block text-xs font-semibold text-gray-300">Proposal template</label>
-              <select id="delivery-template" value={selectedTemplateId} onChange={e => setSelectedTemplateId(e.target.value)} className="h-10 w-full rounded-lg border border-gray-600 bg-gray-800 px-3 text-sm text-white">
+          <button type="button" aria-label="Close" onClick={onClose} disabled={sending} className="text-gray-400 hover:text-white p-2"><X className="w-5 h-5" /></button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 sm:px-7 divide-y divide-slate-700">
+          <section className="relative py-5 sm:pl-14 space-y-3">
+            <Layers className="hidden sm:block absolute left-0 top-5 h-8 w-8 text-sky-400" />
+            <div><h3 className="text-lg font-bold text-white">Proposal Template</h3><p className="text-sm text-slate-300">Choose how the proposal will look (print, email, and online).</p></div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <select aria-label="Proposal template" value={selectedTemplateId} disabled={locked || !templatesLoaded} onChange={e => { setSelectedTemplateId(e.target.value); setTemplateOverrides({}); }} className="min-w-0 flex-1 h-11 rounded-lg border border-gray-600 bg-gray-800 px-3 text-sm text-white">
                 {!templates.length && <option value="">Standard layout</option>}
                 {templates.map(t => <option key={t.id} value={t.id}>{t.name}{t.is_default ? ' (Default)' : ''}</option>)}
-              </select></div>
-            <button type="button" onClick={() => void previewDocument()} disabled={previewing} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-blue-500/50 px-3 text-sm font-medium text-blue-300 hover:bg-blue-500/10 disabled:opacity-50"><Eye className="h-4 w-4" />{previewing ? 'Preparing…' : 'Preview proposal'}</button>
-          </div>
-          <label className="flex items-center gap-2 text-xs text-gray-300"><input type="checkbox" checked={includePromisePage} onChange={e => setIncludePromisePage(e.target.checked)} /> Include Our Promise page in customer proposal</label>
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-blue-400" />
-            <div>
-              <p className="text-sm font-semibold text-white">Optional delivery actions</p>
-              <p className="text-xs text-gray-400">Submit without sending anything, or choose how to share the proposal.</p>
+              </select>
+              <button type="button" onClick={() => void previewDocument()} disabled={previewing || !templatesLoaded || sending} className={deliveryClass}><Eye className="h-4 w-4" /> Preview Proposal</button>
             </div>
+            <label className="flex items-center gap-2 text-sm text-gray-300"><input type="checkbox" checked={includePromisePage} disabled={locked || !templatesLoaded} onChange={e => setIncludePromisePage(e.target.checked)} /> Include Our Promise</label>
+          </section>
+          <section className="relative py-5 sm:pl-14">
+            <Monitor className="hidden sm:block absolute left-0 top-5 h-8 w-8 text-sky-400" />
+            <label className="flex items-center justify-between gap-3 font-semibold text-white">
+              <span><span className="block text-lg font-bold">Viewable in Customer Portal</span><span className="block text-sm font-normal text-slate-300">Make this proposal available in the customer portal.</span></span>
+              <span className="relative shrink-0"><input type="checkbox" role="switch" className="peer sr-only" checked={visibleInPortal} disabled={locked} onChange={e => setVisibleInPortal(e.target.checked)} /><span aria-hidden="true" className="block h-7 w-12 rounded-full bg-slate-600 peer-checked:bg-sky-500 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-300 peer-disabled:opacity-50 after:absolute after:left-1 after:top-1 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5" /></span>
+            </label>
+          </section>
+          <section className="relative py-5 sm:pl-14 space-y-3">
+            <Send className="hidden sm:block absolute left-0 top-5 h-8 w-8 text-sky-400" />
+            <div><h3 className="text-lg font-bold text-white">Delivery</h3><p className="text-sm text-slate-300">Choose how to share this proposal with your customer.</p></div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-flow-col sm:auto-cols-fr">
+              <button type="button" onClick={onEmailProposal} disabled={!onEmailProposal || !linkActivated || sending} className={deliveryClass}><Mail className="h-4 w-4" /> Email</button>
+              {visibleInPortal && (canCopyLink || linkActivated) && <button type="button" onClick={onCopyLink} disabled={!onCopyLink || copyingLink || sending} className={deliveryClass}><Copy className="h-4 w-4" /> {copyingLink ? 'Copying…' : 'Portal Link'}</button>}
+              <button type="button" onClick={() => void printSelectedDocument()} disabled={!templatesLoaded || sending} className={deliveryClass}><Printer className="h-4 w-4" /> Print / PDF</button>
+            </div>
+          </section>
+          {!linkActivated && !validationData?.isReady && <div role="alert" className="text-sm text-red-300 space-y-2"><p><AlertCircle className="inline h-4 w-4" /> Resolve proposal readiness issues before submitting.</p>{invalidSections.map(section => <button key={section.name} type="button" onClick={() => handleSectionClick(section)} className="block text-left underline">{section.label}: {section.issues.join('; ') || section.summary}</button>)}</div>}
+          {submissionError && <p role="alert" className="text-sm text-red-300">{submissionError}</p>}
+        </div>
+        <footer className="border-t border-slate-700 p-4 sm:px-7 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex flex-col gap-1 text-sm text-gray-300"><span className="flex items-center gap-2"><CalendarDays className="h-5 w-5 text-sky-400" /> Proposal Expiration</span><span>{approvalWindow === null ? 'Policy unavailable' : approvalWindow + ' days from submission'}</span></div>
+          <div className="flex justify-end gap-3">
+            <button type="button" onClick={onClose} disabled={sending} className={deliveryClass}>{linkActivated ? 'Done' : 'Cancel'}</button>
+            {!linkActivated && <button type="button" onClick={() => void handleSend()} disabled={savingCopy || locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null} className="rounded-xl bg-gradient-to-b from-sky-500 to-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-500 disabled:opacity-50">{sending ? 'Submitting…' : 'Submit Proposal'}</button>}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <button type="button" onClick={onEmailProposal} disabled={!onEmailProposal}
-              className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-gray-600 bg-gray-800 px-3 text-sm font-medium text-white hover:bg-gray-700 disabled:opacity-50">
-              <Mail className="h-4 w-4" /> Email
-            </button>
-            <button type="button" onClick={onCopyLink} disabled={!onCopyLink || !(canCopyLink || linkActivated) || copyingLink}
-              title={canCopyLink || linkActivated ? 'Copy the reusable customer link' : 'Activate the customer proposal link first'}
-              className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-gray-600 bg-gray-800 px-3 text-sm font-medium text-white hover:bg-gray-700 disabled:opacity-50">
-              <Copy className="h-4 w-4" /> {copyingLink ? 'Copying…' : 'Copy link'}
-            </button>
-            <button type="button" onClick={() => void printSelectedDocument()} disabled={previewing}
-              className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-gray-600 bg-gray-800 px-3 text-sm font-medium text-white hover:bg-gray-700 disabled:opacity-50">
-              <Printer className="h-4 w-4" /> Print / PDF
-            </button>
-          </div>
-          {!canCopyLink && !linkActivated && <p className="text-xs text-gray-400">Activate the customer proposal link below to enable copying.</p>}
-        </div>
-
-        <div className="px-4 sm:px-6 py-3 border-b border-gray-700/60">
-          <label className={`flex items-start gap-3 rounded-xl border p-4 ${linkActivated ? 'border-green-600/40 bg-green-500/10' : 'border-blue-500/40 bg-blue-500/10'}`}>
-            <input type="checkbox" className="mt-1 h-5 w-5 shrink-0 accent-blue-500"
-              checked={linkActivated} disabled={linkActivated || sending || !allowSubmission || !validationData?.isReady}
-              onChange={e => void handleActivateLink(e.target.checked)} />
-            <span className="min-w-0">
-              <span className="block text-sm font-semibold text-white">{linkActivated ? 'Customer proposal link is active' : 'Activate customer proposal link'}</span>
-              <span className="mt-1 block text-xs leading-5 text-gray-300">{linkActivated
-                ? 'This proposal has been submitted. Use Copy link, Email, or Print / PDF above to share it.'
-                : 'Checking this box submits the proposal immediately, starts the dealer-wide approval window, and enables the reusable customer link. No email is sent.'}</span>
-            </span>
-          </label>
-          {!allowSubmission && !linkActivated && <p className="mt-2 text-xs text-amber-300">This proposal cannot be submitted in its current status.</p>}
-          {!validationData?.isReady && !linkActivated && <p className="mt-2 text-xs text-amber-300">Resolve the readiness issues below to activate the link.</p>}
-          {submissionError && <p role="alert" className="mt-2 text-xs text-red-300">{submissionError}</p>}
-        </div>
-
-        <button type="button" onClick={() => setShowReadiness(v => !v)} aria-expanded={showReadiness} className="flex w-full items-center justify-between px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-300"><span>Proposal readiness · {overallProgress}%</span>{showReadiness ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}</button>
-        {showReadiness && <>
-        {/* Progress bar */}
-        <div className="px-6 pt-4 pb-3">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-xs font-medium text-gray-400 uppercase tracking-wide">Proposal Readiness</span>
-            <span className={`text-sm font-bold ${overallProgress === 100 ? 'text-green-400' : 'text-amber-400'}`}>
-              {overallProgress}%
-            </span>
-          </div>
-          <div className="h-1.5 bg-gray-700 rounded-full overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${overallProgress === 100 ? 'bg-green-500' : 'bg-amber-500'}`}
-              style={{ width: `${overallProgress}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Sections — no scroll, all visible */}
-        <div className="px-6 pb-3 space-y-1.5">
-          {sections.map((section: ValidationSection) => {
-            const isExpanded = expandedIssues.has(section.name);
-            const hasIssues = section.issues.length > 0;
-            const isError = !section.isValid;
-
-            return (
-              <div
-                key={section.name}
-                className={`rounded-xl border transition-all cursor-pointer group ${
-                  isError
-                    ? 'border-red-500/30 bg-red-500/5 hover:bg-red-500/10 hover:border-red-500/50'
-                    : 'border-green-500/20 bg-green-500/5 hover:bg-gray-700/50 hover:border-gray-600'
-                }`}
-                onClick={() => handleSectionClick(section)}
-              >
-                <div className="flex items-center gap-3 px-4 py-2.5">
-                  {isError ? (
-                    <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="w-4 h-4 text-green-400 flex-shrink-0" />
-                  )}
-
-                  <div className="flex-1 min-w-0 flex items-center">
-                    <span className="text-sm font-medium text-white">{section.label}</span>
-                    <span className="mx-2 text-gray-600">·</span>
-                    <span className={`text-sm truncate ${isError ? 'text-red-400' : 'text-gray-400'}`}>
-                      {section.summary}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    {hasIssues && (
-                      <button
-                        onClick={(e) => toggleIssues(section.name, e)}
-                        className="text-gray-500 hover:text-gray-300 transition-colors"
-                      >
-                        {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                      </button>
-                    )}
-                    {isError ? (
-                      <Wrench className="w-3.5 h-3.5 text-red-400 opacity-60 group-hover:opacity-100 transition-opacity" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-gray-600 group-hover:text-gray-400 transition-colors" />
-                    )}
-                  </div>
-                </div>
-
-                {/* Collapsible issues */}
-                {isExpanded && hasIssues && (
-                  <div className="px-4 pb-2.5 pt-0 border-t border-red-500/20">
-                    <ul className="mt-2 space-y-1">
-                      {section.issues.map((issue: string, idx: number) => (
-                        <li key={idx} className="flex items-start gap-2 text-sm text-red-400">
-                          <span className="mt-0.5 text-red-500">•</span>
-                          {issue}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        </>}
-        {/* Issues alert if any invalid */}
-        {invalidSections.length > 0 && (
-          <div className="mx-6 mb-3 flex items-start gap-3 px-4 py-2.5 bg-red-500/10 border border-red-500/30 rounded-xl">
-            <AlertCircle className="w-4 h-4 text-red-400 mt-0.5 flex-shrink-0" />
-            <p className="text-sm text-red-300">
-              {invalidSections.length === 1
-                ? '1 section needs attention before submission.'
-                : `${invalidSections.length} sections need attention before sending.`}
-            </p>
-          </div>
-        )}
-
-        <div className="px-6 pb-4 border-b border-gray-700/60">
-          <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Approval &amp; Viewing Window</p>
-          <p className="mt-1 text-sm text-gray-300">Uses the dealer-wide proposal setting. The deadline restarts when this proposal is resubmitted.</p>
-        </div>
-
-        <div className="px-4 sm:px-6 py-3 border-b border-gray-700/60">
-          <label className="flex items-center justify-between gap-3 text-sm text-white cursor-pointer min-h-[44px]">
-            <span><span className="block font-medium">Visible in Customer Portal</span><span className="block text-xs text-gray-400 mt-1">Choose whether to show this proposal in the customer portal when activated. No email is sent.</span></span>
-            <input type="checkbox" className="h-5 w-5 shrink-0 accent-blue-500" checked={visibleInPortal} disabled={linkActivated || sending || !allowSubmission} onChange={event => setVisibleInPortal(event.target.checked)} />
-          </label>
-        </div>
-
-        </div>
-        <div className="shrink-0 border-t border-gray-700 bg-gray-900 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-          <p className="text-xs text-gray-400">{linkActivated ? 'Submitted — choose a delivery method above.' : 'No email is sent automatically.'}</p>
-          <button type="button" onClick={onClose} className="min-h-11 rounded-xl bg-gray-700 px-5 text-sm font-semibold text-white hover:bg-gray-600">Done</button>
-        </div>
+        </footer>
       </div>
     </div>
-  );
+    {previewTab && !previewTab.closed && createPortal(
+      <div className="h-[100dvh] flex flex-col bg-[#0b1724] text-white">
+        <header className="flex shrink-0 flex-wrap items-center gap-2 p-3 sm:gap-3 sm:p-4 border-b border-slate-700">
+          <img src="/MJV_icon.PNG" alt="" className="h-10 w-10 object-contain" />
+          <div className="flex-1 min-w-40"><h1 className="font-bold text-lg">Proposal Preview</h1><p className="text-sm text-slate-300">{[customerName, proposalTitle].filter(Boolean).join(' | ')}</p></div>
+          <button className={deliveryClass} onClick={() => setSettingsOpen(v => !v)} aria-expanded={settingsOpen}>Template Settings</button>
+          <button className={deliveryClass} disabled={!linkActivated || previewing || !previewUrl || sending} onClick={() => setPreviewEmailOpen(true)}><Mail className="h-4 w-4" /> Email</button>
+          <button className={deliveryClass} disabled={previewing || !previewUrl || sending} onClick={() => void printSelectedDocument()}>Print / PDF</button>
+          {visibleInPortal && (canCopyLink || linkActivated) && <button className={deliveryClass} disabled={!onCopyLink || copyingLink || sending} onClick={onCopyLink}>Copy Portal Link</button>}
+          {!linkActivated && <button className="rounded-lg bg-blue-600 px-4 py-3 font-semibold disabled:opacity-50" disabled={savingCopy || locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null || previewing || !previewUrl} onClick={() => void handleSend()}>Submit Proposal</button>}
+          <button className={deliveryClass} onClick={() => previewTab.close()}>Close Preview</button>
+        </header>
+        {submissionError && <p role="alert" className="p-3 text-red-300">{submissionError}</p>}
+        <div className="flex flex-1 min-h-0 flex-col md:flex-row">
+          {settingsOpen && <aside className="max-h-[40dvh] md:max-h-none md:w-72 shrink-0 p-4 border-b md:border-b-0 md:border-r border-slate-700 space-y-4 overflow-auto">
+            <h2 className="font-semibold">Template Settings</h2>
+            <select aria-label="Proposal template" className="w-full rounded-lg bg-slate-800 p-3" value={selectedTemplateId} disabled={locked || !templatesLoaded} onChange={e => { setSelectedTemplateId(e.target.value); setTemplateOverrides({}); }}>
+              {!templates.length && <option value="">Standard layout</option>}
+              {templates.map(t => <option key={t.id} value={t.id}>{t.name}{t.is_default ? ' (Default)' : ''}</option>)}
+            </select>
+            <label className="flex gap-2"><input type="checkbox" checked={includePromisePage} disabled={locked} onChange={e => setIncludePromisePage(e.target.checked)} /> Include Our Promise</label>
+            <label className="flex gap-2"><input type="checkbox" checked={visibleInPortal} disabled={locked} onChange={e => setVisibleInPortal(e.target.checked)} /> Viewable in Customer Portal</label>
+            {baseTemplate && <div className="space-y-3 border-t border-slate-700 pt-4">
+              {previewFields.map(([field, label, , fallback]) => <label key={field} className="flex gap-2 text-sm"><input type="checkbox" checked={templateOverrides[field] ?? (typeof baseTemplate[field] === 'boolean' ? Boolean(baseTemplate[field]) : fallback)} disabled={locked || savingCopy} onChange={e => setTemplateOverrides(previous => ({...previous, [field]: e.target.checked}))} /> {label}</label>)}
+              {hasOverrides && <p className="text-xs text-amber-300">Changes apply to this proposal when submitted. Saving a reusable template is optional.</p>}
+              <input aria-label="New template name" placeholder="New template name" value={copyName} onChange={e => setCopyName(e.target.value)} disabled={locked || savingCopy} className="w-full rounded bg-slate-800 p-2 text-sm" />
+              <button className={deliveryClass} disabled={locked || savingCopy || !copyName.trim()} onClick={() => void savePreviewTemplate()}>{savingCopy ? 'Saving…' : 'Save as Personal Template'}</button>
+              {hasOverrides && <button className={deliveryClass} disabled={locked || savingCopy} onClick={() => setTemplateOverrides({})}>Discard changes</button>}
+            </div>}
+            <p className="text-sm text-slate-300">Proposal expiration: {approvalWindow === null ? 'Policy unavailable' : approvalWindow + ' days from submission'}</p>
+            {!linkActivated && !validationData?.isReady && <p role="alert" className="text-sm text-red-300">Resolve proposal readiness issues before submitting.</p>}
+          </aside>}
+          <main className="flex-1 min-w-0 min-h-0 bg-slate-800 flex flex-col">
+            {previewing ? <p className="p-6">Updating preview…</p> : previewError ? <p role="alert" className="p-6 text-red-300">{previewError}</p> : previewUrl && <iframe title="Proposal document preview" sandbox="allow-same-origin" src={previewUrl} className="w-full flex-1 bg-white border-0" />}
+          </main>
+        </div>
+        {previewEmailOpen && <EmailProposalModal proposalId={proposalId} proposalNumber={proposalNumber} contactEmail={contactEmail} contactName={customerName || ""} onClose={() => setPreviewEmailOpen(false)} />}
+      </div>, previewTab.document.body)}
+  </>);
 }

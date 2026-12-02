@@ -25,12 +25,13 @@ try{
   await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  await db.exec("ALTER TABLE techsafe_source.integration_connections ADD COLUMN dispatch_environment text");
  await db.exec(await readFile(new URL('../../supabase/migrations/20261114213754_techsafe_sandbox_vault_credentials.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261202130000_techsafe_partner_vault_credentials.sql',import.meta.url),'utf8'));
  await db.query('INSERT INTO public.sales_orders VALUES($1),($2)',[order,otherOrder]);
  for(const [c,o,g] of [[connection,order,org],[otherConnection,otherOrder,otherOrg]])
   await db.query(`INSERT INTO techsafe_source.integration_connections(connection_id,sales_order_id,organization_id,proposal_id,status,enabled,dispatch_environment)
    VALUES($1,$2,$3,$4,'active',true,'sandbox')`,[c,o,g,proposal]);
  assert.equal((await read(scope)).token,'b'.repeat(64),'unmanaged scope retains the existing environment reader');
- await db.query('INSERT INTO vault.secrets VALUES($1,$2,$3),($4,$5,$6)',[secret,'techsafe_receiver_'+connection+'_g1','a'.repeat(64),otherSecret,'techsafe_receiver_'+otherConnection+'_g1','c'.repeat(64)]);
+ await db.query('INSERT INTO vault.secrets VALUES($1,$2,$3),($4,$5,$6)',[secret,'techsafe_receiver_'+connection+'_g1','a'.repeat(64),otherSecret,'unrelated_fixture_secret','c'.repeat(64)]);
  await assert.rejects(db.query(`INSERT INTO techsafe_source.sandbox_receiver_credentials(connection_id,organization_id,generation,vault_secret_id)
   VALUES($1,$2,1,$3)`,[connection,otherOrg,secret]),/scope invalid/);
  await assert.rejects(db.query(`INSERT INTO techsafe_source.sandbox_receiver_credentials(connection_id,organization_id,generation,vault_secret_id)
@@ -51,7 +52,7 @@ try{
  await assert.rejects(db.query('DELETE FROM techsafe_source.sandbox_receiver_credentials'),/Revoke managed credentials/);
  await assert.rejects(db.query('DELETE FROM vault.secrets WHERE id=$1',[secret]),/foreign key constraint/);
  const prod=createVaultTechsafeSecretReader({pool,environment:'production',readEnvironmentSecret:environmentReader});
- assert.equal((await prod(scope)).token,'b'.repeat(64),'production environment behavior is unchanged');
+ assert.equal(await prod(scope),null,'managed sandbox record cannot fall through in production');
  const thirdConnection=id(10),thirdOrder=id(11);
  await db.query('INSERT INTO public.sales_orders VALUES($1)',[thirdOrder]);
  await db.query(`INSERT INTO techsafe_source.integration_connections(connection_id,sales_order_id,organization_id,proposal_id,status,enabled,dispatch_environment)
@@ -60,6 +61,15 @@ try{
  assert.deepEqual(Object.keys(metadata).sort(),['connectionId','environment','generation','organizationId','tokenSha256'].sort());
  assert.match(metadata.tokenSha256,/^[a-f0-9]{64}$/);
  assert.deepEqual((await db.query('SELECT techsafe_source.stage_sandbox_receiver_credential($1) AS metadata',[thirdConnection])).rows[0].metadata,metadata,'retry preserves the staged token');
+ await db.query("UPDATE techsafe_source.integration_connections SET dispatch_environment='production' WHERE connection_id=$1",[otherConnection]);
+ const productionScope={connectionId:otherConnection,organizationId:otherOrg,generation:1};
+ await assert.rejects(db.query("SELECT techsafe_source.stage_partner_receiver_credential($1,'sandbox')",[otherConnection]),/environment-bound/);
+ const productionMetadata=(await db.query("SELECT techsafe_source.stage_partner_receiver_credential($1,'production') AS metadata",[otherConnection])).rows[0].metadata;
+ assert.equal(productionMetadata.environment,'production');
+ assert.equal(await prod(productionScope),null);
+ await db.query("UPDATE techsafe_source.sandbox_receiver_credentials SET status='active' WHERE connection_id=$1",[otherConnection]);
+ assert.match((await prod(productionScope)).token,/^[a-f0-9]{64}$/);
+ assert.equal(await read(productionScope),null);
  const raw=(await db.query('SELECT secret FROM vault.secrets WHERE name=$1',['techsafe_receiver_'+thirdConnection+'_g1'])).rows[0].secret;
  assert.equal(JSON.stringify(metadata).includes(raw),false,'operator metadata never exposes the raw token');
  await db.query("UPDATE techsafe_source.sandbox_receiver_credentials SET status='revoked' WHERE connection_id=$1",[thirdConnection]);

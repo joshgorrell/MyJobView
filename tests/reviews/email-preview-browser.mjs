@@ -16,6 +16,7 @@ try {
     await previewPage.goto('http://127.0.0.1:5189/?email-preview=1');
     await previewPage.getByPlaceholder('Search customers').fill('Preview');
     await previewPage.getByRole('button',{name:/Preview Customer.*preview@example.com/}).click();
+    await previewPage.getByLabel('Opportunity Name (required for manual entry)').fill('Home theater');
     await previewPage.getByLabel('Review Title / Email Subject').fill('Home theater');
     await previewPage.getByRole('button',{name:'Preview Email',exact:true}).click();
     const dialog=previewPage.getByRole('dialog',{name:'Email Preview'});
@@ -28,7 +29,7 @@ try {
     assert.ok(bottom.y>=viewport.y&&bottom.y+bottom.height<=viewport.y+viewport.height,'Footer reachable at '+width);
     const button=await frame.getByRole('link',{name:'Share Your Feedback'}).boundingBox();
     assert.ok(button.y>=viewport.y&&button.y+button.height<=viewport.y+viewport.height,'Email button reachable');
-    const close=dialog.getByRole('button',{name:'Close',exact:true});const closeBounds=await close.boundingBox();
+    const close=dialog.getByRole('button',{name:'Close email preview',exact:true});const closeBounds=await close.boundingBox();
     assert.ok(closeBounds.y>=0&&closeBounds.y+closeBounds.height<=800,'Close remains visible');
     await close.click();assert.equal(await previewPage.getByRole('dialog',{name:'Email Preview'}).count(),0);
     await previewPage.close();

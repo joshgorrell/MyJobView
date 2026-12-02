@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { WorkOrderDetail } from './WorkOrderDetail';
+import './production-dashboard.css';
 import {
   Activity,
   CheckCircle,
@@ -436,14 +437,17 @@ export function ProductionManagerDashboard() {
   const hasAlerts = stats.pendingParts > 0 || stats.pendingQA > 0 || stats.jobsPastDue > 0;
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 [container-type:inline-size]">
       <div>
         <h1 className="text-2xl font-bold text-white">Production Dashboard</h1>
         <p className="text-gray-300">Real-time overview of all production activity</p>
       </div>
 
       {/* Stats Overview */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+      <section
+        aria-label="Production metrics"
+        className="production-dashboard-metrics grid grid-cols-2 gap-3"
+      >
         <StatCard
           icon={<Activity className="w-4 h-4 text-blue-500" />}
           label="Active Jobs"
@@ -506,7 +510,7 @@ export function ProductionManagerDashboard() {
           color="text-gray-700"
           bg="bg-gray-50"
         />
-      </div>
+      </section>
 
       {/* Alerts Banner */}
       {hasAlerts && (
@@ -529,13 +533,13 @@ export function ProductionManagerDashboard() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 gap-6 [@container(min-width:960px)]:grid-cols-3">
         {/* Left: Active Jobs + Parts */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="min-w-0 space-y-6 [@container(min-width:960px)]:col-span-2">
 
           {/* Active Jobs Board */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-            <div className="flex items-center justify-between mb-4">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Activity className="w-5 h-5 text-gray-600" />
                 <h2 className="text-lg font-bold text-gray-900">Active Jobs</h2>
@@ -546,7 +550,8 @@ export function ProductionManagerDashboard() {
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                aria-label="Active job status"
+                className="min-h-11 max-w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
               >
                 <option value="all">All Status</option>
                 <option value="pending">Pending</option>

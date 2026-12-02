@@ -22,3 +22,13 @@ export async function resolveFeedbackRecipient(db,organizationId,eventId) {
  const name=[contact.contact_name,contact.full_name,[contact.first_name,contact.last_name].filter(Boolean).join(' '),contact.company_name].find(v=>typeof v==='string'&&v.trim()&&!/[\r\n]/.test(v)) || 'Customer';
  return {eventId:event.id,timelineKey:event.timeline_key,sourceId:source.id,contactId:contact.id,email,customerName:name.trim()};
 }
+
+// Separate fail-closed consent gate for future timeline delivery. No transport.
+export async function resolveEligibleFeedbackRecipient(db,organizationId,eventId) {
+ const recipient=await resolveFeedbackRecipient(db,organizationId,eventId);
+ if(recipient.reason) return recipient;
+ const preference=await row(db,'feedback_recipient_preferences','opted_out',{organization_id:organizationId,contact_id:recipient.contactId});
+ if(preference?.opted_out===true) return {reason:'recipient_opted_out'};
+ if(preference?.opted_out!==false) return {reason:'recipient_consent_unverified'};
+ return recipient;
+}

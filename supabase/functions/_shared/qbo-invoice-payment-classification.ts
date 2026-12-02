@@ -1,0 +1,136 @@
+// Read-only classification for reconciliation previews; never authorizes a charge or ledger write.
+// Only unambiguous invoice-only Payment records are supported here. Credits, mixed links,
+// unapplied balances and corrections require separate reviewed accounting handling.
+type PaymentLine = { Amount?: unknown; LinkedTxn?: readonly { TxnType?: unknown; TxnId?: unknown }[] };
+type Payment = { TotalAmt?: unknown; UnappliedAmt?: unknown; Line?: readonly PaymentLine[] };
+const MAX_INVOICE_PAYMENT_CENTS = 9999999999; // deployed payments.amount numeric(10,2)
+
+type Result = { ok: true; allocations: { invoiceId: string; principalCents: number }[] } | { ok: false; reason: string };
+
+function cents(value: unknown): number | null {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
+  if (!match) return null;
+  const n = BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'));
+  return n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : null;
+}
+
+export function classifyInvoiceOnlyQboPayment(payment: Payment): Result {
+  const total = cents(payment.TotalAmt);
+  const unapplied = cents(payment.UnappliedAmt);
+  if (total === null || total <= 0 || unapplied !== 0) return { ok: false, reason: 'unsupported_total_or_unapplied' };
+  if (!Array.isArray(payment.Line) || !payment.Line.length) return { ok: false, reason: 'missing_lines' };
+  const totals = new Map<string, number>();
+  let sum = 0;
+  for (const line of payment.Line) {
+    const links = line?.LinkedTxn;
+    const amount = cents(line?.Amount);
+    if (!Array.isArray(links) || links.length !== 1 || links[0]?.TxnType !== 'Invoice'
+      || typeof links[0].TxnId !== 'string' || !links[0].TxnId.trim() || amount === null || amount <= 0)
+      return { ok: false, reason: 'ambiguous_or_unsupported_line' };
+    const id = links[0].TxnId;
+    sum += amount;
+    if (!Number.isSafeInteger(sum)) return { ok: false, reason: 'amount_overflow' };
+    const allocated = (totals.get(id) ?? 0) + amount;
+    if (allocated > MAX_INVOICE_PAYMENT_CENTS) return { ok: false, reason: 'invoice_allocation_out_of_range' };
+    totals.set(id, allocated);
+  }
+  if (sum !== total) return { ok: false, reason: 'total_mismatch' };
+  return { ok: true, allocations: Array.from(totals, ([invoiceId, principalCents]) => ({ invoiceId, principalCents })) };
+}
+
+type LocalAllocation = { qboInvoiceId: string; amount: unknown; convenienceFeeAmount?: unknown };
+type Reconciliation = { status: 'matched' | 'missing' | 'mismatch' | 'unsupported'; differences: { invoiceId: string; expectedPrincipalCents: number; recordedPrincipalCents: number }[] };
+
+/** Compare already scoped/mapped ledger records against provider principal. No mutation. */
+export function compareQboInvoicePayment(payment: Payment, localRows: readonly LocalAllocation[]): Reconciliation {
+  const classified = classifyInvoiceOnlyQboPayment(payment);
+  if (!classified.ok) return { status: 'unsupported', differences: [] };
+  const expected = new Map(classified.allocations.map(row => [row.invoiceId, row.principalCents]));
+  const actual = new Map<string, number>();
+  for (const row of localRows) {
+    const gross = cents(row.amount);
+    const fee = cents(row.convenienceFeeAmount ?? 0);
+    if (typeof row.qboInvoiceId !== 'string' || !row.qboInvoiceId.trim()
+      || gross === null || fee === null || gross <= fee || actual.has(row.qboInvoiceId))
+      return { status: 'unsupported', differences: [] };
+    actual.set(row.qboInvoiceId, gross - fee);
+  }
+  const differences = Array.from(new Set([...expected.keys(), ...actual.keys()])).flatMap(invoiceId => {
+    const expectedPrincipalCents = expected.get(invoiceId) ?? 0;
+    const recordedPrincipalCents = actual.get(invoiceId) ?? 0;
+    return expectedPrincipalCents === recordedPrincipalCents ? [] : [{ invoiceId, expectedPrincipalCents, recordedPrincipalCents }];
+  });
+  return { status: differences.length === 0 ? 'matched' : localRows.length === 0 ? 'missing' : 'mismatch', differences };
+}
+
+/** Validate provider identity and date before starting any allocation writes. */
+export function validQboPaymentIdentity(id: unknown, date: unknown): boolean {
+  if (!(typeof id === 'string' && id.trim() === id && id.length > 0)
+    && !(typeof id === 'number' && Number.isSafeInteger(id) && id > 0)) return false;
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000-')) return false;
+  const parsed = new Date(date + 'T00:00:00.000Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+/** Invoice ledger import payload. Provider accounting principal is not proof of a collected fee. */
+export function buildQboInvoicePaymentRow(input: {
+  organizationId: string; invoiceId: string; qboPaymentId: string; amount: unknown; date: string; reference?: string | null;
+}) {
+  const principal = cents(input.amount);
+  if (!input.organizationId || !input.invoiceId || !validQboPaymentIdentity(input.qboPaymentId, input.date) || principal === null || principal <= 0 || principal > MAX_INVOICE_PAYMENT_CENTS) throw new Error('Invalid QuickBooks invoice payment');
+  return {
+    organization_id: input.organizationId,
+    company_id: input.organizationId,
+    invoice_id: input.invoiceId,
+    qbo_payment_id: input.qboPaymentId,
+    payment_date: input.date,
+    amount: principal / 100,
+    convenience_fee_amount: 0,
+    payment_method: 'qbo_payments',
+    payment_processor: null,
+    reference_number: input.reference ?? null,
+  };
+}
+
+type ExistingInvoiceAllocation = { id: string; amount: unknown; convenience_fee_amount?: unknown };
+/** A repeat is safe only if recorded principal agrees exactly; never rewrite historical fees. */
+export function qboPrincipalMatches(row: ExistingInvoiceAllocation, amount: unknown): boolean {
+  const gross = cents(row.amount);
+  const fee = cents(row.convenience_fee_amount ?? 0);
+  const provider = cents(amount);
+  return gross !== null && fee !== null && provider !== null && provider > 0 && gross > fee && gross - fee === provider;
+}
+
+export async function ensureQboInvoiceAllocation(
+  amount: unknown,
+  lookup: () => Promise<ExistingInvoiceAllocation | null>,
+  insert: () => Promise<{ id: string | null; conflict: boolean }>
+): Promise<{ id: string; inserted: boolean }> {
+  const matching = (row: ExistingInvoiceAllocation | null) => {
+    if (!row || !qboPrincipalMatches(row, amount)) throw new Error('Payment allocation requires reconciliation review');
+    return { id: row.id, inserted: false };
+  };
+  const existing = await lookup();
+  if (existing) return matching(existing);
+  const created = await insert();
+  if (created.conflict) return matching(await lookup());
+  if (!created.id) throw new Error('Payment allocation not recorded');
+  return { id: created.id, inserted: true };
+}
+
+/** Compare monetary snapshots without overwriting local ledger-derived balances or workflow status. */
+export function compareQboInvoiceBalance(
+  provider: { TotalAmt?: unknown; Balance?: unknown },
+  local: { total: unknown; amount_due: unknown; amount_paid: unknown }
+): 'matched' | 'mismatch' | 'unsupported' {
+  const providerTotal = cents(provider.TotalAmt);
+  const providerDue = cents(provider.Balance);
+  const localTotal = cents(local.total);
+  const localDue = cents(local.amount_due);
+  const localPaid = cents(local.amount_paid);
+  if (providerTotal === null || providerDue === null || localTotal === null || localDue === null || localPaid === null
+    || providerDue > providerTotal || localDue > localTotal || localPaid > localTotal || localTotal - localDue !== localPaid)
+    return 'unsupported';
+  return providerTotal === localTotal && providerDue === localDue ? 'matched' : 'mismatch';
+}

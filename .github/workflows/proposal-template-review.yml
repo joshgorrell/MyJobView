@@ -10,7 +10,12 @@ on:
       - 'supabase/functions/_shared/proposalLineAmounts.ts'
       - 'supabase/migrations/*proposal_template*'
       - 'tests/proposal-templates/**'
-      - 'tests/proposals/promise.mjs'
+      - 'tests/proposals/**'
+      - 'supabase/migrations/*proposal*display*'
+      - 'supabase/functions/manage-proposal-share-link/**'
+      - 'supabase/functions/view-shared-proposal/**'
+      - 'src/components/Portal/SharedProposalPage.tsx'
+      - 'src/lib/proposalDocument.ts'
       - '.github/workflows/proposal-template-review.yml'
   workflow_dispatch:
 permissions:
@@ -40,6 +45,11 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Proposal submission and delivery contracts
+        run: |
+          node tests/proposals/submission-modal-contract.mjs
+          node tests/proposals/preview-display-fields.mjs
+          node tests/proposals/share-eligibility-parity.mjs
       - run: npm run typecheck
       - run: npm run build
       - name: Check Deno edge function
@@ -54,3 +64,5 @@ jobs:
           node --input-type=module -e 'import { chromium } from "playwright"; const browser = await chromium.launch(); await browser.close();'
       - run: npm run test:proposal-templates:browser
       - run: node tests/proposals/preview-browser.mjs
+
+      - run: node tests/proposals/live-preview-browser.mjs

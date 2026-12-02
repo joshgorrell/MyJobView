@@ -259,6 +259,8 @@ export function TechMap() {
 
   async function loadApiKey() {
     try {
+      const platformKey = import.meta.env.VITE_GOOGLE_MAPS_BROWSER_KEY?.trim();
+      if (platformKey) { setApiKey(platformKey); return; }
       const { data, error } = await supabase
         .from('company_settings')
         .select('google_maps_api_key')
@@ -270,7 +272,7 @@ export function TechMap() {
         setApiKey(data.google_maps_api_key);
       } else {
         console.warn('No Google Maps API key found in settings');
-        setMapError('Google Maps is not configured for this dealer.');
+        setMapError('Google Maps is currently unavailable.');
       }
     } catch (error) {
       console.error('Error loading API key:', error);
@@ -295,7 +297,7 @@ export function TechMap() {
     }
 
     const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=geometry`;
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=geometry,places`;
     script.async = true;
     script.defer = true;
     script.onload = () => {

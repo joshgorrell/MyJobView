@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, MapPin, Plus, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -33,6 +34,7 @@ interface CustomerLocationSelectorProps {
   onChange: (location: CustomerLocation | null) => void;
   compact?: boolean;
   allowCreate?: boolean;
+  autoSelectDefault?: boolean;
 }
 
 const typeOptions: { value: CustomerLocationType; label: string }[] = [
@@ -67,7 +69,7 @@ function typeLabel(value: CustomerLocationType | null) {
   return typeOptions.find(option => option.value === value)?.label || '';
 }
 
-export function CustomerLocationSelector({ customerContactId, value, onChange, compact = false, allowCreate = true }: CustomerLocationSelectorProps) {
+export function CustomerLocationSelector({ customerContactId, value, onChange, compact = false, allowCreate = true, autoSelectDefault = true }: CustomerLocationSelectorProps) {
   const { profile } = useAuth();
   const [locations, setLocations] = useState<CustomerLocation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,7 +97,7 @@ export function CustomerLocationSelector({ customerContactId, value, onChange, c
       if (loadError) throw loadError;
       const next = (data || []) as CustomerLocation[];
       setLocations(next);
-      if (!value) {
+      if (!value && autoSelectDefault) {
         const defaultLocation = next.find(location => location.is_default);
         if (defaultLocation) onChange(defaultLocation);
       }
@@ -208,7 +210,7 @@ export function CustomerLocationSelector({ customerContactId, value, onChange, c
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <label className="sm:col-span-2"><span className="mb-0.5 block text-xs font-semibold text-gray-300">Location / Property Name *</span><input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Topeka House, Downtown Loft, Alumni Center…" className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" /></label>
               <label><span className="mb-0.5 block text-xs font-semibold text-gray-300">Type</span><select value={form.location_type} onChange={e => setForm(f => ({ ...f, location_type: e.target.value as '' | CustomerLocationType }))} className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white"><option value="">Not specified</option>{typeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-              <label className="sm:col-span-2"><span className="mb-0.5 block text-xs font-semibold text-gray-300">Street Address</span><input value={form.street_address} onChange={e => setForm(f => ({ ...f, street_address: e.target.value }))} className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" /></label>
+              <label className="sm:col-span-2"><span className="mb-0.5 block text-xs font-semibold text-gray-300">Street Address</span><AddressAutocomplete value={form.street_address} onChange={(address, components) => setForm(f => ({ ...f, street_address: address, ...(components ? { city: components.city ?? f.city, state: components.state ?? f.state, zip_code: components.zip ?? f.zip_code } : {}) }))} className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" /></label>
               <label className="sm:col-span-2"><span className="mb-0.5 block text-xs font-semibold text-gray-300">Address Line 2</span><input value={form.address_line_2} onChange={e => setForm(f => ({ ...f, address_line_2: e.target.value }))} className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" /></label>
               <label><span className="mb-0.5 block text-xs font-semibold text-gray-300">City</span><input value={form.city} onChange={e => setForm(f => ({ ...f, city: e.target.value }))} className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" /></label>
               <div className="grid grid-cols-2 gap-2"><label><span className="mb-0.5 block text-xs font-semibold text-gray-300">State</span><input value={form.state} onChange={e => setForm(f => ({ ...f, state: e.target.value }))} className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" /></label><label><span className="mb-0.5 block text-xs font-semibold text-gray-300">ZIP</span><input value={form.zip_code} onChange={e => setForm(f => ({ ...f, zip_code: e.target.value }))} className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" /></label></div>

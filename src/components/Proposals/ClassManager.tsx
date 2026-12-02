@@ -1,6 +1,7 @@
 import { requestConfirmation } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import { createProposalClass } from './proposalClasses';
 import { Plus, Trash2, GripVertical, Save } from 'lucide-react';
 
 interface ProposalClass {
@@ -41,18 +42,7 @@ export default function ClassManager() {
 
   async function addClass() {
     try {
-      const { data, error } = await supabase
-        .from('proposal_classes')
-        .insert({
-          name: 'New Class',
-          color: '#3B82F6',
-          sort_order: classes.length,
-          is_active: true
-        })
-        .select()
-        .single();
-
-      if (error) throw error;
+      const data = await createProposalClass('New Class', classes.length);
       setClasses([...classes, data]);
       setEditingId(data.id);
       setShowNewForm(false);

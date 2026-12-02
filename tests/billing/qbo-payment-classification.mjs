@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { classifyInvoiceOnlyQboPayment as classify } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const line = (Amount, TxnId, TxnType='Invoice') => ({Amount,LinkedTxn:[{TxnId,TxnType}]});
+const payment=(TotalAmt,Line,UnappliedAmt=0)=>({TotalAmt,UnappliedAmt,Line});
+assert.deepEqual(classify(payment(30,[line(10,'1'),line(20,'2')])),{ok:true,allocations:[{invoiceId:'1',principalCents:1000},{invoiceId:'2',principalCents:2000}]});
+assert.deepEqual(classify(payment('0.30',[line('0.10','1'),line('0.20','1')])),{ok:true,allocations:[{invoiceId:'1',principalCents:30}]});
+for(const input of [
+  payment(30,[{Amount:30,LinkedTxn:[{TxnId:'1',TxnType:'Invoice'},{TxnId:'2',TxnType:'Invoice'}]}]),
+  payment(30,[line(30,'1','CreditMemo')]),payment(30,[line(29,'1')]),payment(30,[line(20,'1')],10),
+  payment(30,[line(30.001,'1')]),payment(30,[line(-30,'1')]),payment(30,[]),payment(30,[line(30,'')]),
+  {TotalAmt:30,Line:[line(30,'1')]},
+]) assert.equal(classify(input).ok,false);
+console.log('QuickBooks invoice-only allocation classification checks passed');
+
+import { compareQboInvoicePayment as compare } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const external = payment(30,[line(10,'1'),line(20,'2')]);
+const matching = [{qboInvoiceId:'1',amount:'10.30',convenienceFeeAmount:'0.30'},{qboInvoiceId:'2',amount:'20.60',convenienceFeeAmount:'0.60'}];
+assert.deepEqual(compare(external,matching),{status:'matched',differences:[]});
+assert.deepEqual(compare(external,[]),{status:'missing',differences:[{invoiceId:'1',expectedPrincipalCents:1000,recordedPrincipalCents:0},{invoiceId:'2',expectedPrincipalCents:2000,recordedPrincipalCents:0}]});
+assert.deepEqual(compare(external,[matching[0],{qboInvoiceId:'2',amount:21}]),{status:'mismatch',differences:[{invoiceId:'2',expectedPrincipalCents:2000,recordedPrincipalCents:2100}]});
+assert.equal(compare(external,[...matching,matching[0]]).status,'unsupported');
+assert.equal(compare(external,[{qboInvoiceId:'1',amount:10,convenienceFeeAmount:11}]).status,'unsupported');
+assert.equal(compare(external,[{qboInvoiceId:'3',amount:30}]).status,'mismatch');
+assert.equal(compare(payment(30,[line(30,'1','CreditMemo')]),matching).status,'unsupported');
+console.log('Read-only QBO ledger comparison checks passed');
+
+import { buildQboInvoicePaymentRow as buildRow } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const row=buildRow({organizationId:'dealer-a',invoiceId:'inv-a',qboPaymentId:'123',amount:'100.25',date:'2026-11-29'});
+assert.deepEqual(row,{organization_id:'dealer-a',company_id:'dealer-a',invoice_id:'inv-a',qbo_payment_id:'123',payment_date:'2026-11-29',amount:100.25,convenience_fee_amount:0,payment_method:'qbo_payments',payment_processor:null,reference_number:null});
+for(const amount of [0,-1,Infinity,'1.001',null])assert.throws(()=>buildRow({organizationId:'dealer-a',invoiceId:'inv-a',qboPaymentId:'123',amount,date:'2026-11-29'}));
+console.log('QuickBooks invoice ledger payload checks passed');
+
+import { readFileSync } from 'node:fs';
+const webhook = readFileSync(new URL('../../supabase/functions/quickbooks-payment-webhook/index.ts',import.meta.url),'utf8');
+assert.match(webhook,/processPaymentEvent\(supabase, connection, entityId, recordedEvent\.id\)/);
+assert.match(webhook,/processInvoiceEvent\(supabase, connection, entityId, recordedEvent\.id\)/);
+const statusWriter=webhook.slice(webhook.indexOf('async function markEventProcessed('));
+assert.match(statusWriter,/\.eq\('id', eventRowId\)/);
+assert.match(statusWriter,/\.eq\('organization_id', orgId\)/);
+assert.doesNotMatch(statusWriter,/\.order\(|\.eq\('entity_id'/);
+assert.match(webhook,/recordedEvent\.id, 'failed', 'Processing failed/);
+console.log('Webhook event status ownership source contract checks passed');
+
+import { ensureQboInvoiceAllocation as ensure } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const recorded={id:'row-1',amount:'103.00',convenience_fee_amount:'3.00'};
+let inserts=0;
+assert.deepEqual(await ensure(100,async()=>recorded,async()=>{inserts++;return {id:'new',conflict:false}}),{id:'row-1',inserted:false});
+assert.equal(inserts,0);
+await assert.rejects(ensure(101,async()=>recorded,async()=>{throw Error('must not insert')}),/reconciliation review/);
+let lookups=0;
+assert.deepEqual(await ensure(100,async()=>++lookups===1?null:recorded,async()=>({id:null,conflict:true})),{id:'row-1',inserted:false});
+await assert.rejects(ensure(101,async()=>null,async()=>({id:null,conflict:true})),/reconciliation review/);
+assert.deepEqual(await ensure(100,async()=>null,async()=>({id:'new',conflict:false})),{id:'new',inserted:true});
+console.log('QBO allocation repeat and conflict checks passed');
+
+assert.deepEqual(compare(external,[matching[0]]),{status:'mismatch',differences:[{invoiceId:'2',expectedPrincipalCents:2000,recordedPrincipalCents:0}]});
+const mappedReplay=webhook.slice(webhook.indexOf('const existingPaymentId ='),webhook.indexOf('for (const allocation of classified.allocations)'));
+assert.match(mappedReplay,/compareQboInvoicePayment\(payment, mapped\)/);
+assert.match(mappedReplay,/verification\.status === 'matched' \? 'processed' : 'failed'/);
+assert.match(mappedReplay,/\.eq\('organization_id', connection\.organization_id\)/);
+console.log('Mapped multi-invoice payment verification checks passed');
+
+import { compareQboInvoiceBalance as compareBalance } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.equal(compareBalance({TotalAmt:'100.00',Balance:'75.00'},{total:100,amount_due:75,amount_paid:25}),'matched');
+assert.equal(compareBalance({TotalAmt:100,Balance:0},{total:100,amount_due:0,amount_paid:100}),'matched');
+assert.equal(compareBalance({TotalAmt:100,Balance:75},{total:100,amount_due:80,amount_paid:20}),'mismatch');
+assert.equal(compareBalance({TotalAmt:110,Balance:75},{total:100,amount_due:75,amount_paid:25}),'mismatch');
+assert.equal(compareBalance({TotalAmt:100},{total:100,amount_due:0,amount_paid:100}),'unsupported');
+assert.equal(compareBalance({TotalAmt:100,Balance:75},{total:100,amount_due:75,amount_paid:30}),'unsupported');
+assert.equal(compareBalance({TotalAmt:100,Balance:-1},{total:100,amount_due:0,amount_paid:100}),'unsupported');
+console.log('QBO balance snapshot comparison checks passed');
+
+assert.equal(classify(payment('100000000.00',[line('100000000.00','1')])).ok,false);
+assert.equal(classify(payment('100000000.00',[line('99999999.99','1'),line('0.01','1')])).ok,false);
+assert.equal(classify(payment('100000000.00',[line('99999999.99','1'),line('0.01','2')])).ok,true);
+assert.equal(buildRow({organizationId:'a',invoiceId:'i',qboPaymentId:'p',amount:'99999999.99',date:'2026-11-29'}).amount,99999999.99);
+assert.throws(()=>buildRow({organizationId:'a',invoiceId:'i',qboPaymentId:'p',amount:'100000000.00',date:'2026-11-29'}));
+console.log('QBO per-invoice ledger capacity checks passed');
+
+const syncSource=readFileSync(new URL('../../supabase/functions/quickbooks-sync-payments/index.ts',import.meta.url),'utf8');
+const syncPreflight=syncSource.slice(syncSource.indexOf('const mappedAllocations:'),syncSource.indexOf('for (const { invoiceId, qboInvoiceId, amount } of mappedAllocations)'));
+assert.match(syncPreflight,/if \(!invoice\) throw new Error\('Payment invoice mapping requires reconciliation review'\)/);
+assert.match(syncPreflight,/\.eq\('organization_id', organizationId\)/);
+assert.match(syncPreflight,/\.eq\('contact_id', contact.id\)/);
+assert.doesNotMatch(syncPreflight,/\.insert\(|\.update\(|ensureQboInvoiceAllocation/);
+assert.match(webhook,/if \(!invoice\) throw new Error\('Payment invoice mapping requires reconciliation review'\)/);
+console.log('QBO invoice mapping preflight and incomplete import checks passed');
+
+import { validQboPaymentIdentity as validIdentity } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.equal(validIdentity('123','2024-02-29'),true);
+assert.equal(validIdentity(123,'2026-12-01'),true);
+for(const id of [null,undefined,'','  ',' 123',{},0,1.2]) assert.equal(validIdentity(id,'2026-12-01'),false);
+for(const date of ['2026-02-29','2026-04-31','2026-13-01','0000-01-01','2026-1-1',null]) assert.equal(validIdentity('123',date),false);
+assert.throws(()=>buildRow({organizationId:'a',invoiceId:'i',qboPaymentId:'123',amount:1,date:'2026-02-29'}));
+assert.match(webhook,/if \(!validQboPaymentIdentity\(payment.Id, payment.TxnDate\)\)/);
+assert.match(syncSource,/if \(!validQboPaymentIdentity\(payment.Id, payment.TxnDate\)\)/);
+console.log('QBO payment identity and calendar date checks passed');
+
+const pendingSync=syncSource.slice(syncSource.indexOf('async function processPendingPayment('),syncSource.indexOf('function jsonResponse('));
+assert.match(pendingSync,/\.from\('pending_payments'\)\s*\.select\('\*'\)\s*\.eq\('organization_id', organizationId\)/);
+assert.match(pendingSync,/if \(pendingError\) throw pendingError/);
+console.log('Dealer-scoped pending payment lookup checks passed');
+
+for(const errorName of ['existingError','insertError','subscriptionError','contractError','completionError']) assert.match(pendingSync,new RegExp('if \\('+errorName+'\\) throw '+errorName));
+assert.match(pendingSync,/\.eq\('subscription_id', pendingPayment.related_id\)/);
+assert.match(pendingSync,/\.eq\('contact_id', contactId\)/);
+assert.match(pendingSync,/Pending payment type requires reconciliation review/);
+console.log('Pending payment downstream error propagation checks passed');

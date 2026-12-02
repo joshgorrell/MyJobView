@@ -310,6 +310,17 @@ Deno.serve(async (req: Request) => {
               totalErrors++;
               continue;
             }
+            // Archive after acceptance; archive errors must not retry the email.
+            try {
+              const receipt = await emailResponse.json();
+              if (typeof receipt.id !== 'string' || !receipt.id) throw new Error('Missing provider receipt');
+              const { error: archiveError } = await supabaseAdmin.from('feedback_sent_email_snapshots').insert({
+                organization_id: orgId, source_type: 'google_review', source_id: row.id,
+                recipient: recipientEmail, subject, html_body: emailHtml, provider_message_id: receipt.id, is_follow_up: true,
+              });
+              if (archiveError && archiveError.code !== '23505') throw archiveError;
+            } catch { console.error('Follow-up accepted but archive unavailable', row.id); }
+
           } else {
             throw new Error('Email service is not configured: RESEND_API_KEY is missing.');
           }
@@ -384,6 +395,17 @@ Deno.serve(async (req: Request) => {
               totalErrors++;
               continue;
             }
+            // Archive after acceptance; archive errors must not retry the email.
+            try {
+              const receipt = await emailResponse.json();
+              if (typeof receipt.id !== 'string' || !receipt.id) throw new Error('Missing provider receipt');
+              const { error: archiveError } = await supabaseAdmin.from('feedback_sent_email_snapshots').insert({
+                organization_id: orgId, source_type: 'satisfaction', source_id: row.id,
+                recipient: row.customer_email, subject, html_body: emailHtml, provider_message_id: receipt.id, is_follow_up: true,
+              });
+              if (archiveError && archiveError.code !== '23505') throw archiveError;
+            } catch { console.error('Follow-up accepted but archive unavailable', row.id); }
+
           } else {
             throw new Error('Email service is not configured: RESEND_API_KEY is missing.');
           }
@@ -471,6 +493,17 @@ Deno.serve(async (req: Request) => {
                 totalErrors++;
                 continue;
               }
+            // Archive after acceptance; archive errors must not retry the email.
+            try {
+              const receipt = await emailResponse.json();
+              if (typeof receipt.id !== 'string' || !receipt.id) throw new Error('Missing provider receipt');
+              const { error: archiveError } = await supabaseAdmin.from('feedback_sent_email_snapshots').insert({
+                organization_id: orgId, source_type: 'proposal_check', source_id: row.id,
+                recipient: row.recipient_email, subject, html_body: html, provider_message_id: receipt.id, is_follow_up: true,
+              });
+              if (archiveError && archiveError.code !== '23505') throw archiveError;
+            } catch { console.error('Follow-up accepted but archive unavailable', row.id); }
+
             } else {
               throw new Error('Email service is not configured: RESEND_API_KEY is missing.');
             }

@@ -45,18 +45,11 @@ export async function reverseGeocode(
   longitude: number
 ): Promise<ReverseGeocodeResult> {
   try {
-    const { data: settings, error: settingsError } = await supabase
-      .from('company_settings')
-      .select('google_maps_api_key')
-      .maybeSingle();
-
-    if (settingsError || !settings?.google_maps_api_key) {
-      return { address: null, components: null, error: 'API key not configured' };
-    }
-
-    const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${settings.google_maps_api_key}`;
-    const response = await fetch(url);
-    const data = await response.json();
+    const { data, error } = await supabase.functions.invoke(
+      `google-maps-proxy?endpoint=geocode&latlng=${encodeURIComponent(`${latitude},${longitude}`)}`,
+      { method: 'GET' }
+    );
+    if (error || !data) return { address: null, components: null, error: 'Geocoding unavailable' };
 
     if (data.status !== 'OK' || !data.results || data.results.length === 0) {
       return { address: null, components: null, error: data.status };

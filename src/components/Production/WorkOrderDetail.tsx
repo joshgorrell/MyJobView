@@ -9,7 +9,7 @@ import Flow from '../Flow/Flow';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { ArrowLeft, CreditCard as Edit2, Save, X, Plus, Clock, Calendar, User, Package, CheckSquare, FileText, Camera, Wrench, Award, UserPlus, Archive, ArchiveRestore, Link, Copy, History, Phone, PhoneOff, MapPin, Navigation, Repeat } from 'lucide-react';
+import { ArrowLeft, CreditCard as Edit2, Save, X, Plus, Clock, Calendar, User, Package, CheckSquare, FileText, Camera, Wrench, Award, UserPlus, Archive, ArchiveRestore, Link, Copy, History, Phone, PhoneOff, MapPin, Navigation, Repeat, Trash2 } from 'lucide-react';
 import ConfirmModal from '../ui/ConfirmModal';
 import { useAuth } from '../../contexts/AuthContext';
 import { PartRequestForm } from './PartRequestForm';
@@ -226,6 +226,16 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
   const [vipRefreshKey, setVipRefreshKey] = useState(0);
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
+  const [deleteEligible, setDeleteEligible] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setDeleteEligible(false);
+    void (async () => {
+      const { data, error } = await supabase.rpc('can_delete_unused_work_order', { p_work_order_id: workOrderId });
+      if (active) setDeleteEligible(!error && data === true);
+    })();
+    return () => { active = false; };
+  }, [workOrderId, workOrder, timeEntries, partsUsed, materials, jobPhotos, partRequests]);
   const [linkedWorkOrders, setLinkedWorkOrders] = useState<any[]>([]);
   const [availableWorkOrders, setAvailableWorkOrders] = useState<any[]>([]);
   const [technicians, setTechnicians] = useState<any[]>([]);
@@ -581,6 +591,19 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
   }
 
 
+  async function handleDelete() {
+    setConfirmModal({
+      title: 'Delete Work Order',
+      message: 'Permanently delete this unused work order? Work orders with activity or billing history cannot be deleted.',
+      onConfirm: async () => {
+        const { error } = await supabase.rpc('remove_work_order_from_schedule', { p_work_order_id: workOrderId });
+        if (error) { notify(error.message, { theme: 'blue', tone: 'error' }); return; }
+        notify('Work order deleted.', { theme: 'blue', tone: 'success' });
+        onBack();
+      }
+    });
+  }
+
   async function handleArchive() {
     if (!profile || !workOrder) return;
 
@@ -879,6 +902,11 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
                 <Copy className="w-4 h-4" />
               </button>
             </>
+          )}
+          {canArchive && !editing && deleteEligible && (
+            <button onClick={handleDelete} className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-red-700 border border-red-200 rounded-lg hover:bg-red-50">
+              <Trash2 className="w-4 h-4" /> Delete
+            </button>
           )}
           {canArchive && !editing && (
             <button
@@ -1951,10 +1979,11 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
       )}
 
       {showDuplicateModal && <ScheduleWorkOrderModal title="Duplicate work order" organizationId={profile?.organization_id}
-        technicians={technicians.filter(t => t.id !== workOrder.assigned_to)}
+        technicians={technicians}
+        duplicateDetails={{ hours: workOrder.estimated_hours || 1, description: workOrder.description || '' }}
         initialSchedule={{ date: workOrder.scheduled_date || '', start: workOrder.scheduled_start_time?.slice(0, 5) || '', end: workOrder.scheduled_end_time?.slice(0, 5) || '' }}
-        onClose={() => setShowDuplicateModal(false)} onSave={async (schedule, technicianId, requestId) => {
-          const { error } = await supabase.rpc('create_scheduled_work_order_copy', { p_source_id: workOrderId, p_request_id: requestId, p_tech_id: technicianId, p_date: schedule.date, p_start: schedule.start, p_end: schedule.end });
+        onClose={() => setShowDuplicateModal(false)} onSave={async (schedule, technicianId, requestId, details) => {
+          const { error } = await supabase.rpc('create_scheduled_work_order_copy', { p_source_id: workOrderId, p_request_id: requestId, p_tech_id: technicianId, p_date: schedule.date, p_start: schedule.start, p_end: schedule.end, p_estimated_hours: details?.hours, p_description: details?.description });
           if (error) throw new Error(error.message);
           await loadWorkOrderData();
         }} />}

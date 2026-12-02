@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+const db=new PGlite();
+await db.exec('create table public.payments(organization_id text not null, invoice_id text not null, amount numeric not null)');
+await db.exec("insert into payments values ('a','i1',10),('a','i1',10)");
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261129180000_manual_payment_batch_identity.sql',import.meta.url),'utf8'));
+const batch='00000000-0000-4000-8000-000000000001', other='00000000-0000-4000-8000-000000000002';
+const insert=(org,invoice,amount,id)=>db.query('insert into payments(organization_id,invoice_id,amount,manual_payment_batch_id) values ($1,$2,$3,$4)',[org,invoice,amount,id]);
+await insert('a','i1',10,batch);
+await insert('a','i2',20,batch);
+await insert('b','i1',10,batch);
+await insert('a','i1',10,other);
+await assert.rejects(insert('a','i1',10,batch),/duplicate key/);
+await assert.rejects(insert('a','i1',99,batch),/duplicate key/);
+assert.equal((await db.query('select count(*)::int n from payments')).rows[0].n,6);
+await db.close();
+console.log('Manual payment batch identity SQL regression passed');

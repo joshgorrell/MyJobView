@@ -1,3 +1,4 @@
+import { validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
   corsHeaders,
@@ -107,78 +108,60 @@ async function syncPaymentData(
 ): Promise<{ success: boolean; error?: string }> {
   const qboPaymentId = String(payment.Id);
   try {
+    if (!validQboPaymentIdentity(payment.Id, payment.TxnDate)) throw new Error('Invalid provider payment identity or date');
     const customerId = payment.CustomerRef?.value;
-    const { data: contact } = await supabase
+    const { data: contact, error: contactError } = await supabase
       .from('contacts')
       .select('id')
       .eq('organization_id', organizationId)
       .eq('qbo_customer_id', customerId)
       .maybeSingle();
 
+    if (contactError) throw contactError;
     if (!contact) {
       await logSyncOperation(supabase, organizationId, 'from_quickbooks', 'sync', 'payment', null, qboPaymentId, 'success', null, { reason: 'Contact not found' });
       return { success: true };
     }
 
-    let linked = 0;
-    for (const line of payment.Line || []) {
-      for (const transaction of line.LinkedTxn || []) {
-        if (transaction.TxnType !== 'Invoice') continue;
-        const qboInvoiceId = String(transaction.TxnId);
-        const amount = Number(line.Amount || 0);
+    const classified = classifyInvoiceOnlyQboPayment(payment);
+    if (!classified.ok) throw new Error(`Payment requires allocation review: ${classified.reason}`);
+    const mappedAllocations: { invoiceId: string; qboInvoiceId: string; amount: number }[] = [];
+    for (const allocation of classified.allocations) {
+        const qboInvoiceId = allocation.invoiceId;
+        const amount = allocation.principalCents / 100;
 
-        const { data: invoice } = await supabase
+        const { data: invoice, error: invoiceError } = await supabase
           .from('invoices')
           .select('id')
           .eq('organization_id', organizationId)
           .eq('qbo_invoice_id', qboInvoiceId)
+          .eq('contact_id', contact.id)
           .maybeSingle();
 
-        if (!invoice) continue;
+        if (invoiceError) throw invoiceError;
+        if (!invoice) throw new Error('Payment invoice mapping requires reconciliation review');
+        mappedAllocations.push({ invoiceId: invoice.id, qboInvoiceId, amount });
+    }
 
-        const { data: existingPayment } = await supabase
-          .from('payments')
-          .select('id')
-          .eq('invoice_id', invoice.id)
-          .eq('qbo_payment_id', qboPaymentId)
-          .maybeSingle();
+    let linked = 0;
+    for (const { invoiceId, qboInvoiceId, amount } of mappedAllocations) {
+        const recorded = await ensureQboInvoiceAllocation(amount, async () => {
+          const { data, error } = await supabase.from('payments').select('id, amount, convenience_fee_amount')
+            .eq('organization_id', organizationId).eq('invoice_id', invoiceId).eq('qbo_payment_id', qboPaymentId).maybeSingle();
+          if (error) throw error;
+          return data;
+        }, async () => {
+          const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
+            organizationId, invoiceId: invoiceId, qboPaymentId, amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
+          })).select('id').maybeSingle();
+          if (error && error.code !== '23505') throw error;
+          return { id: data?.id ?? null, conflict: error?.code === '23505' };
+        });
+        if (recorded.inserted) await upsertEntityMapping(supabase, organizationId, 'payment', recorded.id, qboPaymentId, payment.SyncToken);
 
-        if (existingPayment) {
-          await supabase
-            .from('payments')
-            .update({
-              amount,
-              payment_date: payment.TxnDate,
-              payment_method: payment.PaymentMethodRef?.name || 'QuickBooks',
-              reference_number: payment.PaymentRefNum,
-            })
-            .eq('id', existingPayment.id)
-            .eq('invoice_id', invoice.id);
-        } else {
-          const { data: insertedPayment, error: paymentError } = await supabase
-            .from('payments')
-            .insert({
-              invoice_id: invoice.id,
-              contact_id: contact.id,
-              amount,
-              payment_date: payment.TxnDate,
-              payment_method: payment.PaymentMethodRef?.name || 'QuickBooks',
-              qbo_payment_id: qboPaymentId,
-              reference_number: payment.PaymentRefNum,
-            })
-            .select('id')
-            .maybeSingle();
-
-          if (paymentError) throw paymentError;
-          if (insertedPayment) {
-            await upsertEntityMapping(supabase, organizationId, 'payment', insertedPayment.id, qboPaymentId, payment.SyncToken);
-          }
-        }
-
-        await reconcileInvoiceBalance(supabase, connection, organizationId, invoice.id, qboInvoiceId);
+        await reconcileInvoiceBalance(supabase, connection, organizationId, invoiceId, qboInvoiceId);
         await processPendingPayment(supabase, organizationId, contact.id, qboInvoiceId, payment, amount);
         linked++;
-      }
     }
 
     await logSyncOperation(supabase, organizationId, 'from_quickbooks', 'sync', 'payment', null, qboPaymentId, 'success', null, { linkedInvoices: linked });
@@ -197,19 +180,13 @@ async function reconcileInvoiceBalance(
   qboInvoiceId: string
 ): Promise<void> {
   const invoiceResult = await qboRequest(supabase, connection, 'GET', `invoice/${qboInvoiceId}?minorversion=40`);
-  if (!invoiceResult.ok || !invoiceResult.data?.Invoice) return;
-
-  const qboInvoice = invoiceResult.data.Invoice;
-  const total = Number(qboInvoice.TotalAmt || 0);
-  const amountDue = Number(qboInvoice.Balance || 0);
-  const amountPaid = Math.max(0, total - amountDue);
-  const status = amountDue <= 0 ? 'paid' : amountPaid > 0 ? 'partial' : 'sent';
-
-  await supabase
-    .from('invoices')
-    .update({ total, amount_paid: amountPaid, amount_due: amountDue, status })
-    .eq('id', invoiceId)
-    .eq('organization_id', organizationId);
+  if (!invoiceResult.ok || !invoiceResult.data?.Invoice) throw new Error('Provider invoice unavailable for reconciliation');
+  const { data: local, error } = await supabase.from('invoices')
+    .select('total, amount_paid, amount_due').eq('id', invoiceId).eq('organization_id', organizationId).maybeSingle();
+  if (error || !local) throw new Error('Local invoice unavailable for reconciliation');
+  const comparison = compareQboInvoiceBalance(invoiceResult.data.Invoice, local);
+  if (comparison !== 'matched') throw new Error(`Invoice balance requires reconciliation review: ${comparison}`);
+  // Ledger-derived balances and local status remain unchanged.
 }
 
 async function processPendingPayment(
@@ -220,24 +197,30 @@ async function processPendingPayment(
   payment: any,
   amount: number
 ): Promise<void> {
-  const { data: pendingPayment } = await supabase
+  const { data: pendingPayment, error: pendingError } = await supabase
     .from('pending_payments')
     .select('*')
+    .eq('organization_id', organizationId)
     .eq('qbo_invoice_id', qboInvoiceId)
     .eq('status', 'awaiting_payment')
     .maybeSingle();
 
+  if (pendingError) throw pendingError;
   if (!pendingPayment) return;
 
   if (pendingPayment.payment_type === 'vip_subscription') {
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from('subscription_payments')
       .select('id')
       .eq('qbo_payment_id', payment.Id)
+      .eq('subscription_id', pendingPayment.related_id)
+      .eq('contact_id', contactId)
+      .eq('qbo_invoice_id', qboInvoiceId)
       .maybeSingle();
+    if (existingError) throw existingError;
 
     if (!existing) {
-      await supabase.from('subscription_payments').insert({
+      const { error: insertError } = await supabase.from('subscription_payments').insert({
         subscription_id: pendingPayment.related_id,
         contact_id: contactId,
         amount,
@@ -247,29 +230,35 @@ async function processPendingPayment(
         qbo_invoice_id: qboInvoiceId,
         status: 'completed',
       });
+      if (insertError) throw insertError;
     }
 
-    await supabase
+    const { error: subscriptionError } = await supabase
       .from('recurring_subscriptions')
       .update({ status: 'active' })
       .eq('id', pendingPayment.related_id)
       .eq('organization_id', organizationId)
       .eq('status', 'pending_payment');
+    if (subscriptionError) throw subscriptionError;
   } else if (pendingPayment.payment_type === 'security_contract') {
-    await supabase
+    const { error: contractError } = await supabase
       .from('security_contracts')
       .update({ status: 'active', activated_at: new Date().toISOString() })
       .eq('id', pendingPayment.related_id)
       .eq('organization_id', organizationId)
       .eq('status', 'pending_payment');
+    if (contractError) throw contractError;
+  } else if (pendingPayment.payment_type !== 'invoice') {
+    throw new Error('Pending payment type requires reconciliation review');
   }
 
-  await supabase
+  const { error: completionError } = await supabase
     .from('pending_payments')
     .update({ status: 'paid', completed_at: new Date().toISOString() })
     .eq('id', pendingPayment.id)
     .eq('organization_id', organizationId)
     .eq('status', 'awaiting_payment');
+  if (completionError) throw completionError;
 }
 
 function jsonResponse(data: any, status = 200): Response {

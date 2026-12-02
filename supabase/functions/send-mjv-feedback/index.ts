@@ -5,7 +5,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Client-Info, Apikey',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Client-Info, Apikey, X-Tell-Us-Request-Key',
 };
 
 type FeedbackType = 'bug' | 'idea' | 'general';
@@ -234,6 +234,29 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({ error: 'Attachments exceed the 20 MB total limit' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // Keep legacy delivery until the platform explicitly activates the AI-first path.
+    // Attachments continue through legacy delivery until private attachment intake is ready.
+    if (Deno.env.get('TELL_US_AI_INTAKE_ENABLED') === 'true' && attachments.length === 0) {
+      const requestKey = req.headers.get('X-Tell-Us-Request-Key');
+      if (!requestKey || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestKey)) {
+        return new Response(JSON.stringify({ error: 'Valid submission request key required' }), {
+          status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const { data: submissionId, error: intakeError } = await supabase.rpc('tell_us_enqueue_investigation', {
+        p_user_id: authData.user.id,
+        p_organization_id: profile.organization_id || null,
+        p_request_key: requestKey,
+        p_feedback_type: payload.type,
+        p_message: message,
+        p_page_path: null,
+      });
+      if (intakeError || !submissionId) throw new Error('Unable to save feedback; please retry');
+      return new Response(JSON.stringify({ success: true, submissionId }), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 

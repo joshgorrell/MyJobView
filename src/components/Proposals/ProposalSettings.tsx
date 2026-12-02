@@ -169,6 +169,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
   const isAutoSavingRef = useRef(false);
   const hydratedBilling = useRef<string | null>(null);
   const hydratedTax = useRef<string | null>(null);
+  const hydratedScope = useRef<{ id: string; value: string | null } | null>(null);
   const [salesOrder, setSalesOrder] = useState<any>(null);
   const [taxSettingsLocked, setTaxSettingsLocked] = useState(false);
   const [showCreateInvoiceModal, setShowCreateInvoiceModal] = useState(false);
@@ -186,9 +187,9 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
   const [loadingReportRooms, setLoadingReportRooms] = useState(false);
 
   const availableColumns = [
+    { id: 'sku', label: 'Model' },
     { id: 'description', label: 'Description', alwaysVisible: true },
     { id: 'manufacturer', label: 'Manufacturer' },
-    { id: 'sku', label: 'SKU' },
     { id: 'qty', label: 'Qty', alwaysVisible: true },
     { id: 'cost', label: 'Cost' },
     { id: 'price', label: 'Price', alwaysVisible: true },
@@ -229,6 +230,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
           if (error) throw error;
           if (data) {
             hydratedBilling.current = billingSnapshot(data);
+            hydratedScope.current = { id: data.id, value: data.scope_of_work ?? null };
             setSettings(data);
           }
         } catch (error) {
@@ -357,7 +359,10 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
 
   // Auto-save scope of work
   useEffect(() => {
-    if (!settings?.id || !settings?.scope_of_work) return;
+    if (!settings?.id || hydratedScope.current?.id !== settings.id) return;
+    const scopeValue = settings.scope_of_work ?? null;
+    if (scopeValue === hydratedScope.current.value) return;
+    const settingsId = settings.id;
 
     // Clear previous timer
     if (scopeAutoSaveTimer.current) {
@@ -370,24 +375,26 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         setScopeAutoSaving(true);
         const { error } = await supabase
           .from('proposal_settings')
-          .update({ scope_of_work: settings.scope_of_work })
-          .eq('id', settings.id);
+          .update({ scope_of_work: scopeValue })
+          .eq('id', settingsId);
 
         if (error) throw error;
+
+        if (hydratedScope.current?.id === settingsId) hydratedScope.current = { id: settingsId, value: scopeValue };
 
         // Reload to get the updated timestamp
         const { data: updatedSettings } = await supabase
           .from('proposal_settings')
           .select('scope_of_work_updated_at, proposal_items_hash')
-          .eq('id', settings.id)
+          .eq('id', settingsId)
           .single();
 
         if (updatedSettings) {
-          setSettings({
-            ...settings,
+          setSettings(prev => prev?.id === settingsId && (prev.scope_of_work ?? null) === scopeValue ? {
+            ...prev,
             scope_of_work_updated_at: updatedSettings.scope_of_work_updated_at,
             proposal_items_hash: updatedSettings.proposal_items_hash
-          });
+          } : prev);
         }
       } catch (error) {
         console.error('Error auto-saving scope of work:', error);
@@ -401,7 +408,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         clearTimeout(scopeAutoSaveTimer.current);
       }
     };
-  }, [settings?.scope_of_work]);
+  }, [settings?.id, settings?.scope_of_work]);
 
   async function loadColumnPreferences() {
     try {
@@ -424,7 +431,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         setVisibleColumns(new Set(data.column_settings.visibleColumns));
       }
       if (data?.column_settings?.columnOrder) {
-        setColumnOrder(data.column_settings.columnOrder);
+        setColumnOrder([...new Set<string>([...data.column_settings.columnOrder.filter((id: string) => availableColumns.some(c => c.id === id)), ...availableColumns.map(c => c.id)])]);
       } else {
         setColumnOrder(availableColumns.map(col => col.id));
       }
@@ -496,6 +503,16 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
     }
     setVisibleColumns(newVisible);
     saveColumnPreferences(newVisible);
+  }
+
+  function moveColumn(columnId: string, direction: number) {
+    const order = [...new Set([...columnOrder.filter(id => availableColumns.some(c => c.id === id)), ...availableColumns.map(c => c.id)])];
+    const index = order.indexOf(columnId);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= order.length) return;
+    [order[index], order[target]] = [order[target], order[index]];
+    setColumnOrder(order);
+    void saveColumnPreferences(visibleColumns, order);
   }
 
   function handleDragStart(columnId: string) {
@@ -599,6 +616,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         setSalesOrder(salesOrderRes.data);
       }
 
+      setSelectedContract(null);
       // Load selected contract content
       if (settingsRes.data?.contract_id) {
         const contract = contractsRes.data?.find(c => c.id === settingsRes.data.contract_id);
@@ -615,31 +633,8 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
       }
 
       if (settingsRes.data) {
-        // If contract_id is null, populate it with the default contract
-        if (!settingsRes.data.contract_id) {
-          const defaultContract = (contractsRes.data || []).find(c => c.is_default);
-          if (defaultContract) {
-            const { error: updateError } = await supabase
-              .from('proposal_settings')
-              .update({ contract_id: defaultContract.id })
-              .eq('id', settingsRes.data.id);
-
-            if (!updateError) {
-              settingsRes.data.contract_id = defaultContract.id;
-
-              // Load the default contract content for preview
-              const { data: fullContract } = await supabase
-                .from('contracts')
-                .select('*')
-                .eq('id', defaultContract.id)
-                .single();
-              if (fullContract) {
-                setSelectedContract(fullContract);
-              }
-            }
-          }
-        }
-
+        // An existing proposal's explicit contract choice (including No Contract) is authoritative.
+        hydratedScope.current = { id: settingsRes.data.id, value: settingsRes.data.scope_of_work ?? null };
         hydratedBilling.current = billingSnapshot(settingsRes.data);
         setSettings(settingsRes.data);
         setInitialItemsHash(settingsRes.data.proposal_items_hash);
@@ -668,6 +663,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
           .single();
 
         if (insertError) throw insertError;
+        hydratedScope.current = { id: newSettings.id, value: newSettings.scope_of_work ?? null };
         hydratedBilling.current = billingSnapshot(newSettings);
         setSettings(newSettings);
       }
@@ -1639,7 +1635,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                 {selectedContract && (
                   <div className="border-t border-gray-200 pt-4 sm:pt-6">
                     <h3 className="text-sm font-semibold text-gray-900 mb-3">Contract Preview</h3>
-                    <div className="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden max-h-[300px] sm:max-h-[400px] overflow-y-auto">
+                    <div className="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden">
                       {/* Contract Header with Logo */}
                       <div className="bg-white border-b border-gray-300 p-3 sm:p-4 flex items-center gap-3 sm:gap-4">
                         <img
@@ -2031,8 +2027,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
               </div>
             )}
 
-            {/* COLUMNS/VISIBILITY TAB */}
-            {activeTab === 'visibility' && (
+            {activeTab === 'contract' && (
               <section className="mb-6 rounded-xl border border-blue-200 bg-blue-50 p-5">
                 <h2 className="text-lg font-semibold text-gray-900">Proposal Approval &amp; Viewing Window</h2>
                 <p className="mt-1 text-sm text-gray-600">One dealer-wide deadline controls both customer approval and access to the proposal's single shared link. The window restarts each time a proposal is submitted again. Existing submitted proposals keep their current deadline.</p>
@@ -2053,7 +2048,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                 {dealerApprovalMessage && <p role="status" className="mt-2 text-sm text-gray-700">{dealerApprovalMessage}</p>}
               </section>
             )}
-            {activeTab === 'visibility' && (
+            {activeTab === 'areas' && (
               <div className="space-y-8">
                 {/* Class Visibility Settings */}
                 <div>
@@ -2178,6 +2173,10 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                   </div>
                 </div>
 
+              </div>
+            )}
+            {activeTab === 'visibility' && (
+              <div className="space-y-4">
                 {/* Column Visibility */}
                 <div>
           <div className="flex items-center gap-2 mb-6">
@@ -2185,7 +2184,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
             <h2 className="text-lg font-semibold text-gray-900">Column Visibility & Order</h2>
           </div>
           <p className="text-sm text-gray-600 mb-4">
-            Select which columns to display and drag to reorder them. Columns appear in this order in the proposal builder.
+            Select which columns to display and drag or use the arrows to reorder them. Columns appear in this order in the proposal builder.
           </p>
           <div className="space-y-2">
             {(columnOrder.length > 0 ? columnOrder : availableColumns.map(c => c.id))
@@ -2239,6 +2238,10 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                     )}
                   </div>
                 </label>
+                <div className="flex shrink-0 gap-1">
+                  <button type="button" aria-label={`Move ${column!.label} up`} onClick={() => moveColumn(column!.id, -1)} className="min-h-10 min-w-10 rounded border border-gray-300 text-gray-700">↑</button>
+                  <button type="button" aria-label={`Move ${column!.label} down`} onClick={() => moveColumn(column!.id, 1)} className="min-h-10 min-w-10 rounded border border-gray-300 text-gray-700">↓</button>
+                </div>
               </div>
             ))}
           </div>

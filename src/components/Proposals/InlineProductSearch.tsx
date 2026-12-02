@@ -6,11 +6,15 @@ import { supabase } from '../../lib/supabase';
 import { Product } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
 
-interface ProductPackageItem {
+export interface ProductPackageItem {
   id: string;
   product_id: string;
   quantity: number;
   include_labor: boolean;
+  package_unit_price?: number | null;
+  package_labor_phase_id?: string | null;
+  package_labor_hours?: number | null;
+  package_labor_rate?: number | null;
   product?: {
     id: string;
     sku: string;
@@ -22,10 +26,15 @@ interface ProductPackageItem {
     is_taxable: boolean;
     is_active?: boolean;
     is_discontinued?: boolean;
+    description?: string | null;
+    item_type?: string | null;
+    labor_phase_id?: string | null;
+    default_labor_hours?: number | null;
+    labor_phases?: { default_price?: number | null } | null;
   };
 }
 
-interface ProductPackage {
+export interface ProductPackage {
   id: string;
   package_name: string;
   package_sku?: string;
@@ -34,6 +43,47 @@ interface ProductPackage {
   is_price_override: boolean;
   is_active: boolean;
   items?: ProductPackageItem[];
+}
+
+function matchesPackageSearch(pkg: ProductPackage, query: string): boolean {
+  const term = query.trim().toLowerCase();
+  return Boolean(term && [pkg.package_sku, pkg.package_name, pkg.description].some(value => value?.toLowerCase().includes(term)));
+}
+
+function isSelectablePackage(pkg: ProductPackage): boolean {
+  return Boolean(pkg.is_active && pkg.items?.length && pkg.items.every(item =>
+    item.product?.is_active === true && Number.isFinite(item.quantity) && item.quantity > 0
+  ));
+}
+
+export { matchesPackageSearch };
+
+export async function loadSearchPackages(companyId: string): Promise<ProductPackage[]> {
+      const { data: pkgData, error: pkgError } = await supabase
+        .from('product_packages')
+        .select('id, package_name, package_sku, description, package_price, is_price_override, is_active')
+        .eq('company_id', companyId)
+        .eq('is_active', true)
+        .order('package_name');
+
+      if (pkgError) throw pkgError;
+
+      const packagesWithItems = await Promise.all(
+        (pkgData || []).map(async (pkg) => {
+          const { data: items, error: itemsError } = await supabase
+            .from('product_package_items')
+            .select('id, product_id, quantity, include_labor, package_unit_price, package_labor_phase_id, package_labor_hours, package_labor_rate, product:products(id, sku, manufacturer_model_number, name, description, our_price, cost, unit, is_taxable, is_active, is_discontinued, item_type, labor_phase_id, default_labor_hours, labor_phases(default_price))')
+            .eq('package_id', pkg.id)
+            .order('sort_order').overrideTypes<ProductPackageItem[], { merge: false }>();
+          if (itemsError) {
+            console.error('Error loading package items:', itemsError);
+            return { ...pkg, items: [] };
+          }
+          return { ...pkg, items: items || [] };
+        })
+      );
+
+      return packagesWithItems.filter(isSelectablePackage);
 }
 
 type DropdownItem =
@@ -157,10 +207,7 @@ export default function InlineProductSearch({
 
       const filteredPackages: DropdownItem[] = onPackageSelect
         ? packages
-            .filter(pkg =>
-              pkg.package_sku?.toLowerCase().includes(query) ||
-              pkg.package_name?.toLowerCase().includes(query)
-            )
+            .filter(pkg => matchesPackageSearch(pkg, query))
             .slice(0, 4)
             .map(pkg => ({ kind: 'package', data: pkg }))
         : [];
@@ -193,28 +240,9 @@ export default function InlineProductSearch({
 
   async function loadPackages() {
     try {
-      const { data: pkgData, error: pkgError } = await supabase
-        .from('product_packages')
-        .select('id, package_name, package_sku, description, package_price, is_price_override, is_active')
-        .eq('company_id', companySettings?.id)
-        .eq('is_active', true)
-        .not('package_sku', 'is', null)
-        .order('package_name');
+      if (!companySettings?.id) { setPackages([]); return; }
+      setPackages(await loadSearchPackages(companySettings.id));
 
-      if (pkgError) throw pkgError;
-
-      const packagesWithItems = await Promise.all(
-        (pkgData || []).map(async (pkg) => {
-          const { data: items } = await supabase
-            .from('product_package_items')
-            .select('id, product_id, quantity, include_labor, product:products(id, sku, manufacturer_model_number, name, our_price, cost, unit, is_taxable, is_active, is_discontinued)')
-            .eq('package_id', pkg.id)
-            .order('sort_order').overrideTypes<ProductPackageItem[], { merge: false }>();
-          return { ...pkg, items: items || [] };
-        })
-      );
-
-      setPackages(packagesWithItems.filter(pkg => pkg.items.every(item => item.product?.is_active === true)));
     } catch (error) {
       console.error('Error loading packages:', error);
     }
@@ -417,7 +445,7 @@ export default function InlineProductSearch({
                       </span>
                       <div className="font-medium text-white text-sm leading-tight truncate">{item.data.package_name}</div>
                     </div>
-                    {!searchCatalog && item.data.package_sku && (
+                    {item.data.package_sku && (
                       <div className="text-gray-400 text-xs mt-0.5">{item.data.package_sku}</div>
                     )}
                   </div>

@@ -33,14 +33,14 @@ export function mountLeadForm(root, config, endpoint, id) {
   const challenge=document.createElement('div'); form.append(challenge,submit,status);
   const requestId=crypto.randomUUID();
   form.addEventListener('submit',async event=>{
-    event.preventDefault(); submit.disabled=true;
+    event.preventDefault(); if(submit.disabled)return; submit.disabled=true;status.textContent='Verifying and sending…';
     try {
       const fields=new FormData(form); const data=Object.fromEntries(fields);
       const interests=choices.length?fields.getAll('interestChoice'):String(data.interests).split(',').map(x=>x.trim()).filter(Boolean);
       if(!interests.length || interests.length>12){status.textContent='Please select between 1 and 12 services.';submit.disabled=false;return;}
       const botToken=await config.getBotToken(challenge);
       const url=new URL(endpoint); url.pathname=url.pathname.replace(/website-widget-config$/,'submit-website-lead'); url.searchParams.set('id',id);
-      const response=await fetch(url,{method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,interests,consent:data.consent==='on',requestId,botToken})});
+      const response=await fetch(url,{method:'POST',signal:AbortSignal.timeout(20000),credentials:'omit',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,interests,consent:data.consent==='on',requestId,botToken})});
       if(!response.ok) throw new Error('Submission failed');
       status.textContent='Thank you. Your inquiry has been received.';
       for(const control of form.elements) control.disabled=true;

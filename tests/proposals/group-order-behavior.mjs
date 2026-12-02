@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {transformSync} from 'esbuild';
+const source=readFileSync(new URL('../../src/components/Proposals/proposalGroupOrder.ts',import.meta.url),'utf8');
+const {orderProposalGroup}=await import('data:text/javascript;base64,'+Buffer.from(transformSync(source,{loader:'ts',format:'esm'}).code).toString('base64'));
+const rows=[{id:'a',class_id:'z'},{id:'b',class_id:'z'},{id:'a-child',parent_item_id:'a',class_id:'wrong'},{id:'none'},{id:'b-child',parent_item_id:'b'},{id:'c',class_id:'a'}];
+const ids=items=>items.map(x=>x.id);
+assert.deepEqual(ids(orderProposalGroup(rows,rows,true,x=>x)),['none','c','a','a-child','b','b-child']);
+assert.deepEqual(ids(orderProposalGroup(rows,rows,false,x=>x)),['a','a-child','b','b-child','none','c']);
+assert.deepEqual(ids(rows),['a','b','a-child','none','b-child','c']);
+assert.deepEqual(ids(orderProposalGroup(rows,rows.filter(x=>x.id!=='a-child'),true,x=>x)),['none','c','a','b','b-child']);
+console.log('Group ordering behavior passed');

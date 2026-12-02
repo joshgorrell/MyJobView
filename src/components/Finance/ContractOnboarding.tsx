@@ -272,7 +272,12 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-3 items-start">
+      <div
+        role="region"
+        aria-label="Contract status stages"
+        tabIndex={0}
+        className="grid grid-cols-1 items-start gap-3 sm:grid-flow-col sm:grid-cols-none sm:auto-cols-[minmax(13rem,1fr)] sm:overflow-x-auto"
+      >
         {statusColumns.map((column) => {
           const Icon = column.icon;
           const columnContracts = getContractsByStatus(column.key);

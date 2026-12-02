@@ -5,10 +5,11 @@ import { useToast } from '../Shared/Toast';
 import { Star, Mail, Users, ExternalLink, Send, Check, FileText, Eye, X, Search, UserPlus, RefreshCw, MessageSquare, Trash2, Loader2, CheckCircle, Lock, TrendingUp } from 'lucide-react';
 import ProposalFollowUps from '../Reviews/ProposalFollowUps';
 import FeedbackInbox from '../Reviews/FeedbackInbox';
+import SentFeedbackEmailViewer from '../Reviews/SentFeedbackEmailViewer';
 import FeedbackTimelines from '../Reviews/FeedbackTimelines';
 import LostOpportunityReviews from '../Reviews/LostOpportunityReviews';
 import { CustomerSatisfactionDashboard } from './CustomerSatisfactionDashboard';
-import { ReviewStatsRow, type StatItem } from '../Reviews/ReviewStats';
+import { type StatItem } from '../Reviews/ReviewStats';
 
 const jobReviewEmails = [
   { type: 'manual', title: 'Job Review & Private Feedback', description: 'After a completed job or one-time work order. Ask how we did; Good or Excellent invites a 5-star Google review.' },
@@ -117,6 +118,7 @@ export default function ReviewsView() {
     else window.history.pushState(window.history.state, '', nextUrl);
   }, []);
   const [requests, setRequests] = useState<ReviewRequest[]>([]);
+  const [sentEmailSource, setSentEmailSource] = useState<{id:string;type:'satisfaction'|'google_review'} | null>(null);
   const [satisfactionHistory, setSatisfactionHistory] = useState<SatisfactionRecord[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contactsLoading, setContactsLoading] = useState(false);
@@ -826,6 +828,7 @@ export default function ReviewsView() {
 
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700 pb-2 sm:pb-3">
         <div className="flex items-center gap-2"><MessageSquare className="h-5 w-5 text-cyan-300" /><h1 className="text-xl font-bold text-white">Feedback</h1></div>
+        {activeTab === 'dashboard' && canManageCustomerFeedback && <button type="button" onClick={() => { setGoogleOnlyMode(false); setLifecycleType('manual'); setSendMethod('satisfaction'); setActiveTab('send'); }} className="ml-auto min-h-11 rounded-lg border border-gray-600 px-3 text-sm font-semibold text-white hover:bg-gray-800">Request feedback</button>}
         {canRequestGoogleReviews && <button type="button" onClick={() => { setGoogleOnlyMode(true); setSendMethod('email'); setActiveTab('send'); }} className="inline-flex min-h-11 max-w-full items-center justify-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-gray-950 hover:bg-amber-300 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm"><Star className="h-4 w-4" />Ask for a Google Review</button>}
       </header>
 
@@ -849,7 +852,7 @@ export default function ReviewsView() {
 
       {activeTab === 'inbox' && <FeedbackInbox onNavigate={tab => setActiveTab(tab)} canJob={canViewCustomerFeedback} canProposal={canManageCustomerFeedback} canLost={canViewLostOpportunities} />}
 
-      {(activeTab === 'dashboard' || (activeTab === 'send' && !googleOnlyMode)) && canManageCustomerFeedback && (
+      {((activeTab === 'timelines' && isAdmin) || (activeTab === 'send' && !googleOnlyMode)) && canManageCustomerFeedback && (
         <section aria-label="Job review emails" className="grid gap-1.5 sm:grid-cols-2 sm:gap-2 xl:grid-cols-5">
           {jobReviewEmails.map(email => <article key={email.type} className={`relative min-w-0 rounded-xl border bg-gray-800 ${activeTab === 'send' && lifecycleType === email.type ? 'border-amber-400' : 'border-gray-700'}`}>
             <button type="button" onClick={() => { setLifecycleType(email.type); setGoogleOnlyMode(false); setSendMethod('satisfaction'); setEditedSubject(''); setPersonalNote(''); setActiveTab('send'); }} className="h-full min-h-14 min-w-0 w-full rounded-xl px-3 py-2 pr-12 text-left sm:min-h-16 sm:p-3 sm:pr-12 hover:bg-gray-700/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400">
@@ -1190,7 +1193,7 @@ export default function ReviewsView() {
           { label: 'Click Rate', value: `${stats.clickRate.toFixed(0)}%`, sublabel: `${stats.linksClicked} clicked Google link`, icon: TrendingUp, iconColor: 'text-amber-400' },
           { label: 'Reviews Confirmed', value: stats.reviewsCompleted, sublabel: `${stats.conversionRate.toFixed(0)}% conversion`, icon: CheckCircle, iconColor: 'text-green-400' },
         ];
-        return <div className="space-y-2"><h3 className="text-base font-semibold text-white">Google Review Activity</h3><ReviewStatsRow stats={googleStats} /><p className="text-xs text-gray-400">Email opens and Google link clicks do not confirm that a public review was posted.</p></div>;
+        return <div className="space-y-2 rounded-xl border border-gray-700 bg-gray-800 p-3"><h3 className="text-sm font-semibold text-white">Google Review Activity</h3><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{googleStats.map(stat => <div key={stat.label} className="min-w-0"><p className="text-xs text-gray-400">{stat.label}</p><p className="text-xl font-semibold text-white">{stat.value}</p><p className="text-xs text-gray-400">{stat.sublabel}</p></div>)}</div><p className="text-xs text-gray-400">Email opens and Google link clicks do not confirm that a public review was posted.</p></div>;
       })()}
 
       {(activeTab === 'dashboard' || activeTab === 'send') && canViewCustomerFeedback && reviewChampions.length > 0 && (
@@ -1392,6 +1395,7 @@ export default function ReviewsView() {
                             {isFollowUpDue ? 'Send Follow-up' : 'Resend'}
                           </button>
                         )}
+                        {isAdmin && profile?.organization_id && request.method === 'email' && <button type="button" onClick={() => setSentEmailSource({id:request.id,type:'google_review'})} className="flex min-h-11 items-center gap-1 text-xs font-medium text-cyan-300"><Eye className="h-4 w-4"/>View Email</button>}
                         <button
                           onClick={() => deleteReviewRequest(request.id)}
                           className="flex items-center gap-1 min-h-11 px-3 py-2 text-xs font-medium text-red-400 hover:text-red-300 hover:bg-red-900/20 rounded transition-colors"
@@ -1482,6 +1486,7 @@ export default function ReviewsView() {
                       </td>
                       <td data-label="Actions" className="min-w-0 px-0 py-2 lg:px-6 lg:py-4 break-words text-sm text-gray-300 before:mb-1 before:block before:text-xs before:font-medium before:text-gray-400 before:content-[attr(data-label)] lg:before:hidden">
                         <div className="flex flex-col gap-1">
+                          {isAdmin && profile?.organization_id && <button type="button" onClick={() => setSentEmailSource({id:record.id,type:'satisfaction'})} className="flex min-h-11 items-center gap-1 text-xs font-medium text-cyan-300"><Eye className="h-4 w-4"/>View Email</button>}
                           {isAdmin && record.comment && (
                             <span className="text-gray-400 max-w-[140px] truncate block text-xs" title={record.comment}>
                               "{record.comment}"
@@ -1533,6 +1538,7 @@ export default function ReviewsView() {
         </div>
       )}
 
+      {sentEmailSource && isAdmin && profile?.organization_id && <SentFeedbackEmailViewer key={profile.organization_id + ':' + sentEmailSource.type + ':' + sentEmailSource.id} organizationId={profile.organization_id} sourceId={sentEmailSource.id} sourceType={sentEmailSource.type} onClose={() => setSentEmailSource(null)} />}
       {/* Email Preview Modal */}
       {showPreview && previewData && (
         <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-2 sm:p-4">

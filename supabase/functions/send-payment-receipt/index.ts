@@ -1,4 +1,4 @@
-import { recordedPaymentBreakdown } from '../_shared/recorded-payment-breakdown.ts';
+import { recordedPaymentBreakdown, buildRecordedBulkReceipt, renderRecordedBulkReceipt } from '../_shared/recorded-payment-breakdown.ts';
 import { sendSystemEmail } from '../_shared/system-email.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import { getCompanySettings, wrapInEmailLayout } from '../_shared/emailTemplates.ts';
@@ -16,6 +16,7 @@ function formatPaymentMethod(method: string): string {
     credit_card: 'Credit Card',
     debit_card: 'Debit Card',
     ach: 'ACH / Bank Transfer',
+    bank_transfer: 'ACH / Bank Transfer',
     wire: 'Wire Transfer',
     other: 'Other',
   };
@@ -36,12 +37,56 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const body = await req.json();
+
+    // Draft preview path: read only, using caller authorization. Never invokes an email sender.
+    if (body.previewOnly === true) {
+      const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+        status, headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      });
+      if (body.bulkMode !== true || !Array.isArray(body.paymentIds) || body.paymentIds.length < 1 || body.paymentIds.length > 100
+        || typeof body.contactId !== 'string' || body.paymentIds.some((id: unknown) => typeof id !== 'string'))
+        return reply({ error: 'Invalid combined receipt selection' }, 400);
+      const caller = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_ANON_KEY') ?? '', {
+        global: { headers: { Authorization: authHeader } },
+      });
+      const { data: { user }, error: authError } = await caller.auth.getUser();
+      if (authError || !user) return reply({ error: 'Unauthorized' }, 401);
+      const { data: profile, error: profileError } = await caller.from('profiles').select('organization_id').eq('id', user.id).maybeSingle();
+      if (profileError || !profile?.organization_id) return reply({ error: 'Dealer context unavailable' }, 403);
+      const organizationId = profile.organization_id;
+      const ledgerFields = 'id, invoice_id, organization_id, amount, convenience_fee_amount, payment_method, payment_date, reference_number, manual_payment_batch_id, invoice:invoices(id, organization_id, contact_id, invoice_number, amount_due)';
+      const { data: selectedRows, error: rowsError } = await caller.from('payments')
+        .select(ledgerFields)
+        .eq('organization_id', organizationId).in('id', body.paymentIds);
+      if (rowsError || !selectedRows) return reply({ error: 'Receipt selection unavailable' }, 404);
+      let rows = selectedRows;
+      const batchId = selectedRows[0]?.manual_payment_batch_id;
+      if (batchId) {
+        // Verify against the complete authorized batch rather than a caller-selected subset.
+        const { data: fullBatch, error: batchError } = await caller.from('payments')
+          .select(ledgerFields)
+          .eq('organization_id', organizationId).eq('manual_payment_batch_id', batchId)
+          .limit(101);
+        if (batchError || !fullBatch || fullBatch.length > 100)
+          return reply({ error: 'Complete receipt batch unavailable' }, 400);
+        rows = fullBatch;
+      }
+      const { data: branding, error: brandingError } = await caller.from('company_settings')
+        .select('company_name').eq('organization_id', organizationId).maybeSingle();
+      if (brandingError || !branding?.company_name?.trim()) return reply({ error: 'Dealer branding unavailable' }, 403);
+      try {
+        const receipt = buildRecordedBulkReceipt(body.paymentIds, rows as unknown as Parameters<typeof buildRecordedBulkReceipt>[1], organizationId, body.contactId);
+        return reply({ previewOnly: true, receipt, html: renderRecordedBulkReceipt(receipt, branding.company_name) });
+      } catch {
+        return reply({ error: 'Receipt selection unavailable or inconsistent' }, 400);
+      }
+    }
+
     const serviceClient = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     );
-
-    const body = await req.json();
 
     const settings = await getCompanySettings(
       Deno.env.get('SUPABASE_URL') ?? '',
@@ -68,7 +113,7 @@ Deno.serve(async (req: Request) => {
 
       if (!contactEmail) {
         return new Response(
-          JSON.stringify({ success: true, message: 'No email address available' }),
+          JSON.stringify({ success: true, deliveryStatus: 'skipped', message: 'No email address available' }),
           { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
@@ -208,7 +253,7 @@ Deno.serve(async (req: Request) => {
       }).catch(() => {});
 
       return new Response(
-        JSON.stringify({ success: true }),
+        JSON.stringify({ success: true, deliveryStatus: 'accepted' }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -257,7 +302,7 @@ Deno.serve(async (req: Request) => {
 
     if (!customerEmail) {
       return new Response(
-        JSON.stringify({ success: true, message: 'No email address available' }),
+        JSON.stringify({ success: true, deliveryStatus: 'skipped', message: 'No email address available' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -409,12 +454,12 @@ Deno.serve(async (req: Request) => {
         invoice_id: payment.invoice.id,
         amount: payment.amount,
         email: customerEmail,
-        included_pdf: includePdf || false,
+        included_pdf: Array.isArray(emailPayload.attachments) && emailPayload.attachments.length > 0,
       },
     }).catch(() => {});
 
     return new Response(
-      JSON.stringify({ success: true }),
+      JSON.stringify({ success: true, deliveryStatus: 'accepted' }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 

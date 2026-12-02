@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import SentFeedbackEmailViewer from './SentFeedbackEmailViewer';
 import { supabase } from '../../lib/supabase';
 
 const programs = [
@@ -14,6 +15,23 @@ type Step = { delay_days: number; template_key: string };
 type Draft = { timeline_key: string; steps: Step[] };
 
 export default function FeedbackTimelines({ organizationId }: { organizationId: string }) {
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<{id:string;source_id:string;recipient:string;subject:string;sent_at:string}[]>([]);
+  const [historyState, setHistoryState] = useState<'loading'|'ready'|'error'>('loading');
+  const [selectedEmail, setSelectedEmail] = useState<string|null>(null);
+  useEffect(() => {
+    let current = true;
+    setHistory([]); setSelectedEmail(null); setHistoryState('loading');
+    if (historyOpen) void (async () => {
+      try {
+        const result = await supabase.from('feedback_sent_email_snapshots').select('id,source_id,recipient,subject,sent_at').eq('organization_id',organizationId).eq('source_type','timeline').order('sent_at',{ascending:false}).limit(50);
+        if (!current) return;
+        if (result.error) throw result.error;
+        setHistory(result.data || []); setHistoryState('ready');
+      } catch { if (current) setHistoryState('error'); }
+    })();
+    return () => { current = false; };
+  }, [organizationId, historyOpen]);
   const [drafts, setDrafts] = useState<Record<string, Step[]>>({});
   const [templates, setTemplates] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
@@ -65,6 +83,11 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
   };
   return <section aria-label="Feedback timelines" className="space-y-4">
     <div><h2 className="text-lg font-semibold text-white">Timelines</h2><p className="text-sm text-gray-300">Draft configuration only. Saving does not change existing automations, enroll customers or send emails. Select the dedicated active feedback template. If none is available, leave the draft empty until the template is configured.</p></div>
+    <div className="rounded-xl border border-gray-700 bg-gray-800 p-4">
+      <button type="button" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(v=>!v)} className="min-h-11 font-semibold text-white">{historyOpen?'Hide':'Show'} sent email history</button>
+      {historyOpen && <div className="space-y-2"><p className="text-xs text-gray-400">Latest 50 archived timeline emails. Drafts do not send emails.</p>{historyState==='loading'?<p>Loading history…</p>:historyState==='error'?<p role="alert" className="text-amber-300">Timeline email archive unavailable.</p>:!history.length?<p className="text-gray-400">No archived timeline emails.</p>:history.map(row=><div key={row.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 py-2"><div className="min-w-0 break-words text-sm text-gray-200"><p>{row.subject}</p><p className="text-gray-400">{row.recipient} · {new Date(row.sent_at).toLocaleString()}</p></div><button type="button" className="min-h-11 text-cyan-300" onClick={()=>setSelectedEmail(row.id)}>View Email</button></div>)}</div>}
+    </div>
+    {selectedEmail && <SentFeedbackEmailViewer key={organizationId+':'+selectedEmail} organizationId={organizationId} sourceId={selectedEmail} snapshotId={selectedEmail} sourceType="timeline" onClose={()=>setSelectedEmail(null)}/>}
     {error && <p role="alert" className="text-red-300">{error}</p>}
     {message && <p role="status" className="text-green-300">{message}</p>}
     {!ready && !error && <p className="text-gray-400">Loading drafts…</p>}
