@@ -153,6 +153,10 @@ async function processPaymentEvent(
     await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', 'Invalid provider payment identity or date');
     return;
   }
+  if (String(payment.Id) !== paymentId) {
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', 'Provider payment ID does not match webhook');
+    return;
+  }
   const customerId = payment.CustomerRef?.value;
   if (!customerId) {
     await markEventProcessed(supabase, connection.organization_id, eventRowId, 'processed', 'No customer ref');
@@ -316,6 +320,10 @@ async function processInvoiceEvent(
   }
 
   const invoice = result.data.Invoice;
+  if (invoice.Id == null || String(invoice.Id) !== invoiceId) {
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', 'Provider invoice ID does not match webhook');
+    return;
+  }
   const { data: localInvoice, error: localError } = await supabase
     .from('invoices')
     .select('id, total, amount_paid, amount_due, status')
