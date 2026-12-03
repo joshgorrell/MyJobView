@@ -247,3 +247,16 @@ await assert.rejects(sql(`set mjv.isolated_payment_test_database='on'; set role 
 await sql(`set role service_role; select revoke_sandbox_stripe_recurring_authorization('${org}','${contact}','${authorization}');`);
 await assert.rejects(reserveRecurring(),/no rows/);
 await assert.rejects(consent(),/Authorization replay mismatch/);
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261204003000_stripe_recurring_execution_claim.sql',import.meta.url),'utf8'));
+const claimRecurring=()=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role service_role; select claim_sandbox_stripe_recurring('${org}','${recurring[0]}');`);
+await assert.rejects(claimRecurring(),/no rows/);
+const auth2=await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_stripe_recurring_authorization('${org}','${contact}','acct_test','cus_test','seti_second','pm_test','consent2',5000);`);
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${id(82)}','${org}','${contact}',50,50,'sent');`);
+const attempt2=await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select (reserve_sandbox_stripe_recurring('${org}','${id(82)}','${auth2}')).id;`);
+const claim2=()=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role service_role; select claim_sandbox_stripe_recurring('${org}','${attempt2}');`);
+assert.deepEqual((await Promise.all([claim2(),claim2()])).sort(),['f','t']);
+const bind2=(intent='pi_recurring82')=>sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select bind_sandbox_stripe_recurring_result('${org}','${attempt2}','${intent}','processing');`);
+assert.equal(await bind2(),'t');assert.equal(await bind2(),'t');
+await assert.rejects(bind2('pi_other'),/Result requires reconciliation/);
+assert.equal(await claim2(),'f');
