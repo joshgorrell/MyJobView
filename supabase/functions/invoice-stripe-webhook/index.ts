@@ -1,6 +1,7 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {authenticateStripeInvoiceWebhook} from '../_shared/stripe-invoice-events.mjs';
 import {retrieveSandboxSettlement} from '../_shared/stripe-sandbox-checkout.mjs';
+import {retrieveStripeRefundEvidence} from '../_shared/stripe-reversal-evidence.mjs';
 Deno.serve(async(req:Request)=>{
  const reply=(status:number)=>new Response(null,{status});
  const url=Deno.env.get('SUPABASE_URL'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -18,7 +19,20 @@ Deno.serve(async(req:Request)=>{
  if(!normalized)return reply(204);
  const {error:ie}=await db.from('stripe_invoice_event_inbox').upsert({organization_id:binding.organization_id,merchant_account_id:binding.merchant_account_id,event_id:normalized.eventId,kind:normalized.kind,payment_intent_id:normalized.intentId,session_id:normalized.sessionId},{onConflict:'organization_id,merchant_account_id,event_id',ignoreDuplicates:true});
  if(ie)return reply(503);
- // Refunds and returns remain review-only until reversal accounting is implemented.
+ // Only successful individual refunds are recorded; charge-level summaries and disputes remain review-only.
+ if(normalized.kind==='refund_review'&&event.data?.object?.object==='refund'&&normalized.intentId){
+  const refund=event.data.object;
+  if(refund.status!=='succeeded')return reply(204);
+  try{
+   const {data:payment,error:pe}=await db.from('payments').select('amount,payment_processor,provider_environment,provider_merchant_account_id,stripe_payment_intent_id').eq('organization_id',binding.organization_id).eq('provider_merchant_account_id',binding.merchant_account_id).eq('provider_environment','sandbox').eq('payment_processor','stripe').eq('stripe_payment_intent_id',normalized.intentId).maybeSingle();
+   if(pe||!payment)return reply(503);
+   const {data:secret,error:se}=await db.rpc('read_sandbox_refund_secret',{p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:normalized.intentId});
+   if(se||!secret)return reply(503);
+   const evidence=await retrieveStripeRefundEvidence({payment,refundId:refund.id,secret});
+   const {error:re}=await db.rpc('record_sandbox_stripe_refund_evidence',{p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:evidence.paymentIntentId,p_refund:evidence.refundId,p_cents:evidence.amountCents});
+   return reply(re?503:204);
+  }catch{return reply(503);}
+ }
  if(normalized.kind!=='settlement'||!normalized.sessionId)return reply(204);
  const {data:a,error:ae}=await db.from('invoice_checkout_attempts').select('*').eq('organization_id',binding.organization_id).eq('merchant_account_id',binding.merchant_account_id).eq('session_id',normalized.sessionId).maybeSingle();
  if(ae)return reply(503);

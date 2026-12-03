@@ -145,3 +145,11 @@ await refundEvidence('re_second',7500);
 assert.equal(await sql('select sum(amount_cents) from stripe_payment_refund_evidence'),'10000');
 assert.equal(await sql(`select status from invoices where id='${id(30)}'`),'paid');
 console.log('Refund evidence concurrency and isolation passed');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261203200000_stripe_refund_bound_secret.sql',import.meta.url),'utf8'));
+const refundSecret=(tenant,merchant,intent,role='service_role')=>sql(`set role ${role}; select coalesce(read_sandbox_refund_secret('${tenant}','${merchant}','${intent}'),'absent');`);
+assert.equal(await refundSecret(org,'acct_test','pi_test30'),'sk_test_fixture');
+assert.equal(await refundSecret(id(99),'acct_test','pi_test30'),'absent');
+assert.equal(await refundSecret(org,'acct_other','pi_test30'),'absent');
+assert.equal(await refundSecret(org,'acct_test','pi_unknown'),'absent');
+await assert.rejects(refundSecret(org,'acct_test','pi_test30','authenticated'),/permission denied/);
