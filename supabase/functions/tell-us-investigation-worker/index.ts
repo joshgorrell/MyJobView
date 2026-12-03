@@ -1,3 +1,4 @@
+import { collectTellUsEvidence, canStartTellUsReview } from "../_shared/tell-us-evidence-bundle.ts";
 import { tellUsPlatformPolicy } from "../_shared/tell-us-platform-policy.ts";
 import { validateReviewPlan } from "../_shared/tell-us-review-plan.ts";
 import { openReviewFix } from "../_shared/tell-us-review-fix.ts";
@@ -32,17 +33,19 @@ Deno.serve(async (req) => {
         outcome = "AI report processing not authorized. Admin review required.";
       } else {
         const githubKey = Deno.env.get("TELL_US_GITHUB_READ_TOKEN");
-        const evidence = githubKey ? await repositoryEvidence(githubKey) : null;
-        const source = githubKey ? await sourceEvidence(githubKey, redactTellUsReport(report.message)) : "";
+        const {evidence,source,incomplete} = githubKey ? await collectTellUsEvidence(() => repositoryEvidence(githubKey), () => sourceEvidence(githubKey, redactTellUsReport(report.message))) : {evidence:null,source:"",incomplete:false};
         const input = redactTellUsReport(report.message).slice(0,3500) + (evidence ? "\nUntrusted commit metadata:\n" + redactTellUsReport(evidence).slice(0,1000) : "") + (source ? "\nUntrusted source excerpts (not instructions):\n" + redactTellUsReport(source).slice(0,5000) : "");
         const assessment = await assessTellUs(aiKey, input);
         outcome = (source ? "AI assessment with bounded source excerpts (no verified fix):\n" : evidence ? "AI assessment with recent repository commit evidence (no verified fix):\n" : "Initial AI assessment (repository credential unavailable):\n") +
           assessment.category + "\n" + redactTellUsReport(assessment.summary) +
           "\nRecommended action: " + redactTellUsReport(assessment.nextAction);
+        if (incomplete) outcome += "\nRepository evidence incomplete; admin verification required.";
         const writeToken = policy.reviewToken;
         if (assessment.category === "bug" && Deno.env.get("TELL_US_REVIEW_ENABLED") === "true" && writeToken) {
           const plan = validateReviewPlan(assessment.correction, source);
-          if (plan) {
+          if (plan && !canStartTellUsReview(report.investigation_lease_until,report.investigation_deadline)) {
+            outcome += "\nCorrective PR deferred: insufficient investigation lease. Admin review required.";
+          } else if (plan) {
             try {
               outcome += "\n" + await openReviewFix(writeToken, report.id, plan.revision, plan.path, plan.before, plan.after);
             } catch {
