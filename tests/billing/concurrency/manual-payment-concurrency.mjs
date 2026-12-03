@@ -77,6 +77,7 @@ console.log('Real PostgreSQL concurrency, principal accounting and atomic rollba
 
 await sql(`create role anon; create role service_role;
 create schema vault; create table vault.secrets(id uuid primary key);
+create view vault.decrypted_secrets as select id, 'sk_test_fixture'::text as decrypted_secret from vault.secrets;
 create table organizations(id uuid primary key);
 alter table payments add column stripe_payment_intent_id text, add column processor_transaction_id text;
 insert into organizations values ('${org}'),('${id(99)}');
@@ -84,7 +85,7 @@ insert into vault.secrets values ('${id(90)}');
 create table invoice_provider_connections(organization_id uuid,provider text,environment text,merchant_account_id text,vault_secret_id uuid,enabled boolean,verified_at timestamptz);
 create table invoice_provider_routes(organization_id uuid,provider text,environment text,method text);
 `);
-for(const name of ['20261203024500_invoice_payment_provider_details.sql','20261203120000_invoice_checkout_attempts.sql','20261203123000_sandbox_invoice_settlement.sql'])await sql(readFileSync(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+for(const name of ['20261203024500_invoice_payment_provider_details.sql','20261203120000_invoice_checkout_attempts.sql','20261203121500_sandbox_checkout_session_binding.sql','20261203123000_sandbox_invoice_settlement.sql'])await sql(readFileSync(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
 for(const n of [30,31,32,33])await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${id(n)}','${org}','${contact}',100,100,'sent');
 insert into invoice_checkout_attempts(id,organization_id,invoice_id,merchant_account_id,vault_secret_id,amount_cents,method,session_id,state) values ('${id(n+20)}','${org}','${id(n)}','acct_test','${id(90)}',10000,'card','cs_test_${n}','open');`);
 const settleStripe=(n,pi,tenant=org,enabled=true,role='service_role')=>sql(`set statement_timeout='15s'; ${enabled?"set mjv.isolated_payment_test_database='on';":""} set role ${role}; select record_sandbox_invoice_settlement('${tenant}','${id(n+20)}','${pi}','{}');`);
@@ -107,3 +108,25 @@ await sql('drop trigger zz_fixture_stripe_failure on payments');
 await settleStripe(32,'pi_test32');
 await assert.rejects(settleStripe(33,'pi_test32'),/Duplicate provider transaction/);
 console.log('Sandbox settlement concurrency, isolation and rollback passed');
+
+const checkoutId = id(53);
+const bindSession = (tenant, session, role = 'service_role') => sql(
+  `set role ${role}; select bind_sandbox_checkout_session('${checkoutId}','${tenant}','${session}','https://checkout.stripe.com/c/pay/fixture');`
+);
+await sql(`update invoice_checkout_attempts set state='reserved',session_id=null where id='${checkoutId}'`);
+await assert.rejects(bindSession(id(99),'cs_test_fixture'),/Session binding conflict/);
+await assert.rejects(bindSession(org,'cs_live_fixture'),/Invalid sandbox session/);
+await assert.rejects(bindSession(org,'cs_test_fixture','authenticated'),/permission denied/);
+await bindSession(org,'cs_test_fixture');
+await bindSession(org,'cs_test_fixture');
+await assert.rejects(bindSession(org,'cs_test_other'),/Session binding conflict/);
+assert.equal(await sql(`select state,session_id from invoice_checkout_attempts where id='${checkoutId}'`),'open|cs_test_fixture');
+
+const readCheckoutSecret = (tenant, role = 'service_role') => sql(
+  `set role ${role}; select coalesce(read_sandbox_checkout_secret('${checkoutId}','${tenant}'),'absent');`
+);
+assert.equal(await readCheckoutSecret(org),'sk_test_fixture');
+assert.equal(await readCheckoutSecret(id(99)),'absent');
+await assert.rejects(readCheckoutSecret(org,'authenticated'),/permission denied/);
+await sql(`update invoice_checkout_attempts set state='review' where id='${checkoutId}'`);
+assert.equal(await readCheckoutSecret(org),'absent');
