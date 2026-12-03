@@ -11,8 +11,8 @@ try{for(const width of [390,1440]){
  assert.equal(await page.getByLabel('Discontinue item',{exact:true}).isChecked(),true);
  const status=page.getByRole('region',{name:'Product status'});
  assert.equal(await status.evaluate(el=>el===el.parentElement.lastElementChild),true,'Status controls are the last form section');
- const tracker=page.getByLabel('Cable Tracker',{exact:true});await tracker.check();
- const prefix=page.getByLabel('Cable Prefix');assert.equal(await prefix.inputValue(),'AC');assert.equal(await prefix.locator('option[value="OLD"]').count(),0);
+ const tracker=page.getByRole('checkbox',{name:'Cable Tracker',exact:true});await tracker.check();
+ const prefix=page.getByRole('combobox',{name:/Cable Prefix/});assert.equal(await prefix.inputValue(),'AC');assert.equal(await prefix.locator('option[value="OLD"]').count(),0);
  await page.getByLabel('Archive item',{exact:true}).check();
  await page.getByRole('button',{name:'Save Product',exact:true}).click();await page.waitForFunction(()=>window.saved);
  assert.equal(await page.evaluate(()=>window.productPatch.cable_prefix),'AC');assert.equal(await page.evaluate(()=>window.productPatch.is_active),false);assert.equal(await page.evaluate(()=>window.productPatch.is_discontinued),true);
