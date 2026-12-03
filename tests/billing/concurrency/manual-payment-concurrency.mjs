@@ -239,6 +239,7 @@ assert.equal(await sql(`select count(*) from vault.secrets where id='${id(90)}'`
 await sql('create table if not exists contacts(id uuid primary key,organization_id uuid);');
 await sql(`insert into contacts(id,organization_id) values ('${contact}','${org}'); insert into invoice_provider_routes(organization_id,provider,environment,method) values ('${org}','stripe','sandbox','recurring'); insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${id(81)}','${org}','${contact}',50,50,'sent');`);
 for(const migration of ['20261204000000_stripe_recurring_authorizations','20261204001500_stripe_recurring_reservation','20261204002000_record_stripe_recurring_authorization'])await sql(readFileSync(new URL('../../../supabase/migrations/'+migration+'.sql',import.meta.url),'utf8'));
+await sql(`insert into invoice_provider_connections(organization_id,provider,environment,merchant_account_id,enabled,verified_at) values ('${org}','stripe','sandbox','acct_test',true,now());`);
 const consent=()=>sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_stripe_recurring_authorization('${org}','${contact}','acct_test','cus_test','seti_test','pm_test','consent1',5000);`);
 const authorization=await consent();assert.equal(await consent(),authorization);
 const reserveRecurring=()=>sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select (reserve_sandbox_stripe_recurring('${org}','${id(81)}','${authorization}')).id;`);
