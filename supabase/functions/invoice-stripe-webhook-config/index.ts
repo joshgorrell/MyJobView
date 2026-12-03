@@ -12,6 +12,13 @@ Deno.serve(async(req:Request)=>{
  if(pe||!p?.organization_id||p.role!=='admin')return reply(403,{error:'admin_required'});
  const body=await req.json();if(typeof body?.secret!=='string'||!/^whsec_[A-Za-z0-9_]{1,500}$/.test(body.secret))return reply(400,{error:'invalid_secret'});
  const db=createClient(url,service,{auth:{persistSession:false}});
+ if(body.action==='rotate'){
+ const {data:w,error:we}=await db.from('stripe_invoice_webhook_credentials').select('id,vault_secret_id').eq('organization_id',p.organization_id).maybeSingle();
+ if(we||!w)return reply(409,{error:'configuration_failed'});
+ const {data:id,error:e}=await db.rpc('rotate_stripe_invoice_webhook',{p_org:p.organization_id,p_endpoint:w.id,p_expected:w.vault_secret_id,p_secret:body.secret});
+ return e||!id?reply(409,{error:'configuration_failed'}):reply(200,{endpointId:id});
+ }
+ if(body.action!==undefined&&body.action!=='stage')return reply(400,{error:'invalid_action'});
  const {data:id,error:e}=await db.rpc('stage_stripe_invoice_webhook',{p_org:p.organization_id,p_secret:body.secret});
  if(e||!id)return reply(409,{error:'configuration_failed'});
  return reply(201,{endpointId:id});
