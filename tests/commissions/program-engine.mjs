@@ -179,6 +179,20 @@ try {
   assert.equal(Number(retail.amount_earned),30);
   await as(admin,'SELECT public.save_compensation_retail_rate(7,6)');
   assert.equal(Number((await db.query('SELECT commission_rate FROM public.commission_records WHERE invoice_id=$1',[id(35)])).rows[0].commission_rate),6);
+  // Employee setup must affect future awards without rewriting earned history.
+  await db.query("INSERT INTO public.employee_commission_config(employee_id,organization_id,eligible_for_commissions,custom_sales_projects_rate,custom_service_sales_rate) VALUES($1,$2,false,8,3)",[employee,dealer]);
+  assert.deepEqual(await makeStandalone(id(37),'retail'),[]);
+  assert.deepEqual(await makeStandalone(id(38),'service'),[]);
+  await postInvoice(id(39));
+  assert.deepEqual((await db.query('SELECT id FROM public.commission_records WHERE invoice_id=$1',[id(39)])).rows,[]);
+  await db.query("UPDATE public.employee_commission_config SET eligible_for_commissions=true WHERE employee_id=$1",[employee]);
+  await postInvoice(id(40));
+  const [custom]=(await db.query('SELECT * FROM public.commission_records WHERE invoice_id=$1',[id(40)])).rows;
+  assert.equal(Number(custom.commission_rate),8);
+  assert.equal(Number(custom.amount_earned),40);
+  const [enabledRetail]=await makeStandalone(id(41),'retail');
+  assert.equal(Number(enabledRetail.commission_rate),7);
+  assert.equal(Number((await db.query('SELECT commission_rate FROM public.commission_records WHERE invoice_id=$1',[invoice])).rows[0].commission_rate),6);
   await save(admin,false,true,1200,4);
   assert.deepEqual(await makeStandalone(id(36),'retail'),[]);
   console.log('PASS: fiscal boundary, approved service qualification, net retail and service accrual, and historical rate integrity');
