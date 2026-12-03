@@ -22,6 +22,8 @@ on:
       - 'supabase/migrations/20261203024500_invoice_payment_provider_details.sql'
       - 'supabase/functions/_shared/stripe-sandbox-checkout.mjs'
       - 'supabase/migrations/20261203120000_invoice_checkout_attempts.sql'
+      - 'supabase/functions/_shared/stripe-invoice-events.mjs'
+      - 'supabase/migrations/20261203174000_stripe_invoice_event_inbox.sql'
       - 'tests/billing/**'
       - '.github/workflows/billing-payment-regression.yml'
 
@@ -38,7 +40,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs tests/billing/stripe-invoice-adapter.mjs tests/billing/stripe-sandbox-checkout.mjs
+      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs tests/billing/stripe-invoice-adapter.mjs tests/billing/stripe-sandbox-checkout.mjs tests/billing/stripe-invoice-events.mjs
 
   concurrency:
     runs-on: ubuntu-latest
