@@ -42,6 +42,7 @@ interface CommissionRecord {
   employee_id: string;
   employee_name: string;
   role_type: string;
+  standalone_invoice_kind?: 'retail' | 'service' | null;
   basis_amount: number;
   commission_rate: number;
   amount_earned: number;
@@ -176,6 +177,7 @@ export function CommissionsPage() {
         employee_id: c.employee_id,
         employee_name: c.employee?.full_name || 'Unknown',
         role_type: c.role_type,
+        standalone_invoice_kind: c.standalone_invoice_kind,
         basis_amount: Number(c.basis_amount || 0),
         commission_rate: Number(c.commission_rate || 0),
         amount_earned: Number(c.amount_earned || 0),
@@ -231,7 +233,7 @@ export function CommissionsPage() {
     const headers = ['Employee', 'Role Type', 'Basis Amount', 'Rate %', 'Amount Earned', 'Amount Paid', 'Status', 'Approval Status', 'Created'];
     const rows = commissions.map(c => [
       c.employee_name,
-      roleTypeLabels[c.role_type] || c.role_type,
+      c.standalone_invoice_kind === 'retail' ? 'Retail Sales' : roleTypeLabels[c.role_type] || c.role_type,
       c.basis_amount.toFixed(2),
       c.commission_rate.toFixed(2),
       c.amount_earned.toFixed(2),
@@ -600,7 +602,7 @@ export function CommissionsPage() {
                       commissions.map(c => (
                         <tr key={c.id} className="hover:bg-gray-700/30 transition-colors">
                           <td className="px-5 py-3 text-sm font-medium text-white">{c.employee_name}</td>
-                          <td className="px-5 py-3 text-sm text-gray-400">{roleTypeLabels[c.role_type] || c.role_type}</td>
+                          <td className="px-5 py-3 text-sm text-gray-400">{c.standalone_invoice_kind === 'retail' ? 'Retail Sales' : roleTypeLabels[c.role_type] || c.role_type}</td>
                           <td className="px-5 py-3 text-sm text-white text-right">{formatCurrency(c.basis_amount)}</td>
                           <td className="px-5 py-3 text-sm text-gray-400 text-right">{c.commission_rate}%</td>
                           <td className="px-5 py-3 text-sm font-semibold text-green-400 text-right">{formatCurrency(c.amount_earned)}</td>
@@ -665,7 +667,7 @@ export function CommissionsPage() {
                         .map(c => (
                           <tr key={c.id} className="hover:bg-gray-700/30 transition-colors">
                             <td className="px-5 py-3 text-sm font-medium text-white">{c.employee_name}</td>
-                            <td className="px-5 py-3 text-sm text-gray-400">{roleTypeLabels[c.role_type] || c.role_type}</td>
+                            <td className="px-5 py-3 text-sm text-gray-400">{c.standalone_invoice_kind === 'retail' ? 'Retail Sales' : roleTypeLabels[c.role_type] || c.role_type}</td>
                             <td className="px-5 py-3 text-sm font-semibold text-green-400 text-right">{formatCurrency(c.amount_earned)}</td>
                             <td className="px-5 py-3 text-center">
                               <span className="inline-flex px-2 py-0.5 text-xs font-medium rounded-full bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">
@@ -719,7 +721,7 @@ export function CommissionsPage() {
                         .map(c => (
                           <tr key={c.id} className="hover:bg-gray-700/30 transition-colors">
                             <td className="px-5 py-3 text-sm font-medium text-white">{c.employee_name}</td>
-                            <td className="px-5 py-3 text-sm text-gray-400">{roleTypeLabels[c.role_type] || c.role_type}</td>
+                            <td className="px-5 py-3 text-sm text-gray-400">{c.standalone_invoice_kind === 'retail' ? 'Retail Sales' : roleTypeLabels[c.role_type] || c.role_type}</td>
                             <td className="px-5 py-3 text-sm text-green-400 text-right">{formatCurrency(c.amount_earned)}</td>
                             <td className="px-5 py-3 text-sm font-semibold text-emerald-400 text-right">{formatCurrency(c.amount_paid)}</td>
                             <td className="px-5 py-3 text-xs text-gray-500">
