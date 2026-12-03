@@ -43,9 +43,8 @@ export function ServiceRequestConsole({ initialTab }: ServiceRequestConsoleProps
   const [activeTab, setActiveTab] = useState<TabKey>(requestId ? 'queue' : initialTab && TABS.some(tab => tab.key === initialTab) ? initialTab : 'queue');
   useEffect(() => { if (requestId) setActiveTab('queue'); }, [requestId]);
 
-  return (
-    <div className="w-full max-w-full min-w-0 space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 min-w-0 max-w-full">
+  const navigation = (
+      <div className="flex flex-nowrap items-center gap-2 min-w-0 max-w-full overflow-x-auto">
       <div className="flex flex-nowrap items-center gap-1 min-w-0 max-w-full overflow-x-auto">
         {TABS.map(tab => {
           const Icon = tab.icon;
@@ -54,7 +53,7 @@ export function ServiceRequestConsole({ initialTab }: ServiceRequestConsoleProps
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`flex items-center gap-1.5 min-h-11 px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
+              className={`flex items-center gap-1.5 min-h-9 px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
                 isActive
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'text-muted hover:bg-elevated hover:text-primary'
@@ -66,13 +65,18 @@ export function ServiceRequestConsole({ initialTab }: ServiceRequestConsoleProps
           );
         })}
       </div>
-      {hasModuleAccess('punchlist') && <a href="/test-and-tune" className="inline-flex min-h-11 shrink-0 items-center px-2 text-xs sm:text-sm text-info hover:underline">Test &amp; Tune →</a>}
+      {hasModuleAccess('punchlist') && <a href="/test-and-tune" className="inline-flex min-h-9 shrink-0 items-center px-2 text-xs sm:text-sm text-info hover:underline">Test &amp; Tune →</a>}
       </div>
+  );
+  return (
+    <div className="w-full max-w-full min-w-0 space-y-2">
 
+
+      {activeTab !== 'queue' && navigation}
       {activeTab === 'intake' && <button type="button" onClick={() => setManualOpen(value => !value)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500"><Plus className="h-4 w-4" /> New Intake</button>}
       <Suspense fallback={<TabFallback />}>
         {activeTab === 'intake' && manualOpen && <ManualIntake serviceOnly={manualTestOnly} onClose={() => setManualOpen(false)} onCreated={() => { setManualOpen(false); setQueueRevision(value => value + 1); setActiveTab('queue'); }} />}
-        {activeTab === 'queue' && <ServiceRequestQueue key={`${queueRevision}:${requestId || 'queue'}`} requestId={requestId} canViewTestTune={hasModuleAccess('punchlist')} />}
+        {activeTab === 'queue' && <ServiceRequestQueue key={`${queueRevision}:${requestId || 'queue'}`} requestId={requestId} navigation={navigation} canViewTestTune={hasModuleAccess('punchlist')} />}
         {activeTab === 'analytics' && <ServiceRequestAnalytics />}
         {activeTab === 'mine' && <SalesServiceRequestsView ownOnly />}
         {activeTab === 'intake' && !manualTestOnly && <SmartIntakeHistory />}
