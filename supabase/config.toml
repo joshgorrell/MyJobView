@@ -384,3 +384,6 @@ verify_jwt = false
 # Resend callbacks are verified with a dedicated signing secret in the function.
 [functions.billing-reminder-webhook]
 verify_jwt = false
+
+[functions.techsafe-authorization]
+verify_jwt = false

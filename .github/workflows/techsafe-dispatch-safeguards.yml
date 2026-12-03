@@ -5,6 +5,7 @@ on:
     paths:
       - 'supabase/functions/_shared/techsafe-*.mjs'
       - 'supabase/functions/techsafe-send-sales-order/**'
+      - 'supabase/functions/techsafe-authorization/**'
       - 'supabase/functions/techsafe-run-sandbox-check/**'
       - 'supabase/functions/techsafe-dispatch-order/**'
       - 'supabase/config.toml'
@@ -17,6 +18,7 @@ on:
     paths:
       - 'supabase/functions/_shared/techsafe-*.mjs'
       - 'supabase/functions/techsafe-send-sales-order/**'
+      - 'supabase/functions/techsafe-authorization/**'
       - 'supabase/functions/techsafe-run-sandbox-check/**'
       - 'supabase/functions/techsafe-dispatch-order/**'
       - 'tests/techsafe/**'
@@ -115,7 +117,7 @@ jobs:
           TECHSAFE_POSTGRES_JSON_TEST_DATABASE_URL: postgres://postgres:test_only_password@127.0.0.1:5432/techsafe_native_commit_test
         run: node tests/techsafe/postgres-json-wire.mjs
       - name: Verify native approval capture and real persisted sender authority
-        run: node tests/techsafe/native-approval-basis-postgres.mjs && node tests/techsafe/admin-connected-orders.mjs && node tests/techsafe/native-cancellation-postgres.mjs && node tests/techsafe/sandbox-invocation-postgres.mjs && node tests/techsafe/native-committed-basis-postgres.mjs && node tests/techsafe/native-delivery-queue-postgres.mjs && node tests/techsafe/vault-credentials-postgres.mjs
+        run: node tests/techsafe/native-approval-basis-postgres.mjs && node tests/techsafe/admin-connected-orders.mjs && node tests/techsafe/native-cancellation-postgres.mjs && node tests/techsafe/sandbox-invocation-postgres.mjs && node tests/techsafe/native-committed-basis-postgres.mjs && node tests/techsafe/native-delivery-queue-postgres.mjs && node tests/techsafe/vault-credentials-postgres.mjs && node --test tests/techsafe/dealer-authorization.test.mjs
       - name: Verify native commit and concurrent line-write exclusion on PostgreSQL 16
         env:
           TECHSAFE_NATIVE_COMMIT_TEST_DATABASE_URL: postgres://postgres:test_only_password@127.0.0.1:5432/techsafe_native_commit_test

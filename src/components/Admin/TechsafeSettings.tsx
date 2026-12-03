@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, RefreshCw, ShieldCheck } from 'lucide-react';
+import { TechsafeDealerAuthorization } from './TechsafeDealerAuthorization';
 import { TechsafeOrderSync } from './TechsafeOrderSync';
 import { supabase } from '../../lib/supabase';
 
@@ -81,7 +82,8 @@ export function TechsafeSettings({ onConnectionChange }: { onConnectionChange?: 
   useEffect(() => { void refresh(); }, [refresh]);
 
   const hasConnection = status !== null && status.activeConnections > 0;
-  useEffect(() => { if (!loading) onConnectionChange?.(hasConnection); }, [loading, hasConnection, onConnectionChange]);
+  const [dealerConnected, setDealerConnected] = useState(false);
+  useEffect(() => { onConnectionChange?.(dealerConnected || hasConnection); }, [dealerConnected, hasConnection, onConnectionChange]);
   const certified = status?.sourceReaderCertified === true;
   const enabled = status?.liveSyncEnabled === true;
   const ready = hasConnection && certified && enabled;
@@ -98,6 +100,7 @@ export function TechsafeSettings({ onConnectionChange }: { onConnectionChange?: 
         <RefreshCw className="w-4 h-4" />Refresh
       </button>
     </div>
+    <TechsafeDealerAuthorization onConnectionChange={setDealerConnected} />
     {!loading && !error && ready ? (
       <div className="rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-900">
         All reported readiness gates are satisfied. This is a status report, not proof of a successful Sales Order delivery.

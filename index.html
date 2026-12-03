@@ -2,6 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      const techsafeCallback = window.location.pathname === '/settings/integrations' &&
+        new URLSearchParams(window.location.search).get('integration') === 'techsafe';
+      if (techsafeCallback) {
+        const policy = document.createElement('meta');
+        policy.name = 'referrer';
+        policy.content = 'no-referrer';
+        document.head.appendChild(policy);
+      }
+    </script>
     <link rel="icon" type="image/png" href="/MJV_icon.PNG" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#2563eb" />

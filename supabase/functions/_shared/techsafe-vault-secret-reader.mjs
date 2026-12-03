@@ -8,6 +8,20 @@ export function createVaultTechsafeSecretReader({pool,environment,readEnvironmen
   let client,rows;
   try{
    client=await pool.connect();
+   if(environment==='production'){
+    const paired=(await client.query(`SELECT p.organization_id,p.generation,p.disconnected_at,v.decrypted_secret AS token
+     FROM techsafe_source.dealer_authorizations p
+     LEFT JOIN techsafe_source.integration_connections c ON c.connection_id=p.connection_id AND c.organization_id=p.organization_id
+      AND c.connection_generation=p.generation AND c.dispatch_environment='production' AND c.enabled=true AND c.status='active'
+     LEFT JOIN vault.decrypted_secrets v ON v.id=p.vault_secret_id AND c.connection_id IS NOT NULL AND p.disconnected_at IS NULL
+      AND v.name='techsafe_receiver_'||p.connection_id::text||'_g'||p.generation::text
+     WHERE p.connection_id=$1`,[scope.connectionId])).rows[0];
+    if(paired){
+     if(paired.organization_id!==scope.organizationId||paired.generation!==scope.generation||paired.disconnected_at||
+        typeof paired.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(paired.token))return null;
+     return {...scope,endpoint:'https://ywvrmjfhixgzdyfuhdpv.supabase.co/functions/v1/mjv-import',token:paired.token};
+    }
+   }
    rows=(await client.query(`SELECT b.environment,b.status,b.organization_id,b.generation,c.connection_generation AS current_generation,
     c.dispatch_environment,c.enabled,c.status AS connection_status,v.decrypted_secret AS token
     FROM techsafe_source.sandbox_receiver_credentials b
