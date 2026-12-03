@@ -1,3 +1,4 @@
+import { CableTrackerSettings } from './CableTrackerSettings';
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Settings as SettingsIcon } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -43,8 +44,8 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
   const { companySettings, profile } = useAuth();
   const jobModuleEnabled = companySettings?.job_module_enabled ?? false;
   const isAdminOrManager = profile?.role === 'admin' || profile?.role === 'manager';
-  type SettingsTab = 'messages' | 'users' | 'sessions' | 'permissions' | 'roles' | 'cards' | 'company' | 'departments' | 'integrations' | 'salestax' | 'salestargets' | 'suggestions' | 'products' | 'catalog' | 'rewards' | 'priorities' | 'emails' | 'travel' | 'contracts' | 'timeclock' | 'proposals' | 'labor' | 'classes' | 'orphaned' | 'kiosk' | 'contact_import' | 'work_orders' | 'portal' | 'billing' | 'automation' | 'email_config';
-  const validTabs: SettingsTab[] = ['messages', 'users', 'sessions', 'permissions', 'roles', 'cards', 'company', 'departments', 'integrations', 'salestax', 'salestargets', 'suggestions', 'products', 'catalog', 'rewards', 'priorities', 'emails', 'travel', 'contracts', 'timeclock', 'proposals', 'labor', 'classes', 'orphaned', 'kiosk', 'contact_import', 'work_orders', 'portal', 'billing', 'automation', 'email_config'];
+  type SettingsTab = 'cable_tracker' | 'messages' | 'users' | 'sessions' | 'permissions' | 'roles' | 'cards' | 'company' | 'departments' | 'integrations' | 'salestax' | 'salestargets' | 'suggestions' | 'products' | 'catalog' | 'rewards' | 'priorities' | 'emails' | 'travel' | 'contracts' | 'timeclock' | 'proposals' | 'labor' | 'classes' | 'orphaned' | 'kiosk' | 'contact_import' | 'work_orders' | 'portal' | 'billing' | 'automation' | 'email_config';
+  const validTabs: SettingsTab[] = ['cable_tracker', 'messages', 'users', 'sessions', 'permissions', 'roles', 'cards', 'company', 'departments', 'integrations', 'salestax', 'salestargets', 'suggestions', 'products', 'catalog', 'rewards', 'priorities', 'emails', 'travel', 'contracts', 'timeclock', 'proposals', 'labor', 'classes', 'orphaned', 'kiosk', 'contact_import', 'work_orders', 'portal', 'billing', 'automation', 'email_config'];
   const adminGroups = [
     { id: 'company', label: 'Company & Branding', description: 'Identity, offices, portal' },
     { id: 'people', label: 'People & Access', description: 'Team, roles, security' },
@@ -81,6 +82,7 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
     { id: 'integrations', label: 'Integrations', group: 'system' },
     { id: 'products', label: 'Products', group: 'system', visible: jobModuleEnabled },
     { id: 'catalog', label: 'Catalog Setup', group: 'system' },
+    { id: 'cable_tracker', label: 'Cable Tracker', group: 'system', visible: profile?.role === 'admin' },
     { id: 'contact_import', label: 'Contact Import', group: 'sales', visible: profile?.role === 'admin' },
     { id: 'orphaned', label: 'System Maintenance', group: 'system' },
   ];
@@ -178,6 +180,7 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
             {activeTab === 'contracts' && <ContractManagement />}
             {activeTab === 'products' && jobModuleEnabled && <ProductsManagement />}
             {activeTab === 'catalog' && <CatalogManagement />}
+            {activeTab === 'cable_tracker' && profile?.role === 'admin' && <CableTrackerSettings />}
             {activeTab === 'rewards' && <PointsAndRewards />}
             {activeTab === 'priorities' && <PriorityManagement />}
             {activeTab === 'emails' && <EmailTemplates />}
