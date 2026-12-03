@@ -2,7 +2,7 @@
 export async function verifyStripeMerchant({secret,environment,expectedMerchantAccountId,fetcher=fetch}) {
  const prefix=environment==='sandbox'?'sk_test_':environment==='production'?'sk_live_':null;
  if (!prefix || typeof secret!=='string' || !secret.startsWith(prefix)) throw new Error('Stripe credential environment mismatch');
- const response=await fetcher('https://api.stripe.com/v1/account',{headers:{Authorization:'Bearer '+secret}});
+ const response=await fetcher('https://api.stripe.com/v1/account',{redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
  if (!response.ok) throw new Error('Stripe merchant verification failed');
  const account=await response.json();
  if (!account || typeof account.id !== 'string' || !/^acct_[A-Za-z0-9]+$/.test(account.id)||account.charges_enabled!==true) throw new Error('Stripe merchant not charge enabled');

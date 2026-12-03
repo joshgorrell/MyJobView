@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {verifyStripeMerchant,buildStripeInvoiceCheckout,stripePaymentDetails} from '../../supabase/functions/_shared/stripe-invoice-adapter.mjs';
 let calls=0;
-const fetcher=async(url,options)=>{calls++;assert.equal(url,'https://api.stripe.com/v1/account');assert.equal(options.method,undefined);return {ok:true,json:async()=>({id:'acct_123',charges_enabled:true,payouts_enabled:false})}};
+const fetcher=async(url,options)=>{calls++;assert.equal(url,'https://api.stripe.com/v1/account');assert.equal(options.method,undefined);assert.equal(options.redirect,'error');assert.ok(options.signal instanceof AbortSignal);return {ok:true,json:async()=>({id:'acct_123',charges_enabled:true,payouts_enabled:false})}};
 assert.equal((await verifyStripeMerchant({secret:'sk_test_fake',environment:'sandbox',fetcher})).merchantAccountId,'acct_123');
 await assert.rejects(verifyStripeMerchant({secret:'sk_live_fake',environment:'sandbox',fetcher}));assert.equal(calls,1);
 await assert.rejects(verifyStripeMerchant({secret:'sk_test_fake',environment:'sandbox',fetcher:async()=>({ok:true,json:async()=>({id:'acct_123',charges_enabled:false})})}));
