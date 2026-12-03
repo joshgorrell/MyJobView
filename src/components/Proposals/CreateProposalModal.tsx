@@ -38,6 +38,7 @@ type ProposalDraft = {
   zipCode: string;
   manualTaxRate: string;
   selectedSalesRep: string;
+  selectedDesigner?: string;
   selectedResult: SearchResult | null;
   selectedLocation: CustomerLocation | null;
 };
@@ -78,6 +79,22 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
   const [manualTaxRate, setManualTaxRate] = useState(savedDraft?.manualTaxRate || '');
   const [salesReps, setSalesReps] = useState<any[]>([]);
   const [selectedSalesRep, setSelectedSalesRep] = useState<string>(savedDraft?.selectedSalesRep || (profile?.is_sales_rep ? profile.id : ''));
+  const [selectedDesigner, setSelectedDesigner] = useState(savedDraft?.selectedDesigner || '');
+  const [designers, setDesigners] = useState<{id:string;full_name:string}[]>([]);
+  const [designerError, setDesignerError] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    setDesigners([]);
+    setDesignerError('');
+    if (!profile?.organization_id) return;
+    supabase.from('profiles').select('id,full_name').eq('organization_id',profile.organization_id)
+      .eq('is_active',true).is('contact_id',null).order('full_name').then(({data,error}) => {
+        if (cancelled) return;
+        if (error) setDesignerError('Unable to load designers. Reopen this form to retry.');
+        else setDesigners(data || []);
+      });
+    return () => { cancelled = true; };
+  }, [profile?.organization_id]);
   const [confirmModal, setConfirmModal] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
   const [zipCode, setZipCode] = useState(savedDraft?.zipCode || '');
 
@@ -90,11 +107,12 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
       zipCode,
       manualTaxRate,
       selectedSalesRep,
+      selectedDesigner,
       selectedResult,
       selectedLocation,
     };
     sessionStorage.setItem(PROPOSAL_DRAFT_KEY, JSON.stringify(draft));
-  }, [searchQuery, title, taxEnvironment, taxProjectType, zipCode, manualTaxRate, selectedSalesRep, selectedResult, selectedLocation]);
+  }, [searchQuery, title, taxEnvironment, taxProjectType, zipCode, manualTaxRate, selectedSalesRep, selectedDesigner, selectedResult, selectedLocation]);
 
   const projectTypes = [
     { value: 'original_construction', label: 'Original Construction' },
@@ -510,6 +528,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
           tax_project_type: taxProjectType,
           deposit_percent: depositPercent,
           created_by: selectedSalesRep || profile?.id,
+          designer_id: selectedDesigner || null,
           office_id: userOffices?.office_id || null
         })
         .select()
@@ -587,6 +606,16 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
             </div>
           )}
 
+          <div>
+            <label htmlFor="proposal-designer" className="block text-sm font-medium text-gray-300 mb-2">Designer</label>
+            <select id="proposal-designer" value={selectedDesigner} onChange={e=>setSelectedDesigner(e.target.value)}
+              className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm">
+              <option value="">Not assigned</option>
+              {designers.map(person=><option key={person.id} value={person.id}>{person.full_name}{person.id===(selectedSalesRep || profile?.id) ? ' (Sales Rep)' : ''}</option>)}
+            </select>
+            {designerError && <p role="alert" className="text-sm text-amber-400">{designerError}</p>}
+            <p className="text-xs text-gray-400 mt-1">Select the employee responsible for the design, including the sales rep for self-designed proposals.</p>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
             <div>
               <label className="block text-xs sm:text-sm font-medium text-gray-300 mb-1.5 sm:mb-2">
