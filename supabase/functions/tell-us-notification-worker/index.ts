@@ -17,7 +17,7 @@ Deno.serve(async (req) => {
   }
   const { data: rows, error } = await db.rpc("tell_us_claim_notifications", { p_limit: 5 });
   if (error) return new Response(null, { status: 503 });
-  let sent = 0, failed = 0, uncertain = 0;
+  let sent = 0, failed = 0, uncertain = 0, deferred = 0;
   for (const row of rows ?? []) {
     let delivered = false;
     try {
@@ -30,6 +30,11 @@ Deno.serve(async (req) => {
       let outcome = row.delivery_outcome;
       if (!outcome) {
         const snapshot = await finalReviewSnapshot(Deno.env.get("TELL_US_GITHUB_READ_TOKEN"),report.id);
+        if (snapshot.startsWith("Final review snapshot:") && (snapshot.endsWith("CI pending.") || snapshot.endsWith("CI not started or no checks reported."))) {
+          const wait = await db.rpc("tell_us_defer_review_delivery",{p_id:row.id,p_token:row.lease_token});
+          if(wait.error)throw Error("Review deferral unavailable");
+          if(wait.data===true){deferred++;continue;}
+        }
         const frozen = await db.rpc("tell_us_freeze_delivery",{p_id:row.id,p_token:row.lease_token,p_outcome:report.outcome_text+(snapshot?"\n"+snapshot:"")});
         if(frozen.error||!frozen.data)throw Error("Delivery snapshot unavailable");
         outcome=frozen.data;
@@ -45,5 +50,5 @@ Deno.serve(async (req) => {
     else if (delivered) sent++;
     else failed++;
   }
-  return Response.json({ sent, failed, uncertain }, { status: uncertain ? 503 : 200 });
+  return Response.json({ sent, failed, uncertain, deferred }, { status: uncertain ? 503 : 200 });
 });
