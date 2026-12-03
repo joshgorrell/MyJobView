@@ -31,6 +31,7 @@ jobs:
           node tests/commissions/payment-fee-contract.mjs
           node tests/commissions/reconciliation-protection.mjs
           node tests/commissions/program-engine.mjs
+          node tests/commissions/fixed-project-incentives.mjs
       - name: TypeScript
         run: npm run typecheck
       - name: Frontend build

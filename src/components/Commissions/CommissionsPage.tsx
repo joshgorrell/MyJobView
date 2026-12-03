@@ -18,6 +18,8 @@ import {
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { CompensationEarnings } from './CompensationEarnings';
+import { CompensationPayrollReview } from './CompensationPayrollReview';
+import { FixedIncentiveRuleSettings } from './FixedIncentiveRuleSettings';
 import { CompanyCommissionSettings } from './CompanyCommissionSettings';
 import { EmployeeCommissionConfig } from './EmployeeCommissionConfig';
 import { CommissionReportPage } from './CommissionReportPage';
@@ -686,6 +688,8 @@ export function CommissionsPage() {
         )}
 
         {/* Payments */}
+        {activeTab === 'payments' && (profile?.role === 'admin' || profile?.role === 'finance') &&
+          <CompensationPayrollReview key={profile.id + ':' + profile.organization_id} />}
         {activeTab === 'payments' && (
           <div className="space-y-4">
             <div className="flex items-center gap-3">
@@ -796,7 +800,8 @@ function CommissionSettingsHub() {
           </button>
         </div>
       </div>
-      {section === 'defaults' ? <CompanyCommissionSettings /> : <EmployeeCommissionConfig />}
+      {section === 'defaults' ? <div className="space-y-5"><CompanyCommissionSettings /><FixedIncentiveRuleSettings /></div>
+        : <EmployeeCommissionConfig />}
       <p className="text-xs text-gray-500">
         Service Department allocation and invoice-specific overrides require a separate
         calculation and database review before they can be enabled. Existing service PM
