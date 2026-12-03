@@ -1,11 +1,12 @@
 // Read-only merchant verification and checkout request construction. No network charge path.
-export async function verifyStripeMerchant({secret,environment,fetcher=fetch}) {
+export async function verifyStripeMerchant({secret,environment,expectedMerchantAccountId,fetcher=fetch}) {
  const prefix=environment==='sandbox'?'sk_test_':environment==='production'?'sk_live_':null;
  if (!prefix || typeof secret!=='string' || !secret.startsWith(prefix)) throw new Error('Stripe credential environment mismatch');
  const response=await fetcher('https://api.stripe.com/v1/account',{headers:{Authorization:'Bearer '+secret}});
  if (!response.ok) throw new Error('Stripe merchant verification failed');
  const account=await response.json();
  if (!account || typeof account.id !== 'string' || !/^acct_[A-Za-z0-9]+$/.test(account.id)||account.charges_enabled!==true) throw new Error('Stripe merchant not charge enabled');
+ if (expectedMerchantAccountId !== undefined && account.id !== expectedMerchantAccountId) throw new Error('Stripe merchant account mismatch');
  return {merchantAccountId:account.id,environment,chargesEnabled:true,payoutsEnabled:account.payouts_enabled===true};
 }
 export function buildStripeInvoiceCheckout({invoiceId,organizationId,amountCents,currency,attemptId,successUrl,cancelUrl,method}) {

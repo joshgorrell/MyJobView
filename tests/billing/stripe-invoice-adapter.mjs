@@ -18,3 +18,8 @@ for (const account of [null, [], { id: ['acct_123'], charges_enabled: true }]) {
     fetcher: async () => ({ ok: true, json: async () => account }) }), /merchant not charge enabled/);
 }
 assert.deepEqual(stripePaymentDetails({ payment_method_details: { card: { last4: [4242] } } }), {});
+
+await assert.rejects(verifyStripeMerchant({ secret: 'sk_test_fake', environment: 'sandbox',
+  expectedMerchantAccountId: 'acct_other', fetcher }), /merchant account mismatch/);
+assert.equal((await verifyStripeMerchant({ secret: 'sk_test_fake', environment: 'sandbox',
+  expectedMerchantAccountId: 'acct_123', fetcher })).merchantAccountId, 'acct_123');
