@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {supabase} from '../../lib/supabase';
 import {wireSheetHtml,averyHtml,type AveryTemplate,type CablePrintRow} from '../../lib/cableTrackerPrint';
-export function ProjectCableTracker({projectId,projectName}:{projectId:string;projectName:string}){
+export function ProjectCableTracker({projectId,projectName,readOnly=false}:{projectId:string;projectName:string;readOnly?:boolean}){
  const [rows,setRows]=useState<CablePrintRow[]>([]);
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(true);
@@ -24,7 +24,7 @@ export function ProjectCableTracker({projectId,projectName}:{projectId:string;pr
   popup.opener=null;popup.document.open();popup.document.write(html);popup.document.close();popup.focus();popup.print();
  }
  return <section className="rounded-xl border p-4 space-y-3"><h3 className="font-semibold">Cable Tracker</h3>
- <button type="button" disabled={generating||loading} onClick={generate}>{generating?"Generating…":"Generate Cable List"}</button>
+ {!readOnly&&<button type="button" disabled={generating||loading} onClick={generate}>{generating?"Generating…":"Generate Cable List"}</button>}
  {error&&<p role="alert">{error}</p>}
  {loading?<p>Loading cables…</p>:!rows.length?<p>No generated cable records.</p>:<>
  <div className="flex flex-wrap gap-2"><button type="button" onClick={()=>print(wireSheetHtml(rows,projectName))}>Print Pre-Wire Sheet</button>

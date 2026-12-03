@@ -1,3 +1,4 @@
+import { ProjectCableTracker } from '../Projects/ProjectCableTracker';
 import ProjectTasksList from '../Projects/ProjectTasksList';
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -123,6 +124,8 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
     const tab = new URLSearchParams(window.location.search).get('orderTab') as TabType | null;
     return tab && validTabs.includes(tab) ? tab : (initialTab ?? 'scope');
   };
+  const [punchlistView, setPunchlistView] = useState<'tasks' | 'cables'>('tasks');
+  useEffect(() => { setPunchlistView('tasks'); }, [orderId]);
   const [activeTab, setActiveTabState] = useState<TabType>(getTabFromUrl);
   const setActiveTab = useCallback((tab: TabType) => {
     setActiveTabState(tab);
@@ -323,8 +326,8 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
 
   const tabs: { id: TabType; label: string; icon: typeof DollarSign; badge?: string }[] = [
     { id: 'scope', label: 'Sales Order', icon: Layers },
-    ...(order.project?.id ? [{id:'tasks' as TabType,label:'Punchlist',icon:CheckSquare}] : []),
     { id: 'primary_scope', label: 'Scope', icon: AlignLeft },
+    ...(order.project?.id ? [{id:'tasks' as TabType,label:'Punchlist',icon:CheckSquare}] : []),
     { id: 'products', label: 'Products', icon: Package },
     { id: 'billing', label: 'Billing', icon: DollarSign },
     { id: 'change_orders', label: 'Change Orders', icon: GitBranch, badge: coCount > 0 ? String(coCount) : undefined },
@@ -569,7 +572,14 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
         {activeTab === 'scope' && (
           <SalesOrderScopeTab order={order} onRefresh={loadChangeOrders} changeOrders={changeOrders} />
         )}
-        {activeTab === 'tasks' && order.project?.id && <div className="p-4"><ProjectTasksList projectId={order.project.id} canEdit/></div>}
+        {activeTab === 'tasks' && order.project?.id && (
+          <div className="space-y-3">
+            {order.project?.id && <div role="group" aria-label="Punchlist view" className="flex gap-1 p-2">
+              {(['tasks','cables'] as const).map(view => <button key={view} type="button" aria-pressed={punchlistView===view} onClick={()=>setPunchlistView(view)} className={`rounded-lg px-3 py-2 text-sm font-medium ${punchlistView===view?'bg-elevated text-primary':'text-muted'}`}>{view==='tasks'?'Tasks':'Cable Tracker'}</button>)}
+            </div>}
+            {punchlistView==='cables' && order.project?.id ? <ProjectCableTracker projectId={order.project.id} projectName={order.project.name || 'Project'} /> : <div className="p-4"><ProjectTasksList projectId={order.project.id} canEdit/></div>}
+          </div>
+        )}
         {activeTab === 'primary_scope' && (
           <SalesOrderPrimaryScopeTab order={order} />
         )}

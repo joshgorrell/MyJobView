@@ -1,6 +1,5 @@
 import { loadProjectSummaries, type ProjectSummary } from '../../lib/projectOverview';
 import { useAuth } from '../../contexts/AuthContext';
-import { ProjectCableTracker } from '../Projects/ProjectCableTracker';
 import ProjectTasksList from '../Projects/ProjectTasksList';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -1209,7 +1208,6 @@ export function SalesOrderProjectTab({ order, onRefresh }: SalesOrderProjectTabP
         )}
       </div>
 
-      <ProjectCableTracker projectId={project.id} projectName={project.name || "Project"} />
       <ProjectTasksList projectId={project.id} canEdit />
 
       {/* Work Order Notes */}
