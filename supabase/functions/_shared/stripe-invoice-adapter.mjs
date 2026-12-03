@@ -5,7 +5,7 @@ export async function verifyStripeMerchant({secret,environment,fetcher=fetch}) {
  const response=await fetcher('https://api.stripe.com/v1/account',{headers:{Authorization:'Bearer '+secret}});
  if (!response.ok) throw new Error('Stripe merchant verification failed');
  const account=await response.json();
- if (!/^acct_[A-Za-z0-9]+$/.test(account.id)||account.charges_enabled!==true) throw new Error('Stripe merchant not charge enabled');
+ if (!account || typeof account.id !== 'string' || !/^acct_[A-Za-z0-9]+$/.test(account.id)||account.charges_enabled!==true) throw new Error('Stripe merchant not charge enabled');
  return {merchantAccountId:account.id,environment,chargesEnabled:true,payoutsEnabled:account.payouts_enabled===true};
 }
 export function buildStripeInvoiceCheckout({invoiceId,organizationId,amountCents,currency,attemptId,successUrl,cancelUrl,method}) {
@@ -20,7 +20,7 @@ export function stripePaymentDetails(charge) {
  if(id(charge?.id,'ch')) result.charge_id=charge.id;
  if(id(charge?.balance_transaction,'txn')) result.balance_transaction_id=charge.balance_transaction;
  if(id(charge?.payment_intent,'pi')) result.payment_intent_id=charge.payment_intent;
- if(card&&/^[0-9]{4}$/.test(card.last4)) result.last4=card.last4;
+ if(typeof card?.last4==='string'&&/^[0-9]{4}$/.test(card.last4)) result.last4=card.last4;
  if(card&&['visa','mastercard','amex','discover','diners','jcb','unionpay','unknown'].includes(card.brand)) result.card_brand=card.brand;
  if(card&&['credit','debit','prepaid','unknown'].includes(card.funding)) result.funding=card.funding;
  return result;

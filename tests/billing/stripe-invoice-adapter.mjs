@@ -12,3 +12,9 @@ for(const amountCents of [0,-1,1.5,Infinity]) assert.throws(()=>buildStripeInvoi
 assert.throws(()=>buildStripeInvoiceCheckout({...base,successUrl:'http://example.test'}));
 assert.deepEqual(stripePaymentDetails({id:'ch_123',payment_intent:'pi_123',payment_method_details:{card:{last4:'4242',brand:'visa',funding:'credit',number:'secret',cvc:'secret'}},secret:'secret'}),{charge_id:'ch_123',payment_intent_id:'pi_123',last4:'4242',card_brand:'visa',funding:'credit'});
 console.log('Stripe invoice adapter checks passed');
+
+for (const account of [null, [], { id: ['acct_123'], charges_enabled: true }]) {
+  await assert.rejects(verifyStripeMerchant({ secret: 'sk_test_fake', environment: 'sandbox',
+    fetcher: async () => ({ ok: true, json: async () => account }) }), /merchant not charge enabled/);
+}
+assert.deepEqual(stripePaymentDetails({ payment_method_details: { card: { last4: [4242] } } }), {});
