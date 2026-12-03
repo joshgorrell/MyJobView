@@ -47,6 +47,9 @@ export function CompensationEarnings({ incentivesOnly = false, employees = [] }:
       if (error || !Array.isArray(data)) setError(true);
       else setRows(data);
       setBusy(false);
+    }, () => {
+      if (controller.signal.aborted) return;
+      setRows([]); setError(true); setBusy(false);
     });
     return () => controller.abort();
   }, [employee, incentivesOnly, refresh]);
@@ -57,6 +60,7 @@ export function CompensationEarnings({ incentivesOnly = false, employees = [] }:
         <h2 className="text-lg font-semibold text-white">{incentivesOnly ? 'Project incentives' : 'Employee earnings'}</h2>
         <p className="text-sm text-gray-400">Latest 100 earning entries{incentivesOnly ? ', including historical Test & Tune bonuses' : ''}.</p>
       </div>
+      <button type="button" disabled={busy} onClick={() => setRefresh(v=>v+1)} className="rounded border border-gray-600 px-3 py-2 text-sm text-white disabled:opacity-50">Refresh earnings</button>
       {employees.length > 0 && <label className="text-sm text-gray-300">Employee
         <select value={employee} onChange={e => setEmployee(e.target.value)}
           className="mt-1 block w-full max-w-64 rounded border border-gray-600 bg-gray-800 p-2 text-white">
