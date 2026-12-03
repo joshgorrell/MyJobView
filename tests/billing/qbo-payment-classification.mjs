@@ -106,3 +106,6 @@ assert.match(pendingSync,/\.eq\('subscription_id', pendingPayment.related_id\)/)
 assert.match(pendingSync,/\.eq\('contact_id', contactId\)/);
 assert.match(pendingSync,/Pending payment type requires reconciliation review/);
 console.log('Pending payment downstream error propagation checks passed');
+
+assert.match(webhook, /if \(String\(payment.Id\) !== paymentId\) \{\s*await markEventProcessed\([^\n]+,'? ?'failed'/);
+assert.match(webhook, /if \(invoice.Id == null \|\| String\(invoice.Id\) !== invoiceId\) \{\s*await markEventProcessed\([^\n]+,'? ?'failed'/);
