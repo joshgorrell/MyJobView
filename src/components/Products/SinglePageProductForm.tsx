@@ -233,7 +233,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   const { restoreSavedData, clearSavedData } = useAutoSave({
     key: autoSaveKey,
     data: formData,
-    enabled: true // Auto-save for all forms (new, edit, and duplicate)
+    enabled: !duplicateFromId // Never restore stale duplicate identities
   });
 
   useEffect(() => {
@@ -274,6 +274,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           }
         }
       } else if (duplicateFromId) {
+        if (!profile?.organization_id) return;
         await loadProductForDuplication();
         // For duplication, we cleared the SKU, so don't mark as manually edited
       } else {
@@ -296,7 +297,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
     };
 
     initializeForm();
-  }, [productId, duplicateFromId]);
+  }, [productId, duplicateFromId, profile?.organization_id]);
 
   // Prevent body scrolling when modal is open (mobile fix)
   useEffect(() => {
@@ -532,8 +533,6 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         cost,
         margin_percent,
         our_price,
-        pricing_mode,
-        vendor_retail_price,
         minimum_price,
         minimum_margin,
         inventory_type,
@@ -568,8 +567,8 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           image_url: data.image_url || '',
           product_link: data.product_link || '',
           cost: data.cost || 0,
-          pricing_mode: (data.pricing_mode || 'fixed') as VendorPricingMode,
-          vendor_retail_price: data.vendor_retail_price ?? null,
+          pricing_mode: 'fixed' as VendorPricingMode,
+          vendor_retail_price: null,
           margin_percent: data.margin_percent ?? 50,
           our_price: data.our_price || 0,
           minimum_price: data.minimum_price || 0,
@@ -622,8 +621,6 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         cost,
         margin_percent,
         our_price,
-        pricing_mode,
-        vendor_retail_price,
         minimum_price,
         minimum_margin,
         inventory_type,
@@ -673,8 +670,8 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           image_url: data.image_url || '',
           product_link: data.product_link || '',
           cost: data.cost || 0,
-          pricing_mode: (data.pricing_mode || 'fixed') as VendorPricingMode,
-          vendor_retail_price: data.vendor_retail_price ?? null,
+          pricing_mode: 'fixed' as VendorPricingMode,
+          vendor_retail_price: null,
           margin_percent: data.margin_percent ?? 50,
           our_price: data.our_price || 0,
           minimum_price: data.minimum_price || 0,
@@ -705,21 +702,11 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           setUserHasSetCustomPrice(true);
         }
 
-        // Check if there's auto-saved data (user might have navigated away and come back)
-        const savedData = restoreSavedData();
-        if (savedData) {
-          const { item_name, ...validData } = savedData as any;
-          setFormData(prev => ({ ...prev, ...validData }));
-          setHasSavedDraft(true);
-          // If restored data has a price, mark it as custom to prevent auto-calculation
-          if (validData.our_price && validData.our_price > 0) {
-            setUserHasSetCustomPrice(true);
-          }
-        }
+
       }
     } catch (error) {
       console.error('Error loading product for duplication:', error);
-      setDuplicateError('Unable to load the original product. Close and try again.');
+      setDuplicateError('Unable to load the original product: '+ ((error as {message?:string})?.message || 'Unknown error'));
     }
   }
 
@@ -1004,7 +991,6 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         image_url: formData.image_url || null,
         product_link: formData.product_link || null,
         cost: formData.cost,
-        pricing_mode: formData.pricing_mode,
         margin_percent: formData.margin_percent,
         our_price: formData.our_price,
         minimum_price: formData.enforce_minimum ? calculatedMinPrice : null,
