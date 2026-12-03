@@ -5,7 +5,7 @@ import { SupportRequestItems } from '../Shared/SupportRequestItems';
 import { SupportPhotos } from '../Shared/SupportPhotos';
 import { notify } from '../../lib/feedback';
 import { notifyTechJobAssigned } from '../../lib/dispatchNotifications';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { markActivitySeen } from '../../hooks/useActivityCounts';
@@ -109,7 +109,7 @@ interface Technician {
   role: string;
 }
 
-export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { requestId?: string | null; canViewTestTune?: boolean }) {
+export function ServiceRequestQueue({ requestId, canViewTestTune = false, navigation }: { requestId?: string | null; canViewTestTune?: boolean; navigation?: ReactNode }) {
   const { profile, loading: authLoading } = useAuth();
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [techs, setTechs] = useState<Technician[]>([]);
@@ -413,23 +413,16 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { re
 
   return (
     <div className="space-y-2 w-full max-w-full min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-      <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-base sm:text-lg font-bold text-primary">{requestId ? 'Service Request' : 'Service Requests'}</h2>
-          {!requestId && <p className="text-muted text-xs mt-0.5">
-            {queueRequests.length} active {queueRequests.length === 1 ? 'request' : 'requests'}
-            {needsInfoRequests.length > 0 && (
-              <span className="text-amber-400 ml-2">· {needsInfoRequests.length} awaiting more info</span>
-            )}
-          </p>}
-        </div>
+      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-1">
+      {navigation}
+      <div className="flex min-w-0 items-center gap-1 lg:ml-auto">
+
 
         {!requestId && <button
           aria-expanded={showFilters}
           aria-controls="service-request-filters"
           onClick={() => setShowFilters(!showFilters)}
-          className="shrink-0 min-h-11 flex items-center gap-1.5 px-2 sm:px-4 py-2 text-xs sm:text-sm bg-canvas text-primary rounded-lg hover:bg-elevated transition-colors"
+          className="shrink-0 min-h-9 flex items-center gap-1.5 px-2 sm:px-4 py-2 text-xs sm:text-sm bg-canvas text-primary rounded-lg hover:bg-elevated transition-colors"
         >
           <Filter className="w-4 h-4" />
           Filters
@@ -439,7 +432,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { re
       {requestId && <a href="/service-requests" className="inline-flex min-h-11 items-center text-sm text-blue-500 underline">Back to service request queue</a>}
 
       {/* Tabs */}
-      {!requestId && <div className="flex gap-1 p-1 bg-canvas rounded-lg w-full max-w-full min-w-0 sm:w-auto">
+      {!requestId && <div className="flex gap-1 p-1 bg-canvas rounded-lg max-w-full min-w-0 w-auto">
         <button
           onClick={() => setActiveTab('queue')}
           className={`flex-1 min-w-0 sm:flex-none flex items-center justify-center gap-1.5 px-2.5 min-h-11 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
@@ -480,6 +473,15 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { re
 
       </div>
 
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base sm:text-lg font-bold text-primary">{requestId ? 'Service Request' : 'Service Requests'}</h2>
+          {!requestId && <p className="text-muted text-xs mt-0.5">
+            {queueRequests.length} active {queueRequests.length === 1 ? 'request' : 'requests'}
+            {needsInfoRequests.length > 0 && (
+              <span className="text-amber-400 ml-2">· {needsInfoRequests.length} awaiting more info</span>
+            )}
+          </p>}
+        </div>
       {!requestId && showFilters && (
         <div id="service-request-filters" className="bg-canvas rounded-lg p-3 space-y-2">
           <div className="grid grid-cols-2 gap-2 sm:gap-4">
@@ -616,7 +618,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { re
                 </div>
               )}
 
-              <div className={`${expandedRequest === request.id ? 'block' : 'hidden sm:block'} px-3 py-2`}>
+              <div className={`${expandedRequest === request.id ? 'block' : 'hidden sm:block'} px-2.5 py-1.5`}>
                 <div className="flex items-start gap-2">
                   {/* Multi-select checkbox — only shown on open status queue tab */}
                   {activeTab === 'queue' && (
@@ -649,7 +651,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { re
                     onClick={() => toggleReviewedRequest(request.id)}
                   >
                     {/* Top row: customer name + timestamp + desktop Convert button */}
-                    <div className="flex flex-col sm:flex-row items-start sm:justify-between gap-1 sm:gap-2 mb-1">
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center sm:justify-between gap-1 sm:gap-2 mb-0.5">
                       {request.contact_id ? (
                         <button
                           onClick={(e) => { e.stopPropagation(); setQuickViewContactId(request.contact_id!); }}
@@ -661,7 +663,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { re
                         <div className="min-w-0 max-w-full break-words font-semibold text-primary text-sm sm:text-base leading-tight">{request.customer_name}</div>
                       )}
                       <div className="flex min-w-0 max-w-full items-center gap-2 sm:shrink-0">
-                        <div className="flex flex-wrap sm:flex-col sm:items-end gap-x-2 gap-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                           <span className="text-[11px] sm:text-xs text-muted break-words">
                             {new Date(request.created_at).toLocaleDateString()} {new Date(request.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
@@ -685,7 +687,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { re
                     </div>
 
                     {/* Compact status strip: keep routine metadata in expanded details. */}
-                    <div className="flex items-center gap-1.5 flex-wrap mb-1 text-xs">
+                    <div className="flex items-center gap-1.5 flex-wrap mb-0.5 text-xs">
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${getStatusColor(request.status)}`}>
                         {request.status === 'needs_more_info' && <AlertTriangle className="w-3 h-3" />}
                         {getStatusLabel(request.status)}
@@ -706,7 +708,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false }: { re
                     </div>
 
                     {/* Description preview */}
-                    <div className={`text-sm text-primary break-words mb-1 ${expandedRequest === request.id ? 'whitespace-pre-wrap' : 'line-clamp-1'}`}>{request.job_description}</div>
+                    <div className={`text-sm text-primary break-words mb-0.5 ${expandedRequest === request.id ? 'whitespace-pre-wrap' : 'line-clamp-1'}`}>{request.job_description}</div>
 
                     {/* Meta row + mobile Convert button */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
