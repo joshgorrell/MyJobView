@@ -29,6 +29,14 @@ for(const width of [320,390,768,1440]) {
  await productPage.setViewportSize({width,height:844});
  await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?product');
  await productPage.getByRole('heading',{name:'QN85Q8F',exact:true}).waitFor();
+ const dialog=productPage.getByRole('dialog',{name:'QN85Q8F'});
+ const geometry=async()=>Promise.all([dialog.boundingBox(),dialog.getByRole('heading',{name:'QN85Q8F',exact:true}).boundingBox(),dialog.getByRole('button',{name:'Overview',exact:true}).boundingBox(),dialog.getByRole('button',{name:'Close',exact:true}).boundingBox(),dialog.locator('[data-product-tab-content]').boundingBox()]);
+ const initial=await geometry();
+ for(const tab of ['Details','Instructions & Tasks','Accessories','History','Overview']){
+  await dialog.getByRole('button',{name:tab==='Accessories'?/^Accessories/:tab,exact:tab!=='Accessories'}).click();
+  const current=await geometry();
+  for(let i=0;i<initial.length;i++)for(const k of ['x','y','width','height'])assert.ok(Math.abs(initial[i][k]-current[i][k])<=1,`Stable product geometry at ${width}px on ${tab}: ${i} ${k}`);
+ }
  const description=productPage.getByText(productDescription,{exact:true});
  assert.equal(await description.evaluate(el=>getComputedStyle(el).webkitLineClamp),'none','Overview displays the full-width, unclamped description');
  assert.ok((await description.innerText()).endsWith('DESCRIPTION END'),'Overview retains the entire description');
@@ -48,6 +56,15 @@ for(const width of [320,390,768,1440]) {
  await productPage.setViewportSize({width,height:844});
  await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?add-product');
  await productPage.getByRole('heading',{name:'New Product',exact:true}).waitFor();
+ const editor=productPage.getByRole('dialog',{name:'New Product',exact:true});
+ const editorNav=editor.getByRole('navigation',{name:'Product editor sections'});
+ const editorGeometry=async()=>Promise.all([editor.boundingBox(),editorNav.boundingBox(),editor.getByRole('button',{name:'Save Product',exact:true}).boundingBox()]);
+ const editorInitial=await editorGeometry();
+ for(const tab of await editorNav.getByRole('button').all()){
+  await tab.click();
+  const current=await editorGeometry();
+  for(let i=0;i<editorInitial.length;i++)for(const k of ['x','y','width','height'])assert.ok(Math.abs(editorInitial[i][k]-current[i][k])<=1,`Stable editor geometry at ${width}px: ${i} ${k}`);
+ }
  await productPage.getByRole('navigation',{name:'Product editor sections'}).getByRole('button',{name:'Details',exact:true}).click();
  const controls=productPage.locator('.product-form-controls input:not([type="hidden"]):not([type="file"]):not(:disabled), .product-form-controls select:not(:disabled), .product-form-controls textarea:not(:disabled)');
  assert.ok(await controls.count()>0,'Details tab exposes editable fields');
