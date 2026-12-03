@@ -222,3 +222,16 @@ assert.equal(achPosted[0],achPosted[1]);
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(70)}'`)),100);
 await sql(`set mjv.isolated_payment_test_database='on'; insert into payments(organization_id,company_id,invoice_id,amount,payment_method) values ('${org}','${org}','${id(70)}',25,'cash');`);
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(70)}'`)),75);
+
+await sql(`create function vault.create_secret(secret text,name text,description text) returns uuid language plpgsql as $$declare v uuid:=gen_random_uuid();begin insert into vault.secrets(id) values(v);return v;end$$;
+insert into organizations(id) values ('${id(97)}');
+insert into invoice_provider_connections(organization_id,provider,environment,merchant_account_id,vault_secret_id,enabled,verified_at) values ('${id(97)}','stripe','sandbox','acct_rotation','${id(90)}',false,now());`);
+await sql(readFileSync(new URL('../../../supabase/migrations/20261203233000_rotate_sandbox_invoice_stripe_key.sql',import.meta.url),'utf8'));
+const rotateKey=(account='acct_rotation',role='service_role')=>sql(`set statement_timeout='15s'; set role ${role}; select rotate_sandbox_invoice_stripe_key('${id(97)}','${account}','${id(90)}','sk_test_rotated');`);
+await assert.rejects(rotateKey('acct_other'),/Merchant binding changed/);
+await assert.rejects(rotateKey('acct_rotation','authenticated'),/permission denied/);
+const rotations=await Promise.allSettled([rotateKey(),rotateKey()]);
+assert.equal(rotations.filter(x=>x.status==='fulfilled').length,1);
+assert.match(rotations.find(x=>x.status==='rejected').reason.message,/Merchant binding changed/);
+assert.equal(await sql(`select enabled from invoice_provider_connections where organization_id='${id(97)}'`),'f');
+assert.equal(await sql(`select count(*) from vault.secrets where id='${id(90)}'`),'1');
