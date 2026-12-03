@@ -260,3 +260,12 @@ const bind2=(intent='pi_recurring82')=>sql(`set mjv.isolated_payment_test_databa
 assert.equal(await bind2(),'t');assert.equal(await bind2(),'t');
 await assert.rejects(bind2('pi_other'),/Result requires reconciliation/);
 assert.equal(await claim2(),'f');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261204004000_stripe_recurring_settlement.sql',import.meta.url),'utf8'));
+const settleRecurring=(intent='pi_recurring82',tenant=org)=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_recurring_settlement('${tenant}','${attempt2}','${intent}','credit_card','{}');`);
+await assert.rejects(settleRecurring('pi_wrong'),/Settlement conflict/);
+await assert.rejects(settleRecurring('pi_recurring82',id(99)),/no rows/);
+const settledRecurring=await Promise.all([settleRecurring(),settleRecurring()]);
+assert.equal(settledRecurring[0],settledRecurring[1]);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(82)}'`)),0);
+assert.equal(await sql(`select count(*) from payments where stripe_payment_intent_id='pi_recurring82'`),'1');
