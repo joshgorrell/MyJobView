@@ -28,14 +28,14 @@ export function ProjectCableTracker({projectId,projectName,readOnly=false}:{proj
   if(!popup){setError('Allow popups to print cable sheets.');return;}
   popup.opener=null;popup.document.open();popup.document.write(html);popup.document.close();popup.focus();popup.print();
  }
- return <section className="rounded-xl border p-4 space-y-3"><h3 className="font-semibold">Cable Tracker</h3>
+ return <section className="min-w-0 max-w-full rounded-xl border p-4 space-y-3"><h3 className="font-semibold">Cable Tracker</h3>
  {!readOnly&&<button type="button" disabled={generating||loading} onClick={generate}>{generating?"Generating…":"Generate Cable List"}</button>}
  {error&&<p role="alert">{error}</p>}
  {loading?<p>Loading cables…</p>:!rows.length?<p>No generated cable records.</p>:<>
  <div className="flex flex-wrap gap-2"><button type="button" onClick={()=>print(wireSheetHtml(rows,projectName))}>Print Pre-Wire Sheet</button>
  <select aria-label="Avery template" value={template} onChange={e=>setTemplate(e.target.value as AveryTemplate)}>{['5160','5167','5161','5163'].map(t=><option key={t}>{t}</option>)}</select>
  <button type="button" onClick={()=>print(averyHtml(rows,template))}>Print Avery Labels</button></div>
- <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th>Wire Label</th><th>Room</th><th>Wire / Model</th><th className="w-[40%]">Note</th></tr></thead><tbody>{rows.map(row=><tr key={row.label}><td>{row.label}</td><td>{row.room}</td><td>{row.model}</td><td>{!readOnly&&row.proposalId?<CableNoteInput proposalId={row.proposalId} sourceKey={row.sourceKey} ordinal={row.ordinal} label={row.label} note={row.note||''} onSaved={note=>setRows(old=>old.map(c=>c.label===row.label?{...c,note}:c))}/>:row.note}</td></tr>)}</tbody></table></div>
+ <div className="min-w-0 max-w-full overflow-x-auto"><table className="w-full min-w-[540px] text-sm"><thead><tr><th>Wire Label</th><th className="px-2">Room</th><th>Wire / Model</th><th className="w-[40%]">Note</th></tr></thead><tbody>{rows.map(row=><tr key={row.label}><td>{row.label}</td><td className="px-2">{row.room}</td><td>{row.model}</td><td>{!readOnly&&row.proposalId?<CableNoteInput proposalId={row.proposalId} sourceKey={row.sourceKey} ordinal={row.ordinal} label={row.label} note={row.note||''} onSaved={note=>setRows(old=>old.map(c=>c.label===row.label?{...c,note}:c))}/>:row.note}</td></tr>)}</tbody></table></div>
  </>}
  </section>;
 }
