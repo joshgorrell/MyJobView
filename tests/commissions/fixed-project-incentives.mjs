@@ -49,6 +49,7 @@ try {
   await db.exec('ALTER TABLE public.test_tune_bonus_calculations ADD COLUMN compensation_program_revision bigint');
   await db.exec(core.slice(guardStart,core.indexOf('CREATE OR REPLACE FUNCTION public.create_commission_records_for_invoice')));
   await db.exec(migration);
+  await db.exec(await readFile('supabase/migrations/20261203154500_compensation_program_incentive_settlement.sql','utf8'));
 
   const call = (actor, sql, args = []) => db.transaction(async tx => {
     await tx.query("SELECT set_config('request.jwt.claim.sub',$1,true)",[actor]);
@@ -109,6 +110,17 @@ try {
   assert.deepEqual(refreshed[0].data.find(row=>row.id===tech2),{id:tech2,full_name:'Tech 2',sales_due:0,incentives:35});
   assert.deepEqual((await call(otherAdmin,'SELECT public.get_compensation_payroll_review() AS data'))[0].data,[]);
   await assert.rejects(call(tech2,'SELECT public.get_compensation_payroll_review()'),/reviewer required/);
+  const settle=(actor,ref='PAY-123',cents=10000)=>call(actor,'SELECT public.record_fixed_incentive_payroll($1,$2,$3)',[award,ref,cents]);
+  await assert.rejects(settle(tech2),/reviewer required/);
+  await assert.rejects(settle(otherAdmin),/not found/);
+  await assert.rejects(settle(admin,'',10000),/reference required/);
+  await assert.rejects(settle(admin,'PAY-123',9999),/amount mismatch/);
+  await assert.rejects(db.query("UPDATE public.test_tune_bonus_calculations SET status='paid' WHERE id=$1",[award]),/payroll record required/);
+  await settle(admin);
+  await assert.rejects(settle(admin),/not awaiting payroll/);
+  assert.equal((await call(tech2,'SELECT public.get_compensation_earnings() AS data'))[0].data.find(row=>row.id===award).paid,35);
+  assert.deepEqual((await call(admin,'SELECT public.get_compensation_payroll_review() AS data'))[0].data,[]);
+  assert.equal((await db.query('SELECT payroll_reference FROM private.fixed_incentive_settlements')).rows[0].payroll_reference,'PAY-123');
   console.log('PASS: approved labor, payment and quality gates, full multi-employee allocation, separate review and legacy deduplication');
 } finally {
   await db.close();
