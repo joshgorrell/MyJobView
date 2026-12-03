@@ -1,0 +1,38 @@
+name: Cable Tracker acceptance
+on:
+  pull_request:
+    paths:
+      - 'src/components/Products/**'
+      - 'src/components/Projects/**'
+      - 'src/components/Proposals/**'
+      - 'src/components/Sales/SalesOrderProjectTab.tsx'
+      - 'src/components/Production/WorkOrderDetail.tsx'
+      - 'src/lib/cableTracker*'
+      - 'supabase/migrations/**'
+      - 'tests/**/cable-tracker*'
+      - '.github/workflows/cable-tracker.yml'
+      - 'package*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node tests/catalog/cable-tracker.mjs
+      - run: node tests/projects/cable-tracker-reconcile.mjs
+      - run: node tests/projects/cable-tracker-print.mjs
+      - run: node tests/projects/cable-tracker-package.mjs
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+        env:
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_ANON_KEY: test-only
+      - run: node tests/projects/cable-tracker-browser.mjs
