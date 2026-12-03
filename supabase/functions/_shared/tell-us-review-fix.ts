@@ -1,3 +1,4 @@
+import {tellUsReviewChecks} from "./tell-us-review-checks.ts";
 // Review-only remediation: fixed repository, deterministic branch, no merge endpoint.
 export async function openReviewFix(token: string, id: string, revision: string, path: string, before: string, after: string, transport: typeof fetch = fetch): Promise<string> {
  if (!/^[a-f0-9-]{36}$/.test(id) || !/^[a-f0-9]{40}$/.test(revision)) throw Error("Invalid identity");
@@ -13,7 +14,7 @@ export async function openReviewFix(token: string, id: string, revision: string,
  };
  const existing=await request("/pulls?state=all&head="+encodeURIComponent("joshgorrell:"+branch));
  const prior=existing.find((p:any)=>p.head?.ref===branch && p.base?.ref==="main");
- if(prior) return "Existing review PR #"+prior.number+" (state "+prior.state+"): "+prior.html_url;
+ if(prior) return "Existing review PR #"+prior.number+" (state "+prior.state+"): "+prior.html_url+"\n"+await tellUsReviewChecks(token,prior.head?.sha,transport);
  const head=await request("/git/ref/heads/main");
  if(head.object?.sha!==revision) throw Error("Repository revision changed");
  const encoded=path.split("/").map(encodeURIComponent).join("/");
@@ -45,5 +46,5 @@ export async function openReviewFix(token: string, id: string, revision: string,
   if(!pr) throw Error("Review PR creation not confirmed");
  }
  if(!Number.isInteger(pr.number)) throw Error("Invalid PR response");
- return "Draft PR #"+pr.number+" awaiting human review and CI: https://github.com/joshgorrell/MyJobView/pull/"+pr.number;
+ return "Draft PR #"+pr.number+" awaiting human review: https://github.com/joshgorrell/MyJobView/pull/"+pr.number+"\n"+await tellUsReviewChecks(token,pr.head?.sha,transport);
 }
