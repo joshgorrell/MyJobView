@@ -80,7 +80,7 @@ export function TechsafeDealerAuthorization({ onConnectionChange, refreshKey }: 
       {connection?.dealer && <p>Techsafe dealer <strong>{connection.dealer}</strong></p>}
       {connection?.status === 'connected' && <p>Connected</p>}
       {connection?.status === 'disconnected' && <p>Disconnected</p>}
-      {connection?.status === 'paused' && <p>Paused in Techsafe</p>}
+      {connection?.status === 'paused' && <p>Authorized. Draft delivery is paused in Techsafe.</p>}
       {connection?.status === 'incomplete' && <p>Connection incomplete. Reconnect to finish authorization.</p>}
       {message && <p>{message}</p>}
     </div>
@@ -91,7 +91,7 @@ export function TechsafeDealerAuthorization({ onConnectionChange, refreshKey }: 
         <button type="button" disabled={busy} onClick={() => setConfirmDisconnect(false)} className="rounded-md border px-3 py-2 text-sm">Cancel</button>
       </div>
     </div> : <div className="flex flex-wrap gap-2">
-      <button type="button" disabled={busy || connection?.status === 'paused'} onClick={() => void start()}
+      <button type="button" disabled={busy} onClick={() => void start()}
         className="rounded-md bg-purple-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
         {connection?.dealer ? 'Reconnect' : 'Connect to Techsafe'}
       </button>

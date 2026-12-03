@@ -50,7 +50,7 @@ test('same-user and same-tenant callback, Vault credential binding, reconnect an
     const site = new URL('https://techsafe.example');
     const dealer = 'Existing Techsafe dealer';
     const code = random();
-    let pushed, token, remote = {status: 'disconnected'}, generation = 0, exchanges = 0, failDisconnect = false;
+    let pushed, token, remote = {status: 'disconnected'}, generation = 0, exchanges = 0, failDisconnect = false, held = false;
     const partner = async body => {
       assert.equal(body.organizationId, org);
       if (body.action === 'request') {
@@ -67,7 +67,7 @@ test('same-user and same-tenant callback, Vault credential binding, reconnect an
         exchanges++;
         generation++;
         token = random();
-        remote = {status: 'active', dealer, connectionId, generation};
+        remote = {status: held ? 'paused' : 'active', dealer, connectionId, generation};
         return {...remote, token_type: 'Bearer', access_token: token};
       }
       if (body.action === 'disconnect') {
@@ -126,6 +126,13 @@ test('same-user and same-tenant callback, Vault credential binding, reconnect an
     assert.equal(await read(scope), null);
     assert.equal((await read({...scope, generation})).token, token);
     assert.equal(fallback, 0);
+    held = true;
+    await db.exec("UPDATE techsafe_source.integration_connections SET status='held',enabled=false");
+    const heldAttempt = await json(post({action: 'start'}));
+    assert.deepEqual(await json(post({...callback, state: heldAttempt.state})), {status: 'paused', dealer, managed: true});
+    const [binding] = (await db.query('SELECT status, enabled FROM techsafe_source.integration_connections')).rows;
+    assert.deepEqual(binding, {status: 'held', enabled: false});
+    assert.equal(await read({...scope, generation}), null);
     remote = {...remote, status: 'revoked'};
     assert.deepEqual(await json(post({action: 'status'})), {status: 'disconnected', managed: true});
   } finally {

@@ -59,7 +59,7 @@ export function createTechsafeAuthorization({ sql, site, redirects, enabled, par
           }
           const result = await partner({ action: 'token', grant_type: 'authorization_code', organizationId,
             redirect_uri: redirect, code: body.code, code_verifier: attempt.verifier });
-          if (result.token_type !== 'Bearer' || !opaque(result.access_token) || result.status !== 'active' || !uuid(result.connectionId) || !Number.isSafeInteger(result.generation) ||
+          if (result.token_type !== 'Bearer' || !opaque(result.access_token) || !['active', 'paused'].includes(result.status) || !uuid(result.connectionId) || !Number.isSafeInteger(result.generation) ||
               result.generation < 1 || typeof result.dealer !== 'string') throw new Error('invalid_token_response');
           const name = `techsafe_receiver_${result.connectionId}_g${result.generation}`;
           const [vault] = await tx`SELECT vault.create_secret(${result.access_token},${name},'Dealer-authorized Techsafe receiver credential') AS id`;
@@ -70,7 +70,7 @@ export function createTechsafeAuthorization({ sql, site, redirects, enabled, par
           await tx`UPDATE techsafe_source.integration_connections SET connection_generation=${result.generation},updated_at=now()
             WHERE connection_id=${result.connectionId} AND organization_id=${organizationId}
               AND dispatch_environment='production' AND connection_generation<${result.generation}`;
-          return reply({ status: 'connected', dealer: result.dealer, managed: true });
+          return reply({ status: result.status === 'active' ? 'connected' : 'paused', dealer: result.dealer, managed: true });
         }
         if (body.action === 'disconnect') {
           const result = await partner({ action: 'disconnect', organizationId });

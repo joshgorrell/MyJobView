@@ -1,6 +1,6 @@
 # Techsafe dealer authorization
 
-Admin → Integrations → Techsafe initiates the Techsafe-hosted sign-in and consent flow. The callback uses the same tenant origin at `/settings/integrations?integration=techsafe`. Register that exact HTTPS URL with Techsafe and in `TECHSAFE_AUTHORIZATION_REDIRECTS` as a JSON array. The current admin's organization subdomain must match the registered origin. The callback requires the original browser tab, MJV account and organization.
+Admin → Integrations → Techsafe initiates the Techsafe-hosted sign-in and consent flow. The callback uses the same tenant origin at `/settings/integrations?integration=techsafe`. Register that exact HTTPS URL with Techsafe and in `TECHSAFE_AUTHORIZATION_REDIRECTS` as a JSON array. The current admin's organization subdomain must match the registered origin. Electronic Life uses `https://elife.myjobview.com/settings/integrations?integration=techsafe`. The callback requires the original browser tab, MJV account and organization.
 
 For an approved release, apply the partner Vault and dealer-authorization migrations. Configure the `techsafe-authorization` function with `TECHSAFE_AUTHORIZATION_CLIENT_ID`, `TECHSAFE_AUTHORIZATION_CLIENT_SECRET`, `TECHSAFE_AUTHORIZATION_ENDPOINT` (Techsafe's `partner-authorization` Edge Function URL) and `TECHSAFE_AUTHORIZATION_SITE` (the Techsafe web origin). Publish the matching sender revision and enable dealer authorization on both systems with `TECHSAFE_PARTNER_AUTHORIZATION_ENABLED=true` when ready.
 
