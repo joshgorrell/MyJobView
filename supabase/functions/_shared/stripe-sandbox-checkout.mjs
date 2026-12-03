@@ -10,6 +10,11 @@ export async function executeSandboxCheckout({attempt,secret,returnOrigin,succes
  return {sessionId:session.id,url:session.url};
 }
 export function verifySandboxSettlement(attempt,session,intent,charge) {
+ const expectedMethod = {card:'card', ach:'us_bank_account'}[attempt.method];
+ if (!expectedMethod || charge.payment_method_details?.type !== expectedMethod ||
+     charge.disputed !== false || charge.captured !== true || charge.amount_captured !== attempt.amount_cents) {
+   throw new Error('Settlement requires review');
+ }
  if(attempt.state!=='open'||session.id!==attempt.session_id||session.livemode!==false||session.status!=='complete'||session.payment_status!=='paid'||session.amount_total!==attempt.amount_cents||session.currency!=='usd'||session.client_reference_id!==attempt.invoice_id||session.metadata?.attempt_id!==attempt.id||session.metadata?.organization_id!==attempt.organization_id||session.payment_intent!==intent.id||intent.livemode!==false||intent.status!=='succeeded'||intent.amount_received!==attempt.amount_cents||intent.currency!=='usd'||intent.metadata?.attempt_id!==attempt.id||intent.metadata?.organization_id!==attempt.organization_id||intent.metadata?.invoice_id!==attempt.invoice_id||intent.latest_charge!==charge.id||charge.livemode!==false||charge.paid!==true||charge.refunded!==false||charge.amount_refunded!==0||charge.amount!==attempt.amount_cents||charge.currency!=='usd'||charge.payment_intent!==intent.id) throw new Error('Settlement requires review');
  return {paymentIntentId:intent.id,details:stripePaymentDetails(charge),sandbox:true};
 }
@@ -23,6 +28,5 @@ export async function retrieveSandboxSettlement({attempt,secret,fetcher=fetch}) 
  const intent=await get('payment_intents/'+session.payment_intent);
  if(!/^ch_[A-Za-z0-9]+$/.test(intent.latest_charge))throw new Error('Payment pending');
  const charge=await get('charges/'+intent.latest_charge);
- if(charge.disputed!==false||charge.captured!==true||charge.payment_method_details?.type!==(attempt.method==='card'?'card':'us_bank_account'))throw new Error('Settlement requires review');
  return verifySandboxSettlement(attempt,session,intent,charge);
 }
