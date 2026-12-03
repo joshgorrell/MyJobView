@@ -9,11 +9,11 @@ const dir=await mkdtemp(join(tmpdir(),'cable-browser-'));
 const server=createServer(async(req,res)=>{const file=req.url==='/app.js'?'app.js':req.url==='/style.css'?'style.css':'index.html';res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(dir,file)));});
 let browser;
 try{
- await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import ProposalCableTracker from './src/components/Proposals/ProposalCableTracker';createRoot(document.getElementById('root')).render(<ProposalCableTracker proposalId="p1" lines={[{id:'l1',description:'Cat6',room:'Kitchen'}]} onClose={()=>{}}/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'mock',setup(b){b.onResolve({filter:/supabase$/},()=>({path:'mock',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({loader:'js',contents:`
+ await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import ProposalCableTracker from './src/components/Proposals/ProposalCableTracker';import {ProjectCableTracker} from './src/components/Projects/ProjectCableTracker';createRoot(document.getElementById('root')).render(location.search ? <ProjectCableTracker projectId="project1" projectName="Test project" readOnly/> : <ProposalCableTracker proposalId="p1" lines={[{id:'l1',description:'Cat6',room:'Kitchen'}]} onClose={()=>{}}/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'mock',setup(b){b.onResolve({filter:/supabase$/},()=>({path:'mock',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({loader:'js',contents:`
  const rows=[{source_key:'l1',ordinal:1,prefix:'DATA',sequence:1,note:'Touchscreen'},{source_key:'l1',ordinal:2,prefix:'DATA',sequence:2,note:''}];
  window.saved=[];window.failSave=false;
  const q={select(){return this},eq(){return this},order(){return this},range(){return Promise.resolve({data:rows,error:null})}};
- export const supabase={from(){return q},async rpc(name,args){if(window.failSave)return {error:{message:'Save failed'}};window.saved.push(args);rows.find(r=>r.ordinal===args.p_ordinal).note=args.p_note;return {error:null}}};
+ export const supabase={from(table){if(table==='project_cable_records')return {...q,range(){return Promise.resolve({data:rows.map(r=>({...r,room:'Kitchen',location:'TV wall',model:'CAT6'})),error:null})}};return q},rpc(name,args){if(name==='project_cable_notes')return {...q,range(){return Promise.resolve({data:[],error:null})}};if(window.failSave)return {error:{message:'Save failed'}};window.saved.push(args);rows.find(r=>r.ordinal===args.p_ordinal).note=args.p_note;return {error:null}}};
  ` }));}}]});
  const css=(await readdir('dist/assets')).find(f=>f.startsWith('index-')&&f.endsWith('.css'));assert.ok(css,'Production CSS exists');await writeFile(join(dir,'style.css'),await readFile('dist/assets/'+css));
  await writeFile(join(dir,'index.html'),'<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>');
@@ -31,5 +31,14 @@ try{
  await page.evaluate(()=>window.failSave=false);await page.getByRole('button',{name:'Retry'}).click();await page.waitForFunction(()=>window.saved.length===2);
  assert.equal(await page.evaluate(()=>window.saved[1].p_note),'New note');
  }
+ await page.goto('http://127.0.0.1:'+server.address().port+'/?project=1');
+ await page.getByRole('button',{name:'Print Avery Labels'}).waitFor();
+ const firstLabel=page.getByRole('spinbutton',{name:'First label'});
+ const print=page.getByRole('button',{name:'Print Avery Labels'});
+ await firstLabel.fill('31');assert.equal(await print.isDisabled(),true);
+ await firstLabel.fill('30');assert.equal(await print.isEnabled(),true);
+ await page.getByRole('combobox',{name:'Avery template'}).selectOption('5163');
+ assert.equal(await firstLabel.inputValue(),'1');
+ assert.equal(await page.getByRole('button',{name:'Generate Cable List'}).count(),0);
  console.log('Cable note editing, independent identities and retry passed at mobile and desktop viewport sizes.');
 }finally{await browser?.close();server.close();await rm(dir,{recursive:true,force:true});}
