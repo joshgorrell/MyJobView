@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { DollarSign, Save, RefreshCw, Loader2, CheckCircle, AlertCircle, Users } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
 import { CompensationPlanPreview } from './CompensationPlanPreview';
-import { CompensationProgramDraftSettings } from './CompensationProgramDraftSettings';
+import { CompensationProgramSettings } from './CompensationProgramSettings';
 
 interface CommissionSettings {
   id: string;
@@ -43,6 +44,11 @@ const AVAILABLE_ROLES: { value: string; label: string }[] = [
 ];
 
 export function CompanyCommissionSettings() {
+  return <div className="space-y-5"><CompensationProgramSettings /><CommissionRateSettings /></div>;
+}
+
+function CommissionRateSettings() {
+  const { profile } = useAuth();
   const [settings, setSettings] = useState<CommissionSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -51,16 +57,22 @@ export function CompanyCommissionSettings() {
 
   useEffect(() => {
     loadSettings();
-  }, []);
+  }, [profile?.organization_id]);
 
   async function loadSettings() {
+    if (!profile?.organization_id) return;
     setLoading(true);
+    setSettings(null);
     setError(null);
     setSuccess(false);
     try {
       const { data, error } = await supabase
         .from('company_commission_settings')
         .select('*')
+        .eq('organization_id', profile.organization_id)
+        .order('updated_at', { ascending: false, nullsFirst: false })
+        .order('id')
+        .limit(1)
         .maybeSingle();
       if (error) throw error;
       if (!data) {
@@ -94,7 +106,7 @@ export function CompanyCommissionSettings() {
   }
 
   async function handleSave() {
-    if (!settings || saving) return;
+    if (!settings || saving || !profile?.organization_id) return;
     setSuccess(false);
     const invalidRate = rateFields.find(({ key }) => !Number.isFinite(settings[key]) || settings[key] < 0 || settings[key] > 100);
     if (invalidRate) {
@@ -117,7 +129,7 @@ export function CompanyCommissionSettings() {
           default_contract_commission_rate: settings.default_contract_commission_rate,
           commission_role_user_types: settings.commission_role_user_types,
         })
-        .eq('id', settings.id);
+        .eq('id', settings.id).eq('organization_id', profile.organization_id).select('id').single();
       if (error) throw error;
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
@@ -166,8 +178,6 @@ export function CompanyCommissionSettings() {
           Settings saved successfully
         </div>
       )}
-
-      <CompensationProgramDraftSettings />
 
       <CompensationPlanPreview maximumServiceRate={settings.default_service_sales_rate} />
 

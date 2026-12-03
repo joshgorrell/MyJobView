@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - 'src/components/Admin/**'
+      - 'src/components/Commissions/**'
+      - 'src/components/Projects/ProjectLaborAllowance.tsx'
+      - 'src/lib/compensation*.ts'
+      - 'supabase/migrations/*compensation_program*'
+      - 'tests/commissions/**'
       - 'supabase/migrations/*sales_compensation*'
       - 'tests/user-setup/**'
       - '.github/workflows/sales-compensation-review.yml'
@@ -19,6 +24,13 @@ jobs:
       - run: npm ci
       - name: Sales compensation contract
         run: node tests/user-setup/sales-compensation.mjs && node tests/user-setup/sales-compensation-database.mjs
+      - name: Compensation programs and accrual regressions
+        run: |
+          node tests/commissions/current-program-settings.mjs
+          node tests/commissions/program-policy.mjs
+          node tests/commissions/payment-fee-contract.mjs
+          node tests/commissions/reconciliation-protection.mjs
+          node tests/commissions/program-engine.mjs
       - name: TypeScript
         run: npm run typecheck
       - name: Frontend build
