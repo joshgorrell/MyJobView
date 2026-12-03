@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Users, CreditCard as Edit2, Save, ChevronUp, Loader2, Search, AlertCircle } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 
 interface EmployeeConfig {
@@ -43,6 +44,9 @@ const rateFields = [
 ];
 
 export function EmployeeCommissionConfig() {
+  const { profile } = useAuth();
+  const org = profile?.organization_id;
+  const [error, setError] = useState('');
   const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
   const [configs, setConfigs] = useState<Map<string, EmployeeConfig>>(new Map());
   const [defaults, setDefaults] = useState<CompanyDefaults | null>(null);
@@ -56,19 +60,24 @@ export function EmployeeCommissionConfig() {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [org]);
 
   async function loadData() {
+    setLoading(true);
+    setError('');
+    setEmployees([]); setConfigs(new Map()); setDefaults(null);
     try {
+      if (!org) throw new Error('Dealer context unavailable');
       const [employeesRes, configsRes, defaultsRes] = await Promise.all([
-        supabase.from('profiles').select('id, full_name, email, role').eq('is_active', true).order('full_name'),
-        supabase.from('employee_commission_config').select('*'),
-        supabase.from('company_commission_settings').select('default_sales_projects_rate, default_design_rate, default_pm_rate, default_service_sales_rate, default_service_pm_rate, default_contract_commission_rate').maybeSingle(),
+        supabase.from('profiles').select('id, full_name, email, role').eq('organization_id', org).is('contact_id', null).eq('is_active', true).order('full_name'),
+        supabase.from('employee_commission_config').select('*').eq('organization_id', org),
+        supabase.from('company_commission_settings').select('default_sales_projects_rate, default_design_rate, default_pm_rate, default_service_sales_rate, default_service_pm_rate, default_contract_commission_rate').eq('organization_id', org).maybeSingle(),
       ]);
 
       if (employeesRes.error) throw employeesRes.error;
       if (configsRes.error) throw configsRes.error;
 
+      if (defaultsRes.error) throw defaultsRes.error;
       setEmployees(employeesRes.data || []);
       setDefaults(defaultsRes.data || null);
 
@@ -78,31 +87,33 @@ export function EmployeeCommissionConfig() {
       });
       setConfigs(configMap);
     } catch (err) {
-      console.error('Error loading data:', err);
+      console.error('Error loading data:', err); setError('Unable to load employee commission settings.');
     } finally {
       setLoading(false);
     }
   }
 
   async function toggleEligibility(employeeId: string) {
+    if (!org || saving || !employees.some(e => e.id === employeeId)) return;
+    setSaving(true); setError('');
     const existingConfig = configs.get(employeeId);
     try {
       if (existingConfig) {
         const { error } = await supabase
           .from('employee_commission_config')
           .update({ eligible_for_commissions: !existingConfig.eligible_for_commissions })
-          .eq('id', existingConfig.id);
+          .eq('id', existingConfig.id).eq('organization_id', org);
         if (error) throw error;
       } else {
         const { error } = await supabase
           .from('employee_commission_config')
-          .insert({ employee_id: employeeId, eligible_for_commissions: true });
+          .insert({ organization_id: org, employee_id: employeeId, eligible_for_commissions: true });
         if (error) throw error;
       }
       await loadData();
     } catch (err) {
-      console.error('Error toggling eligibility:', err);
-    }
+      console.error('Error toggling eligibility:', err); setError('Unable to update eligibility.');
+    } finally { setSaving(false); }
   }
 
   function startEditing(employeeId: string) {
@@ -119,6 +130,10 @@ export function EmployeeCommissionConfig() {
   }
 
   async function saveRates(employeeId: string) {
+    if (!org || saving || !employees.some(e => e.id === employeeId)) return;
+    setError('');
+    const values = [...rateFields.map(f => editRates[f.key]), editBonusRate];
+    if (values.some(v => v !== '' && (!Number.isFinite(Number(v)) || Number(v) < 0 || Number(v) > 100)) || (editBonusThreshold !== '' && (!Number.isFinite(Number(editBonusThreshold)) || Number(editBonusThreshold) < 0))) { setError('Enter rates from 0 to 100 and a nonnegative bonus threshold.'); return; }
     setSaving(true);
     try {
       const updates: Record<string, number | null> = {};
@@ -134,19 +149,19 @@ export function EmployeeCommissionConfig() {
         const { error } = await supabase
           .from('employee_commission_config')
           .update(updates)
-          .eq('id', existingConfig.id);
+          .eq('id', existingConfig.id).eq('organization_id', org);
         if (error) throw error;
       } else {
         const { error } = await supabase
           .from('employee_commission_config')
-          .insert({ employee_id: employeeId, eligible_for_commissions: true, ...updates });
+          .insert({ organization_id: org, employee_id: employeeId, eligible_for_commissions: true, ...updates });
         if (error) throw error;
       }
 
       await loadData();
       setEditingId(null);
     } catch (err) {
-      console.error('Error saving rates:', err);
+      console.error('Error saving rates:', err); setError('Unable to save rates. Your edits have been retained.');
     } finally {
       setSaving(false);
     }
@@ -177,6 +192,7 @@ export function EmployeeCommissionConfig() {
 
   return (
     <div className="space-y-5">
+      {error && <p role="alert" className="text-sm text-red-400">{error} <button onClick={loadData} disabled={saving} className="underline">Reload</button></p>}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <Users className="w-5 h-5 text-blue-400" />
@@ -206,7 +222,7 @@ export function EmployeeCommissionConfig() {
 
           return (
             <div key={employee.id} className="bg-gray-900/50 rounded-lg border border-gray-700/50 overflow-hidden">
-              <div className="flex items-center gap-3 px-4 py-3">
+              <div className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium text-white truncate">{employee.full_name}</div>
                   <div className="text-xs text-gray-500 truncate">{employee.email}</div>
@@ -220,6 +236,7 @@ export function EmployeeCommissionConfig() {
                   )}
 
                   <button
+                    disabled={saving}
                     onClick={() => toggleEligibility(employee.id)}
                     className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
                       isEligible
