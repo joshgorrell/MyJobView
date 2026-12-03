@@ -19,6 +19,14 @@ Deno.serve(async (req: Request) => {
   if(!body||body.environment!=='sandbox'||typeof body.secret!=='string'||body.secret.length>512||!/^sk_test_[A-Za-z0-9_]+$/.test(body.secret)) return reply(400,{error:'sandbox_credential_required'});
   const merchant=await verifyStripeMerchant({secret:body.secret,environment:'sandbox'});
   const db=createClient(url,service,{auth:{persistSession:false}});
+  if(body.action==='rotate'){
+   const {data:current,error:ce}=await db.from('invoice_provider_connections').select('merchant_account_id,vault_secret_id,enabled').eq('organization_id',profile.organization_id).eq('provider','stripe').eq('environment','sandbox').maybeSingle();
+   if(ce||!current||current.merchant_account_id!==merchant.merchantAccountId)return reply(409,{error:'merchant_binding_mismatch'});
+   const {error:re}=await db.rpc('rotate_sandbox_invoice_stripe_key',{p_org:profile.organization_id,p_account:merchant.merchantAccountId,p_expected_secret:current.vault_secret_id,p_secret:body.secret});
+   if(re)return reply(409,{error:'merchant_rotation_failed'});
+   return reply(200,{merchantAccountId:merchant.merchantAccountId,environment:'sandbox',enabled:current.enabled});
+  }
+  if(body.action!==undefined&&body.action!=='stage')return reply(400,{error:'invalid_action'});
   const {error}=await db.rpc('stage_invoice_stripe_merchant',{p_org:profile.organization_id,p_environment:'sandbox',p_account:merchant.merchantAccountId,p_secret:body.secret});
   if(error) return reply(409,{error:'merchant_staging_failed'});
   return reply(201,{merchantAccountId:merchant.merchantAccountId,environment:'sandbox',enabled:false});
