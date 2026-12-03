@@ -582,7 +582,10 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
                   : 'border-strong hover:border-strong'
               }`}
             >
-              <CompactRequestRow customer={request.customer_name} description={request.job_description} status={getStatusLabel(request.status)} creator={request.profiles?.full_name} createdAt={request.created_at} expanded={expandedRequest === request.id} onToggle={() => toggleReviewedRequest(request.id)} />
+              <div className="sm:hidden flex items-start gap-1 min-w-0">
+                <CompactRequestRow customer={request.customer_name} description={request.job_description} status={getStatusLabel(request.status)} creator={request.profiles?.full_name} createdAt={request.created_at} expanded={expandedRequest === request.id} onToggle={() => toggleReviewedRequest(request.id)} />
+                {expandedRequest !== request.id && !['closed','cancelled'].includes(request.status) && <button type="button" disabled={serviceApprovalPending(request)} title={serviceApprovalPending(request) ? 'Waiting for customer requirements or manager override' : undefined} onClick={() => { if (!serviceApprovalPending(request)) setConvertingTo(request.id); }} className="shrink-0 mt-2 mr-2 min-h-11 px-2 rounded-lg bg-orange-600 text-white text-xs font-semibold disabled:opacity-50">Schedule</button>}
+              </div>
               {/* Kickback warning banner */}
               {request.status === 'needs_more_info' && request.kickback_reason && expandedRequest === request.id && (
                 <div className="flex flex-wrap items-start gap-2 px-3 py-3 bg-amber-500/10 border-b border-amber-500/30 rounded-t-lg">
