@@ -1,3 +1,4 @@
+import { deliverTellUsOutcome } from "../_shared/tell-us-outcome-email.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { sendSystemEmail } from "../_shared/system-email.ts";
 
@@ -25,19 +26,7 @@ Deno.serve(async (req) => {
         .select("id,feedback_type,created_at,message,outcome_text,attachments").eq("id", row.submission_id).single();
       if (readError || !report || !report.outcome_text) throw new Error("Report unavailable");
       // Plain-text report and outcome delivered only to the global admin mailbox.
-      const response = await sendSystemEmail({
-        headers: { "Idempotency-Key": `tell-us-${row.id}` },
-        signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({
-          from: `MyJobView <${sender}>`,
-          to: ["MJV@ksav.com"],
-          attachments: (report.attachments ?? []).map((a: {filename:string;content:string;contentType:string}) => ({filename:a.filename,content:a.content,content_type:a.contentType})),
-          subject: `[MJV Tell Us] Outcome ${report.id}`,
-          text: `Report: ${report.id}\nType: ${report.feedback_type}\nReceived: ${report.created_at}\nOutcome: ${report.outcome_text}\n\nOriginal report:\n${report.message}`,
-        }),
-      });
-      delivered = response.ok;
-      await response.body?.cancel();
+      delivered = await deliverTellUsOutcome(row, report, sender, sendSystemEmail);
     } catch {
       // Do not log provider bodies or report content.
     }
