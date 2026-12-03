@@ -1240,7 +1240,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
 
 </details>
           </div>
-          <div className="min-w-0 space-y-2 lg:space-y-1.5 lg:border-l lg:border-subtle lg:pl-6">
+          <div className="min-w-0 space-y-2 lg:space-y-1 lg:border-l lg:border-subtle lg:pl-6">
             <h3 className="font-semibold text-primary">Request Details</h3>
           <div className="grid grid-cols-3 gap-2">
             <select aria-label="Request type" value={requestType} disabled className="min-w-0 min-h-11 rounded-lg bg-surface border border-strong text-base text-primary px-2"><option value="service">Service</option>{isEditMode&&<option value="project">Project</option>}</select>
@@ -1263,7 +1263,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
                 id="request-billable-by"
                 value={formData.billable_by}
                 onChange={(e) => setFormData(prev => ({ ...prev, billable_by: e.target.value as any }))}
-                className="w-full px-3 py-2.5 bg-surface border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-primary"
+                className="w-full px-3 py-2.5 lg:py-1.5 bg-surface border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-primary"
               >
                 <option value="admin">Admin</option>
                 <option value="dispatch">Dispatch</option>
@@ -1275,7 +1275,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
                 <select
                   value={formData.billable_by_user_id || ''}
                   onChange={(e) => setFormData(prev => ({ ...prev, billable_by_user_id: e.target.value || null }))}
-                  className="w-full px-3 py-2.5 bg-surface border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-primary"
+                  className="w-full px-3 py-2.5 lg:py-1.5 bg-surface border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-primary"
                 >
                   <option value="">Select Sales Rep</option>
                   {salesReps.map(rep => (
@@ -1288,21 +1288,21 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
 
 </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lg:gap-1 min-w-0">
-            <label className="block min-w-0 space-y-1 sm:col-span-2">
+            <label className="block min-w-0 space-y-1 lg:space-y-0.5 sm:col-span-2">
               <span className="text-sm font-medium text-secondary">Customer Contact</span>
-              <select aria-label="Customer contact responsibility" value={formData.customer_contact_instruction} onChange={e => setFormData(prev => ({ ...prev, customer_contact_instruction: e.target.value }))} className="w-full min-w-0 h-11 px-2 bg-surface border border-strong rounded-lg text-base text-primary">
+              <select aria-label="Customer contact responsibility" value={formData.customer_contact_instruction} onChange={e => setFormData(prev => ({ ...prev, customer_contact_instruction: e.target.value }))} className="w-full min-w-0 h-11 lg:h-9 px-2 bg-surface border border-strong rounded-lg text-base text-primary">
                 <option value="dispatch">Dispatch contacts customer</option>
                 <option value="already_contacted">Customer already contacted</option>
                 <option value="requester">I will contact customer</option>
               </select>
             </label>
-            <div className="relative min-w-0 space-y-1 sm:col-span-2" onKeyDown={e => { if (e.key === 'Escape' && technicianPickerOpen) { e.stopPropagation(); setTechnicianPickerOpen(false); } }}>
+            <div className="relative min-w-0 space-y-1 lg:space-y-0.5 sm:col-span-2" onKeyDown={e => { if (e.key === 'Escape' && technicianPickerOpen) { e.stopPropagation(); setTechnicianPickerOpen(false); } }}>
               <label id="service-tech-label" className="block text-sm font-medium text-secondary">Preferred technicians (optional)</label>
-              <button type="button" aria-labelledby="service-tech-label service-tech-summary" aria-expanded={technicianPickerOpen} aria-controls="service-tech-options" onClick={() => { setTechnicianPickerOpen(open => !open); setTechnicianSearch(''); }} className="flex w-full min-h-11 items-center justify-between gap-2 rounded-lg border border-strong bg-surface px-3 text-left text-primary">
+              <button type="button" aria-labelledby="service-tech-label service-tech-summary" aria-expanded={technicianPickerOpen} aria-controls="service-tech-options" onClick={() => { setTechnicianPickerOpen(open => !open); setTechnicianSearch(''); }} className="flex w-full min-h-11 lg:min-h-9 items-center justify-between gap-2 rounded-lg border border-strong bg-surface px-3 text-left text-primary">
                 <span id="service-tech-summary" className="truncate">{formData.requested_tech_ids.length ? formData.requested_tech_ids.map(id => technicians.find(t => t.id === id)?.full_name || 'Technician').join(', ') : 'Any available technician'}</span>
                 <span aria-hidden="true">⌄</span>
               </button>
-              {technicianPickerOpen && <div id="service-tech-options" className="absolute z-30 left-0 right-0 top-full mt-1 rounded-lg border border-strong bg-canvas shadow-xl p-2 space-y-2">
+              {technicianPickerOpen && <div id="service-tech-options" className="absolute z-30 left-0 right-0 bottom-full mb-1 rounded-lg border border-strong bg-canvas shadow-xl p-2 space-y-2">
                 <input autoFocus id="service-tech-search" aria-label="Search technicians" type="search" value={technicianSearch} onChange={e => setTechnicianSearch(e.target.value)} placeholder="Search technicians" className="w-full min-h-11 px-3 bg-surface border border-strong rounded-lg text-base text-primary" />
                 <div className="max-h-40 overflow-y-auto space-y-1" role="group" aria-label="Preferred technician choices">
                   <button type="button" aria-pressed={formData.requested_tech_ids.length === 0} onClick={() => { setFormData(prev => ({ ...prev, requested_tech_ids: [] })); setTechnicianPickerOpen(false); }} className="block w-full text-left rounded-md px-2 py-2 text-sm text-primary">Any available technician</button>
@@ -1318,7 +1318,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
             <fieldset className="min-w-0">
               <legend className="text-sm font-medium text-secondary mb-1">Scheduling</legend>
               <div className="flex gap-2">
-                {[false, true].map(specific => <label key={String(specific)} className={`flex flex-1 items-center gap-2 min-h-11 px-3 rounded-lg border cursor-pointer text-sm text-primary ${specificDate === specific ? 'border-blue-500 bg-blue-500/10' : 'border-strong bg-surface'}`}>
+                {[false, true].map(specific => <label key={String(specific)} className={`flex flex-1 items-center gap-2 min-h-11 lg:min-h-9 px-3 rounded-lg border cursor-pointer text-sm text-primary ${specificDate === specific ? 'border-blue-500 bg-blue-500/10' : 'border-strong bg-surface'}`}>
                   <input type="radio" name="request-scheduling" checked={specificDate === specific} onChange={() => {
                     setSpecificDate(specific);
                     if (!specific) setFormData(prev => ({ ...prev, earliest_date: '', requested_date: '', requested_time: '' }));
@@ -1327,21 +1327,21 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
                 </label>)}
               </div>
             </fieldset>
-            <label className="block min-w-0 space-y-1">
+            <label className="block min-w-0 space-y-1 lg:space-y-0.5">
               <span className="text-sm font-medium text-secondary">Estimated Duration</span>
-              <select aria-label="Estimated duration" value={formData.estimated_duration} onChange={e => setFormData(prev => ({ ...prev, estimated_duration: e.target.value }))} className="w-full min-w-0 h-11 px-2 bg-surface border border-strong rounded-lg text-base text-primary">
+              <select aria-label="Estimated duration" value={formData.estimated_duration} onChange={e => setFormData(prev => ({ ...prev, estimated_duration: e.target.value }))} className="w-full min-w-0 h-11 lg:h-9 px-2 bg-surface border border-strong rounded-lg text-base text-primary">
                 <option value="">Not sure</option>
                 <option value="30min">30 minutes</option><option value="1hr">1 hour</option><option value="2hrs">2 hours</option><option value="half_day">Half day</option><option value="full_day">Full day</option>
               </select>
             </label>
             {specificDate && <div className="grid grid-cols-2 gap-3 sm:col-span-2 min-w-0">
-              <label className="block min-w-0 space-y-1">
+              <label className="block min-w-0 space-y-1 lg:space-y-0.5">
                 <span className="text-sm font-medium text-secondary">Earliest date</span>
-                <input type="date" aria-label="Earliest date" min={todayDate} value={formData.earliest_date} onChange={e => setFormData(prev => ({ ...prev, earliest_date: e.target.value }))} className="block w-full min-w-0 max-w-full h-11 px-2 bg-surface border border-strong rounded-lg text-base text-primary" />
+                <input type="date" aria-label="Earliest date" min={todayDate} value={formData.earliest_date} onChange={e => setFormData(prev => ({ ...prev, earliest_date: e.target.value }))} className="block w-full min-w-0 max-w-full h-11 lg:h-9 px-2 bg-surface border border-strong rounded-lg text-base text-primary" />
               </label>
-              <label className="block min-w-0 space-y-1">
+              <label className="block min-w-0 space-y-1 lg:space-y-0.5">
                 <span className="text-sm font-medium text-secondary">Need by</span>
-                <input type="date" aria-label="Need by" min={formData.earliest_date && formData.earliest_date > todayDate ? formData.earliest_date : todayDate} value={formData.requested_date} onChange={e => setFormData(prev => ({ ...prev, requested_date: e.target.value }))} className="block w-full min-w-0 max-w-full h-11 px-2 bg-surface border border-strong rounded-lg text-base text-primary" />
+                <input type="date" aria-label="Need by" min={formData.earliest_date && formData.earliest_date > todayDate ? formData.earliest_date : todayDate} value={formData.requested_date} onChange={e => setFormData(prev => ({ ...prev, requested_date: e.target.value }))} className="block w-full min-w-0 max-w-full h-11 lg:h-9 px-2 bg-surface border border-strong rounded-lg text-base text-primary" />
               </label>
             </div>}
             {specificDate && <p className="sm:col-span-2 text-xs text-muted">Requested dates are not guaranteed. Our scheduling team will confirm availability before scheduling the work order.</p>}
