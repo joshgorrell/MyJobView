@@ -53,6 +53,7 @@ interface ReportLine {
   originalRate: number;
   effectiveRate: number;
   commissionAmount: number;
+  recordedAward?: boolean;
   isSplit: boolean;
   splitGroupKey: string; // invoiceId — used to visually group splits
 }
@@ -89,6 +90,7 @@ const roleTypeLabels: Record<string, string> = {
   design: 'Design',
   pm: 'Project Manager',
   service_sales: 'Service Sales',
+  retail_sales: 'Retail Sales',
   service_pm: 'Service PM'
 };
 
@@ -172,6 +174,7 @@ export function CommissionReportPage() {
 
   // Recompute lines when overrides change (no re-fetch needed)
   const computedLines = lines.map(line => {
+    if (line.recordedAward) return line;
     const rate = overrides[line.commissionRecordId] ?? line.originalRate;
     return {
       ...line,
@@ -322,11 +325,17 @@ export function CommissionReportPage() {
           commission_rate,
           basis_amount,
           amount_earned,
+          amount_paid,
+          status,
+          approval_status,
+          compensation_program_revision,
+          standalone_invoice_kind,
           profiles!commission_records_employee_id_fkey(full_name)
         `);
 
       // Filter by invoice IDs or by pay period dates
       commQuery = commQuery.in('invoice_id', invoiceIds);
+      if (profile?.organization_id) commQuery = commQuery.eq('organization_id', profile.organization_id);
 
       if (selectedReps.length > 0) {
         commQuery = commQuery.in('employee_id', selectedReps);
@@ -381,11 +390,17 @@ export function CommissionReportPage() {
           ccFeeDeducted = proposalFee > 0 ? proposalFee : (grossSale * ccFeePercent) / 100;
         }
 
-        const netCommissionable = Math.max(0, grossSale - ccFeeDeducted);
+        const recordedAward = comm.compensation_program_revision != null;
+        // The posting snapshot already excludes tax and classified fees.
+        const netCommissionable = recordedAward ? Number(comm.basis_amount) : Math.max(0, grossSale - ccFeeDeducted);
+        if (recordedAward) ccFeeDeducted = Math.max(0, grossSale - netCommissionable);
         const overrideKey = `${comm.invoice_id}__${comm.employee_id}__${comm.role_type}`;
         const originalRate = Number(comm.commission_rate || 0);
-        const effectiveRate = overrideMap[overrideKey] ?? originalRate;
-        const commissionAmount = (netCommissionable * effectiveRate) / 100;
+        const effectiveRate = recordedAward ? originalRate : overrideMap[overrideKey] ?? originalRate;
+        const payable = comm.status === 'ready_to_pay' && ['approved','auto_approved'].includes(comm.approval_status);
+        const commissionAmount = recordedAward
+          ? payable ? Math.max(0, Number(comm.amount_earned || 0) - Number(comm.amount_paid || 0)) : 0
+          : (netCommissionable * effectiveRate) / 100;
 
         const siblingsOnInvoice = commByInvoice[comm.invoice_id] || [];
         const isSplit = siblingsOnInvoice.length > 1;
@@ -404,10 +419,11 @@ export function CommissionReportPage() {
           netCommissionable,
           employeeId: comm.employee_id,
           employeeName: (comm.profiles as any)?.full_name || 'Unknown',
-          roleType: comm.role_type,
+          roleType: comm.standalone_invoice_kind === 'retail' ? 'retail_sales' : comm.role_type,
           originalRate,
           effectiveRate,
           commissionAmount,
+          recordedAward,
           isSplit,
           splitGroupKey: comm.invoice_id
         });
@@ -946,7 +962,7 @@ export function CommissionReportPage() {
                           {group.lines.map((line, _idx) => {
                             const overrideKey = `${line.invoiceId}__${line.employeeId}__${line.roleType}`;
                             const isEditing = editingOverride === overrideKey;
-                            const hasOverride = overrides[overrideKey] !== undefined && overrides[overrideKey] !== line.originalRate;
+                            const hasOverride = !line.recordedAward && overrides[overrideKey] !== undefined && overrides[overrideKey] !== line.originalRate;
 
                             return (
                               <tr
@@ -1017,13 +1033,13 @@ export function CommissionReportPage() {
                                           (was {line.originalRate}%)
                                         </span>
                                       )}
-                                      <button
+                                      {!line.recordedAward && <button
                                         onClick={() => startEditRate(line.commissionRecordId, line.invoiceId, line.employeeId, line.roleType, line.effectiveRate)}
                                         className="print:hidden opacity-0 group-hover:opacity-100 transition-opacity ml-1 text-gray-600 hover:text-blue-400"
                                         title="Edit rate"
                                       >
                                         <Pencil className="w-3 h-3" />
-                                      </button>
+                                      </button>}
                                       {hasOverride && (
                                         <button
                                           onClick={() => resetRate(line)}

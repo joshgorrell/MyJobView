@@ -3,6 +3,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { Calendar, DollarSign, FileText, CreditCard as Edit2, Save, X, Timer, Clock, AlertTriangle, CheckCircle, Flag } from 'lucide-react';
+import { ProjectIncentiveEvaluation } from './ProjectIncentiveEvaluation';
 import { ProjectLaborAllowance } from './ProjectLaborAllowance';
 import { ProjectRoleAssignment } from './ProjectRoleAssignment';
 
@@ -113,6 +114,7 @@ export default function ProjectOverview({ project, onUpdate, onRefresh }: Projec
           key={profile.organization_id + ':' + project.sales_order_id}
           organizationId={profile.organization_id} orderId={project.sales_order_id}
           onSaved={() => { void loadHoursData(); onRefresh(); }} />}
+        {project.sales_order_id && <ProjectIncentiveEvaluation projectId={project.id} />}
         {/* Financial Summary */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-gray-800 border border-gray-700 rounded-lg p-4">
