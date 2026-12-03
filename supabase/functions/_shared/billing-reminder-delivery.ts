@@ -78,6 +78,9 @@ export function billingReminderAcknowledgmentFromResendEvent(
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(sentAt) ||
     !Number.isFinite(Date.parse(sentAt)) || !data || typeof data !== 'object') return null;
 
+  const date = sentAt.slice(0, 10);
+  if (date.startsWith('0000-') || new Date(date).toISOString().slice(0, 10) !== date) return null;
+
   const { email_id: deliveryId, tags } = data as Record<string, unknown>;
   if (typeof deliveryId !== 'string' ||
     !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(deliveryId) ||
