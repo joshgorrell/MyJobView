@@ -3,7 +3,7 @@ import { supabase } from '../../lib/supabase';
 
 type ConnectedOrder = {connectionId: string; orderId: string; orderNumber: string; status: string; enabled: boolean};
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
-export function TechsafeOrderSync() {
+export function TechsafeOrderSync({ dealerAuthorizationAvailable = true }: { dealerAuthorizationAvailable?: boolean } = {}) {
  const [orders,setOrders] = useState<ConnectedOrder[]>([]);
  const [selected,setSelected] = useState('');
  const [loading,setLoading] = useState(true);
@@ -22,7 +22,7 @@ export function TechsafeOrderSync() {
  },[]);
  const order=orders.find(o=>o.orderId===selected);
  const send=async()=>{
-  if(sending||!order||!order.enabled||order.status!=='active')return;
+  if(!dealerAuthorizationAvailable||sending||!order||!order.enabled||order.status!=='active')return;
   setSending(true);setMessage('');setFailed(false);
   try {
    const {data,error}=await supabase.functions.invoke('techsafe-send-sales-order',{body:{connectionId:order.connectionId,orderId:order.orderId}});
@@ -45,8 +45,9 @@ export function TechsafeOrderSync() {
    <select id="techsafe-order" value={selected} disabled={sending} onChange={e=>{setSelected(e.target.value);setMessage('');}} className="w-full rounded-md border p-2 text-sm">
     {orders.map(o=><option key={o.orderId} value={o.orderId}>{o.orderNumber}{!o.enabled || o.status!=='active' ? ' — paused' : ''}</option>)}
    </select>
-   <button type="button" disabled={sending||!order?.enabled||order.status!=='active'} onClick={()=>void send()} className="rounded-md bg-blue-600 text-white px-4 py-2 text-sm disabled:opacity-50">{sending?'Sending…':'Send to Techsafe'}</button>
-   {(!order?.enabled || order.status!=='active') && <p className="text-sm text-amber-800">This connection is paused. Import is unavailable until it is activated.</p>}
+   <button type="button" disabled={!dealerAuthorizationAvailable||sending||!order?.enabled||order.status!=='active'} onClick={()=>void send()} className="rounded-md bg-blue-600 text-white px-4 py-2 text-sm disabled:opacity-50">{sending?'Sending…':'Send to Techsafe'}</button>
+   {!dealerAuthorizationAvailable && <p className="text-sm text-amber-800">Reconnect the Techsafe dealer before sending an order.</p>}
+   {dealerAuthorizationAvailable && (!order?.enabled || order.status!=='active') && <p className="text-sm text-amber-800">This connection is paused. Import is unavailable until it is activated.</p>}
   </> : !failed ? <p className="text-sm text-gray-600">No connected Sales Orders.</p> : null}
   <p role="status" className={`text-sm ${failed?'text-red-700':'text-green-800'}`}>{message}</p>
  </section>;

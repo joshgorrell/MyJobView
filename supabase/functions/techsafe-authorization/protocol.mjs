@@ -13,11 +13,11 @@ export function tenantRedirect(origin, subdomain, registered) {
 }
 
 export function verifiedConnection(remote, local) {
-  if (remote.status === 'disconnected' && !local) return { status: 'disconnected' };
-  if (remote.status === 'revoked' || (remote.status === 'disconnected' && local)) return { status: 'disconnected' };
+  const managed = Boolean(local || remote.connectionId);
+  if (remote.status === 'revoked' || remote.status === 'disconnected') return { status: 'disconnected', managed };
   if (remote.status === 'active' && local && !local.disconnected_at &&
       remote.connectionId === local.connection_id && remote.generation === local.generation) {
-    return { status: 'connected', dealer: remote.dealer };
+    return { status: 'connected', dealer: remote.dealer, managed };
   }
-  return { status: remote.status === 'paused' ? 'paused' : 'incomplete', dealer: remote.dealer };
+  return { status: remote.status === 'paused' ? 'paused' : 'incomplete', dealer: remote.dealer, managed };
 }

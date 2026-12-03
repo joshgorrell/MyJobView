@@ -83,7 +83,7 @@ test('same-user and same-tenant callback, Vault credential binding, reconnect an
     assert.equal((await post(callback, secondAdmin)).status, 400);
     assert.equal((await post(callback, otherAdmin, otherOrigin)).status, 400);
     assert.equal(exchanges, 0);
-    assert.deepEqual(await json(post(callback)), {status: 'connected', dealer});
+    assert.deepEqual(await json(post(callback)), {status: 'connected', dealer, managed: true});
     assert.equal(exchanges, 1);
     assert.equal((await post(callback)).status, 400);
 
@@ -101,20 +101,20 @@ test('same-user and same-tenant callback, Vault credential binding, reconnect an
 
     const cancelled = await json(post({action: 'start'}));
     assert.deepEqual(await json(post({action: 'callback', error: 'access_denied', state: cancelled.state})),
-      {status: 'connected', dealer, cancelled: true});
+      {status: 'connected', dealer, managed: true, cancelled: true});
     failDisconnect = true;
     assert.equal((await post({action: 'disconnect'})).status, 400);
     assert.equal((await read(scope)).token, token);
     failDisconnect = false;
-    assert.deepEqual(await json(post({action: 'disconnect'})), {status: 'disconnected'});
+    assert.deepEqual(await json(post({action: 'disconnect'})), {status: 'disconnected', managed: true});
     assert.equal(await read(scope), null);
     const reconnect = await json(post({action: 'start'}));
-    assert.deepEqual(await json(post({...callback, state: reconnect.state})), {status: 'connected', dealer});
+    assert.deepEqual(await json(post({...callback, state: reconnect.state})), {status: 'connected', dealer, managed: true});
     assert.equal(await read(scope), null);
     assert.equal((await read({...scope, generation})).token, token);
     assert.equal(fallback, 0);
     remote = {...remote, status: 'revoked'};
-    assert.deepEqual(await json(post({action: 'status'})), {status: 'disconnected'});
+    assert.deepEqual(await json(post({action: 'status'})), {status: 'disconnected', managed: true});
   } finally {
     await db.close();
   }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 
-type Connection = { status: 'connected' | 'disconnected' | 'paused' | 'incomplete'; dealer?: string; cancelled?: boolean };
+type Connection = { status: 'connected' | 'disconnected' | 'paused' | 'incomplete'; dealer?: string; cancelled?: boolean; managed: boolean };
 const storageKey = 'techsafe-authorization-state';
 
 function readCallback() {
@@ -13,12 +13,12 @@ function readCallback() {
   };
 }
 
-export function TechsafeDealerAuthorization({ onConnectionChange }: { onConnectionChange: (connected: boolean) => void }) {
+export function TechsafeDealerAuthorization({ onConnectionChange, refreshKey }: { onConnectionChange: (connected: boolean | null) => void; refreshKey: number }) {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(true);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
-  const initialRequest = useRef<Promise<Connection> | null>(null);
+  const request = useRef<{ key: number; result: Promise<Connection> } | null>(null);
 
   useEffect(() => {
     async function initialize() {
@@ -36,18 +36,22 @@ export function TechsafeDealerAuthorization({ onConnectionChange }: { onConnecti
       if (error || !data) throw new Error('authorization_unavailable');
       return data;
     }
-    initialRequest.current ??= initialize();
+    if (request.current?.key !== refreshKey) {
+      setBusy(true);
+      setMessage('');
+      request.current = { key: refreshKey, result: initialize() };
+    }
     let current = true;
-    void initialRequest.current.then(result => {
+    void request.current.result.then(result => {
       if (!current) return;
       setConnection(result);
-      onConnectionChange(result.status === 'connected');
+      onConnectionChange(result.managed ? result.status === 'connected' : null);
       if (result.cancelled) setMessage('Techsafe authorization was cancelled.');
     }).catch(() => {
       if (current) setMessage('Unable to verify Techsafe authorization. Refresh for status or start a new connection.');
     }).finally(() => { if (current) setBusy(false); });
     return () => { current = false; };
-  }, [onConnectionChange]);
+  }, [onConnectionChange, refreshKey]);
 
   async function start() {
     setBusy(true);

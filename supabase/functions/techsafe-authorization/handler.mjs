@@ -70,14 +70,14 @@ export function createTechsafeAuthorization({ sql, site, redirects, enabled, par
           await tx`UPDATE techsafe_source.integration_connections SET connection_generation=${result.generation},updated_at=now()
             WHERE connection_id=${result.connectionId} AND organization_id=${organizationId}
               AND dispatch_environment='production' AND connection_generation<${result.generation}`;
-          return reply({ status: 'connected', dealer: result.dealer });
+          return reply({ status: 'connected', dealer: result.dealer, managed: true });
         }
         if (body.action === 'disconnect') {
           const result = await partner({ action: 'disconnect', organizationId });
           if (result.status !== 'disconnected') throw new Error('disconnect_unverified');
           await tx`UPDATE techsafe_source.dealer_authorizations SET disconnected_at=now() WHERE organization_id=${organizationId}`;
           await tx`DELETE FROM techsafe_source.dealer_authorization_attempts WHERE organization_id=${organizationId}`;
-          return reply({ status: 'disconnected' });
+          return reply({ status: 'disconnected', managed: true });
         }
         if (body.action === 'status') {
           const [local] = await tx`SELECT connection_id,generation,disconnected_at FROM techsafe_source.dealer_authorizations
