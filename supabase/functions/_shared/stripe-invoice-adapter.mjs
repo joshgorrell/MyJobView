@@ -18,7 +18,7 @@ export function buildStripeInvoiceCheckout({invoiceId,organizationId,amountCents
   const url = new URL(value);
   if (url.origin !== portal.origin || url.username || url.password) throw new Error('Invalid return URL');
  }
- return new URLSearchParams({'mode':'payment','client_reference_id':invoiceId,'metadata[organization_id]':organizationId,'metadata[attempt_id]':attemptId,'payment_intent_data[metadata][attempt_id]':attemptId,'payment_method_types[0]':method==='card'?'card':'us_bank_account','line_items[0][price_data][currency]':currency,'line_items[0][price_data][unit_amount]':String(amountCents),'line_items[0][price_data][product_data][name]':'Invoice payment','line_items[0][quantity]':'1',success_url:successUrl,cancel_url:cancelUrl});
+ return new URLSearchParams({'mode':'payment','client_reference_id':invoiceId,'metadata[organization_id]':organizationId,'metadata[attempt_id]':attemptId,'payment_intent_data[metadata][attempt_id]':attemptId,'payment_intent_data[metadata][organization_id]':organizationId,'payment_intent_data[metadata][invoice_id]':invoiceId,'payment_method_types[0]':method==='card'?'card':'us_bank_account','line_items[0][price_data][currency]':currency,'line_items[0][price_data][unit_amount]':String(amountCents),'line_items[0][price_data][product_data][name]':'Invoice payment','line_items[0][quantity]':'1',success_url:successUrl,cancel_url:cancelUrl});
 }
 // Explicit allowlist: never persist raw processor payloads or payment credentials.
 export function stripePaymentDetails(charge) {

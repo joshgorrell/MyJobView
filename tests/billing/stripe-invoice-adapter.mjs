@@ -34,3 +34,10 @@ for (const cancelUrl of ['https://other.test/cancel', 'https://user@example.test
   assert.throws(() => buildStripeInvoiceCheckout({...base, cancelUrl}), /Invalid return URL/);
 }
 assert.throws(() => buildStripeInvoiceCheckout({...base, returnOrigin:'https://example.test/path'}), /Invalid portal origin/);
+
+// Reconciliation can correlate either the checkout session or its PaymentIntent.
+const params = buildStripeInvoiceCheckout(base);
+assert.equal(params.get('client_reference_id'),base.invoiceId);
+for (const [key, value] of Object.entries({organization_id:base.organizationId,invoice_id:base.invoiceId,attempt_id:base.attemptId})) {
+  assert.equal(params.get(`payment_intent_data[metadata][${key}]`),value);
+}
