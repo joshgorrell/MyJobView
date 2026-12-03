@@ -200,3 +200,17 @@ await sql('drop trigger fixture_refund_failure on invoices');
 const atomicReplay=await Promise.all([atomicRefund('re_atomic',2500),atomicRefund('re_atomic',2500)]);
 assert.equal(atomicReplay[0],atomicReplay[1]);
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(32)}'`)),25);
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261203223000_stripe_ach_return_evidence.sql',import.meta.url),'utf8'));
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${id(70)}','${org}','${contact}',100,100,'sent');
+insert into invoice_checkout_attempts(id,organization_id,invoice_id,merchant_account_id,vault_secret_id,amount_cents,method,session_id,state) values ('${id(71)}','${org}','${id(70)}','acct_test','${id(90)}',10000,'ach','cs_test_70','open');`);
+await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_invoice_settlement('${org}','${id(71)}','pi_ach70','{}');`);
+const achReturn=(dispute,cents,tenant=org,role='service_role')=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role ${role}; select record_sandbox_stripe_ach_return('${tenant}','acct_test','pi_ach70','${dispute}','ch_ach70',${cents});`);
+await assert.rejects(achReturn('dp_first',10000,id(99)),/no rows/);
+await assert.rejects(achReturn('dp_first',10000,org,'authenticated'),/permission denied/);
+const returned=await Promise.all([achReturn('dp_first',10000),achReturn('dp_first',10000)]);
+assert.equal(returned[0],returned[1]);
+await assert.rejects(achReturn('dp_first',9000),/Return evidence mismatch/);
+await assert.rejects(achReturn('dp_second',1),/Return exceeds payment/);
+await assert.rejects(sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_stripe_refund_evidence('${org}','acct_test','pi_ach70','re_mixed',100);`),/Mixed reversal requires review/);
+assert.equal(await sql('select count(*) from stripe_payment_ach_return_evidence'),'1');
