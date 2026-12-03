@@ -153,3 +153,15 @@ assert.equal(await refundSecret(id(99),'acct_test','pi_test30'),'absent');
 assert.equal(await refundSecret(org,'acct_other','pi_test30'),'absent');
 assert.equal(await refundSecret(org,'acct_test','pi_unknown'),'absent');
 await assert.rejects(refundSecret(org,'acct_test','pi_test30','authenticated'),/permission denied/);
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261203203000_stripe_refund_principal_preview.sql',import.meta.url),'utf8'));
+const previewRefund=(tenant,payment,role='service_role')=>sql(`set role ${role}; select * from preview_sandbox_stripe_refund_principal('${tenant}','${payment}');`);
+const fullyRefundedPayment=await sql("select id from payments where stripe_payment_intent_id='pi_test30'");
+const untouchedPayment=await sql("select id from payments where stripe_payment_intent_id='pi_test32'");
+assert.equal(await previewRefund(org,fullyRefundedPayment),'10000|10000|0|f');
+assert.equal(await previewRefund(org,untouchedPayment),'10000|0|10000|f');
+assert.equal(await previewRefund(id(99),fullyRefundedPayment),'');
+await assert.rejects(previewRefund(org,fullyRefundedPayment,'authenticated'),/permission denied/);
+await sql(`update payments set convenience_fee_amount=5 where id='${untouchedPayment}'`);
+assert.equal(await previewRefund(org,untouchedPayment),'10000|0||t');
+await sql(`update payments set convenience_fee_amount=0 where id='${untouchedPayment}'`);
