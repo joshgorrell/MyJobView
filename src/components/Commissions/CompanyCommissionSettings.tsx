@@ -3,7 +3,6 @@ import { DollarSign, Save, RefreshCw, Loader2, CheckCircle, AlertCircle, Users }
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { CompensationPlanPreview } from './CompensationPlanPreview';
-import { FixedIncentiveRuleSettings } from './FixedIncentiveRuleSettings';
 import { CompensationProgramSettings } from './CompensationProgramSettings';
 
 interface CommissionSettings {
@@ -45,7 +44,7 @@ const AVAILABLE_ROLES: { value: string; label: string }[] = [
 ];
 
 export function CompanyCommissionSettings() {
-  return <div className="space-y-5"><CompensationProgramSettings /><FixedIncentiveRuleSettings /><CommissionRateSettings /></div>;
+  return <div className="space-y-5"><CompensationProgramSettings /><CommissionRateSettings /></div>;
 }
 
 function CommissionRateSettings() {

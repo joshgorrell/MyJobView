@@ -15,7 +15,7 @@ try {
     CREATE TABLE public.profiles(id uuid PRIMARY KEY, organization_id uuid, role text, is_active boolean, contact_id uuid, full_name text);
     CREATE TABLE public.sales_orders(id uuid PRIMARY KEY,organization_id uuid);
     CREATE TABLE public.projects(id uuid PRIMARY KEY,organization_id uuid,sales_order_id uuid,status text,actual_completion_date date,assigned_pm uuid);
-    CREATE TABLE public.invoices(id uuid PRIMARY KEY,organization_id uuid,project_id uuid,status text);
+    CREATE TABLE public.invoices(id uuid PRIMARY KEY,organization_id uuid,project_id uuid,status text,sales_order_id uuid);
     CREATE TABLE public.work_orders(id uuid PRIMARY KEY,organization_id uuid,project_id uuid);
     CREATE TABLE public.time_entries(id uuid PRIMARY KEY,organization_id uuid,work_order_id uuid,project_id uuid,
       technician_id uuid,status text,approved_by uuid,approved_at timestamptz,clock_out timestamptz,total_hours numeric);
@@ -70,11 +70,14 @@ try {
   await assert.rejects(submit(admin,legacyProject),/already exists/);
   await assert.rejects(submit(admin,project,shares,false),/quality/);
   await assert.rejects(submit(admin,project),/Final payment/);
-  await db.query("INSERT INTO public.invoices VALUES($1,$2,$3,'paid')",[id(15),org,project]);
+  await db.query("INSERT INTO public.invoices VALUES($1,$2,$3,'paid',NULL)",[id(15),org,project]);
   await assert.rejects(submit(admin,project),/native project hours/);
   await db.query(`INSERT INTO public.time_entries VALUES
     ($1,$4,NULL,$5,$6,'approved',$8,now(),now(),7),($2,$4,NULL,$5,$7,'approved',$8,now(),now(),5),
     ($3,$4,NULL,$5,$7,'pending',NULL,NULL,now(),9)`,[id(16),id(17),id(18),org,project,tech1,tech2,reviewer]);
+  await db.query("INSERT INTO public.invoices VALUES($1,$2,NULL,'partial',$3)",[id(22),org,order]);
+  await assert.rejects(submit(admin,project),/Final payment/);
+  await db.query("UPDATE public.invoices SET status='paid' WHERE id=$1",[id(22)]);
   await assert.rejects(submit(admin,project,[shares[0],shares[0],shares[2]]),/full pool/);
   await assert.rejects(submit(admin,project,[shares[0],{...shares[1],employee_id:otherAdmin},shares[2]]),/recipient/);
   const [{id:award}] = await submit(admin,project);

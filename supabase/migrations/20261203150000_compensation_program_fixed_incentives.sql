@@ -129,8 +129,8 @@ BEGIN
     RAISE EXCEPTION 'Verified completion and quality review are required' USING ERRCODE='23514';
   END IF;
   IF rule.require_final_payment AND (
-    NOT EXISTS (SELECT 1 FROM public.invoices i WHERE i.project_id=p_project AND i.organization_id=org AND i.status='paid')
-    OR EXISTS (SELECT 1 FROM public.invoices i WHERE i.project_id=p_project AND i.organization_id=org
+    NOT EXISTS (SELECT 1 FROM public.invoices i WHERE (i.project_id=p_project OR i.sales_order_id=order_row.id) AND i.organization_id=org AND i.status='paid')
+    OR EXISTS (SELECT 1 FROM public.invoices i WHERE (i.project_id=p_project OR i.sales_order_id=order_row.id) AND i.organization_id=org
               AND i.status NOT IN ('paid','void','voided'))
   ) THEN RAISE EXCEPTION 'Final payment is required' USING ERRCODE='23514'; END IF;
 
@@ -177,7 +177,7 @@ GRANT EXECUTE ON FUNCTION public.submit_fixed_project_incentive(uuid,integer,boo
 
 CREATE FUNCTION public.approve_fixed_project_incentive(p_calculation uuid)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE actor uuid:=auth.uid(); org uuid; evidence private.fixed_incentive_evidence%ROWTYPE; final_payment boolean;
+DECLARE actor uuid:=auth.uid(); org uuid; evidence private.fixed_incentive_evidence%ROWTYPE; final_payment boolean; target_order uuid;
 BEGIN
   SELECT organization_id INTO org FROM public.profiles
     WHERE id=actor AND is_active AND contact_id IS NULL AND role IN ('admin','finance','production_manager') FOR SHARE;
@@ -189,9 +189,10 @@ BEGIN
   ) THEN RAISE EXCEPTION 'A separate authorized reviewer must approve this incentive' USING ERRCODE='42501'; END IF;
   SELECT require_final_payment INTO final_payment FROM private.fixed_incentive_rule_audit
     WHERE organization_id=org AND revision=evidence.rule_revision;
+  SELECT sales_order_id INTO target_order FROM public.test_tune_bonus_calculations WHERE id=p_calculation AND organization_id=org;
   IF final_payment AND (
-    NOT EXISTS (SELECT 1 FROM public.invoices i WHERE i.project_id=evidence.project_id AND i.organization_id=org AND i.status='paid')
-    OR EXISTS (SELECT 1 FROM public.invoices i WHERE i.project_id=evidence.project_id AND i.organization_id=org
+    NOT EXISTS (SELECT 1 FROM public.invoices i WHERE (i.project_id=evidence.project_id OR i.sales_order_id=target_order) AND i.organization_id=org AND i.status='paid')
+    OR EXISTS (SELECT 1 FROM public.invoices i WHERE (i.project_id=evidence.project_id OR i.sales_order_id=target_order) AND i.organization_id=org
               AND i.status NOT IN ('paid','void','voided'))
   ) THEN RAISE EXCEPTION 'Final payment is required' USING ERRCODE='23514'; END IF;
   IF NOT EXISTS (
