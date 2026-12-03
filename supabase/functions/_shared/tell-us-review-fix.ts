@@ -9,7 +9,7 @@ export async function openReviewFix(token: string, id: string, revision: string,
  const request=async (suffix:string,method="GET",body?:unknown,allowed:number[]=[200])=>{
   const res=await transport(base+suffix,{method,redirect:"error",signal:AbortSignal.timeout(10000),headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github+json","Content-Type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)})});
   if(!allowed.includes(res.status)) throw Error("GitHub review HTTP "+res.status);
-  return res.json();
+  return res.status===404 ? null : res.json();
  };
  const existing=await request("/pulls?state=all&head="+encodeURIComponent("joshgorrell:"+branch));
  const prior=existing.find((p:any)=>p.head?.ref===branch && p.base?.ref==="main");
@@ -22,10 +22,28 @@ export async function openReviewFix(token: string, id: string, revision: string,
  const original=new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(atob(file.content.replace(/\s/g,"")),c=>c.charCodeAt(0)));
  if(original.split(before).length!==2) throw Error("Replacement must match exactly once");
  const updated=original.replace(before,()=>after);
- await request("/git/refs","POST",{ref:"refs/heads/"+branch,sha:revision},[201]);
+ const branchRef="/git/ref/heads/"+branch;
+ let ref=await request(branchRef,"GET",undefined,[200,404]);
+ if(!ref) {
+  try { ref=await request("/git/refs","POST",{ref:"refs/heads/"+branch,sha:revision},[201]); }
+  catch { ref=await request(branchRef); }
+ }
+ const branchSha=ref?.object?.sha;
+ if(!/^[a-f0-9]{40}$/.test(branchSha)) throw Error("Invalid review branch");
+ if(branchSha!==revision) {
+  const comparison=await request("/compare/"+revision+"..."+branchSha);
+  if(comparison.ahead_by!==1 || comparison.behind_by!==0 || comparison.files?.length!==1 || comparison.files[0].filename!==path || comparison.files[0].status!=="modified") throw Error("Unexpected review branch changes");
+  const recovered=await request("/contents/"+encoded+"?ref="+branchSha);
+  if(recovered.encoding!=="base64" || new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(atob(recovered.content.replace(/\\s/g,"")),c=>c.charCodeAt(0)))!==updated) throw Error("Review branch content mismatch");
+ }
  const bytes=new TextEncoder().encode(updated);
- await request("/contents/"+encoded,"PUT",{message:"Tell Us: proposed UI correction for review",content:btoa(Array.from(bytes,c=>String.fromCharCode(c)).join("")),sha:file.sha,branch},[200]);
- const pr=await request("/pulls","POST",{title:"Tell Us: proposed UI correction",head:branch,base:"main",draft:true,body:"Automated proposal. Unverified; human review and passing CI required. Do not merge automatically."},[201]);
+ if(branchSha===revision) await request("/contents/"+encoded,"PUT",{message:"Tell Us: proposed UI correction for review",content:btoa(Array.from(bytes,c=>String.fromCharCode(c)).join("")),sha:file.sha,branch},[200]);
+ let pr;
+ try { pr=await request("/pulls","POST",{title:"Tell Us: proposed UI correction",head:branch,base:"main",draft:true,body:"Automated proposal. Unverified; human review and passing CI required. Do not merge automatically."},[201]); } catch {
+  const rows=await request("/pulls?state=all&head="+encodeURIComponent("joshgorrell:"+branch));
+  pr=rows.find((p:any)=>p.head?.ref===branch && p.base?.ref==="main");
+  if(!pr) throw Error("Review PR creation not confirmed");
+ }
  if(!Number.isInteger(pr.number)) throw Error("Invalid PR response");
  return "Draft PR #"+pr.number+" awaiting human review and CI: https://github.com/joshgorrell/MyJobView/pull/"+pr.number;
 }
