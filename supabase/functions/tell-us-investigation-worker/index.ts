@@ -1,3 +1,5 @@
+import { validateReviewPlan } from "../_shared/tell-us-review-plan.ts";
+import { openReviewFix } from "../_shared/tell-us-review-fix.ts";
 import { sourceEvidence } from "../_shared/tell-us-source-evidence.ts";
 import { repositoryEvidence } from "../_shared/tell-us-repository.ts";
 import { assessTellUs } from "../_shared/tell-us-assessment.ts";
@@ -34,6 +36,17 @@ Deno.serve(async (req) => {
         outcome = (source ? "AI assessment with bounded source excerpts (no verified fix):\n" : evidence ? "AI assessment with recent repository commit evidence (no verified fix):\n" : "Initial AI assessment (repository credential unavailable):\n") +
           assessment.category + "\n" + redactTellUsReport(assessment.summary) +
           "\nRecommended action: " + redactTellUsReport(assessment.nextAction);
+        const writeToken = Deno.env.get("TELL_US_GITHUB_REVIEW_TOKEN");
+        if (assessment.category === "bug" && Deno.env.get("TELL_US_REVIEW_ENABLED") === "true" && writeToken) {
+          const plan = validateReviewPlan(assessment.correction, source);
+          if (plan) {
+            try {
+              outcome += "\n" + await openReviewFix(writeToken, report.id, plan.revision, plan.path, plan.before, plan.after);
+            } catch {
+              outcome += "\nCorrective PR creation could not be verified. Admin review required.";
+            }
+          }
+        }
       }
     } catch {
       outcome = "AI assessment failed. Admin review required.";
