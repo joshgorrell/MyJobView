@@ -1,0 +1,4 @@
+import {validateReviewPlan} from "./tell-us-review-plan.ts";
+const path="src/components/Example.tsx", source="Revision "+"a".repeat(40)+"\n"+path+"\n<button>Savee</button>";
+Deno.test("accepts exact literal source correction",()=>{const p=validateReviewPlan({path,before:"Savee",after:"Save"},source);if(p?.before!==">Savee<"||p.after!==">Save<")throw Error("Expected valid correction");});
+Deno.test("rejects code, unknown path, ambiguous or missing evidence",()=>{for(const p of [{path,before:"Savee",after:"{run()}"},{path:"src/components/Admin.tsx",before:"Savee",after:"Save"},{path,before:"Missing",after:"Save"}])if(validateReviewPlan(p,source))throw Error("Unsafe correction accepted");if(validateReviewPlan({path,before:"Savee",after:"Save"},source+"\n<button>Savee</button>"))throw Error("Ambiguous correction accepted");});
