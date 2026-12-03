@@ -110,6 +110,12 @@ try {
   assert.deepEqual(refreshed[0].data.find(row=>row.id===tech2),{id:tech2,full_name:'Tech 2',sales_due:0,incentives:35});
   assert.deepEqual((await call(otherAdmin,'SELECT public.get_compensation_payroll_review() AS data'))[0].data,[]);
   await assert.rejects(call(tech2,'SELECT public.get_compensation_payroll_review()'),/reviewer required/);
+  await db.exec(await readFile('supabase/migrations/20261203160000_compensation_program_payroll_awards.sql','utf8'));
+  const listed=await call(admin,'SELECT public.get_fixed_incentive_payroll_awards() AS data');
+  assert.equal(listed[0].data[0].amount_cents,10000);
+  assert.equal(listed[0].data[0].recipients.length,3);
+  assert.deepEqual((await call(otherAdmin,'SELECT public.get_fixed_incentive_payroll_awards() AS data'))[0].data,[]);
+  await assert.rejects(call(tech2,'SELECT public.get_fixed_incentive_payroll_awards()'),/reviewer required/);
   const settle=(actor,ref='PAY-123',cents=10000)=>call(actor,'SELECT public.record_fixed_incentive_payroll($1,$2,$3)',[award,ref,cents]);
   await assert.rejects(settle(tech2),/reviewer required/);
   await assert.rejects(settle(otherAdmin),/not found/);
@@ -117,6 +123,7 @@ try {
   await assert.rejects(settle(admin,'PAY-123',9999),/amount mismatch/);
   await assert.rejects(db.query("UPDATE public.test_tune_bonus_calculations SET status='paid' WHERE id=$1",[award]),/payroll record required/);
   await settle(admin);
+  assert.deepEqual((await call(admin,'SELECT public.get_fixed_incentive_payroll_awards() AS data'))[0].data,[]);
   await assert.rejects(settle(admin),/not awaiting payroll/);
   assert.equal((await call(tech2,'SELECT public.get_compensation_earnings() AS data'))[0].data.find(row=>row.id===award).paid,35);
   assert.deepEqual((await call(admin,'SELECT public.get_compensation_payroll_review() AS data'))[0].data,[]);
