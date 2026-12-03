@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
+import { CompensationEarnings } from './CompensationEarnings';
 import { CompanyCommissionSettings } from './CompanyCommissionSettings';
 import { EmployeeCommissionConfig } from './EmployeeCommissionConfig';
 import { CommissionReportPage } from './CommissionReportPage';
@@ -27,6 +28,8 @@ import { CommissionHelpContent } from './CommissionHelpContent';
 type TabType =
   | 'overview'
   | 'records'
+  | 'incentives'
+  | 'employees'
   | 'approval'
   | 'payments'
   | 'adjustments'
@@ -139,12 +142,14 @@ export function CommissionsPage() {
   }, [profile, filters, activeTab]);
 
   async function loadManagementData() {
+    if (!profile?.organization_id) return;
     try {
       setLoading(true);
 
       const { data: employeesData } = await supabase
         .from('profiles')
         .select('id, full_name, role')
+        .eq('organization_id', profile.organization_id)
         .order('full_name');
       setEmployees((employeesData || []) as { id: string; full_name: string }[]);
 
@@ -155,6 +160,7 @@ export function CommissionsPage() {
           employee:profiles!commission_records_employee_id_fkey(full_name),
           approver:profiles!commission_records_approved_by_fkey(full_name)
         `)
+        .eq('organization_id', profile.organization_id)
         .order('created_at', { ascending: false });
 
       if (filters.employees.length > 0) query = query.in('employee_id', filters.employees);
@@ -246,14 +252,16 @@ export function CommissionsPage() {
 
   const tabs: { id: TabType; label: string; icon: typeof DollarSign; badge?: number }[] = [
     { id: 'overview', label: 'Overview', icon: Users },
-    { id: 'records', label: 'All Records', icon: FileText },
+    { id: 'records', label: 'Sales Commissions', icon: FileText },
     {
       id: 'approval',
       label: 'Approval Queue',
       icon: CheckCircle,
       badge: metrics.pendingApprovalCount > 0 ? metrics.pendingApprovalCount : undefined
     },
-    { id: 'payments', label: 'Payments', icon: DollarSign },
+    { id: 'incentives', label: 'Project Incentives', icon: TrendingUp },
+    { id: 'employees', label: 'Employees', icon: Users },
+    { id: 'payments', label: 'Payroll', icon: DollarSign },
     { id: 'adjustments', label: 'Adjustments', icon: Calendar },
     { id: 'pay-period-report', label: 'Pay Period Report', icon: FileText },
     { id: 'contract-report', label: 'Contract Report', icon: Shield },
@@ -742,6 +750,10 @@ export function CommissionsPage() {
         )}
 
         {/* One settings destination, preserving the existing underlying editors and data contracts. */}
+        {(activeTab === 'employees' || activeTab === 'incentives') && <CompensationEarnings
+          key={profile?.id + ':' + profile?.organization_id + ':' + activeTab}
+          employees={profile?.role === 'admin' || profile?.role === 'finance' ? employees : []}
+          incentivesOnly={activeTab === 'incentives'} />}
         {activeTab === 'settings' && <CommissionSettingsHub />}
 
         {/* Pay Period Report */}

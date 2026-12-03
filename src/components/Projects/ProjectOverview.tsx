@@ -3,6 +3,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { Calendar, DollarSign, FileText, CreditCard as Edit2, Save, X, Timer, Clock, AlertTriangle, CheckCircle, Flag } from 'lucide-react';
+import { ProjectLaborAllowance } from './ProjectLaborAllowance';
 import { ProjectRoleAssignment } from './ProjectRoleAssignment';
 
 interface ProjectOverviewProps {
@@ -108,6 +109,10 @@ export default function ProjectOverview({ project, onUpdate, onRefresh }: Projec
   return (
     <div className="p-6">
       <div className="max-w-5xl mx-auto space-y-6">
+        {profile?.role === 'admin' && profile.is_active && profile.organization_id && project.sales_order_id && <ProjectLaborAllowance
+          key={profile.organization_id + ':' + project.sales_order_id}
+          organizationId={profile.organization_id} orderId={project.sales_order_id}
+          onSaved={() => { void loadHoursData(); onRefresh(); }} />}
         {/* Financial Summary */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-gray-800 border border-gray-700 rounded-lg p-4">

@@ -162,8 +162,6 @@ export function TestTuneSettings() {
   // Effective dates and reasons per section
   const [burdenEffectiveDate, setBurdenEffectiveDate] = useState('');
   const [burdenReason, setBurdenReason] = useState('');
-  const [pmAllocEffectiveDate, setPmAllocEffectiveDate] = useState('');
-  const [pmAllocReason, setPmAllocReason] = useState('');
   const [splitEffectiveDate, setSplitEffectiveDate] = useState('');
   const [splitReason, setSplitReason] = useState('');
   const [tierEffectiveDate, setTierEffectiveDate] = useState('');
@@ -333,10 +331,7 @@ export function TestTuneSettings() {
       if (updatedSettings.default_labor_burden_rate !== o.default_labor_burden_rate) {
         await writeHistory('default_labor_burden_rate', String(o.default_labor_burden_rate), String(updatedSettings.default_labor_burden_rate), burdenEffectiveDate, burdenReason);
       }
-      if (updatedSettings.pm_allocation_percentage !== o.pm_allocation_percentage) {
-        const {error:pmError}=await supabase.rpc('set_company_pm_allocation',{p_percentage:updatedSettings.pm_allocation_percentage,p_effective_date:pmAllocEffectiveDate||new Date().toLocaleDateString('en-CA'),p_reason:pmAllocReason||null});
-        if(pmError) throw pmError;
-      }
+
       if (updatedSettings.tech_bonus_percentage !== o.tech_bonus_percentage || updatedSettings.pm_bonus_percentage !== o.pm_bonus_percentage) {
         await writeHistory('bonus_split', `${o.tech_bonus_percentage}/${o.pm_bonus_percentage}`, `${updatedSettings.tech_bonus_percentage}/${updatedSettings.pm_bonus_percentage}`, splitEffectiveDate, splitReason);
       }
@@ -358,7 +353,6 @@ export function TestTuneSettings() {
 
       // Reset reason fields
       setBurdenReason('');
-      setPmAllocReason('');
       setSplitReason('');
       setTierReason('');
       setSalesRateReason('');
@@ -483,61 +477,7 @@ export function TestTuneSettings() {
       </div>
 
       {/* ============================================================ */}
-      {/* SECTION 1: PM Allocation */}
-      {/* ============================================================ */}
-      <div className="bg-white border border-gray-200 rounded-lg p-6">
-        <div className="flex items-center gap-2 mb-1">
-          <Users className="w-5 h-5 text-blue-600" />
-          <h3 className="text-lg font-semibold text-gray-900">PM Allocation</h3>
-        </div>
-        <p className="text-sm text-gray-600 mb-4">
-          Reserve part of quoted labor for project management. At 5%, 100 quoted hours means 95 field hours + 5 PM hours, not 105 hours. Changes apply to new sales orders from the effective date; existing orders keep their allocation.
-        </p>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">PM Allocation %</label>
-            <div className="relative">
-              <input
-                type="number"
-                value={settings.pm_allocation_percentage}
-                disabled={profile?.role!=='admin'}
-                onChange={(e) => updateSettings({ pm_allocation_percentage: parseFloat(e.target.value) || 0 })}
-                step="0.5"
-                min="0"
-                max="50"
-                className="w-full pr-8 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500">%</span>
-            </div>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Effective Date (optional)</label>
-            <input
-              type="date"
-              value={pmAllocEffectiveDate}
-              min={new Date().toLocaleDateString('en-CA')}
-              disabled={profile?.role!=='admin'}
-              onChange={(e) => setPmAllocEffectiveDate(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            />
-          </div>
-        </div>
-        <div className="mt-3">
-          <label className="block text-sm font-medium text-gray-700 mb-1">Reason for Change (optional)</label>
-          <input
-            type="text"
-            value={pmAllocReason}
-            onChange={(e) => setPmAllocReason(e.target.value)}
-            placeholder="e.g., Updated per Q2 review..."
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
-          />
-        </div>
-
-        <HistoryToggle label="PM Allocation" fieldName="pm_allocation_percentage" refresh={historyRefresh} />
-      </div>
-
-      {/* ============================================================ */}
+      <p className="text-sm text-gray-600">Manage the PM allowance in Finance → Commissions &amp; Incentives → Settings. The current allowance is {settings.pm_allocation_percentage}%.</p>
       {/* SECTION 2: Labor Burden Rate */}
       {/* ============================================================ */}
       <div className="bg-white border border-gray-200 rounded-lg p-6">
