@@ -390,3 +390,10 @@ verify_jwt = false
 
 [functions.invoice-stripe-webhook]
 verify_jwt = false
+
+# Internal Tell Us workers independently require the service role bearer.
+[functions.tell-us-investigation-worker]
+verify_jwt = false
+
+[functions.tell-us-notification-worker]
+verify_jwt = false
