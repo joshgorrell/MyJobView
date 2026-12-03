@@ -2,6 +2,7 @@ import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {authenticateStripeInvoiceWebhook} from '../_shared/stripe-invoice-events.mjs';
 import {retrieveSandboxSettlement} from '../_shared/stripe-sandbox-checkout.mjs';
 import {retrieveStripeRefundEvidence} from '../_shared/stripe-reversal-evidence.mjs';
+import {retrieveStripeAchReturn} from '../_shared/stripe-ach-return-evidence.mjs';
 Deno.serve(async(req:Request)=>{
  const reply=(status:number)=>new Response(null,{status});
  const url=Deno.env.get('SUPABASE_URL'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -32,6 +33,18 @@ Deno.serve(async(req:Request)=>{
    const {error:re}=await db.rpc(Deno.env.get('INVOICE_SANDBOX_REFUND_POSTING_ENABLED')==='true'?'reconcile_sandbox_stripe_refund':'record_sandbox_stripe_refund_evidence',{p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:evidence.paymentIntentId,p_refund:evidence.refundId,p_cents:evidence.amountCents});
    return reply(re?503:204);
   }catch{return reply(503);}
+ }
+ if(normalized.kind==='dispute_review'&&event.type==='charge.dispute.closed'&&event.data?.object?.status==='lost'&&normalized.intentId){
+ try{
+ const {data:payment,error:pe}=await db.from('payments').select('amount,payment_method,payment_processor,provider_environment,provider_merchant_account_id,stripe_payment_intent_id').eq('organization_id',binding.organization_id).eq('provider_merchant_account_id',binding.merchant_account_id).eq('provider_environment','sandbox').eq('payment_processor','stripe').eq('stripe_payment_intent_id',normalized.intentId).maybeSingle();
+ if(pe)return reply(503);
+ if(!payment||payment.payment_method!=='ach')return reply(204);
+ const {data:secret,error:se}=await db.rpc('read_sandbox_refund_secret',{p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:normalized.intentId});
+ if(se||!secret)return reply(503);
+ const evidence=await retrieveStripeAchReturn({payment,disputeId:event.data.object.id,secret});
+ const {error:re}=await db.rpc(Deno.env.get('INVOICE_SANDBOX_REFUND_POSTING_ENABLED')==='true'?'reconcile_sandbox_stripe_ach_return':'record_sandbox_stripe_ach_return',{p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:evidence.paymentIntentId,p_dispute:evidence.disputeId,p_charge:evidence.chargeId,p_cents:evidence.amountCents});
+ return reply(re?503:204);
+ }catch{return reply(503);}
  }
  if(normalized.kind!=='settlement'||!normalized.sessionId)return reply(204);
  const {data:a,error:ae}=await db.from('invoice_checkout_attempts').select('*').eq('organization_id',binding.organization_id).eq('merchant_account_id',binding.merchant_account_id).eq('session_id',normalized.sessionId).maybeSingle();
