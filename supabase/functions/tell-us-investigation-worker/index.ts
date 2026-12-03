@@ -23,7 +23,8 @@ Deno.serve(async (req) => {
   let outcome = "AI investigation unavailable. Admin review required.";
   // Explicit platform credential only; never select an arbitrary dealer's key.
   const policy = tellUsPlatformPolicy(name => Deno.env.get(name));
-  const aiKey = policy.aiKey;
+  const control = await db.from("tell_us_platform_control").select("ai_enabled").eq("singleton",true).single();
+  const aiKey = !control.error && control.data?.ai_enabled === true ? policy.aiKey : null;
   if (aiKey) {
     try {
       // Explicit platform opt-in is required for sending minimized free-form text.
@@ -54,7 +55,7 @@ Deno.serve(async (req) => {
       outcome = "AI assessment failed. Admin review required.";
     }
   } else {
-    outcome = policy.reason ?? "AI unavailable. Admin review required.";
+    outcome = control.error ? "Platform AI control unavailable. Admin review required." : control.data?.ai_enabled !== true ? "AI disabled by Global Admin. Admin review required." : policy.reason ?? "AI unavailable. Admin review required.";
   }
   const finish = await db.rpc("tell_us_finish_investigation",{
     p_id:report.id,p_token:report.investigation_token,p_outcome:outcome

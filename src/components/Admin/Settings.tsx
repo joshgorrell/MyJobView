@@ -1,3 +1,4 @@
+import { TellUsGlobalControl } from './TellUsGlobalControl';
 import { CableTrackerSettings } from './CableTrackerSettings';
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Settings as SettingsIcon } from 'lucide-react';
@@ -127,6 +128,7 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
         <p className="text-muted">Manage company settings, people, sales, operations, communications, and integrations</p>
       </div>
 
+      <TellUsGlobalControl />
       <div className="bg-canvas rounded-lg shadow-sm border-2 border-subtle">
         <div className="border-b border-subtle bg-canvas p-2 sm:p-5 space-y-2 sm:space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
