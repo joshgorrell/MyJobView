@@ -142,6 +142,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   const [formData, setFormData] = useState({
     is_discontinued: false,
     is_active: true,
+    cable_prefix: '',
     // Basic Info
     manufacturer_id: '',
     manufacturer_model_number: '',
@@ -536,7 +537,8 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         manufacturer_url,
         supplier_url,
         datasheet_url,
-        installation_video_url
+        installation_video_url,
+        cable_prefix
       `).eq('id', productId).single();
 
       if (error) throw error;
@@ -565,6 +567,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           inventory_type: data.inventory_type || 'inventory',
           item_type: data.item_type || 'material',
           is_taxable: data.is_taxable !== false,
+          cable_prefix: data.cable_prefix || '',
           default_vendor_id: data.default_vendor_id || '',
           labor_phase_id: data.labor_phase_id || '',
           default_labor_hours: data.default_labor_hours || 0,
@@ -624,7 +627,8 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         manufacturer_url,
         supplier_url,
         datasheet_url,
-        installation_video_url
+        installation_video_url,
+        cable_prefix
       `).eq('id', duplicateFromId).single();
 
       if (error) throw error;
@@ -653,6 +657,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           inventory_type: data.inventory_type || 'non-inventory',
           item_type: data.item_type || 'material',
           is_taxable: data.is_taxable !== false,
+          cable_prefix: data.cable_prefix || '',
           default_vendor_id: data.default_vendor_id || '',
           labor_phase_id: data.labor_phase_id || '',
           default_labor_hours: data.default_labor_hours || 0,
@@ -974,6 +979,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         inventory_type: formData.inventory_type,
         item_type: formData.item_type,
         is_taxable: formData.is_taxable,
+        cable_prefix: formData.cable_prefix || null,
         default_vendor_id: formData.default_vendor_id || null,
         labor_phase_id: formData.labor_phase_id || null,
         default_labor_hours: formData.default_labor_hours,
@@ -2235,6 +2241,19 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
             <ProductAccessories productId={productId} readOnly={readOnly} parentQuantity={Number(formData.default_qty || 1)} baseMaterial={Number(formData.our_price || 0) * Number(formData.default_qty || 1)} baseLabor={Number(formData.default_labor_hours || 0) * Number(formData.default_qty || 1) * Number(laborPhases.find(phase => phase.id === formData.labor_phase_id)?.default_price || laborRate)} />
           )}
           </React.Fragment>)}
+          {editorTab === 'details' && <section aria-label="Cable Tracker" className="lg:col-span-2 rounded-xl border border-gray-200 bg-white p-4 space-y-3">
+            <label className="flex items-center gap-3 text-sm font-semibold text-gray-900">
+              <input type="checkbox" checked={!!formData.cable_prefix} disabled={readOnly} onChange={event => setFormData(prev => ({ ...prev, cable_prefix: event.target.checked ? 'DATA' : '' }))} />
+              Cable Tracker
+            </label>
+            <p className="text-xs text-gray-500">Include this item on project wire sheets.</p>
+            {formData.cable_prefix && <label className="block text-sm text-gray-700">Cable Prefix
+              <select disabled={readOnly} value={formData.cable_prefix} onChange={event => setFormData(prev => ({ ...prev, cable_prefix: event.target.value }))} className="block w-full mt-1 rounded border border-gray-300 p-2">
+                {Array.from(new Set([...["DATA","SP","TV","CAM","AP","SEC","AC","SH","CTRL","FIB","COAX"], formData.cable_prefix])).map(prefix => <option key={prefix} value={prefix}>{prefix}</option>)}
+              </select>
+              <span className="block mt-1 text-xs text-gray-500">{formData.cable_prefix}-001, {formData.cable_prefix}-002, {formData.cable_prefix}-003</span>
+            </label>}
+          </section>}
           {editorTab === 'details' && !readOnly && <section aria-label="Product status" className="lg:col-span-2 rounded-xl border border-gray-200 bg-white p-4 sm:p-5 space-y-4">
             <h3 className="text-base font-semibold text-gray-900">Product status</h3>
             <label className="flex items-start gap-3 text-sm text-gray-700">
