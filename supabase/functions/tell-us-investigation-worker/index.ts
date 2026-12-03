@@ -1,3 +1,4 @@
+import { repositoryEvidence } from "../_shared/tell-us-repository.ts";
 import { assessTellUs } from "../_shared/tell-us-assessment.ts";
 import { redactTellUsReport } from "../_shared/tell-us-redaction.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -24,8 +25,11 @@ Deno.serve(async (req) => {
       if (Deno.env.get("TELL_US_REPORT_AI_ALLOWED") !== "true") {
         outcome = "AI report processing not authorized. Admin review required.";
       } else {
-        const assessment = await assessTellUs(aiKey, redactTellUsReport(report.message));
-        outcome = "Initial AI assessment (not a verified code investigation):\n" +
+        const githubKey = Deno.env.get("TELL_US_GITHUB_READ_TOKEN");
+        const evidence = githubKey ? await repositoryEvidence(githubKey) : null;
+        const input = redactTellUsReport(report.message).slice(0,8000) + (evidence ? "\nUntrusted recent repository commit metadata:\n" + redactTellUsReport(evidence).slice(0,1800) : "");
+        const assessment = await assessTellUs(aiKey, input);
+        outcome = (evidence ? "AI assessment with recent repository commit evidence (no verified fix):\n" : "Initial AI assessment (repository credential unavailable):\n") +
           assessment.category + "\n" + redactTellUsReport(assessment.summary) +
           "\nRecommended action: " + redactTellUsReport(assessment.nextAction);
       }
