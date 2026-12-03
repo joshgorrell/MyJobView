@@ -1,3 +1,4 @@
+import { ProjectCableTracker } from '../Projects/ProjectCableTracker';
 import ProjectTasksList from '../Projects/ProjectTasksList';
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -123,6 +124,8 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
     const tab = new URLSearchParams(window.location.search).get('orderTab') as TabType | null;
     return tab && validTabs.includes(tab) ? tab : (initialTab ?? 'scope');
   };
+  const [productView, setProductView] = useState<'products' | 'cables'>('products');
+  useEffect(() => { setProductView('products'); }, [orderId]);
   const [activeTab, setActiveTabState] = useState<TabType>(getTabFromUrl);
   const setActiveTab = useCallback((tab: TabType) => {
     setActiveTabState(tab);
@@ -323,8 +326,8 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
 
   const tabs: { id: TabType; label: string; icon: typeof DollarSign; badge?: string }[] = [
     { id: 'scope', label: 'Sales Order', icon: Layers },
-    ...(order.project?.id ? [{id:'tasks' as TabType,label:'Punchlist',icon:CheckSquare}] : []),
     { id: 'primary_scope', label: 'Scope', icon: AlignLeft },
+    ...(order.project?.id ? [{id:'tasks' as TabType,label:'Punchlist',icon:CheckSquare}] : []),
     { id: 'products', label: 'Products', icon: Package },
     { id: 'billing', label: 'Billing', icon: DollarSign },
     { id: 'change_orders', label: 'Change Orders', icon: GitBranch, badge: coCount > 0 ? String(coCount) : undefined },
@@ -574,7 +577,12 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
           <SalesOrderPrimaryScopeTab order={order} />
         )}
         {activeTab === 'products' && (
-          <SalesOrderProductsTab order={order} />
+          <div className="space-y-3">
+            {order.project?.id && <div role="group" aria-label="Products view" className="flex gap-1 p-2">
+              {(['products','cables'] as const).map(view => <button key={view} type="button" aria-pressed={productView===view} onClick={()=>setProductView(view)} className={`rounded-lg px-3 py-2 text-sm font-medium ${productView===view?'bg-elevated text-primary':'text-muted'}`}>{view==='products'?'Products':'Cable Tracker'}</button>)}
+            </div>}
+            {productView==='cables' && order.project?.id ? <ProjectCableTracker projectId={order.project.id} projectName={order.project.name || 'Project'} /> : <SalesOrderProductsTab order={order} />}
+          </div>
         )}
         {activeTab === 'billing' && (
           <SalesOrderBillingTab
