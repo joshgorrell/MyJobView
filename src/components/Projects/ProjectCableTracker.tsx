@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {supabase} from '../../lib/supabase';
-import {wireSheetHtml,averyHtml,type AveryTemplate,type CablePrintRow} from '../../lib/cableTrackerPrint';
+import {wireSheetHtml,averyHtml,averyTemplates,type AveryTemplate,type CablePrintRow} from '../../lib/cableTrackerPrint';
 import {CableNoteInput} from './CableNoteInput';
 type ProjectCableRow=CablePrintRow & {sourceKey:string;ordinal:number;proposalId?:string};
 export function ProjectCableTracker({projectId,projectName,readOnly=false}:{projectId:string;projectName:string;readOnly?:boolean}){
@@ -10,6 +10,8 @@ export function ProjectCableTracker({projectId,projectName,readOnly=false}:{proj
  const [revision,setRevision]=useState(0);
  const [generating,setGenerating]=useState(false);
  const [template,setTemplate]=useState<AveryTemplate>('5160');
+ const [start,setStart]=useState(1);
+ const [copies,setCopies]=useState(2);
  useEffect(()=>{
   let active=true;setRows([]);setError('');setLoading(true);
   async function load(){try{
@@ -33,8 +35,10 @@ export function ProjectCableTracker({projectId,projectName,readOnly=false}:{proj
  {error&&<p role="alert">{error}</p>}
  {loading?<p>Loading cables…</p>:!rows.length?<p>No generated cable records.</p>:<>
  <div className="flex flex-wrap gap-2"><button type="button" onClick={()=>print(wireSheetHtml(rows,projectName))}>Print Pre-Wire Sheet</button>
- <select aria-label="Avery template" value={template} onChange={e=>setTemplate(e.target.value as AveryTemplate)}>{['5160','5167','5161','5163'].map(t=><option key={t}>{t}</option>)}</select>
- <button type="button" onClick={()=>print(averyHtml(rows,template))}>Print Avery Labels</button></div>
+ <select aria-label="Avery template" value={template} onChange={e=>{setTemplate(e.target.value as AveryTemplate);setStart(1);}}>{['5160','5167','5161','5163'].map(t=><option key={t}>{t}</option>)}</select>
+ <label>First label <input aria-label="First label" type="number" min={1} max={averyTemplates[template].columns*averyTemplates[template].rows} value={start} onChange={e=>setStart(Number(e.target.value))}/></label>
+ <label>Copies per cable <select value={copies} onChange={e=>setCopies(Number(e.target.value))}><option value={2}>2 (both ends)</option><option value={1}>1</option></select></label>
+ <button type="button" disabled={!Number.isInteger(start)||start<1||start>averyTemplates[template].columns*averyTemplates[template].rows} onClick={()=>print(averyHtml(rows,template,copies,start))}>Print Avery Labels</button></div>
  <div className="min-w-0 max-w-full overflow-x-auto"><table className="w-full min-w-[540px] text-sm"><thead><tr><th>Wire Label</th><th className="px-2">Room</th><th>Wire / Model</th><th className="w-[40%]">Note</th></tr></thead><tbody>{rows.map(row=><tr key={row.label}><td>{row.label}</td><td className="px-2">{row.room}</td><td>{row.model}</td><td>{!readOnly&&row.proposalId?<CableNoteInput proposalId={row.proposalId} sourceKey={row.sourceKey} ordinal={row.ordinal} label={row.label} note={row.note||''} onSaved={note=>setRows(old=>old.map(c=>c.label===row.label?{...c,note}:c))}/>:row.note}</td></tr>)}</tbody></table></div>
  </>}
  </section>;
