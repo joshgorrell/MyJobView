@@ -6,11 +6,12 @@ import {createRequire} from 'node:module';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 
 const originalHash = '19de2c8d87e8bbd12b1a7b46fe0dfa4a78c3c46a70464814b1f106af1d07eb26';
-const patchedHash = 'd90ea028097d37ba8170f9fdaf7374c96e5fe187dc5aed96fac7558122d2f880';
+const patchedHash = '6d97056aa324681cb34cd7f6d737a1e51eda6f80eea287f55b856e94f16bcfac';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const replacements = [
   ["'compression@1.8.1'", "'compression@1.8.2'"],
-  ["'node-forge@1.4.0'", "'node-forge@1.4.3'"],
+  ["'node-forge@1.4.0'", "'node-forge@1.4.4'"],
+  ["'ws@8.21.1'", "'ws@8.23.1'"],
   ['function InstallModuleEx(modulenames, args, func) {',
     "function InstallModuleEx(modulenames, args, func) { throw new Error('MJV runtime dependencies must be prepared offline');"],
 ];
@@ -32,7 +33,7 @@ export async function verifyRuntimeSecurity(entry) {
   if (digest(await readFile(entry)) !== patchedHash) throw new Error('runtime_security_preparation_required');
   await verifyGuestRuntime(dirname(entry));
   const require = createRequire(entry);
-  for (const [name, version] of [['compression', '1.8.2'], ['node-forge', '1.4.3']]) {
+  for (const [name, version] of [['compression', '1.8.2'], ['node-forge', '1.4.4'], ['ws', '8.23.1']]) {
     if (require(name + '/package.json').version !== version) throw new Error('unexpected_runtime_dependency');
   }
 }

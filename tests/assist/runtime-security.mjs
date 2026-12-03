@@ -17,7 +17,8 @@ assert.ok(agentSource.includes('obj.close(1); return null;'));
 assert.deepEqual(patchRuntimeSource(source),source,'Preparation is idempotent');
 const original=Buffer.from(source.toString('utf8')
  .replace("'compression@1.8.2'","'compression@1.8.1'")
- .replace("'node-forge@1.4.3'","'node-forge@1.4.0'")
+ .replace("'node-forge@1.4.4'","'node-forge@1.4.0'")
+ .replace("'ws@8.23.1'","'ws@8.21.1'")
  .replace("function InstallModuleEx(modulenames, args, func) { throw new Error('MJV runtime dependencies must be prepared offline');",'function InstallModuleEx(modulenames, args, func) {'));
 assert.deepEqual(patchRuntimeSource(original),source,'Exact upstream source is reproducibly prepared');
 assert.throws(()=>patchRuntimeSource(Buffer.concat([source,Buffer.from('\n')])),/unexpected_runtime_source/);
