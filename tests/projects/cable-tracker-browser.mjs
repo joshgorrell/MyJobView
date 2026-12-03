@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 const dir=await mkdtemp(join(tmpdir(),'cable-browser-'));
-const server=createServer(async(req,res)=>{res.setHeader('Content-Type',req.url==='/app.js'?'text/javascript':'text/html');res.end(await readFile(join(dir,req.url==='/app.js'?'app.js':'index.html')));});
+const server=createServer(async(req,res)=>{const file=req.url==='/app.js'?'app.js':req.url==='/style.css'?'style.css':'index.html';res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(dir,file)));});
 let browser;
 try{
  await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import ProposalCableTracker from './src/components/Proposals/ProposalCableTracker';createRoot(document.getElementById('root')).render(<ProposalCableTracker proposalId="p1" lines={[{id:'l1',description:'Cat6',room:'Kitchen'}]} onClose={()=>{}}/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'mock',setup(b){b.onResolve({filter:/supabase$/},()=>({path:'mock',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({loader:'js',contents:`
@@ -15,14 +15,15 @@ try{
  const q={select(){return this},eq(){return this},order(){return this},range(){return Promise.resolve({data:rows,error:null})}};
  export const supabase={from(){return q},async rpc(name,args){if(window.failSave)return {error:{message:'Save failed'}};window.saved.push(args);rows.find(r=>r.ordinal===args.p_ordinal).note=args.p_note;return {error:null}}};
  ` }));}}]});
- await writeFile(join(dir,'index.html'),'<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script src="/app.js"></script></body></html>');
+ const css=(await readdir('dist/assets')).find(f=>f.startsWith('index-')&&f.endsWith('.css'));assert.ok(css,'Production CSS exists');await writeFile(join(dir,'style.css'),await readFile('dist/assets/'+css));
+ await writeFile(join(dir,'index.html'),'<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>');
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined,args:['--no-sandbox']});
  const page=await browser.newPage();
  for(const width of [375,1280]){
  await page.setViewportSize({width,height:800});await page.goto('http://127.0.0.1:'+server.address().port);
  const first=page.getByRole('textbox',{name:'Note for DATA-001'}),second=page.getByRole('textbox',{name:'Note for DATA-002'});
- await first.waitFor();assert.equal(await first.inputValue(),'Touchscreen');assert.equal(await second.inputValue(),'');
+ await first.waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'No page overflow at '+width);assert.ok((await first.boundingBox()).height>=44,'Note input touch target');assert.equal(await first.inputValue(),'Touchscreen');assert.equal(await second.inputValue(),'');
  await page.getByRole('columnheader',{name:'Room',exact:true}).waitFor();
  await second.fill('Behind TV');await second.press('Enter');await page.waitForFunction(()=>window.saved.length===1);
  assert.equal(await page.evaluate(()=>window.saved[0].p_ordinal),2);assert.equal(await first.inputValue(),'Touchscreen');
