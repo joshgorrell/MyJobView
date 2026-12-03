@@ -5,7 +5,7 @@ const fetcher=async(url,options)=>{calls++;assert.equal(url,'https://api.stripe.
 assert.equal((await verifyStripeMerchant({secret:'sk_test_fake',environment:'sandbox',fetcher})).merchantAccountId,'acct_123');
 await assert.rejects(verifyStripeMerchant({secret:'sk_live_fake',environment:'sandbox',fetcher}));assert.equal(calls,1);
 await assert.rejects(verifyStripeMerchant({secret:'sk_test_fake',environment:'sandbox',fetcher:async()=>({ok:true,json:async()=>({id:'acct_123',charges_enabled:false})})}));
-const base={invoiceId:'inv1',organizationId:'org1',amountCents:12345,currency:'usd',attemptId:'attempt1',successUrl:'https://example.test/success',cancelUrl:'https://example.test/cancel',method:'card'};
+const base={invoiceId:'inv1',organizationId:'org1',amountCents:12345,currency:'usd',attemptId:'attempt1',returnOrigin:'https://example.test',successUrl:'https://example.test/success',cancelUrl:'https://example.test/cancel',method:'card'};
 assert.equal(buildStripeInvoiceCheckout(base).get('line_items[0][price_data][unit_amount]'),'12345');
 assert.equal(buildStripeInvoiceCheckout({...base,method:'ach'}).get('payment_method_types[0]'),'us_bank_account');
 for(const amountCents of [0,-1,1.5,Infinity]) assert.throws(()=>buildStripeInvoiceCheckout({...base,amountCents}));
@@ -29,3 +29,8 @@ for (const [capabilities, expected] of [[{card_payments:'active'},true],[{card_p
     fetcher:async()=>({ok:true,json:async()=>({id:'acct_123',charges_enabled:true,capabilities})})});
   assert.equal(merchant.cardCapabilityActive,expected);
 }
+
+for (const cancelUrl of ['https://other.test/cancel', 'https://user@example.test/cancel', 'https://example.test:444/cancel']) {
+  assert.throws(() => buildStripeInvoiceCheckout({...base, cancelUrl}), /Invalid return URL/);
+}
+assert.throws(() => buildStripeInvoiceCheckout({...base, returnOrigin:'https://example.test/path'}), /Invalid portal origin/);

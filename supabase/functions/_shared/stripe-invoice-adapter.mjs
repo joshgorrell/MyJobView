@@ -9,9 +9,15 @@ export async function verifyStripeMerchant({secret,environment,expectedMerchantA
  if (expectedMerchantAccountId !== undefined && account.id !== expectedMerchantAccountId) throw new Error('Stripe merchant account mismatch');
  return {merchantAccountId:account.id,environment,chargesEnabled:true,payoutsEnabled:account.payouts_enabled===true,cardCapabilityActive:account.capabilities?.card_payments==='active'};
 }
-export function buildStripeInvoiceCheckout({invoiceId,organizationId,amountCents,currency,attemptId,successUrl,cancelUrl,method}) {
+export function buildStripeInvoiceCheckout({invoiceId,organizationId,amountCents,currency,attemptId,successUrl,cancelUrl,returnOrigin,method}) {
  if (![invoiceId,organizationId,attemptId].every(v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(v)) || !Number.isSafeInteger(amountCents)||amountCents<=0||currency!=='usd'||!['card','ach'].includes(method)) throw new Error('Invalid invoice checkout');
- for(const url of [successUrl,cancelUrl]) if(new URL(url).protocol!=='https:') throw new Error('Invalid return URL');
+ // The caller supplies the dealer's trusted portal origin from server configuration.
+ const portal = new URL(returnOrigin);
+ if (portal.protocol !== 'https:' || returnOrigin !== portal.origin) throw new Error('Invalid portal origin');
+ for (const value of [successUrl, cancelUrl]) {
+  const url = new URL(value);
+  if (url.origin !== portal.origin || url.username || url.password) throw new Error('Invalid return URL');
+ }
  return new URLSearchParams({'mode':'payment','client_reference_id':invoiceId,'metadata[organization_id]':organizationId,'metadata[attempt_id]':attemptId,'payment_intent_data[metadata][attempt_id]':attemptId,'payment_method_types[0]':method==='card'?'card':'us_bank_account','line_items[0][price_data][currency]':currency,'line_items[0][price_data][unit_amount]':String(amountCents),'line_items[0][price_data][product_data][name]':'Invoice payment','line_items[0][quantity]':'1',success_url:successUrl,cancel_url:cancelUrl});
 }
 // Explicit allowlist: never persist raw processor payloads or payment credentials.
