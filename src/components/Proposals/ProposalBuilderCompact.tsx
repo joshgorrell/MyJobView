@@ -40,6 +40,7 @@ import { orderProposalGroup } from './proposalGroupOrder';
 import BulkUpdateConfirmationModal from './BulkUpdateConfirmationModal';
 import BulkUpdateProjectInfoModal from './BulkUpdateProjectInfoModal';
 const TwoPhaseLaborEditor = lazy(() => import('./TwoPhaseLaborEditor'));
+const ProposalCableTracker = lazy(() => import('./ProposalCableTracker'));
 const ProposalTasksPanel = lazy(() => import('./ProposalTasksPanel'));
 const UnlockProposalModal = lazy(() => import('./UnlockProposalModal').then(m => ({ default: m.UnlockProposalModal })));
 const PromoteRevisionModal = lazy(() => import('./PromoteRevisionModal').then(m => ({ default: m.PromoteRevisionModal })));
@@ -690,6 +691,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [includePromisePage, setIncludePromisePage] = useState(true);
   const [coverPageImage, setCoverPageImage] = useState<string | null>(null);
   const [showQA, setShowQA] = useState(false);
+  const [showCableTracker,setShowCableTracker]=useState(false);
   const [showTasksPanel, setShowTasksPanel] = useState(false);
   const [autoQaThreadId, setAutoQaThreadId] = useState<string | null>(null);
   const [qaContext, setQaContext] = useState<{ roomId: string | null; lineItemId: string | null; label: string | null }>({ roomId: null, lineItemId: null, label: null });
@@ -3221,6 +3223,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setShowMoreOptionsMenu(false)} />
                   <div className="absolute top-full right-0 mt-1 bg-canvas text-primary rounded-lg shadow-xl border border-subtle py-1 z-20 min-w-[200px] max-h-[60dvh] overflow-y-auto">
+                    {!isCoMode && <button type="button" className="block w-full text-left px-3 py-2 text-sm hover:bg-elevated" onClick={()=>{setShowMoreOptionsMenu(false);setShowCableTracker(true);}}>Cable Tracker</button>}
                     {presentation.locked && <button type="button" onClick={() => { setShowUnlockWarningModal(true); setShowMoreOptionsMenu(false); }} className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm">Create revision / Unlock</button>}
                     {(proposal?.current_portal_version ?? 0) > 0 && (
                       <button
@@ -5115,6 +5118,7 @@ lineTotal: (
       )}
 
       {addedLaborChoice&&<LaborRemovalChoice onChoose={addedLaborChoice} onCancel={()=>setAddedLaborChoice(null)}/>}
+      {showCableTracker && !isCoMode && <Suspense fallback={null}><ProposalCableTracker proposalId={proposalId} lines={rooms.flatMap(r=>r.line_items.map(li=>({id:li.id,description:li.description,room:r.name})))} onClose={()=>setShowCableTracker(false)}/></Suspense>}
       {showTasksPanel && (
         <Suspense fallback={null}><ProposalTasksPanel
           proposalId={proposalId}
