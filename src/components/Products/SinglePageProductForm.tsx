@@ -68,6 +68,13 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
     setEditorTab(tab);
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   };
+  const [duplicateReady,setDuplicateReady]=useState(false);
+  const [duplicateError,setDuplicateError]=useState('');
+  const [duplicateSource,setDuplicateSource]=useState('');
+  const [copyOptions,setCopyOptions]=useState({image:true,descriptions:true,labor:true,instructions:true,accessories:true});
+  const [duplicateAccessories,setDuplicateAccessories]=useState<any[]>([]);
+  const duplicateModelRef=useRef<HTMLInputElement>(null);
+  useEffect(()=>{if(duplicateReady)duplicateModelRef.current?.select();},[duplicateReady]);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -637,12 +644,28 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
       if (error) throw error;
       if (data) {
+        if (!profile?.organization_id) throw new Error('Dealer context unavailable');
+        const [existing,tasks,accessories]=await Promise.all([
+          supabase.from('products').select('manufacturer_model_number,sku').eq('organization_id',profile.organization_id).ilike('manufacturer_model_number', (data.manufacturer_model_number || '').replace(/[%_]/g,'\\        const baseData = {
+          is_discontinued: data.is_discontinued ?? false,')+'-COPY%'),
+          supabase.from('catalog_item_default_tasks').select('title,description,labor_phase_id,sort_order').eq('product_id',duplicateFromId),
+          supabase.from('product_accessories').select('accessory_product_id,quantity,is_default_selected,sort_order,unit_price_override,labor_hours_override,labor_rate_override').eq('parent_product_id',duplicateFromId).eq('organization_id',profile.organization_id)
+        ]);
+        if(existing.error || tasks.error || accessories.error)throw existing.error || tasks.error || accessories.error;
+        const used=new Set((existing.data||[]).flatMap(p=>[p.manufacturer_model_number,p.sku]).filter(Boolean).map(v=>v.toLowerCase()));
+        const stem=(data.manufacturer_model_number || data.sku || 'Product')+'-COPY';
+        let model=stem;for(let n=2;used.has(model.toLowerCase());n++)model=stem+'-'+n;
+        setDuplicateSource(data.manufacturer_model_number || data.sku || 'Product');
+        setDefaultTasks((tasks.data||[]).map(t=>({...t,id:null,description:t.description||'',sort_order:t.sort_order??0})));
+        setDuplicateAccessories(accessories.data||[]);
+        setUserEditedPurchaseDesc(true);
+        setUserEditedInstallTask(true);
         const baseData = {
-          is_discontinued: data.is_discontinued ?? false,
+          is_discontinued: false,
           is_active: true,
           manufacturer_id: data.manufacturer_id || '',
-          manufacturer_model_number: data.manufacturer_model_number ? `${data.manufacturer_model_number}*copy*` : '',
-          sku: '', // Clear SKU - user must enter a unique one
+          manufacturer_model_number: model,
+          sku: model,
           item_color: data.item_color || '',
           category_id: data.category_id || '',
           subcategory_id: data.subcategory_id || '',
@@ -676,6 +699,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         };
 
         setFormData(baseData);
+        setDuplicateReady(true);
 
         // If the duplicated product has a price set, mark it as custom to prevent auto-calculation
         if (data.our_price && data.our_price > 0) {
@@ -696,6 +720,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       }
     } catch (error) {
       console.error('Error loading product for duplication:', error);
+      setDuplicateError('Unable to load the original product. Close and try again.');
     }
   }
 
@@ -953,13 +978,18 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
   async function handleSave() {
     if (!validateForm()) return;
-
+    if (duplicateFromId && !duplicateReady) return;
     setSaving(true);
     try {
       // Get category name from category_id
       const selectedCategory = categories.find(c => c.id === formData.category_id);
 
 
+      if(duplicateFromId){
+        const {data:matches,error}=await supabase.from('products').select('id,manufacturer_model_number,sku,manufacturer_id').eq('organization_id',profile!.organization_id).or('manufacturer_model_number.ilike.'+JSON.stringify(formData.manufacturer_model_number.trim())+',sku.ilike.'+JSON.stringify(formData.sku.trim()));
+        if(error)throw error;
+        if((matches||[]).some(p=>p.sku?.toLowerCase()===formData.sku.trim().toLowerCase() || (p.manufacturer_id===formData.manufacturer_id && p.manufacturer_model_number?.toLowerCase()===formData.manufacturer_model_number.trim().toLowerCase())))throw new Error('Model or ordering SKU already exists. Choose a unique value.');
+      }
       const productData = {
         is_discontinued: formData.is_discontinued,
         is_active: formData.is_active,
@@ -1002,6 +1032,12 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       };
 
 
+      if(duplicateFromId){
+        if(!copyOptions.image)productData.image_url=null;
+        if(!copyOptions.descriptions){productData.sales_description=null;productData.purchase_description=null;productData.description=null;}
+        if(!copyOptions.labor){productData.default_labor_hours=0;productData.labor_phase_id=null;}
+        if(!copyOptions.instructions){productData.default_install_task=null;productData.installation_video_url=null;}
+      }
       console.log('=== SAVING PRODUCT ===');
       console.log('Product ID:', productId);
       console.log('Product Data:', JSON.stringify(productData, null, 2));
@@ -1060,7 +1096,11 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
       // Save default tasks for this product
       if (savedProductId) {
-        await saveDefaultTasks(savedProductId);
+        if(!duplicateFromId || copyOptions.instructions)await saveDefaultTasks(savedProductId);
+        if(duplicateFromId && copyOptions.accessories && duplicateAccessories.length){
+          const {error}=await supabase.from('product_accessories').insert(duplicateAccessories.map(a=>({...a,parent_product_id:savedProductId,organization_id:profile!.organization_id})));
+          if(error)notify('Product created, but accessories could not be copied: '+error.message,{theme:'amber',tone:'error'});
+        }
       }
 
       async function saveDefaultTasks(prodId: string) {
@@ -1125,6 +1165,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
     } catch (error: any) {
       console.error('Error saving product:', error);
       const errorMessage = error?.message || error?.error_description || 'Unknown error';
+      if(duplicateFromId)setDuplicateError(errorMessage);
       notify(`Failed to save product: ${errorMessage}`, { theme: 'amber', tone: 'error' });
     } finally {
       setSaving(false);
@@ -1272,6 +1313,32 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
     onClose();
   }
 
+
+  if(duplicateFromId) return (
+    <div className="product-form-controls fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-2 sm:p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="duplicate-title" className="w-full max-w-2xl max-h-[calc(100dvh-1rem)] rounded-xl bg-white text-gray-900 shadow-xl flex flex-col overflow-hidden">
+        <header className="flex items-center justify-between border-b px-4 py-3 shrink-0"><h2 id="duplicate-title" className="font-semibold text-lg">Duplicate Product</h2><button aria-label="Close duplicate product" disabled={saving} onClick={onClose}><X size={20}/></button></header>
+        <div className="overflow-y-auto min-h-0 px-4 py-3 space-y-3">
+          <p className="text-sm text-gray-500">Duplicating from <strong className="text-gray-900">{selectedManufacturerName} {duplicateSource}</strong></p>
+          {!duplicateReady ? <p role="status">{duplicateError || 'Loading original product…'}</p> : <>
+          <div className="grid grid-cols-2 gap-2 sm:gap-3 text-sm">
+            <label>Brand / Manufacturer<select className="block w-full border rounded p-2" value={formData.manufacturer_id} onChange={e=>setFormData(p=>({...p,manufacturer_id:e.target.value}))}>{manufacturers.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+            <label>New Model / Alias *<input ref={duplicateModelRef} className="block w-full border rounded p-2" value={formData.manufacturer_model_number} onChange={e=>setFormData(p=>({...p,manufacturer_model_number:e.target.value,...(!skuManuallyEdited?{sku:e.target.value}:{})}))}/></label>
+            <label>Ordering SKU *<input className="block w-full border rounded p-2" value={formData.sku} onChange={e=>{setSkuManuallyEdited(true);setFormData(p=>({...p,sku:e.target.value}));}}/></label>
+            <label>Color / Finish<input className="block w-full border rounded p-2" value={formData.item_color} onChange={e=>setFormData(p=>({...p,item_color:e.target.value}))}/></label>
+            <label>Dealer Cost<input type="number" min="0" step=".01" className="block w-full border rounded p-2" value={formData.cost} onChange={e=>setFormData(p=>({...p,cost:Number(e.target.value)}))}/></label>
+            <label>Selling Price<input type="number" min="0" step=".01" className="block w-full border rounded p-2" value={formData.our_price} onChange={e=>{setUserHasSetCustomPrice(true);setFormData(p=>({...p,our_price:Number(e.target.value),pricing_mode:'fixed'}));}}/></label>
+          </div>
+          <fieldset className="border-t pt-2"><legend className="text-sm font-semibold">Copy from original product</legend><div className="grid grid-cols-2 gap-2 text-sm">{([['image','Product image'],['descriptions','Descriptions'],['labor','Labor settings'],['instructions','Instructions & tasks'],['accessories','Accessories']] as const).map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={copyOptions[key]} onChange={e=>setCopyOptions(p=>({...p,[key]:e.target.checked}))}/>{label}</label>)}<span className="text-gray-500">Category & vendor inherited</span></div></fieldset>
+          <p className="text-xs text-gray-500">Inventory quantities, transaction history and vendor API connections are not copied. Original product remains unchanged.</p>
+          {duplicateError && <p role="alert" className="text-sm text-red-600">{duplicateError}</p>}
+          {Object.values(errors).map(message=><p key={message} role="alert" className="text-xs text-red-600">{message}</p>)}
+          </>}
+        </div>
+        <footer className="border-t px-4 py-3 flex justify-end gap-2 shrink-0"><button disabled={saving} onClick={onClose} className="border rounded px-4 py-2">Cancel</button><button disabled={saving||!duplicateReady} onClick={()=>{setDuplicateError('');void handleSave();}} className="bg-blue-600 text-white rounded px-4 py-2 disabled:opacity-50">{saving?'Creating…':'Create Product'}</button></footer>
+      </div>
+    </div>
+  );
 
   return (
     <div className="product-form-controls fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-0 sm:p-4 overflow-hidden">
