@@ -121,3 +121,12 @@ await bindSession(org,'cs_test_fixture');
 await bindSession(org,'cs_test_fixture');
 await assert.rejects(bindSession(org,'cs_test_other'),/Session binding conflict/);
 assert.equal(await sql(`select state,session_id from invoice_checkout_attempts where id='${checkoutId}'`),'open|cs_test_fixture');
+
+const readCheckoutSecret = (tenant, role = 'service_role') => sql(
+  `set role ${role}; select coalesce(read_sandbox_checkout_secret('${checkoutId}','${tenant}'),'absent');`
+);
+assert.equal(await readCheckoutSecret(org),'sk_test_fixture');
+assert.equal(await readCheckoutSecret(id(99)),'absent');
+await assert.rejects(readCheckoutSecret(org,'authenticated'),/permission denied/);
+await sql(`update invoice_checkout_attempts set state='review' where id='${checkoutId}'`);
+assert.equal(await readCheckoutSecret(org),'absent');
