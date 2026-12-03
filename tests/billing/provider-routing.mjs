@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {resolveInvoiceProvider as resolve} from '../../supabase/functions/_shared/invoice-provider-routing.mjs';
+const scope={organizationId:'a',environment:'sandbox',method:'card',routes:[],connections:[]};
+const route={organization_id:'a',environment:'sandbox',method:'card',provider:'stripe'};
+const connection={organization_id:'a',environment:'sandbox',provider:'stripe',enabled:true,verified_at:'2026-12-02',merchant_account_id:'acct_test',vault_secret_id:'secret'};
+const configured={...scope,routes:[route],connections:[connection]};
+assert.deepEqual(resolve(scope),{kind:'legacy',chargeAuthorized:false});
+assert.deepEqual(resolve(configured),{kind:'configured',provider:'stripe',merchantAccountId:'acct_test',chargeAuthorized:false});
+for(const patch of [{enabled:false},{verified_at:null},{vault_secret_id:null},{organization_id:'b'},{environment:'production'}]) assert.throws(()=>resolve({...configured,connections:[{...connection,...patch}]}));
+assert.throws(()=>resolve({...configured,routes:[route,route]}));
+assert.throws(()=>resolve({...configured,environment:'unknown'}));
+assert.deepEqual(resolve({...configured,method:'ach'}),{kind:'legacy',chargeAuthorized:false});
+for(const origin of ['project','retail','service','security','vip']) assert.deepEqual(resolve({...configured,origin}),resolve(configured));
+console.log('Invoice provider routing behavior passed');
