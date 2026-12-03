@@ -21,3 +21,10 @@ await assert.rejects(readStripeWebhookBody(request('12345'),4),/Body too large/)
 const foreign=JSON.stringify({...event,account:'acct_other'});
 const foreignSig='t='+t+',v1='+createHmac('sha256',secret).update(t+'.'+foreign).digest('hex');
 await assert.rejects(authenticateStripeInvoiceWebhook(request(foreign,foreignSig),binding,now),/Merchant mismatch/);
+
+const rotated={...binding,signing_secret:'whsec_new',previous_signing_secret:secret};
+assert.equal((await authenticateStripeInvoiceWebhook(request(),rotated,now)).normalized.kind,'refund_review');
+const newSig='t='+t+',v1='+createHmac('sha256','whsec_new').update(t+'.'+raw).digest('hex');
+assert.equal((await authenticateStripeInvoiceWebhook(request(raw,newSig),rotated,now)).normalized.kind,'refund_review');
+await assert.rejects(authenticateStripeInvoiceWebhook(request(),{...rotated,previous_signing_secret:null},now));
+await assert.rejects(authenticateStripeInvoiceWebhook(request(foreign,foreignSig),rotated,now),/Merchant mismatch/);
