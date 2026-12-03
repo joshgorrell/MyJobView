@@ -31,7 +31,10 @@ export async function readStripeWebhookBody(request,max=1048576){
  catch(e){await reader.cancel().catch(()=>{});throw e;}finally{reader.releaseLock();}
 }
 export async function authenticateStripeInvoiceWebhook(request,binding,now=Date.now()){
- const event=await verifyStripeInvoiceEvent({raw:await readStripeWebhookBody(request),signature:request.headers.get('stripe-signature'),secret:binding.signing_secret,now});
+ const raw=await readStripeWebhookBody(request),signature=request.headers.get('stripe-signature');
+ let event;
+ try{event=await verifyStripeInvoiceEvent({raw,signature,secret:binding.signing_secret,now});}
+ catch(error){if(!binding.previous_signing_secret)throw error;event=await verifyStripeInvoiceEvent({raw,signature,secret:binding.previous_signing_secret,now});}
  if(event.account!==undefined&&event.account!==binding.merchant_account_id)throw Error('Merchant mismatch');
  return {event,normalized:classifyStripeInvoiceEvent(event)};
 }
