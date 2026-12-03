@@ -177,3 +177,15 @@ assert.equal(await sql(`select status from invoices where id='${id(30)}'`),'subm
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(30)}'`)),100);
 assert.equal(Number(await sql(`select amount from payments where id='${fullyRefundedPayment}'`)),100);
 assert.equal(Number(await applyRefund(org,untouchedPayment)),100);
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261203213000_durable_sandbox_refund_posting.sql',import.meta.url),'utf8'));
+const persistRefund=()=>sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select persist_sandbox_refund_posting('${org}','${fullyRefundedPayment}');`);
+assert.equal(Number(await persistRefund()),0);
+assert.equal(Number(await persistRefund()),0);
+const laterPayment=id(98);
+const laterInsert=`insert into payments(id,organization_id,company_id,invoice_id,amount,payment_method) values ('${laterPayment}','${org}','${org}','${id(30)}',40,'cash');`;
+await assert.rejects(sql(laterInsert),/Sandbox ledger disabled/);
+await sql("set mjv.isolated_payment_test_database='on'; "+laterInsert);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(30)}'`)),60);
+await sql(`set mjv.isolated_payment_test_database='on'; delete from payments where id='${laterPayment}';`);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(30)}'`)),100);
