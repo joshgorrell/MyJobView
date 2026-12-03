@@ -18,6 +18,8 @@ on:
       - 'supabase/migrations/20261129200000_manual_payment_batch_writer.sql'
       - 'supabase/functions/_shared/invoice-provider-routing.mjs'
       - 'supabase/migrations/20261202233000_invoice_provider_connections.sql'
+      - 'supabase/functions/_shared/stripe-invoice-adapter.mjs'
+      - 'supabase/migrations/20261203024500_invoice_payment_provider_details.sql'
       - 'tests/billing/**'
       - '.github/workflows/billing-payment-regression.yml'
 
@@ -34,7 +36,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs
+      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs tests/billing/stripe-invoice-adapter.mjs
 
   concurrency:
     runs-on: ubuntu-latest
