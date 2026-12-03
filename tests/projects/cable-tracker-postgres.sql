@@ -37,4 +37,34 @@ do $$begin
  raise exception 'Cross dealer write accepted';
  exception when insufficient_privilege then null; end;
 end$$;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+insert into products values ('00000000-0000-0000-0000-000000000201','00000000-0000-0000-0000-000000000010','Network cable','CAT6','CAT6');
+insert into proposal_rooms values ('00000000-0000-0000-0000-000000000202','00000000-0000-0000-0000-000000000010','Kitchen');
+update proposal_line_items set product_id='00000000-0000-0000-0000-000000000201',room_id='00000000-0000-0000-0000-000000000202';
+insert into sales_orders values ('00000000-0000-0000-0000-000000000301','00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000010');
+insert into projects values ('00000000-0000-0000-0000-000000000302','00000000-0000-0000-0000-000000000010','00000000-0000-0000-0000-000000000301','00000000-0000-0000-0000-000000000001');
+select generate_project_cables('00000000-0000-0000-0000-000000000302');
+do $check$begin
+ if (select array_agg(sequence order by sequence) from project_cable_records where not retired) is distinct from array[1,4,5] then raise exception 'Handoff changed labels'; end if;
+ if not exists(select 1 from project_cable_notes('00000000-0000-0000-0000-000000000302') where ordinal=1 and note='Touchscreen') then raise exception 'Handoff lost note'; end if;
+ if exists(select 1 from project_cable_records where not retired and (room<>'Kitchen' or model<>'CAT6')) then raise exception 'Handoff lost room or model'; end if;
+end$check$;
+insert into change_orders values ('00000000-0000-0000-0000-000000000301','approved',true);
+do $check$begin
+ begin
+ perform generate_project_cables('00000000-0000-0000-0000-000000000302');
+ raise exception 'Unapplied change accepted';
+ exception when raise_exception then
+ if sqlerrm <> 'Unapplied approved change order requires review' then raise; end if;
+ end;
+end$check$;
+-- Simulate the committed proposal-line mutation produced by the existing change-order writer.
+update proposal_line_items set quantity=4;
+update change_orders set is_active=false;
+select generate_project_cables('00000000-0000-0000-0000-000000000302');
+select generate_project_cables('00000000-0000-0000-0000-000000000302');
+do $check$begin
+ if (select array_agg(sequence order by sequence) from project_cable_records where not retired) is distinct from array[1,4,5,6] then raise exception 'Committed change duplicated or renumbered cables'; end if;
+ if not exists(select 1 from project_cable_notes('00000000-0000-0000-0000-000000000302') where ordinal=1 and note='Touchscreen') then raise exception 'Change lost note'; end if;
+end$check$;
 rollback;
