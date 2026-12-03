@@ -18,6 +18,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { CompensationEarnings } from './CompensationEarnings';
+import { CompensationPayrollReview } from './CompensationPayrollReview';
 import { FixedIncentiveRuleSettings } from './FixedIncentiveRuleSettings';
 import { CompanyCommissionSettings } from './CompanyCommissionSettings';
 import { EmployeeCommissionConfig } from './EmployeeCommissionConfig';
@@ -685,6 +686,8 @@ export function CommissionsPage() {
         )}
 
         {/* Payments */}
+        {activeTab === 'payments' && (profile?.role === 'admin' || profile?.role === 'finance') &&
+          <CompensationPayrollReview key={profile.id + ':' + profile.organization_id} />}
         {activeTab === 'payments' && (
           <div className="space-y-4">
             <div className="flex items-center gap-3">

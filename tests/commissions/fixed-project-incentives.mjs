@@ -98,6 +98,14 @@ try {
   assert.equal((await call(otherAdmin,'SELECT public.get_compensation_earnings() AS data'))[0].data.length,0);
   assert.equal(Number((await db.query('SELECT sum(amount_cents) AS cents FROM private.fixed_incentive_allocations')).rows[0].cents),10000);
   await assert.rejects(db.query("UPDATE public.test_tune_bonus_calculations SET total_bonus_amount=200 WHERE id=$1",[award]),/immutable|adjustment/);
+  await db.query(`INSERT INTO public.commission_records VALUES
+    ($1,$3,$4,'sales_projects','ready_to_pay','approved',now(),100,20),
+    ($2,$3,$4,'sales_projects','paid','approved',now(),100,100)`,[id(24),id(25),tech2,org]);
+  const payroll=await call(admin,'SELECT public.get_compensation_payroll_review() AS data');
+  assert.deepEqual(payroll[0].data.find(row=>row.id===tech2),
+    {id:tech2,full_name:'Tech 2',sales_due:80,incentives:35});
+  assert.deepEqual((await call(otherAdmin,'SELECT public.get_compensation_payroll_review() AS data'))[0].data,[]);
+  await assert.rejects(call(tech2,'SELECT public.get_compensation_payroll_review()'),/reviewer required/);
   console.log('PASS: approved labor, payment and quality gates, full multi-employee allocation, separate review and legacy deduplication');
 } finally {
   await db.close();

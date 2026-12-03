@@ -254,3 +254,36 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.get_compensation_earnings(uuid,boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_compensation_earnings(uuid,boolean) TO authenticated;
+
+CREATE FUNCTION public.get_compensation_payroll_review()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
+DECLARE org uuid; result jsonb;
+BEGIN
+  SELECT organization_id INTO org FROM public.profiles
+  WHERE id=auth.uid() AND is_active AND contact_id IS NULL AND role IN ('admin','finance');
+  IF org IS NULL THEN RAISE EXCEPTION 'Payroll reviewer required' USING ERRCODE='42501'; END IF;
+  WITH amounts AS (
+    SELECT c.employee_id,greatest(coalesce(c.amount_earned,0)-coalesce(c.amount_paid,0),0) AS sales_due,0::numeric AS incentives
+    FROM public.commission_records c
+    WHERE c.organization_id=org AND c.approval_status IN ('approved','auto_approved') AND c.status='ready_to_pay'
+    UNION ALL
+    SELECT a.employee_id,0,a.amount FROM public.test_tune_bonus_calculations b
+    JOIN public.sales_orders s ON s.id=b.sales_order_id AND s.organization_id=org
+    CROSS JOIN LATERAL (VALUES (b.lead_technician_id,b.tech_bonus_amount),(b.project_manager_id,b.pm_bonus_amount)) a(employee_id,amount)
+    WHERE b.organization_id=org AND b.status='approved' AND b.bonus_tier<>'fixed'
+    UNION ALL
+    SELECT a.employee_id,0,a.amount_cents/100.0 FROM private.fixed_incentive_allocations a
+    JOIN private.fixed_incentive_evidence e ON e.calculation_id=a.calculation_id AND e.organization_id=org
+    JOIN public.test_tune_bonus_calculations b ON b.id=e.calculation_id AND b.organization_id=org AND b.status='approved'
+  ), employee_amounts AS (
+    SELECT p.id,p.full_name,sum(sales_due) AS sales_due,sum(incentives) AS incentives FROM amounts a
+    JOIN public.profiles p ON p.id=a.employee_id AND p.organization_id=org
+    GROUP BY p.id,p.full_name
+    HAVING sum(sales_due)>0 OR sum(incentives)>0
+  )
+  SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY full_name,id),'[]'::jsonb) INTO result FROM employee_amounts r;
+  RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.get_compensation_payroll_review() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_compensation_payroll_review() TO authenticated;
