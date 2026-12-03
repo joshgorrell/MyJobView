@@ -1,3 +1,4 @@
+import {reviewStillEnabled} from "../_shared/tell-us-review-control.ts";
 import { collectTellUsEvidence, canStartTellUsReview } from "../_shared/tell-us-evidence-bundle.ts";
 import { tellUsPlatformPolicy } from "../_shared/tell-us-platform-policy.ts";
 import { validateReviewPlan } from "../_shared/tell-us-review-plan.ts";
@@ -45,6 +46,8 @@ Deno.serve(async (req) => {
           const plan = validateReviewPlan(assessment.correction, source);
           if (plan && !canStartTellUsReview(report.investigation_lease_until,report.investigation_deadline)) {
             outcome += "\nCorrective PR deferred: insufficient investigation lease. Admin review required.";
+          } else if (plan && !(await reviewStillEnabled(()=>db.from("tell_us_platform_control").select("ai_enabled").eq("singleton",true).single()))) {
+            outcome += "\nCorrective PR skipped: Global Admin AI control disabled or unavailable. Admin review required.";
           } else if (plan) {
             try {
               outcome += "\n" + await openReviewFix(writeToken, report.id, plan.revision, plan.path, plan.before, plan.after);
