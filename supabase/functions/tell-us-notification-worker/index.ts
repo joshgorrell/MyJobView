@@ -1,3 +1,4 @@
+import {finalReviewSnapshot} from "../_shared/tell-us-final-review.ts";
 import { deliverTellUsOutcome } from "../_shared/tell-us-outcome-email.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { sendSystemEmail } from "../_shared/system-email.ts";
@@ -26,7 +27,14 @@ Deno.serve(async (req) => {
         .select("id,feedback_type,created_at,message,outcome_text,attachments").eq("id", row.submission_id).single();
       if (readError || !report || !report.outcome_text) throw new Error("Report unavailable");
       // Plain-text report and outcome delivered only to the global admin mailbox.
-      delivered = await deliverTellUsOutcome(row, report, sender, sendSystemEmail);
+      let outcome = row.delivery_outcome;
+      if (!outcome) {
+        const snapshot = await finalReviewSnapshot(Deno.env.get("TELL_US_GITHUB_READ_TOKEN"),report.id);
+        const frozen = await db.rpc("tell_us_freeze_delivery",{p_id:row.id,p_token:row.lease_token,p_outcome:report.outcome_text+(snapshot?"\n"+snapshot:"")});
+        if(frozen.error||!frozen.data)throw Error("Delivery snapshot unavailable");
+        outcome=frozen.data;
+      }
+      delivered = await deliverTellUsOutcome(row, {...report,outcome_text:outcome}, sender, sendSystemEmail);
     } catch {
       // Do not log provider bodies or report content.
     }
