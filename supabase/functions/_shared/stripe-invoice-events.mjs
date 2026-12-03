@@ -23,3 +23,15 @@ export function classifyStripeInvoiceEvent(event){
  if(!/^pi_[A-Za-z0-9]+$/.test(intent??'')&&!/^cs_test_[A-Za-z0-9]+$/.test(session??''))throw Error('Missing payment reference');
  return {eventId:event.id,kind,intentId:/^pi_[A-Za-z0-9]+$/.test(intent??'')?intent:null,sessionId:/^cs_test_[A-Za-z0-9]+$/.test(session??'')?session:null};
 }
+
+export async function readStripeWebhookBody(request,max=1048576){
+ const reader=request.body?.getReader();if(!reader)throw Error('Missing body');
+ const decoder=new TextDecoder('utf-8',{fatal:true});let total=0,raw='';
+ try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>max)throw Error('Body too large');raw+=decoder.decode(value,{stream:true});}return raw+decoder.decode();}
+ catch(e){await reader.cancel().catch(()=>{});throw e;}finally{reader.releaseLock();}
+}
+export async function authenticateStripeInvoiceWebhook(request,binding,now=Date.now()){
+ const event=await verifyStripeInvoiceEvent({raw:await readStripeWebhookBody(request),signature:request.headers.get('stripe-signature'),secret:binding.signing_secret,now});
+ if(event.account!==undefined&&event.account!==binding.merchant_account_id)throw Error('Merchant mismatch');
+ return {event,normalized:classifyStripeInvoiceEvent(event)};
+}
