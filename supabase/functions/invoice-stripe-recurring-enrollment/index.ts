@@ -1,5 +1,6 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {verifyStripeRecurringAuthorization} from '../_shared/stripe-recurring-authorization.mjs';
+import {createRecurringSetup} from '../_shared/stripe-recurring-setup.mjs';
 Deno.serve(async(req:Request)=>{
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
  const url=Deno.env.get('SUPABASE_URL'),anon=Deno.env.get('SUPABASE_ANON_KEY'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -19,6 +20,13 @@ Deno.serve(async(req:Request)=>{
  if(typeof body.authorizationId!=='string'||!/^[0-9a-f-]{36}$/i.test(body.authorizationId))return reply(400,{error:'invalid_request'});
  const {data,error}=await db.rpc('revoke_sandbox_stripe_recurring_authorization',{...scope,p_id:body.authorizationId});
  return error||data!==true?reply(404,{error:'authorization_unavailable'}):reply(200,{revoked:true});
+ }
+ if(body.action==='prepare'){
+ if(body.accepted!==true||!Number.isSafeInteger(body.maxAmountCents)||body.maxAmountCents<=0||body.maxAmountCents>9999999999)return reply(400,{error:'explicit_consent_required'});
+ const {data:merchant,error:me}=await db.rpc('read_sandbox_recurring_enrollment_merchant',scope);
+ if(me||!merchant)return reply(409,{error:'merchant_unavailable'});
+ const setup=await createRecurringSetup({...merchant,organizationId:profile.organization_id,contactId:profile.contact_id,consentReference:crypto.randomUUID(),maxAmountCents:body.maxAmountCents});
+ return reply(200,setup);
  }
  if(body.action!=='enroll'||body.accepted!==true||!Number.isSafeInteger(body.maxAmountCents)||body.maxAmountCents<=0||body.maxAmountCents>9999999999)return reply(400,{error:'explicit_consent_required'});
  const {data:merchant,error:me}=await db.rpc('read_sandbox_recurring_enrollment_merchant',scope);
