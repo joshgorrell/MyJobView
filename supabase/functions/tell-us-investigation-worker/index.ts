@@ -1,3 +1,4 @@
+import { tellUsPlatformPolicy } from "../_shared/tell-us-platform-policy.ts";
 import { validateReviewPlan } from "../_shared/tell-us-review-plan.ts";
 import { openReviewFix } from "../_shared/tell-us-review-fix.ts";
 import { sourceEvidence } from "../_shared/tell-us-source-evidence.ts";
@@ -21,8 +22,9 @@ Deno.serve(async (req) => {
   if (!report) return Response.json({processed:0});
   let outcome = "AI investigation unavailable. Admin review required.";
   // Explicit platform credential only; never select an arbitrary dealer's key.
-  const aiKey = Deno.env.get("TELL_US_OPENAI_API_KEY");
-  if (Deno.env.get("TELL_US_AI_ENABLED") === "true" && aiKey) {
+  const policy = tellUsPlatformPolicy(name => Deno.env.get(name));
+  const aiKey = policy.aiKey;
+  if (aiKey) {
     try {
       // Explicit platform opt-in is required for sending minimized free-form text.
       if (Deno.env.get("TELL_US_REPORT_AI_ALLOWED") !== "true") {
@@ -36,7 +38,7 @@ Deno.serve(async (req) => {
         outcome = (source ? "AI assessment with bounded source excerpts (no verified fix):\n" : evidence ? "AI assessment with recent repository commit evidence (no verified fix):\n" : "Initial AI assessment (repository credential unavailable):\n") +
           assessment.category + "\n" + redactTellUsReport(assessment.summary) +
           "\nRecommended action: " + redactTellUsReport(assessment.nextAction);
-        const writeToken = Deno.env.get("TELL_US_GITHUB_REVIEW_TOKEN");
+        const writeToken = policy.reviewToken;
         if (assessment.category === "bug" && Deno.env.get("TELL_US_REVIEW_ENABLED") === "true" && writeToken) {
           const plan = validateReviewPlan(assessment.correction, source);
           if (plan) {
@@ -52,7 +54,7 @@ Deno.serve(async (req) => {
       outcome = "AI assessment failed. Admin review required.";
     }
   } else {
-    outcome = "AI disabled or platform credential unavailable. Admin review required.";
+    outcome = policy.reason ?? "AI unavailable. Admin review required.";
   }
   const finish = await db.rpc("tell_us_finish_investigation",{
     p_id:report.id,p_token:report.investigation_token,p_outcome:outcome
