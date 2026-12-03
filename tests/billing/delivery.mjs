@@ -97,6 +97,9 @@ test('a verified Resend sent event must match the full billing intent', () => {
   assert.deepEqual(read(event), { deliveryId, sentAt });
   assert.equal(read({ ...event, type: 'email.delivered' }), null);
   assert.equal(read({ ...event, created_at: '2026-12-02' }), null);
+  assert.equal(read({ ...event, created_at: '2026-02-29T15:00:00-06:00' }), null);
+  assert.equal(read({ ...event, created_at: '2026-11-31T15:00:00Z' }), null);
+  assert.ok(read({ ...event, created_at: '2024-02-29T23:30:00-06:00' }));
   assert.equal(read({ ...event, data: { ...event.data, email_id: 'bad-id' } }), null);
   assert.equal(billingReminderAcknowledgmentFromResendEvent({ ...intent, organizationId: 'other' }, event), null);
 });
