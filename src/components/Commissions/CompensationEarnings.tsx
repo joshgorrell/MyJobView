@@ -12,6 +12,7 @@ type Earning = {
   approval_status: string;
   amount: number | null;
   paid: number | null;
+  missed_potential?: number | null;
 };
 
 const dollars = (amount: number | null) => amount === null ? '—' :
@@ -72,7 +73,7 @@ export function CompensationEarnings({ incentivesOnly = false, employees = [] }:
       <div><p className="break-words font-semibold text-white">{row.employee}</p>
         <p className="text-gray-400">{row.program === 'project_incentive' ? 'Project incentive' : 'Commission'} · {row.earning_type.replace(/_/g, ' ')}</p></div>
       <div><p>{statuses[row.status] ?? row.status}</p>{row.program === 'sale' && <p className="text-gray-400">{statuses[row.approval_status] ?? row.approval_status}</p>}</div>
-      <div><p>{dollars(row.amount)} calculated</p><p className="text-gray-400">{dollars(row.paid)} paid</p></div>
+      <div><p>{dollars(row.amount)} calculated</p><p className="text-gray-400">{dollars(row.paid)} paid</p>{row.missed_potential != null && row.missed_potential > 0 && <p className="text-amber-300">{dollars(row.missed_potential)} missed potential at full goal (invoice basis)</p>}</div>
       <time className="text-gray-400" dateTime={row.earned_at}>{new Date(row.earned_at).toLocaleDateString()}</time>
     </li>)}</ul>
   </section>;
