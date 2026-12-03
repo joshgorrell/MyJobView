@@ -107,7 +107,7 @@ export function EmployeeCommissionConfig() {
       } else {
         const { error } = await supabase
           .from('employee_commission_config')
-          .insert({ organization_id: org, employee_id: employeeId, eligible_for_commissions: true });
+          .insert({ organization_id: org, employee_id: employeeId, eligible_for_commissions: false });
         if (error) throw error;
       }
       await loadData();
@@ -180,7 +180,7 @@ export function EmployeeCommissionConfig() {
     e.email.toLowerCase().includes(search.toLowerCase())
   );
 
-  const eligibleCount = [...configs.values()].filter(c => c.eligible_for_commissions).length;
+
 
   if (loading) {
     return (
@@ -198,7 +198,7 @@ export function EmployeeCommissionConfig() {
           <Users className="w-5 h-5 text-blue-400" />
           <h2 className="text-lg font-semibold text-white">Employee Commission Configuration</h2>
           <span className="text-xs text-gray-500 bg-gray-800 px-2 py-0.5 rounded-full">
-            {eligibleCount} eligible
+            {employees.filter(e => configs.get(e.id)?.eligible_for_commissions ?? true).length} eligible
           </span>
         </div>
         <div className="relative">
@@ -216,7 +216,7 @@ export function EmployeeCommissionConfig() {
       <div className="space-y-2">
         {filteredEmployees.map(employee => {
           const config = configs.get(employee.id);
-          const isEligible = config?.eligible_for_commissions || false;
+          const isEligible = config?.eligible_for_commissions ?? true;
           const isEditing = editingId === employee.id;
           const hasCustomRates = config && rateFields.some(f => config[f.key] !== null);
 
@@ -362,7 +362,7 @@ export function EmployeeCommissionConfig() {
       <div className="bg-gray-900/30 rounded-lg border border-gray-700/30 p-4">
         <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">How It Works</h4>
         <ul className="text-xs text-gray-500 space-y-1">
-          <li>Toggle "Eligible" to enable commission tracking for an employee</li>
+          <li>Employees without an override inherit eligibility; toggle to explicitly exclude them. Company program and attribution rules still apply.</li>
           <li>Click the edit icon to set custom rates that override company defaults</li>
           <li>Leave a rate blank to use the company default for that commission type</li>
           <li>Bonus tiers add extra commission when an employee's total sales exceed the threshold</li>
