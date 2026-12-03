@@ -214,3 +214,11 @@ await assert.rejects(achReturn('dp_first',9000),/Return evidence mismatch/);
 await assert.rejects(achReturn('dp_second',1),/Return exceeds payment/);
 await assert.rejects(sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_stripe_refund_evidence('${org}','acct_test','pi_ach70','re_mixed',100);`),/Mixed reversal requires review/);
 assert.equal(await sql('select count(*) from stripe_payment_ach_return_evidence'),'1');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261203230000_sandbox_ach_return_posting.sql',import.meta.url),'utf8'));
+const postAch=()=>sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select reconcile_sandbox_stripe_ach_return('${org}','acct_test','pi_ach70','dp_first','ch_ach70',10000);`);
+const achPosted=await Promise.all([postAch(),postAch()]);
+assert.equal(achPosted[0],achPosted[1]);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(70)}'`)),100);
+await sql(`set mjv.isolated_payment_test_database='on'; insert into payments(organization_id,company_id,invoice_id,amount,payment_method) values ('${org}','${org}','${id(70)}',25,'cash');`);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(70)}'`)),75);
