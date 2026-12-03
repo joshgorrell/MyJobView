@@ -1,0 +1,22 @@
+// Fixed repository, bounded source reads pinned to a verified commit.
+export async function sourceEvidence(token: string, report: string, transport: typeof fetch = fetch): Promise<string> {
+ const base = "https://api.github.com/repos/joshgorrell/MyJobView";
+ const signal = AbortSignal.timeout(25000);
+ const get = async (path: string, raw = false) => {
+   const res = await transport(base + path, {headers:{Authorization:"Bearer "+token,Accept:raw?"application/vnd.github.raw+json":"application/vnd.github+json"},redirect:"error",signal});
+   if (!res.ok) throw Error("Repository source HTTP "+res.status);
+   return res;
+ };
+ const head = await (await get("/commits/main")).json();
+ if (!/^[a-f0-9]{40}$/.test(head.sha) || !/^[a-f0-9]{40}$/.test(head.commit?.tree?.sha)) throw Error("Invalid repository revision");
+ const tree = await (await get("/git/trees/"+head.commit.tree.sha+"?recursive=1")).json();
+ if (!Array.isArray(tree.tree) || tree.truncated) throw Error("Incomplete repository tree");
+ const terms = [...new Set(report.toLowerCase().match(/[a-z][a-z0-9]{3,}/g) ?? [])].filter(t=>!["this","that","with","from","when","have","does","working","error","page","please"].includes(t)).slice(0,30);
+ const files = tree.tree.filter((x: any)=>x.type==="blob" && typeof x.path==="string" && /^(src\/|supabase\/functions\/)[a-zA-Z0-9_./-]+\.tsx?$/.test(x.path) && !x.path.includes("..") && !/(secret|credential|config|\.test\.)/i.test(x.path) && x.size>0 && x.size<=40000)
+ .map((x:any)=>({path:x.path,score:terms.reduce((n,t)=>n+(x.path.toLowerCase().includes(t)?1:0),0)})).filter((x:any)=>x.score>0).sort((a:any,b:any)=>b.score-a.score||a.path.localeCompare(b.path)).slice(0,2);
+ const chunks = await Promise.all(files.map(async (x:any)=> {
+   const res = await get("/contents/"+x.path.split("/").map(encodeURIComponent).join("/")+"?ref="+head.sha,true);
+   return x.path+"\n"+(await res.text()).slice(0,2200);
+ }));
+ return chunks.length ? "Revision "+head.sha+"\n"+chunks.join("\n") : "";
+}
