@@ -11,3 +11,13 @@ await assert.rejects(verifyStripeInvoiceEvent({...args,now:now+301000}));
 await assert.rejects(verifyStripeInvoiceEvent({...args,secret:'whsec_wrong'}));
 assert.equal(classifyStripeInvoiceEvent({...event,type:'unrelated'}),null);
 assert.equal(classifyStripeInvoiceEvent({...event,type:'checkout.session.async_payment_failed',data:{object:{object:'checkout.session',id:'cs_test_123'}}}).kind,'payment_failure');
+
+const {authenticateStripeInvoiceWebhook,readStripeWebhookBody}=await import('../../supabase/functions/_shared/stripe-invoice-events.mjs');
+const request=(body=raw,sig=signature)=>new Request('https://example.test/webhook',{method:'POST',headers:{'stripe-signature':sig},body});
+const binding={signing_secret:secret,merchant_account_id:'acct_test'};
+assert.equal((await authenticateStripeInvoiceWebhook(request(),binding,now)).normalized.kind,'refund_review');
+await assert.rejects(authenticateStripeInvoiceWebhook(request(raw+' '),binding,now));
+await assert.rejects(readStripeWebhookBody(request('12345'),4),/Body too large/);
+const foreign=JSON.stringify({...event,account:'acct_other'});
+const foreignSig='t='+t+',v1='+createHmac('sha256',secret).update(t+'.'+foreign).digest('hex');
+await assert.rejects(authenticateStripeInvoiceWebhook(request(foreign,foreignSig),binding,now),/Merchant mismatch/);

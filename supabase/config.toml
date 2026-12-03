@@ -387,3 +387,6 @@ verify_jwt = false
 
 [functions.techsafe-authorization]
 verify_jwt = false
+
+[functions.invoice-stripe-webhook]
+verify_jwt = false
