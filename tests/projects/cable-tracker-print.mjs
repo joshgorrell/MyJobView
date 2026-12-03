@@ -25,3 +25,14 @@ test('wire sheet uses Note and escapes catalog text',()=>{
  assert.ok(html.includes('<th>Note</th>'));assert.ok(html.includes('&lt;script&gt;'));assert.ok(html.includes('Project &amp; Co'));
  assert.ok(averyHtml(rows,'5160').includes('AC-073'));
 });
+
+test('individual notes print beside the correct room and label but never on Avery labels',()=>{
+ const cables=[{...rows[0],room:'Kitchen',note:'In-wall touchscreen <left>'},{...rows[1],room:'Office',note:'Desk & monitor'},{...rows[2],note:''}];
+ const html=wireSheetHtml(cables,'Test project');
+ assert.ok(html.includes('<th>Wire Label</th><th>Room</th><th>Wire / Model</th><th>Note</th>'));
+ assert.ok(html.includes('<td>AC-001</td><td>Kitchen</td><td>CAT6</td><td>In-wall touchscreen &lt;left&gt;</td>'));
+ assert.ok(html.includes('<td>AC-002</td><td>Office</td><td>CAT6</td><td>Desk &amp; monitor</td>'));
+ assert.ok(html.includes('<td>AC-003</td><td>Office</td><td>CAT6</td><td></td>'));
+ assert.ok(!averyHtml(cables,'5160').includes('touchscreen'));
+ assert.ok(!averyHtml(cables,'5160').includes('Desk'));
+});
