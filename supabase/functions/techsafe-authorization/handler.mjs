@@ -5,7 +5,7 @@ export function createTechsafeAuthorization({ sql, site, redirects, enabled, par
     const origin = req.headers.get('origin');
     const headers = new Headers({ 'Cache-Control': 'no-store', Vary: 'Origin' });
     const reply = (body, status = 200) => Response.json(body, { status, headers });
-    if (!origin || !redirects.includes(`${origin}/settings/integrations?integration=techsafe`)) {
+    if (!origin || !Array.isArray(redirects) || !redirects.includes(`${origin}/settings/integrations?integration=techsafe`)) {
       return reply({ error: 'access_denied' }, 403);
     }
     headers.set('Access-Control-Allow-Origin', origin);

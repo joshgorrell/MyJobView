@@ -2,9 +2,22 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { takeTechsafeCallback } from '../../src/lib/techsafe/authorizationCallback.mjs';
 import { createTechsafeAuthorization } from '../../supabase/functions/techsafe-authorization/handler.mjs';
 import { challenge, random } from '../../supabase/functions/techsafe-authorization/protocol.mjs';
 import { createVaultTechsafeSecretReader } from '../../supabase/functions/_shared/techsafe-vault-secret-reader.mjs';
+
+test('Techsafe returns stay separate from Supabase authentication and password recovery', () => {
+  const cancelled = new URL('https://tenant.myjobview.com/settings/integrations?integration=techsafe&state=state&error=access_denied&error_description=denied');
+  assert.deepEqual(takeTechsafeCallback(cancelled), {action: 'callback', state: 'state', code: null, error: 'access_denied'});
+  assert.equal(cancelled.search, '?integration=techsafe');
+  const approved = new URL('https://tenant.myjobview.com/settings/integrations?integration=techsafe&code=code&state=state');
+  assert.equal(takeTechsafeCallback(approved).code, 'code');
+  assert.equal(approved.search, '?integration=techsafe');
+  const reset = new URL('https://tenant.myjobview.com/reset-password?code=recovery&state=auth');
+  assert.equal(takeTechsafeCallback(reset), null);
+  assert.equal(reset.searchParams.get('code'), 'recovery');
+});
 
 test('same-user and same-tenant callback, Vault credential binding, reconnect and disconnect', async () => {
   const db = new PGlite();

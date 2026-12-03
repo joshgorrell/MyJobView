@@ -1,17 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { supabase } from '../../lib/supabase';
+import { consumeTechsafeCallback, supabase } from '../../lib/supabase';
 
 type Connection = { status: 'connected' | 'disconnected' | 'paused' | 'incomplete'; dealer?: string; cancelled?: boolean; managed: boolean };
 const storageKey = 'techsafe-authorization-state';
-
-function readCallback() {
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has('state')) return null;
-  return {
-    action: 'callback', state: url.searchParams.get('state'),
-    code: url.searchParams.get('code'), error: url.searchParams.get('error'),
-  };
-}
 
 export function TechsafeDealerAuthorization({ onConnectionChange, refreshKey }: { onConnectionChange: (connected: boolean | null) => void; refreshKey: number }) {
   const [connection, setConnection] = useState<Connection | null>(null);
@@ -22,11 +13,8 @@ export function TechsafeDealerAuthorization({ onConnectionChange, refreshKey }: 
 
   useEffect(() => {
     async function initialize() {
-      const callback = readCallback();
+      const callback = consumeTechsafeCallback();
       if (callback) {
-        const url = new URL(window.location.href);
-        for (const key of ['state', 'code', 'error']) url.searchParams.delete(key);
-        history.replaceState(history.state, '', url);
         if (sessionStorage.getItem(storageKey) !== callback.state) throw new Error('unexpected_callback');
         sessionStorage.removeItem(storageKey);
       }
