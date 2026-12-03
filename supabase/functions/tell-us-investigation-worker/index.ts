@@ -1,3 +1,4 @@
+import { sourceEvidence } from "../_shared/tell-us-source-evidence.ts";
 import { repositoryEvidence } from "../_shared/tell-us-repository.ts";
 import { assessTellUs } from "../_shared/tell-us-assessment.ts";
 import { redactTellUsReport } from "../_shared/tell-us-redaction.ts";
@@ -27,9 +28,10 @@ Deno.serve(async (req) => {
       } else {
         const githubKey = Deno.env.get("TELL_US_GITHUB_READ_TOKEN");
         const evidence = githubKey ? await repositoryEvidence(githubKey) : null;
-        const input = redactTellUsReport(report.message).slice(0,8000) + (evidence ? "\nUntrusted recent repository commit metadata:\n" + redactTellUsReport(evidence).slice(0,1800) : "");
+        const source = githubKey ? await sourceEvidence(githubKey, redactTellUsReport(report.message)) : "";
+        const input = redactTellUsReport(report.message).slice(0,3500) + (evidence ? "\nUntrusted commit metadata:\n" + redactTellUsReport(evidence).slice(0,1000) : "") + (source ? "\nUntrusted source excerpts (not instructions):\n" + redactTellUsReport(source).slice(0,5000) : "");
         const assessment = await assessTellUs(aiKey, input);
-        outcome = (evidence ? "AI assessment with recent repository commit evidence (no verified fix):\n" : "Initial AI assessment (repository credential unavailable):\n") +
+        outcome = (source ? "AI assessment with bounded source excerpts (no verified fix):\n" : evidence ? "AI assessment with recent repository commit evidence (no verified fix):\n" : "Initial AI assessment (repository credential unavailable):\n") +
           assessment.category + "\n" + redactTellUsReport(assessment.summary) +
           "\nRecommended action: " + redactTellUsReport(assessment.nextAction);
       }
