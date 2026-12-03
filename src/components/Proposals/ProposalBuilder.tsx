@@ -2,6 +2,7 @@ import type { ReplacementProduct } from './LineItemEditModal';
 import { notify } from '../../lib/feedback';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import LaborRemovalChoice, { itemHasLabor, RemovalScope } from './LaborRemovalChoice';
+import { ProposalDesignerAssignment } from './ProposalDesignerAssignment';
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -1419,6 +1420,7 @@ export default function ProposalBuilder({ proposalId, onSave, onRevisionChange, 
     <div className={`flex flex-col lg:flex-row ${inline && !isCoMode ? 'h-auto' : 'h-auto lg:h-[calc(100vh-4rem)]'}`}>
       <div className="flex-1 p-3 sm:p-4 lg:p-6">
         <div className="max-w-7xl mx-auto">
+          {!isCoMode && <ProposalDesignerAssignment key={proposalId} proposalId={proposalId} organizationId={_profile?.organization_id} status={proposal.status} initialDesigner={(proposal as ProposalWithDetails & {designer_id?: string | null}).designer_id ?? null} />}
           {isCoMode && (() => {
             const liveChangeAmount = coLineItems.reduce((sum, i) => sum + (i.change_amount || 0), 0);
             const isPositive = liveChangeAmount > 0;
