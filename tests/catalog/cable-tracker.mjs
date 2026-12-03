@@ -9,5 +9,15 @@ test('new products opt out and edit and duplicate hydrate the prefix', () => {
 });
 test('saving disabled tracking clears prefix and access control is available', () => {
   assert.match(source,/cable_prefix: formData\.cable_prefix \|\| null/);
-  assert.match(source,/"SEC","AC","SH"/);
+  assert.match(source,/rpc\('list_cable_prefixes'\)/);
+  assert.match(source,/cablePrefixes\.filter\(p=>p\.active\)/);
+});
+
+const modal=readFileSync(new URL('../../src/components/Products/ProductDetailModal.tsx',import.meta.url),'utf8');
+test('modal hydrates persisted prefix and saves only selected tracking',()=>{
+ assert.match(modal,/setSavedCablePrefix\(p\.cable_prefix/);
+ assert.match(modal,/setDraftCablePrefix\(savedCablePrefix\)/);
+ assert.match(modal,/cable_prefix: cableEnabled \? draftCablePrefix : null/);
+ assert.match(modal,/Select an active cable prefix/);
+ assert.match(modal,/rpc\('list_cable_prefixes'\)/);
 });
