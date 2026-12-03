@@ -413,9 +413,9 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
 
   return (
     <div className="space-y-2 w-full max-w-full min-w-0">
-      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-1">
+      <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-1">
       {navigation}
-      <div className="flex min-w-0 items-center gap-1 lg:ml-auto">
+      <div className="flex min-w-0 items-center gap-1 xl:ml-auto">
 
 
         {!requestId && <button
@@ -651,7 +651,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
                     onClick={() => toggleReviewedRequest(request.id)}
                   >
                     {/* Top row: customer name + timestamp + desktop Convert button */}
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center sm:justify-between gap-1 sm:gap-2 mb-0.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-0.5">
                       {request.contact_id ? (
                         <button
                           onClick={(e) => { e.stopPropagation(); setQuickViewContactId(request.contact_id!); }}
@@ -662,7 +662,28 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
                       ) : (
                         <div className="min-w-0 max-w-full break-words font-semibold text-primary text-sm sm:text-base leading-tight">{request.customer_name}</div>
                       )}
-                      <div className="flex min-w-0 max-w-full items-center gap-2 sm:shrink-0">
+                    {/* Compact status strip: keep routine metadata in expanded details. */}
+                    <div className="flex items-center gap-1.5 flex-wrap text-xs min-w-0 sm:flex-1">
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${getStatusColor(request.status)}`}>
+                        {request.status === 'needs_more_info' && <AlertTriangle className="w-3 h-3" />}
+                        {getStatusLabel(request.status)}
+                      </span>
+                      {request.priority !== 'normal' && (
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${getPriorityColor(request.priority)}`}>
+                          {getPriorityIcon(request.priority)}
+                          {request.priority.charAt(0).toUpperCase() + request.priority.slice(1)}
+                        </span>
+                      )}
+                      <span className="text-muted">{request.request_type === 'project' ? 'Project' : 'Service'}</span>
+                      {request.is_test_and_tune && <span className="text-muted">· Test &amp; Tune</span>}
+                      {request.customer_contact_confirmed_at && <span className="text-emerald-400">· Contacted</span>}
+                      {expandedRequest === request.id && canViewTestTune && request.is_test_and_tune && request.project_id && <a onClick={e => e.stopPropagation()} href={`/test-and-tune?projectId=${encodeURIComponent(request.project_id)}&contactId=${encodeURIComponent(request.contact_id || '')}&serviceRequestId=${encodeURIComponent(request.id)}&history=1`} className="text-info hover:underline">View Test &amp; Tune →</a>}
+                      {expandedRequest === request.id && (
+                        <span className="text-muted">· {getSourceTypeLabel(request.source_type)}</span>
+                      )}
+                    </div>
+
+                      <div className="flex min-w-0 max-w-full items-center gap-2 sm:ml-auto">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                           <span className="text-[11px] sm:text-xs text-muted break-words">
                             {new Date(request.created_at).toLocaleDateString()} {new Date(request.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -684,27 +705,6 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
                           </button>
                         )}
                       </div>
-                    </div>
-
-                    {/* Compact status strip: keep routine metadata in expanded details. */}
-                    <div className="flex items-center gap-1.5 flex-wrap mb-0.5 text-xs">
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${getStatusColor(request.status)}`}>
-                        {request.status === 'needs_more_info' && <AlertTriangle className="w-3 h-3" />}
-                        {getStatusLabel(request.status)}
-                      </span>
-                      {request.priority !== 'normal' && (
-                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${getPriorityColor(request.priority)}`}>
-                          {getPriorityIcon(request.priority)}
-                          {request.priority.charAt(0).toUpperCase() + request.priority.slice(1)}
-                        </span>
-                      )}
-                      <span className="text-muted">{request.request_type === 'project' ? 'Project' : 'Service'}</span>
-                      {request.is_test_and_tune && <span className="text-muted">· Test &amp; Tune</span>}
-                      {request.customer_contact_confirmed_at && <span className="text-emerald-400">· Contacted</span>}
-                      {expandedRequest === request.id && canViewTestTune && request.is_test_and_tune && request.project_id && <a onClick={e => e.stopPropagation()} href={`/test-and-tune?projectId=${encodeURIComponent(request.project_id)}&contactId=${encodeURIComponent(request.contact_id || '')}&serviceRequestId=${encodeURIComponent(request.id)}&history=1`} className="text-info hover:underline">View Test &amp; Tune →</a>}
-                      {expandedRequest === request.id && (
-                        <span className="text-muted">· {getSourceTypeLabel(request.source_type)}</span>
-                      )}
                     </div>
 
                     {/* Description preview */}
