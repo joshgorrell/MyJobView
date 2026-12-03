@@ -269,3 +269,10 @@ const settledRecurring=await Promise.all([settleRecurring(),settleRecurring()]);
 assert.equal(settledRecurring[0],settledRecurring[1]);
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(82)}'`)),0);
 assert.equal(await sql(`select count(*) from payments where stripe_payment_intent_id='pi_recurring82'`),'1');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261204010000_stripe_recurring_enrollment.sql',import.meta.url),'utf8'));
+const enrollmentContext=(tenant=org,customer=contact,role='service_role')=>sql(`set mjv.isolated_payment_test_database='on'; set role ${role}; select coalesce(read_sandbox_recurring_enrollment_merchant('${tenant}','${customer}')->>'merchantAccountId','none');`);
+assert.equal(await enrollmentContext(),'acct_test');
+assert.equal(await enrollmentContext(id(97)),'none');
+assert.equal(await enrollmentContext(org,id(99)),'none');
+await assert.rejects(enrollmentContext(org,contact,'authenticated'),/permission denied/);
