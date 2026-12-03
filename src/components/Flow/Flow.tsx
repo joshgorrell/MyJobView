@@ -137,11 +137,11 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
     const until = to ? new Date(`${to}T00:00:00`) : null;
     if (until) until.setDate(until.getDate() + 1);
     return { ...scopeFilters(target ? { ...scope, ...targetScope(target) } : scope),
-      source_id: focusUpdateId || undefined, search: debouncedSearch, my_work: false, new_only: newOnly, mentions_only: mentionsOnly, category, kind, office_id: office, actor_id: actor, location_id: location,
+      source_id: focusUpdateId || undefined, search: debouncedSearch, my_work: false, new_only: newOnly, viewed_only: viewedStatus === 'viewed', mentions_only: mentionsOnly, category, kind, office_id: office, actor_id: actor, location_id: location,
       since: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
       until: until?.toISOString(),
     };
-  }, [scope, target, focusUpdateId, debouncedSearch, newOnly, mentionsOnly, category, kind, office, actor, location, from, to]);
+  }, [scope, target, focusUpdateId, debouncedSearch, newOnly, viewedStatus, mentionsOnly, category, kind, office, actor, location, from, to]);
   const flow = useFlow(filters);
   useEffect(() => {
     if (!createdRequestId) return;
