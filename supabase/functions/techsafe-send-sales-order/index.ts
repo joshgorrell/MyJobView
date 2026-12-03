@@ -74,7 +74,12 @@ Deno.serve(withTechsafeBrowserCors(async (request: Request)=>{
     const rows=(await client.query(`SELECT EXISTS(SELECT 1 FROM techsafe_source.sandbox_receiver_credentials b
      JOIN techsafe_source.integration_connections c ON c.connection_id=b.connection_id AND c.organization_id=b.organization_id
      AND c.connection_generation=b.generation WHERE b.organization_id=$1 AND b.status='active'
-     AND b.environment=$2 AND c.dispatch_environment=$2 AND c.enabled=true AND c.status='active') AS present`,[profile.data.organization_id,environment])).rows;
+     AND b.environment=$2 AND c.dispatch_environment=$2 AND c.enabled=true AND c.status='active')
+     OR ($2='production' AND EXISTS(SELECT 1 FROM techsafe_source.dealer_authorizations p
+       JOIN techsafe_source.integration_connections c ON c.connection_id=p.connection_id AND c.organization_id=p.organization_id
+       AND c.connection_generation=p.generation
+       WHERE p.organization_id=$1 AND p.disconnected_at IS NULL
+         AND c.dispatch_environment='production' AND c.enabled AND c.status='active')) AS present`,[profile.data.organization_id,environment])).rows;
     vaultCredentialsPresent=rows[0]?.present===true;
    }catch{/* Readiness reveals no SQL errors or secret material. */}finally{if(client)client.release();}
   }

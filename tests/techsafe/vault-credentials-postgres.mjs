@@ -20,12 +20,13 @@ try{
    $$SELECT decode(replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-',''),'hex')$$;
   CREATE FUNCTION vault.create_secret(text,text,text) RETURNS uuid LANGUAGE sql AS
    $$INSERT INTO vault.secrets(id,name,secret) VALUES(gen_random_uuid(),$2,$1) RETURNING id$$;
-  CREATE TABLE public.sales_orders(id uuid PRIMARY KEY);`);
+  CREATE TABLE public.sales_orders(id uuid PRIMARY KEY); CREATE TABLE public.organizations(id uuid PRIMARY KEY);`);
  for(const file of ['20261108150000_techsafe_private_order_revision_ledger.sql'])
   await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  await db.exec("ALTER TABLE techsafe_source.integration_connections ADD COLUMN dispatch_environment text");
  await db.exec(await readFile(new URL('../../supabase/migrations/20261114213754_techsafe_sandbox_vault_credentials.sql',import.meta.url),'utf8'));
  await db.exec(await readFile(new URL('../../supabase/migrations/20261202130000_techsafe_partner_vault_credentials.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261203120000_techsafe_dealer_authorization.sql',import.meta.url),'utf8'));
  await db.query('INSERT INTO public.sales_orders VALUES($1),($2)',[order,otherOrder]);
  for(const [c,o,g] of [[connection,order,org],[otherConnection,otherOrder,otherOrg]])
   await db.query(`INSERT INTO techsafe_source.integration_connections(connection_id,sales_order_id,organization_id,proposal_id,status,enabled,dispatch_environment)

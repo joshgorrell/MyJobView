@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, RefreshCw, ShieldCheck } from 'lucide-react';
+import { TechsafeDealerAuthorization } from './TechsafeDealerAuthorization';
 import { TechsafeOrderSync } from './TechsafeOrderSync';
 import { supabase } from '../../lib/supabase';
 
@@ -63,6 +64,7 @@ export function TechsafeSettings({ onConnectionChange }: { onConnectionChange?: 
     }
   }, []);
   const [loading, setLoading] = useState(true);
+  const [authorizationRefresh, setAuthorizationRefresh] = useState(0);
   const [error, setError] = useState('');
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -81,10 +83,11 @@ export function TechsafeSettings({ onConnectionChange }: { onConnectionChange?: 
   useEffect(() => { void refresh(); }, [refresh]);
 
   const hasConnection = status !== null && status.activeConnections > 0;
-  useEffect(() => { if (!loading) onConnectionChange?.(hasConnection); }, [loading, hasConnection, onConnectionChange]);
+  const [dealerConnected, setDealerConnected] = useState<boolean | null>(null);
+  useEffect(() => { onConnectionChange?.(dealerConnected ?? hasConnection); }, [dealerConnected, hasConnection, onConnectionChange]);
   const certified = status?.sourceReaderCertified === true;
   const enabled = status?.liveSyncEnabled === true;
-  const ready = hasConnection && certified && enabled;
+  const ready = dealerConnected !== false && hasConnection && certified && enabled;
 
   return <section className="rounded-lg border border-gray-200 bg-white p-4 sm:p-6 space-y-5">
     <div className="flex items-start justify-between gap-3">
@@ -93,11 +96,12 @@ export function TechsafeSettings({ onConnectionChange }: { onConnectionChange?: 
         <div><h4 className="font-semibold text-gray-900">Techsafe Integration</h4>
           <p className="text-sm text-gray-600">Approved MJV Sales Orders → Techsafe draft plans.</p></div>
       </div>
-      <button type="button" onClick={() => void refresh()} disabled={loading}
+      <button type="button" onClick={() => { void refresh(); setAuthorizationRefresh(key => key + 1); }} disabled={loading}
         className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm disabled:opacity-50">
         <RefreshCw className="w-4 h-4" />Refresh
       </button>
     </div>
+    <TechsafeDealerAuthorization onConnectionChange={setDealerConnected} refreshKey={authorizationRefresh} />
     {!loading && !error && ready ? (
       <div className="rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-900">
         All reported readiness gates are satisfied. This is a status report, not proof of a successful Sales Order delivery.
@@ -148,7 +152,7 @@ export function TechsafeSettings({ onConnectionChange }: { onConnectionChange?: 
         <p className="text-xs text-gray-500">This does not confirm an active pairing, valid receiver token, or successful import.</p>
       </div>}
     </div>
-    <TechsafeOrderSync />
+    <TechsafeOrderSync dealerAuthorizationAvailable={dealerConnected !== false} />
     <p className="text-xs text-gray-500">Organization-scoped diagnostics. A connection record alone does not certify a source reader or enable customer data transfer. No credentials or customer data are shown.</p>
   </section>;
 }
