@@ -19,6 +19,7 @@ import { JobCompletionWizard } from './JobCompletionWizard';
 import { AddPartsModal } from './AddPartsModal';
 import { CreateTaskFromWorkOrderModal } from './CreateTaskFromWorkOrderModal';
 import WorkOrderPunchlistChecklist from './WorkOrderPunchlistChecklist';
+import { ProjectCableTracker } from '../Projects/ProjectCableTracker';
 import WorkOrderTasksChecklist from './WorkOrderTasksChecklist';
 import ServiceWorkOrderTaskManager from './ServiceWorkOrderTaskManager';
 import VipMaintenanceChecklist from './VipMaintenanceChecklist';
@@ -1011,6 +1012,7 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
         )}
         <div id="work-order-tasks" className="border-t border-gray-100 pt-3 space-y-3 scroll-mt-24">
           <WorkOrderPunchlistChecklist workOrderId={workOrderId} contactId={workOrder.contact_id} readOnly={workOrder.status === 'completed' || !(isAssignedTech || canEdit)} />
+          {workOrder.project_id && (isAssignedTech || canEdit) && <ProjectCableTracker projectId={workOrder.project_id} projectName={workOrder.title || 'Project'} readOnly />}
           <WorkOrderTasksChecklist
             workOrderId={workOrderId}
             projectId={workOrder.project_id ?? undefined}
