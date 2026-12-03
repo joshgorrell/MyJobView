@@ -280,11 +280,11 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-start sm:items-center justify-center z-50 p-0 sm:p-4">
-      <div className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl w-full max-w-6xl flex flex-col h-[100dvh] sm:h-auto sm:max-h-[calc(100dvh-2rem)] min-h-0">
+      <div role="dialog" aria-modal="true" aria-labelledby="catalog-product-title" className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl w-full max-w-6xl flex flex-col h-[100dvh] sm:h-[calc(100dvh-2rem)] min-h-0 overflow-hidden">
         {/* Header */}
         <div className="px-3 sm:px-6 pt-3 sm:pt-4 pb-2 sm:pb-3 border-b border-gray-200 grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-2 gap-y-1 shrink-0">
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-semibold text-gray-900 break-words">{panelData.productName}</h2>
+            <h2 id="catalog-product-title" className="text-lg font-semibold text-gray-900 break-words">{panelData.productName}</h2>
             <ProductStatusNotice product={productStatus} />
             {panelData.category && (
               <p className="text-xs text-gray-500 mt-0.5 truncate">
@@ -309,7 +309,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         </div>
 
         {/* Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 sm:p-3 bg-gray-50/50">
+        <div key={activeTab} data-product-tab-content className="flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] p-2 sm:p-3 bg-gray-50/50">
           {activeTab === 'overview' ? (
             <>
               <CatalogProductOverview data={isEditing && draft ? draft : panelData} editing={isEditing} onFieldChange={changeField} />
