@@ -187,6 +187,9 @@ BEGIN
   IF NOT FOUND OR evidence.quality_verified_by=actor OR EXISTS (
     SELECT 1 FROM private.fixed_incentive_allocations a WHERE a.calculation_id=p_calculation AND a.employee_id=actor
   ) THEN RAISE EXCEPTION 'A separate authorized reviewer must approve this incentive' USING ERRCODE='42501'; END IF;
+  PERFORM 1 FROM public.projects WHERE id=evidence.project_id AND organization_id=org
+    AND status IN ('complete','closed') AND actual_completion_date=evidence.completion_date FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Project completion changed; review this award' USING ERRCODE='23514'; END IF;
   SELECT require_final_payment INTO final_payment FROM private.fixed_incentive_rule_audit
     WHERE organization_id=org AND revision=evidence.rule_revision;
   SELECT sales_order_id INTO target_order FROM public.test_tune_bonus_calculations WHERE id=p_calculation AND organization_id=org;

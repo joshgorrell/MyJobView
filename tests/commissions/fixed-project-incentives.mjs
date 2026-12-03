@@ -87,6 +87,9 @@ try {
   assert.deepEqual(before[0].data.map(row=>[row.amount,row.status]),[[35,'provisional']]);
   await assert.rejects(call(admin,'SELECT public.approve_fixed_project_incentive($1)',[award]),/separate/);
   await assert.rejects(call(otherAdmin,'SELECT public.approve_fixed_project_incentive($1)',[award]),/separate/);
+  await db.query("UPDATE public.projects SET status='active' WHERE id=$1",[project]);
+  await assert.rejects(call(reviewer,'SELECT public.approve_fixed_project_incentive($1)',[award]),/completion changed/);
+  await db.query("UPDATE public.projects SET status='complete' WHERE id=$1",[project]);
   await db.query("UPDATE public.invoices SET status='partial' WHERE project_id=$1",[project]);
   await assert.rejects(call(reviewer,'SELECT public.approve_fixed_project_incentive($1)',[award]),/Final payment/);
   await db.query("UPDATE public.invoices SET status='paid' WHERE project_id=$1",[project]);
