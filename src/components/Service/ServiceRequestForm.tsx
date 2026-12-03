@@ -114,6 +114,9 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
   const [searching, setSearching] = useState(false);
   const [technicians, setTechnicians] = useState<{id: string; full_name: string}[]>([]);
   const [technicianSearch, setTechnicianSearch] = useState('');
+  const [technicianPickerOpen, setTechnicianPickerOpen] = useState(false);
+  const [technicianStatus, setTechnicianStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [technicianRetry, setTechnicianRetry] = useState(0);
   const localToday = new Date();
   const todayDate = `${localToday.getFullYear()}-${String(localToday.getMonth() + 1).padStart(2, '0')}-${String(localToday.getDate()).padStart(2, '0')}`;
   const [salesReps, setSalesReps] = useState<any[]>([]);
@@ -181,8 +184,6 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
 
   useEffect(() => {
     loadSalesReps();
-    supabase.from('profiles').select('id, full_name').eq('is_technician', true).eq('is_active', true).order('full_name')
-      .then(({data}) => setTechnicians(data || []));
     if (!isEditMode && prefilledContactId) {
       loadContact(prefilledContactId);
     }
@@ -190,6 +191,29 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
       setShowNewCustomer(false);
     }
   }, [prefilledContactId, isEditMode]);
+
+  useEffect(() => {
+    let active = true;
+    setTechnicians([]);
+    setTechnicianStatus('loading');
+    if (!profile?.id) return;
+    async function loadTechnicians() {
+      try {
+        let query = supabase.from('profiles').select('id, full_name').eq('is_active', true);
+        if (profile?.organization_id) query = query.eq('organization_id', profile.organization_id);
+        const { data, error } = await query.or('is_technician.eq.true,role.eq.tech').order('full_name');
+        if (error) throw error;
+        if (active) {
+          setTechnicians(data || []);
+          setTechnicianStatus('ready');
+        }
+      } catch {
+        if (active) setTechnicianStatus('error');
+      }
+    }
+    void loadTechnicians();
+    return () => { active = false; };
+  }, [profile?.id, profile?.organization_id, technicianRetry]);
 
   useEffect(() => {
     if (!aiPrefill || aiPrefillApplied.current || isEditMode) return;
@@ -1264,7 +1288,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
 
 </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lg:gap-1 min-w-0">
-            <label className="block min-w-0 space-y-1">
+            <label className="block min-w-0 space-y-1 sm:col-span-2">
               <span className="text-sm font-medium text-secondary">Customer Contact</span>
               <select aria-label="Customer contact responsibility" value={formData.customer_contact_instruction} onChange={e => setFormData(prev => ({ ...prev, customer_contact_instruction: e.target.value }))} className="w-full min-w-0 h-11 px-2 bg-surface border border-strong rounded-lg text-base text-primary">
                 <option value="dispatch">Dispatch contacts customer</option>
@@ -1272,19 +1296,24 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
                 <option value="requester">I will contact customer</option>
               </select>
             </label>
-            <div className="min-w-0 space-y-1">
-              <label htmlFor="service-tech-search" className="block text-sm font-medium text-secondary">Preferred technicians (optional)</label>
-              <input id="service-tech-search" type="search" value={technicianSearch} onChange={e => setTechnicianSearch(e.target.value)} placeholder="Search technicians" className="w-full h-9 px-3 bg-surface border border-strong rounded-lg text-base text-primary" />
-              <div className="flex flex-wrap gap-1">
-                {formData.requested_tech_ids.map(id => {
-                  const tech = technicians.find(t => t.id === id);
-                  return <button key={id} type="button" title="Remove preferred technician" onClick={() => setFormData(prev => ({ ...prev, requested_tech_ids: prev.requested_tech_ids.filter(value => value !== id) }))} className="rounded-full bg-blue-500/10 px-2 py-1 text-xs text-primary">{tech?.full_name || 'Technician'} ×</button>;
-                })}
-              </div>
-              <div className="flex flex-wrap gap-2 lg:gap-1" role="group" aria-label="Preferred technician choices">
-                <button type="button" aria-pressed={formData.requested_tech_ids.length === 0} onClick={() => setFormData(prev => ({ ...prev, requested_tech_ids: [] }))} className="rounded-md border border-strong px-2 py-1 text-sm">Any available</button>
-                {technicianSearch.trim() && technicians.filter(tech => tech.full_name.toLowerCase().includes(technicianSearch.trim().toLowerCase()) && !formData.requested_tech_ids.includes(tech.id)).slice(0, 6).map(tech => <button key={tech.id} type="button" onClick={() => { setFormData(prev => ({ ...prev, requested_tech_ids: [...prev.requested_tech_ids, tech.id] })); setTechnicianSearch(''); }} className="rounded-md border border-strong px-2 py-1 text-sm">{tech.full_name} +</button>)}
-              </div>
+            <div className="relative min-w-0 space-y-1 sm:col-span-2" onKeyDown={e => { if (e.key === 'Escape' && technicianPickerOpen) { e.stopPropagation(); setTechnicianPickerOpen(false); } }}>
+              <label id="service-tech-label" className="block text-sm font-medium text-secondary">Preferred technicians (optional)</label>
+              <button type="button" aria-labelledby="service-tech-label service-tech-summary" aria-expanded={technicianPickerOpen} aria-controls="service-tech-options" onClick={() => { setTechnicianPickerOpen(open => !open); setTechnicianSearch(''); }} className="flex w-full min-h-11 items-center justify-between gap-2 rounded-lg border border-strong bg-surface px-3 text-left text-primary">
+                <span id="service-tech-summary" className="truncate">{formData.requested_tech_ids.length ? formData.requested_tech_ids.map(id => technicians.find(t => t.id === id)?.full_name || 'Technician').join(', ') : 'Any available technician'}</span>
+                <span aria-hidden="true">⌄</span>
+              </button>
+              {technicianPickerOpen && <div id="service-tech-options" className="absolute z-30 left-0 right-0 top-full mt-1 rounded-lg border border-strong bg-canvas shadow-xl p-2 space-y-2">
+                <input autoFocus id="service-tech-search" aria-label="Search technicians" type="search" value={technicianSearch} onChange={e => setTechnicianSearch(e.target.value)} placeholder="Search technicians" className="w-full min-h-11 px-3 bg-surface border border-strong rounded-lg text-base text-primary" />
+                <div className="max-h-40 overflow-y-auto space-y-1" role="group" aria-label="Preferred technician choices">
+                  <button type="button" aria-pressed={formData.requested_tech_ids.length === 0} onClick={() => { setFormData(prev => ({ ...prev, requested_tech_ids: [] })); setTechnicianPickerOpen(false); }} className="block w-full text-left rounded-md px-2 py-2 text-sm text-primary">Any available technician</button>
+                  {technicianStatus === 'loading' && <p role="status" className="p-2 text-sm text-muted">Loading technicians…</p>}
+                  {technicianStatus === 'error' && <div role="alert" className="p-2 text-sm">Unable to load technicians. <button type="button" onClick={() => setTechnicianRetry(n => n + 1)} className="underline">Retry</button></div>}
+                  {technicianStatus === 'ready' && !technicians.some(t => (t.full_name || '').toLowerCase().includes(technicianSearch.trim().toLowerCase())) && <p role="status" className="p-2 text-sm text-muted">{technicians.length ? 'No matching technicians' : 'No eligible technicians found'}</p>}
+                  {technicians.filter(t => (t.full_name || '').toLowerCase().includes(technicianSearch.trim().toLowerCase())).map(tech => <label key={tech.id} className="flex items-center gap-2 rounded-md px-2 py-2 text-sm text-primary cursor-pointer"><input type="checkbox" checked={formData.requested_tech_ids.includes(tech.id)} onChange={e => { const checked = e.target.checked; setFormData(prev => ({ ...prev, requested_tech_ids: checked ? [...new Set([...prev.requested_tech_ids, tech.id])] : prev.requested_tech_ids.filter(id => id !== tech.id) })); }} />{tech.full_name}</label>)}
+                  {formData.requested_tech_ids.filter(id => !technicians.some(t => t.id === id)).map(id => <label key={id} className="flex items-center gap-2 px-2 py-2 text-sm"><input type="checkbox" checked onChange={() => setFormData(prev => ({ ...prev, requested_tech_ids: prev.requested_tech_ids.filter(value => value !== id) }))} />Previously selected technician</label>)}
+                </div>
+                <button type="button" onClick={() => setTechnicianPickerOpen(false)} className="w-full rounded-lg border border-strong min-h-10 text-primary">Done</button>
+              </div>}
             </div>
             <fieldset className="min-w-0">
               <legend className="text-sm font-medium text-secondary mb-1">Scheduling</legend>
