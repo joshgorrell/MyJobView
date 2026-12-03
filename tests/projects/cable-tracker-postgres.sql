@@ -1,0 +1,40 @@
+\set ON_ERROR_STOP on
+begin;
+create role anon;
+create role authenticated;
+create schema auth;
+create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+create table public.profiles(id uuid primary key,organization_id uuid,is_active boolean,role text);
+create table public.proposals(id uuid primary key,organization_id uuid);
+create table public.projects(id uuid primary key,organization_id uuid,sales_order_id uuid,assigned_pm uuid);
+create table public.sales_orders(id uuid primary key,proposal_id uuid,organization_id uuid);
+create table public.products(id uuid primary key,organization_id uuid,name text,manufacturer_model_number text,sku text);
+create table public.proposal_rooms(id uuid primary key,organization_id uuid,name text);
+create table public.change_orders(sales_order_id uuid,status text,is_active boolean);
+create table public.change_order_line_items(id uuid,organization_id uuid,room_name text,install_location text);
+create table public.proposal_line_items(id uuid primary key,proposal_id uuid,organization_id uuid,quantity numeric,cable_prefix_snapshot text,is_hidden boolean,product_id uuid,room_id uuid,committed_change_order_line_id uuid,description text,sort_order integer);
+create table public.project_cable_records(project_id uuid,source_key text,ordinal integer,prefix text,sequence integer,room text,location text,model text,retired boolean default false,primary key(project_id,source_key,ordinal),unique(project_id,prefix,sequence));
+\ir ../../supabase/migrations/20261203183000_proposal_cable_numbering.sql
+\ir ../../supabase/migrations/20261203190000_cable_notes.sql
+insert into profiles values ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000010',true,'admin'),('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000020',true,'admin');
+insert into proposals values ('00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000010');
+insert into proposal_line_items(id,proposal_id,organization_id,quantity,cable_prefix_snapshot) values ('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000010',3,'DATA');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+select save_cable_note('00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000101',1,'Touchscreen');
+select save_cable_note('00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000101',3,'Retired note');
+update proposal_line_items set quantity=1;
+update proposal_line_items set quantity=3;
+do $$begin
+ if (select array_agg(sequence order by sequence) from proposal_cable_records where not retired) is distinct from array[1,4,5] then raise exception 'Identifiers reused'; end if;
+ if (select note from proposal_cable_records where sequence=1) <> 'Touchscreen' then raise exception 'Note lost'; end if;
+ if not exists(select 1 from proposal_cable_records where sequence=3 and retired and note='Retired note') then raise exception 'Retired note lost'; end if;
+ if exists(select 1 from proposal_cable_records where sequence in (4,5) and note<>'') then raise exception 'Note copied to new run'; end if;
+end$$;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
+do $$begin
+ begin
+ perform save_cable_note('00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000101',1,'Unauthorized');
+ raise exception 'Cross dealer write accepted';
+ exception when insufficient_privilege then null; end;
+end$$;
+rollback;
