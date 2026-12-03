@@ -1,3 +1,4 @@
+import { ProjectCableTracker } from '../Projects/ProjectCableTracker';
 import { loadProjectSummaries, type ProjectSummary } from '../../lib/projectOverview';
 import { useAuth } from '../../contexts/AuthContext';
 import ProjectTasksList from '../Projects/ProjectTasksList';
@@ -623,6 +624,7 @@ export function SalesOrderProjectTab({ order, onRefresh }: SalesOrderProjectTabP
 
   return (
     <div className="space-y-6">
+      {project?.id && <ProjectCableTracker key={project.id} projectId={project.id} projectName={project.name || "Project"} readOnly={!(profile?.role === "admin" || profile?.role === "manager" || profile?.id === project.assigned_pm)} />}
       {summaryError && <p role="alert" className="text-red-500 p-3">{summaryError} <button onClick={()=>loadProjectData()} className="underline min-h-11">Retry</button></p>}
       {summary && <p className="text-sm text-gray-400 px-1">Recorded field labor: {summary.fieldHours.toFixed(1)}h · Excluded labor: {summary.excludedHours.toFixed(1)}h{summary.pendingHours>0?` · ${summary.pendingHours.toFixed(1)}h awaiting time review`:''}{summary.goalHours==null?` · ${summary.budgetWarning||'No goal set'}`:''}. Labor used does not measure task completion.</p>}
 
