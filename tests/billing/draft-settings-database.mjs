@@ -394,6 +394,8 @@ await db.exec('reset role');
 await db.exec(readFileSync(new URL('../../supabase/migrations/20261202162000_billing_reminder_first_cadence.sql', import.meta.url), 'utf8'));
 const pilotContact = '00000000-0000-0000-0000-000000000081';
 const pilotInvoice = '00000000-0000-0000-0000-000000000082';
+const secondPilotInvoice = '00000000-0000-0000-0000-000000000084';
+const paidPilotInvoice = '00000000-0000-0000-0000-000000000085';
 const pilotDelivery = '00000000-0000-0000-0000-000000000083';
 await db.query("insert into contacts(id, organization_id, email) values ($1,$2,'fixture@example.test')",[pilotContact,org]);
 await db.query('insert into invoices(id, organization_id, contact_id, due_date) values ($1,$2,$3,$4::date-16)',[pilotInvoice,org,pilotContact,today]);
@@ -413,9 +415,9 @@ const pilotDependencies = {
   deliver: async (scope, message, key) => {
     attempts++;
     assert.deepEqual(scope, pilotIntent);
-    assert.deepEqual(message.invoiceIds, [pilotInvoice]);
+    assert.deepEqual([...message.invoiceIds].sort(), [pilotInvoice, secondPilotInvoice]);
     assert.equal(message.stageOffset, 15);
-    assert.equal(Number(message.amountDue),37.50,'Transport uses the current partial balance');
+    assert.equal(Number(message.amountDue),50,'Transport consolidates only current outstanding balances');
     assert.equal(key, `billing-reminder/${org}/${pilotContact}/${today}`);
     const [{ sentAt }] = (await db.query('select clock_timestamp()::text as "sentAt"')).rows;
     return { deliveryId:pilotDelivery, sentAt };
@@ -440,6 +442,11 @@ assert.equal(attempts,0,'A payment after enqueue suppresses transport');
 await db.exec('reset role');
 await db.query("update invoices set amount_due=37.50,status='partial' where id=$1",[pilotInvoice]);
 await db.exec('set role service_role');
+await db.exec('reset role');
+await db.query(`insert into invoices(id,organization_id,contact_id,due_date,amount_due,status)
+  values ($1,$3,$4,$5::date-15,12.50,'partial'), ($2,$3,$4,$5::date-15,0,'paid')`,
+  [secondPilotInvoice,paidPilotInvoice,org,pilotContact,today]);
+await db.exec('set role service_role');
 let retainedReceipt;
 await assert.rejects(deliverClaimedBillingReminder(pilotIntent,{
   ...pilotDependencies, confirm: async () => { throw new Error('Simulated history outage'); },
@@ -455,6 +462,9 @@ assert.equal(await deliverClaimedBillingReminder(pilotIntent,pilotDependencies),
 assert.equal(attempts,1);
 assert.deepEqual((await db.query(
   'select invoice_id,stage_offset from billing_reminder_confirmed_invoice_stages where delivery_id=$1',[pilotDelivery],
-)).rows,[{ invoice_id:pilotInvoice, stage_offset:15 }]);
+)).rows.sort((a,b)=>a.invoice_id.localeCompare(b.invoice_id)),[
+  { invoice_id:pilotInvoice, stage_offset:15 },
+  { invoice_id:secondPilotInvoice, stage_offset:15 },
+]);
 await db.close();
 console.log('Billing draft migration and role fixture passed');
