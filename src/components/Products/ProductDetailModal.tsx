@@ -271,9 +271,9 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-start sm:items-center justify-center z-50 p-0 sm:p-4">
-      <div className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl w-full max-w-5xl flex flex-col h-[100dvh] sm:h-[calc(100dvh-2rem)] min-h-0">
+      <div className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl w-full max-w-6xl flex flex-col h-[100dvh] sm:h-auto sm:max-h-[calc(100dvh-2rem)] min-h-0">
         {/* Header */}
-        <div className="px-3 sm:px-6 pt-3 sm:pt-4 pb-2 sm:pb-3 border-b border-gray-200 grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-2 shrink-0">
+        <div className="px-3 sm:px-6 pt-3 sm:pt-4 pb-2 sm:pb-3 border-b border-gray-200 grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-2 gap-y-1 shrink-0">
           <div className="min-w-0 flex-1">
             <h2 className="text-lg font-semibold text-gray-900 break-words">{panelData.productName}</h2>
             <ProductStatusNotice product={productStatus} />
@@ -284,12 +284,12 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
             )}
           </div>
           <div className="contents">
-            <div className="col-span-2 order-3 w-full min-w-0 sm:col-span-1 sm:w-auto sm:order-none flex gap-1 overflow-x-auto overscroll-x-contain bg-gray-100 p-1 rounded-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="col-span-full order-last w-full min-w-0 lg:col-span-1 lg:w-auto lg:order-none flex gap-1 overflow-x-auto overscroll-x-contain bg-gray-100 p-1 rounded-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {(['overview','details','instructions','accessories','history'] as const).map(tab => <button key={tab} type="button" onClick={() => { setEditError(''); setActiveTab(tab); }} aria-pressed={activeTab === tab} className={`shrink-0 px-3 py-2 text-xs font-medium rounded-lg whitespace-nowrap ${activeTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{({ overview: 'Overview', details: 'Details', instructions: 'Instructions & Tasks', accessories: accessoryCount > 0 ? `Accessories (${accessoryCount})` : 'Accessories', history: 'History' })[tab]}</button>)}
             </div>
             {canEdit && (
               <button type="button" onClick={isEditing ? cancelEditing : startEditing} disabled={savingEdits} aria-label={isEditing ? 'Cancel editing' : 'Edit product'} title="Edit product"
-                className="p-2 sm:p-3 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors">
+                className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors">
                 <Edit className="w-4 h-4" />
               </button>
             )}
@@ -300,7 +300,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         </div>
 
         {/* Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 sm:p-4 bg-gray-50/50">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 sm:p-3 bg-gray-50/50">
           {activeTab === 'overview' ? (
             <>
               <CatalogProductOverview data={isEditing && draft ? draft : panelData} editing={isEditing} onFieldChange={changeField} />
@@ -351,7 +351,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
                 </div>
               )}
               {auditInfo && (
-                <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-500">
+                <div className="mt-2 pt-2 border-t border-gray-100 flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-500">
                   <span>Created {new Date(auditInfo.createdAt).toLocaleDateString()} by {auditInfo.createdBy}</span>
                   <span>Updated {new Date(auditInfo.updatedAt).toLocaleDateString()} by {auditInfo.updatedBy}</span>
                 </div>
@@ -369,7 +369,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         </div>
 
         {/* Footer */}
-        <div className="px-3 sm:px-6 py-2 sm:pt-3 sm:pb-3 border-t border-gray-200 bg-gray-50 flex items-center justify-between shrink-0">
+        <div className="px-3 sm:px-6 py-2 border-t border-gray-200 bg-gray-50 flex items-center justify-between shrink-0">
           {editError && <p role="alert" className="text-xs text-red-600">{editError}</p>}
           {isEditing && <button onClick={() => void saveEdits()} disabled={savingEdits} className="px-4 py-2.5 rounded-lg bg-blue-600 text-white disabled:opacity-50">{savingEdits ? 'Saving...' : 'Save Product'}</button>}
           <button
