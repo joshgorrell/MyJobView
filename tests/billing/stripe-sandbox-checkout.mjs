@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {executeSandboxCheckout,verifySandboxSettlement} from '../../supabase/functions/_shared/stripe-sandbox-checkout.mjs';
+import {executeSandboxCheckout,verifySandboxSettlement,retrieveSandboxSettlement} from '../../supabase/functions/_shared/stripe-sandbox-checkout.mjs';
 const attempt={id:'a1',invoice_id:'i1',organization_id:'o1',merchant_account_id:'acct_123',amount_cents:1000,method:'card',state:'reserved',created_at:'2026-12-03T00:00:00Z'};
 const args={attempt,secret:'sk_test_fake',returnOrigin:'https://example.test',successUrl:'https://example.test/ok',cancelUrl:'https://example.test/no',now:Date.parse(attempt.created_at)+1000};
 let posts=0;
@@ -13,3 +13,28 @@ const c={id:'ch_123',livemode:false,paid:true,refunded:false,amount_refunded:0,a
 assert.equal(verifySandboxSettlement(a,s,i,c).sandbox,true);
 for(const patch of [{livemode:true},{payment_status:'unpaid'},{amount_total:999},{client_reference_id:'other'}])assert.throws(()=>verifySandboxSettlement(a,{...s,...patch},i,c));
 assert.throws(()=>verifySandboxSettlement(a,s,{...i,status:'processing'},c));assert.throws(()=>verifySandboxSettlement(a,s,i,{...c,amount_refunded:1}));
+
+const settledCharge = {...c, disputed:false, captured:true, payment_method_details:{type:'card'}};
+const readSettlement = (charge = settledCharge, account = 'acct_123') => {
+  const calls = [];
+  const responses = {'/v1/account':{id:account,charges_enabled:true},
+    '/v1/checkout/sessions/cs_test_123':s, '/v1/payment_intents/pi_123':i, '/v1/charges/ch_123':charge};
+  const result = retrieveSandboxSettlement({attempt:a,secret:'sk_test_fake',fetcher:async (url, options) => {
+    assert.equal(new URL(url).origin,'https://api.stripe.com');
+    assert.ok(options.method === undefined || options.method === 'GET');
+    const path = new URL(url).pathname;
+    calls.push(path);
+    assert.ok(Object.hasOwn(responses,path));
+    return {ok:true,json:async()=>responses[path]};
+  }});
+  return {result,calls};
+};
+const verified = readSettlement();
+assert.equal((await verified.result).paymentIntentId,'pi_123');
+assert.deepEqual(verified.calls,['/v1/account','/v1/checkout/sessions/cs_test_123','/v1/payment_intents/pi_123','/v1/charges/ch_123']);
+for (const patch of [{disputed:true},{captured:false},{payment_method_details:{type:'us_bank_account'}}]) {
+  await assert.rejects(readSettlement({...settledCharge,...patch}).result,/Settlement requires review/);
+}
+const wrongMerchant = readSettlement(settledCharge,'acct_other');
+await assert.rejects(wrongMerchant.result,/merchant account mismatch/);
+assert.deepEqual(wrongMerchant.calls,['/v1/account']);
