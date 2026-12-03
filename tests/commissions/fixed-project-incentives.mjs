@@ -104,6 +104,9 @@ try {
   const payroll=await call(admin,'SELECT public.get_compensation_payroll_review() AS data');
   assert.deepEqual(payroll[0].data.find(row=>row.id===tech2),
     {id:tech2,full_name:'Tech 2',sales_due:80,incentives:35});
+  await db.query("UPDATE public.commission_records SET amount_paid=100,status='paid' WHERE id=$1",[id(24)]);
+  const refreshed=await call(admin,'SELECT public.get_compensation_payroll_review() AS data');
+  assert.deepEqual(refreshed[0].data.find(row=>row.id===tech2),{id:tech2,full_name:'Tech 2',sales_due:0,incentives:35});
   assert.deepEqual((await call(otherAdmin,'SELECT public.get_compensation_payroll_review() AS data'))[0].data,[]);
   await assert.rejects(call(tech2,'SELECT public.get_compensation_payroll_review()'),/reviewer required/);
   console.log('PASS: approved labor, payment and quality gates, full multi-employee allocation, separate review and legacy deduplication');
