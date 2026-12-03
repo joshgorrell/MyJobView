@@ -254,6 +254,7 @@ export function DiscussionPostForm({ onSuccess }: DiscussionPostFormProps) {
         onSelect={(e) => setCursorPosition((e.target as HTMLTextAreaElement).selectionStart)}
         onClick={(e) => setCursorPosition((e.target as HTMLTextAreaElement).selectionStart)}
         onKeyUp={(e) => setCursorPosition((e.target as HTMLTextAreaElement).selectionStart)}
+        aria-label="Team message"
         placeholder="Write your message… Use @ to mention staff or # to link a contact or job."
         rows={5}
         className="w-full min-h-40 resize-y rounded-xl border border-slate-600 bg-slate-900/70 px-4 py-4 text-slate-100 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
