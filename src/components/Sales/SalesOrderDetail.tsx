@@ -124,8 +124,8 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
     const tab = new URLSearchParams(window.location.search).get('orderTab') as TabType | null;
     return tab && validTabs.includes(tab) ? tab : (initialTab ?? 'scope');
   };
-  const [productView, setProductView] = useState<'products' | 'cables'>('products');
-  useEffect(() => { setProductView('products'); }, [orderId]);
+  const [punchlistView, setPunchlistView] = useState<'tasks' | 'cables'>('tasks');
+  useEffect(() => { setPunchlistView('tasks'); }, [orderId]);
   const [activeTab, setActiveTabState] = useState<TabType>(getTabFromUrl);
   const setActiveTab = useCallback((tab: TabType) => {
     setActiveTabState(tab);
@@ -572,17 +572,19 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
         {activeTab === 'scope' && (
           <SalesOrderScopeTab order={order} onRefresh={loadChangeOrders} changeOrders={changeOrders} />
         )}
-        {activeTab === 'tasks' && order.project?.id && <div className="p-4"><ProjectTasksList projectId={order.project.id} canEdit/></div>}
+        {activeTab === 'tasks' && order.project?.id && (
+          <div className="space-y-3">
+            {order.project?.id && <div role="group" aria-label="Punchlist view" className="flex gap-1 p-2">
+              {(['tasks','cables'] as const).map(view => <button key={view} type="button" aria-pressed={punchlistView===view} onClick={()=>setPunchlistView(view)} className={`rounded-lg px-3 py-2 text-sm font-medium ${punchlistView===view?'bg-elevated text-primary':'text-muted'}`}>{view==='tasks'?'Tasks':'Cable Tracker'}</button>)}
+            </div>}
+            {punchlistView==='cables' && order.project?.id ? <ProjectCableTracker projectId={order.project.id} projectName={order.project.name || 'Project'} /> : <div className="p-4"><ProjectTasksList projectId={order.project.id} canEdit/></div>}
+          </div>
+        )}
         {activeTab === 'primary_scope' && (
           <SalesOrderPrimaryScopeTab order={order} />
         )}
         {activeTab === 'products' && (
-          <div className="space-y-3">
-            {order.project?.id && <div role="group" aria-label="Products view" className="flex gap-1 p-2">
-              {(['products','cables'] as const).map(view => <button key={view} type="button" aria-pressed={productView===view} onClick={()=>setProductView(view)} className={`rounded-lg px-3 py-2 text-sm font-medium ${productView===view?'bg-elevated text-primary':'text-muted'}`}>{view==='products'?'Products':'Cable Tracker'}</button>)}
-            </div>}
-            {productView==='cables' && order.project?.id ? <ProjectCableTracker projectId={order.project.id} projectName={order.project.name || 'Project'} /> : <SalesOrderProductsTab order={order} />}
-          </div>
+          <SalesOrderProductsTab order={order} />
         )}
         {activeTab === 'billing' && (
           <SalesOrderBillingTab
