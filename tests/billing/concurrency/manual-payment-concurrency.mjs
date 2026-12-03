@@ -189,3 +189,14 @@ await sql("set mjv.isolated_payment_test_database='on'; "+laterInsert);
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(30)}'`)),60);
 await sql(`set mjv.isolated_payment_test_database='on'; delete from payments where id='${laterPayment}';`);
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(30)}'`)),100);
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261203220000_atomic_sandbox_refund_webhook.sql',import.meta.url),'utf8'));
+const atomicRefund=(refund,cents)=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role service_role; select reconcile_sandbox_stripe_refund('${org}','acct_test','pi_test32','${refund}',${cents});`);
+await sql(`create function fixture_refund_failure() returns trigger language plpgsql as $$begin if new.id='${id(32)}' and new.amount_due>0 then raise exception 'fixture refund failure'; end if; return new; end$$; create trigger fixture_refund_failure after update on invoices for each row execute function fixture_refund_failure();`);
+await assert.rejects(atomicRefund('re_atomic',2500),/fixture refund failure/);
+assert.equal(await sql("select count(*) from stripe_payment_refund_evidence where refund_id='re_atomic'"),'0');
+assert.equal(await sql(`select count(*) from sandbox_stripe_refund_postings where payment_id='${untouchedPayment}'`),'0');
+await sql('drop trigger fixture_refund_failure on invoices');
+const atomicReplay=await Promise.all([atomicRefund('re_atomic',2500),atomicRefund('re_atomic',2500)]);
+assert.equal(atomicReplay[0],atomicReplay[1]);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(32)}'`)),25);
