@@ -15,7 +15,9 @@ Deno.serve(async(req:Request)=>{
  if(error||!binding)return reply(404);
  let event,normalized;
  try{
- ({event,normalized}=await authenticateStripeInvoiceWebhook(req,binding));
+ const {data:previous,error:prevError}=await db.rpc('read_previous_stripe_invoice_webhook',{p_endpoint:endpoint});
+ if(prevError)return reply(503);
+ ({event,normalized}=await authenticateStripeInvoiceWebhook(req,{...binding,previous_signing_secret:previous}));
  }catch{return reply(400);}
  if(!normalized)return reply(204);
  const {error:ie}=await db.from('stripe_invoice_event_inbox').upsert({organization_id:binding.organization_id,merchant_account_id:binding.merchant_account_id,event_id:normalized.eventId,kind:normalized.kind,payment_intent_id:normalized.intentId,session_id:normalized.sessionId},{onConflict:'organization_id,merchant_account_id,event_id',ignoreDuplicates:true});
