@@ -130,3 +130,18 @@ assert.equal(await readCheckoutSecret(id(99)),'absent');
 await assert.rejects(readCheckoutSecret(org,'authenticated'),/permission denied/);
 await sql(`update invoice_checkout_attempts set state='review' where id='${checkoutId}'`);
 assert.equal(await readCheckoutSecret(org),'absent');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261203192000_stripe_refund_reconciliation.sql',import.meta.url),'utf8'));
+const refundEvidence=(refund,cents,tenant=org,merchant='acct_test',enabled=true,role='service_role')=>sql(`set statement_timeout='15s'; ${enabled?"set mjv.isolated_payment_test_database='on';":""} set role ${role}; select record_sandbox_stripe_refund_evidence('${tenant}','${merchant}','pi_test30','${refund}',${cents});`);
+await assert.rejects(refundEvidence('re_first',2500,org,'acct_test',false),/Sandbox ledger disabled/);
+await assert.rejects(refundEvidence('re_first',2500,id(99)),/no rows/);
+await assert.rejects(refundEvidence('re_first',2500,org,'acct_other'),/no rows/);
+await assert.rejects(refundEvidence('re_first',2500,org,'acct_test',true,'authenticated'),/permission denied/);
+const refunds=await Promise.all([refundEvidence('re_first',2500),refundEvidence('re_first',2500)]);
+assert.equal(refunds[0],refunds[1]);
+await assert.rejects(refundEvidence('re_first',2600),/Refund evidence mismatch/);
+await assert.rejects(refundEvidence('re_second',7501),/Refund exceeds payment/);
+await refundEvidence('re_second',7500);
+assert.equal(await sql('select sum(amount_cents) from stripe_payment_refund_evidence'),'10000');
+assert.equal(await sql(`select status from invoices where id='${id(30)}'`),'paid');
+console.log('Refund evidence concurrency and isolation passed');
