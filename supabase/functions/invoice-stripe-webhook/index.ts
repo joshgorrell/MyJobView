@@ -1,5 +1,5 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
-import {verifyStripeInvoiceEvent,classifyStripeInvoiceEvent} from '../_shared/stripe-invoice-events.mjs';
+import {authenticateStripeInvoiceWebhook} from '../_shared/stripe-invoice-events.mjs';
 import {retrieveSandboxSettlement} from '../_shared/stripe-sandbox-checkout.mjs';
 Deno.serve(async(req:Request)=>{
  const reply=(status:number)=>new Response(null,{status});
@@ -13,9 +13,7 @@ Deno.serve(async(req:Request)=>{
  if(error||!binding)return reply(404);
  let event,normalized;
  try{
- event=await verifyStripeInvoiceEvent({raw:await req.text(),signature:req.headers.get('stripe-signature'),secret:binding.signing_secret});
- if(event.account&&event.account!==binding.merchant_account_id)return reply(400);
- normalized=classifyStripeInvoiceEvent(event);
+ ({event,normalized}=await authenticateStripeInvoiceWebhook(req,binding));
  }catch{return reply(400);}
  if(!normalized)return reply(204);
  const {error:ie}=await db.from('stripe_invoice_event_inbox').upsert({organization_id:binding.organization_id,merchant_account_id:binding.merchant_account_id,event_id:normalized.eventId,kind:normalized.kind,payment_intent_id:normalized.intentId,session_id:normalized.sessionId},{onConflict:'organization_id,merchant_account_id,event_id',ignoreDuplicates:true});
