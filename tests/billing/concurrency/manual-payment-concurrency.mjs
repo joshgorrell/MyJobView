@@ -165,3 +165,15 @@ await assert.rejects(previewRefund(org,fullyRefundedPayment,'authenticated'),/pe
 await sql(`update payments set convenience_fee_amount=5 where id='${untouchedPayment}'`);
 assert.equal(await previewRefund(org,untouchedPayment),'10000|0||t');
 await sql(`update payments set convenience_fee_amount=0 where id='${untouchedPayment}'`);
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261203210000_sandbox_refund_balance.sql',import.meta.url),'utf8'));
+const applyRefund=(tenant,payment,enabled=true,role='service_role')=>sql(`set statement_timeout='15s'; ${enabled?"set mjv.isolated_payment_test_database='on';":""} set role ${role}; select apply_sandbox_stripe_refund_balance('${tenant}','${payment}');`);
+await assert.rejects(applyRefund(org,fullyRefundedPayment,false),/Sandbox ledger disabled/);
+await assert.rejects(applyRefund(id(99),fullyRefundedPayment),/no rows/);
+await assert.rejects(applyRefund(org,fullyRefundedPayment,true,'authenticated'),/permission denied/);
+const posted=await Promise.all([applyRefund(org,fullyRefundedPayment),applyRefund(org,fullyRefundedPayment)]);
+assert.equal(Number(posted[0]),0);assert.equal(Number(posted[1]),0);
+assert.equal(await sql(`select status from invoices where id='${id(30)}'`),'submitted');
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(30)}'`)),100);
+assert.equal(Number(await sql(`select amount from payments where id='${fullyRefundedPayment}'`)),100);
+assert.equal(Number(await applyRefund(org,untouchedPayment)),100);
