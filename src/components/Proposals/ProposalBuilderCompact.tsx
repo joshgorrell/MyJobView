@@ -5118,7 +5118,7 @@ lineTotal: (
       )}
 
       {addedLaborChoice&&<LaborRemovalChoice onChoose={addedLaborChoice} onCancel={()=>setAddedLaborChoice(null)}/>}
-      {showCableTracker && !isCoMode && <Suspense fallback={null}><ProposalCableTracker proposalId={proposalId} lines={rooms.flatMap(r=>r.line_items.map(li=>({id:li.id,description:li.description,room:r.name})))} onClose={()=>setShowCableTracker(false)}/></Suspense>}
+      {showCableTracker && !isCoMode && <Suspense fallback={null}><ProposalCableTracker proposalId={proposalId} lines={rooms.flatMap(r=>r.line_items.map(li=>({id:li.id,description:li.products?.manufacturer_model_number || li.products?.sku || li.description,room:r.name})))} onClose={()=>setShowCableTracker(false)}/></Suspense>}
       {showTasksPanel && (
         <Suspense fallback={null}><ProposalTasksPanel
           proposalId={proposalId}
