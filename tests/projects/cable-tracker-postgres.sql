@@ -16,6 +16,7 @@ create table public.proposal_line_items(id uuid primary key,proposal_id uuid,org
 create table public.project_cable_records(project_id uuid,source_key text,ordinal integer,prefix text,sequence integer,room text,location text,model text,retired boolean default false,primary key(project_id,source_key,ordinal),unique(project_id,prefix,sequence));
 \ir ../../supabase/migrations/20261203183000_proposal_cable_numbering.sql
 \ir ../../supabase/migrations/20261203190000_cable_notes.sql
+\ir ../../supabase/migrations/20261203200000_cable_tracker_auto_sync.sql
 insert into profiles values ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000010',true,'admin'),('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000020',true,'admin');
 insert into proposals values ('00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000010');
 insert into proposal_line_items(id,proposal_id,organization_id,quantity,cable_prefix_snapshot) values ('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000010',3,'DATA');
@@ -43,7 +44,7 @@ insert into proposal_rooms values ('00000000-0000-0000-0000-000000000202','00000
 update proposal_line_items set product_id='00000000-0000-0000-0000-000000000201',room_id='00000000-0000-0000-0000-000000000202';
 insert into sales_orders values ('00000000-0000-0000-0000-000000000301','00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000010');
 insert into projects values ('00000000-0000-0000-0000-000000000302','00000000-0000-0000-0000-000000000010','00000000-0000-0000-0000-000000000301','00000000-0000-0000-0000-000000000001');
-select generate_project_cables('00000000-0000-0000-0000-000000000302');
+set constraints sync_cables_on_project_link immediate;
 do $check$begin
  if (select array_agg(sequence order by sequence) from project_cable_records where not retired) is distinct from array[1,4,5] then raise exception 'Handoff changed labels'; end if;
  if not exists(select 1 from project_cable_notes('00000000-0000-0000-0000-000000000302') where ordinal=1 and note='Touchscreen') then raise exception 'Handoff lost note'; end if;
@@ -61,7 +62,10 @@ end$check$;
 -- Simulate the committed proposal-line mutation produced by the existing change-order writer.
 update proposal_line_items set quantity=4;
 update change_orders set is_active=false;
-select generate_project_cables('00000000-0000-0000-0000-000000000302');
+set constraints sync_cables_on_committed_change immediate;
+do $auto$begin
+ if (select array_agg(sequence order by sequence) from project_cable_records where not retired) is distinct from array[1,4,5,6] then raise exception 'Automatic change synchronization failed'; end if;
+end$auto$;
 select generate_project_cables('00000000-0000-0000-0000-000000000302');
 do $check$begin
  if (select array_agg(sequence order by sequence) from project_cable_records where not retired) is distinct from array[1,4,5,6] then raise exception 'Committed change duplicated or renumbered cables'; end if;
