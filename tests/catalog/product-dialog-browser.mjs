@@ -30,7 +30,7 @@ for(const width of [320,390,768,1440]) {
  await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?product');
  await productPage.getByRole('heading',{name:'QN85Q8F',exact:true}).waitFor();
  const dialog=productPage.getByRole('dialog',{name:'QN85Q8F'});
- const geometry=async()=>Promise.all([dialog.boundingBox(),dialog.getByRole('heading',{name:'QN85Q8F',exact:true}).boundingBox(),dialog.getByRole('button',{name:'Overview',exact:true}).boundingBox(),dialog.getByRole('button',{name:'Close',exact:true}).boundingBox(),dialog.locator('[data-product-tab-content]').boundingBox()]);
+ const geometry=async()=>Promise.all([dialog.boundingBox(),dialog.getByRole('heading',{name:'QN85Q8F',exact:true}).boundingBox(),dialog.getByRole('button',{name:'Overview',exact:true}).locator('..').boundingBox(),dialog.getByRole('button',{name:'Close',exact:true}).boundingBox(),dialog.locator('[data-product-tab-content]').boundingBox()]);
  const initial=await geometry();
  for(const tab of ['Details','Instructions & Tasks','Accessories','History','Overview']){
   await dialog.getByRole('button',{name:tab==='Accessories'?/^Accessories/:tab,exact:tab!=='Accessories'}).click();

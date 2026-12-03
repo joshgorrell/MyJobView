@@ -646,7 +646,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       if (data) {
         if (!profile?.organization_id) throw new Error('Dealer context unavailable');
         const [existing,tasks,accessories]=await Promise.all([
-          supabase.from('products').select('manufacturer_model_number,sku').eq('organization_id',profile.organization_id).ilike('manufacturer_model_number', (data.manufacturer_model_number || data.sku || 'Product').replace(/[%_]/g, char => String.fromCharCode(92) + char)+'-COPY%'),
+          supabase.from('products').select('manufacturer_model_number,sku').eq('organization_id',profile.organization_id).ilike('manufacturer_model_number', (data.manufacturer_model_number || data.sku || 'Product').replace(/[%_]/g, (char: string) => String.fromCharCode(92) + char)+'-COPY%'),
           supabase.from('catalog_item_default_tasks').select('title,description,labor_phase_id,sort_order').eq('product_id',duplicateFromId),
           supabase.from('product_accessories').select('accessory_product_id,quantity,is_default_selected,sort_order,unit_price_override,labor_hours_override,labor_rate_override').eq('parent_product_id',duplicateFromId).eq('organization_id',profile.organization_id)
         ]);
