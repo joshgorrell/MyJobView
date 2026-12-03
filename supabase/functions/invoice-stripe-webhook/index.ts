@@ -29,7 +29,7 @@ Deno.serve(async(req:Request)=>{
    const {data:secret,error:se}=await db.rpc('read_sandbox_refund_secret',{p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:normalized.intentId});
    if(se||!secret)return reply(503);
    const evidence=await retrieveStripeRefundEvidence({payment,refundId:refund.id,secret});
-   const {error:re}=await db.rpc('record_sandbox_stripe_refund_evidence',{p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:evidence.paymentIntentId,p_refund:evidence.refundId,p_cents:evidence.amountCents});
+   const {error:re}=await db.rpc(Deno.env.get('INVOICE_SANDBOX_REFUND_POSTING_ENABLED')==='true'?'reconcile_sandbox_stripe_refund':'record_sandbox_stripe_refund_evidence',{p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:evidence.paymentIntentId,p_refund:evidence.refundId,p_cents:evidence.amountCents});
    return reply(re?503:204);
   }catch{return reply(503);}
  }
