@@ -16,23 +16,24 @@ try {
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
       $$SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     GRANT USAGE ON SCHEMA auth TO authenticated;
-    CREATE TABLE public.organizations(id uuid PRIMARY KEY);
+    CREATE TABLE public.organizations(id uuid PRIMARY KEY,timezone text DEFAULT 'UTC');
     CREATE TABLE public.profiles(id uuid PRIMARY KEY, organization_id uuid, role text, is_active boolean, contact_id uuid, full_name text);
     CREATE TABLE public.sales_orders(id uuid PRIMARY KEY, organization_id uuid, sales_rep_id uuid, created_by uuid,
       pm_allocation_percentage numeric, total_estimated_labor_hours numeric, pm_labor_allocation_hours numeric,
-      field_labor_target_hours numeric);
+      field_labor_target_hours numeric, booked_at timestamptz, contract_total numeric, status text DEFAULT 'active');
     CREATE TABLE public.projects(id uuid PRIMARY KEY, organization_id uuid, sales_order_id uuid, assigned_pm uuid, salesperson_id uuid);
     CREATE TABLE public.invoices(id uuid PRIMARY KEY, organization_id uuid, project_id uuid, total numeric,
-      amount_paid numeric, subtotal numeric, fee numeric, status text NOT NULL DEFAULT 'submitted');
+      amount_paid numeric, subtotal numeric, fee numeric, status text NOT NULL DEFAULT 'submitted', sales_order_id uuid);
     CREATE TABLE public.payments(id uuid PRIMARY KEY, organization_id uuid, invoice_id uuid);
     CREATE TABLE public.commission_records(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), organization_id uuid, employee_id uuid,
       project_id uuid, invoice_id uuid, role_type text, basis_type text, basis_amount numeric, commission_rate numeric,
       total_potential_commission numeric, amount_collected numeric, amount_earned numeric, amount_paid numeric,
       status text, approval_status text DEFAULT 'pending_approval', created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
     CREATE TABLE public.company_commission_settings(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), organization_id uuid,
-      commission_basis text, default_sales_projects_rate numeric, default_pm_rate numeric, updated_at timestamptz DEFAULT now());
+      commission_basis text, default_sales_projects_rate numeric, default_pm_rate numeric, default_service_sales_rate numeric DEFAULT 3, updated_at timestamptz DEFAULT now());
     CREATE TABLE public.employee_commission_config(employee_id uuid PRIMARY KEY, organization_id uuid,
-      eligible_for_commissions boolean, custom_sales_projects_rate numeric, custom_pm_rate numeric);
+      eligible_for_commissions boolean, custom_sales_projects_rate numeric, custom_pm_rate numeric, custom_service_sales_rate numeric);
+    CREATE TABLE public.invoice_staff_assignments(invoice_id uuid PRIMARY KEY, invoice_kind text, sales_rep_id uuid);
     CREATE TABLE public.compensation_program_drafts(organization_id uuid);
     GRANT INSERT,UPDATE ON public.compensation_program_drafts TO authenticated;
     CREATE TABLE public.test_tune_bonus_calculations(id uuid PRIMARY KEY, organization_id uuid, sales_order_id uuid,
@@ -49,9 +50,9 @@ try {
     ($2,$7,'admin',true,NULL,'Other admin'),($3,$6,'sales',true,NULL,'Salesperson'),
     ($4,$6,'tech',true,NULL,'Project manager'),($5,$7,'sales',true,NULL,'Foreign rep')`,
     [admin,otherAdmin,employee,pm,foreignRep,dealer,foreign]);
-  await db.query('INSERT INTO public.sales_orders VALUES ($1,$2,$3,$3,5,100,5,95)',[existingOrder,dealer,employee]);
+  await db.query('INSERT INTO public.sales_orders(id,organization_id,sales_rep_id,created_by,pm_allocation_percentage,total_estimated_labor_hours,pm_labor_allocation_hours,field_labor_target_hours) VALUES ($1,$2,$3,$3,5,100,5,95)',[existingOrder,dealer,employee]);
   await db.query('INSERT INTO public.projects VALUES ($1,$2,$3,$4,$5)',[oldProject,dealer,existingOrder,pm,employee]);
-  await db.query('INSERT INTO public.invoices VALUES ($1,$2,$3,1100,1100,1025,25)',[oldInvoice,dealer,oldProject]);
+  await db.query('INSERT INTO public.invoices(id,organization_id,project_id,total,amount_paid,subtotal,fee) VALUES ($1,$2,$3,1100,1100,1025,25)',[oldInvoice,dealer,oldProject]);
   await db.query(`INSERT INTO public.commission_records(organization_id,employee_id,project_id,invoice_id,role_type,basis_type,
     basis_amount,commission_rate,total_potential_commission,amount_collected,amount_earned,amount_paid,status,approval_status)
     VALUES($1,$2,$3,$4,'sales_projects','gross',1000,6,60,1100,60,60,'paid','approved')`,[dealer,employee,oldProject,oldInvoice]);
@@ -90,7 +91,7 @@ try {
   assert.equal(Number((await db.query('SELECT pm_allocation_percentage FROM public.sales_orders WHERE id=$1',[existingOrder])).rows[0].pm_allocation_percentage),5);
   await db.query('INSERT INTO public.projects VALUES ($1,$2,$3,$4,$5)',[project,dealer,order,pm,employee]);
   await db.query("INSERT INTO public.company_commission_settings(organization_id,commission_basis,default_sales_projects_rate,default_pm_rate) VALUES($1,'gross',6,2),($2,'gross',45,45)",[dealer,foreign]);
-  const postInvoice = (invoiceId,projectId=project) => db.query('INSERT INTO public.invoices SELECT $1,$2,$3,1100,550,1025,25',[invoiceId,dealer,projectId]);
+  const postInvoice = (invoiceId,projectId=project) => db.query('INSERT INTO public.invoices(id,organization_id,project_id,total,amount_paid,subtotal,fee) VALUES($1,$2,$3,1100,550,1025,25)',[invoiceId,dealer,projectId]);
   await postInvoice(id(21));
   assert.equal((await db.query('SELECT count(*)::int AS n FROM public.commission_records')).rows[0].n,1);
   const addBonus = bonusId => db.query(`INSERT INTO public.test_tune_bonus_calculations
@@ -104,7 +105,7 @@ try {
   await assert.rejects(as(admin,'SELECT public.set_project_pm_allowance($1,0,$2,5)',[existingOrder,'Paid project']),/locked/);
   await save(admin,true,true,1200,1);
 
-  await db.query("INSERT INTO public.invoices VALUES($1,$2,$3,1100,550,1025,25,'draft')",[invoice,dealer,project]);
+  await db.query("INSERT INTO public.invoices(id,organization_id,project_id,total,amount_paid,subtotal,fee,status) VALUES($1,$2,$3,1100,550,1025,25,'draft')",[invoice,dealer,project]);
   assert.equal((await db.query('SELECT id FROM public.commission_records WHERE invoice_id=$1',[invoice])).rows.length,0);
   await db.query("UPDATE public.invoices SET status='submitted' WHERE id=$1",[invoice]);
   await db.query("UPDATE public.invoices SET status='sent' WHERE id=$1",[invoice]);
@@ -133,6 +134,54 @@ try {
   assert.ok((await earns(admin)).some(row => row.program==='project_incentive' && row.status==='paid'));
   await assert.rejects(as(employee,'SELECT public.get_compensation_earnings($1)',[pm]),/Employee access/);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM public.compensation_program_audit')).rows[0].n,4);
+  await apply('20261203140000_compensation_program_sales_qualification.sql');
+  const [boundaries]=(await db.query(`SELECT
+    private.compensation_month_end($1,'2026-07-01 00:00Z') AS june,
+    private.compensation_fiscal_start('2026-06-30') AS prior_fiscal,
+    private.compensation_fiscal_start('2026-07-31') AS current_fiscal`,[dealer])).rows;
+  assert.equal(new Date(boundaries.june).toISOString().slice(0,10),'2026-06-30');
+  assert.equal(new Date(boundaries.prior_fiscal).toISOString().slice(0,10),'2025-07-01');
+  assert.equal(new Date(boundaries.current_fiscal).toISOString().slice(0,10),'2026-07-01');
+
+  const getGoal = async (actor,target) => (await as(actor,'SELECT public.get_sales_qualification($1) AS data',[target]))[0].data;
+  const pre = await getGoal(admin,employee);
+  assert.equal(pre.goal,null);
+  await db.query("UPDATE public.sales_orders SET booked_at=$1::date,contract_total=15000 WHERE id=$2",[pre.fiscalStart,order]);
+  await db.query("UPDATE public.sales_orders SET booked_at=($1::date+1),contract_total=90000 WHERE id=$2",[pre.period,existingOrder]);
+  const makeStandalone = async (invoiceId,kind,rep=employee) => {
+    await db.query(`INSERT INTO public.invoices(id,organization_id,total,amount_paid,subtotal,fee,status)
+      VALUES($1,$2,1100,550,1025,25,'draft')`,[invoiceId,dealer]);
+    await db.query('INSERT INTO public.invoice_staff_assignments VALUES($1,$2,$3)',[invoiceId,kind,rep]);
+    await db.query("UPDATE public.invoices SET status='submitted' WHERE id=$1",[invoiceId]);
+    return (await db.query('SELECT * FROM public.commission_records WHERE invoice_id=$1',[invoiceId])).rows;
+  };
+  assert.deepEqual(await makeStandalone(id(31),'service'),[]);
+  assert.deepEqual(await makeStandalone(id(32),'retail'),[]);
+  assert.deepEqual(await makeStandalone(id(33),'retail',foreignRep),[]);
+  await assert.rejects(as(otherAdmin,'SELECT public.save_service_sales_goal($1,$2,20000)',[employee,pre.period]),/employee access/);
+  await assert.rejects(as(admin,'SELECT public.save_service_sales_goal($1,$2,0)',[employee,pre.period]),/positive goal/);
+  await as(admin,'SELECT public.save_service_sales_goal($1,$2,20000)',[employee,pre.period]);
+  await assert.rejects(as(admin,'SELECT public.save_service_sales_goal($1,$2,25000)',[employee,pre.period]),/duplicate key/);
+  const qualification = await getGoal(employee,employee);
+  assert.equal(qualification.booked,15000);
+  assert.equal(qualification.goal,20000);
+  await db.query('UPDATE public.sales_orders SET contract_total=5 WHERE id=$1',[order]);
+  assert.equal((await getGoal(admin,employee)).booked,15000,'approved bookings are snapshotted');
+  const [service] = await makeStandalone(id(34),'service');
+  assert.equal(service.role_type,'service_sales');
+  assert.equal(Number(service.commission_rate),2.25);
+  assert.equal(Number(service.basis_amount),1000);
+  assert.equal(Number(service.amount_earned),11.25);
+  assert.equal(Number(service.service_qualification_booked),15000);
+  await as(admin,'SELECT public.save_compensation_retail_rate(6,NULL)');
+  const [retail] = await makeStandalone(id(35),'retail');
+  assert.equal(retail.standalone_invoice_kind,'retail');
+  assert.equal(Number(retail.amount_earned),30);
+  await as(admin,'SELECT public.save_compensation_retail_rate(7,6)');
+  assert.equal(Number((await db.query('SELECT commission_rate FROM public.commission_records WHERE invoice_id=$1',[id(35)])).rows[0].commission_rate),6);
+  await save(admin,false,true,1200,4);
+  assert.deepEqual(await makeStandalone(id(36),'retail'),[]);
+  console.log('PASS: fiscal boundary, approved service qualification, net retail and service accrual, and historical rate integrity');
   console.log('PASS: current settings, tenant-specific rates, payment and history integrity, PM overrides, bonus deduplication, and employee earnings');
 } finally {
   await db.close();
