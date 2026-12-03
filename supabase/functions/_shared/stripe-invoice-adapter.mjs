@@ -7,7 +7,7 @@ export async function verifyStripeMerchant({secret,environment,expectedMerchantA
  const account=await response.json();
  if (!account || typeof account.id !== 'string' || !/^acct_[A-Za-z0-9]+$/.test(account.id)||account.charges_enabled!==true) throw new Error('Stripe merchant not charge enabled');
  if (expectedMerchantAccountId !== undefined && account.id !== expectedMerchantAccountId) throw new Error('Stripe merchant account mismatch');
- return {merchantAccountId:account.id,environment,chargesEnabled:true,payoutsEnabled:account.payouts_enabled===true};
+ return {merchantAccountId:account.id,environment,chargesEnabled:true,payoutsEnabled:account.payouts_enabled===true,cardCapabilityActive:account.capabilities?.card_payments==='active'};
 }
 export function buildStripeInvoiceCheckout({invoiceId,organizationId,amountCents,currency,attemptId,successUrl,cancelUrl,method}) {
  if (![invoiceId,organizationId,attemptId].every(v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(v)) || !Number.isSafeInteger(amountCents)||amountCents<=0||currency!=='usd'||!['card','ach'].includes(method)) throw new Error('Invalid invoice checkout');

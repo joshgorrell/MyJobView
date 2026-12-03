@@ -23,3 +23,9 @@ await assert.rejects(verifyStripeMerchant({ secret: 'sk_test_fake', environment:
   expectedMerchantAccountId: 'acct_other', fetcher }), /merchant account mismatch/);
 assert.equal((await verifyStripeMerchant({ secret: 'sk_test_fake', environment: 'sandbox',
   expectedMerchantAccountId: 'acct_123', fetcher })).merchantAccountId, 'acct_123');
+
+for (const [capabilities, expected] of [[{card_payments:'active'},true],[{card_payments:'pending'},false],[undefined,false]]) {
+  const merchant = await verifyStripeMerchant({secret:'sk_test_fake',environment:'sandbox',
+    fetcher:async()=>({ok:true,json:async()=>({id:'acct_123',charges_enabled:true,capabilities})})});
+  assert.equal(merchant.cardCapabilityActive,expected);
+}
