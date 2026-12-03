@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {retrieveStripeAchReturn} from '../../supabase/functions/_shared/stripe-ach-return-evidence.mjs';
+const payment={payment_processor:'stripe',provider_environment:'sandbox',payment_method:'ach',stripe_payment_intent_id:'pi_test',provider_merchant_account_id:'acct_test',amount:100};
+const dispute={id:'dp_test',status:'lost',currency:'usd',payment_intent:'pi_test',charge:'ch_test',amount:10000};
+const charge={id:'ch_test',payment_intent:'pi_test',livemode:false,currency:'usd',payment_method_details:{type:'us_bank_account'},disputed:true,amount:10000};
+const run=(d={},c={},p={})=>retrieveStripeAchReturn({payment:{...payment,...p},disputeId:'dp_test',secret:'sk_test_fixture',fetcher:async(url,options)=>{assert.equal(options.method,'GET');return new Response(JSON.stringify(url.endsWith('/account')?{id:'acct_test',charges_enabled:true}:url.includes('/disputes/')?{...dispute,...d}:{...charge,...c}));}});
+assert.equal((await run()).amountCents,10000);
+for(const d of [{status:'needs_response'},{status:'won'},{payment_intent:'pi_other'},{amount:10001}])await assert.rejects(run(d));
+for(const c of [{livemode:true},{disputed:false},{payment_method_details:{type:'card'}}])await assert.rejects(run({},c));
+await assert.rejects(run({},{},{provider_environment:'production'}));
