@@ -1,8 +1,10 @@
 import {useEffect,useState} from 'react';
 import {supabase} from '../../lib/supabase';
 import {wireSheetHtml,averyHtml,type AveryTemplate,type CablePrintRow} from '../../lib/cableTrackerPrint';
+import {CableNoteInput} from './CableNoteInput';
+type ProjectCableRow=CablePrintRow & {sourceKey:string;ordinal:number;proposalId?:string};
 export function ProjectCableTracker({projectId,projectName,readOnly=false}:{projectId:string;projectName:string;readOnly?:boolean}){
- const [rows,setRows]=useState<CablePrintRow[]>([]);
+ const [rows,setRows]=useState<ProjectCableRow[]>([]);
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(true);
  const [revision,setRevision]=useState(0);
@@ -10,11 +12,14 @@ export function ProjectCableTracker({projectId,projectName,readOnly=false}:{proj
  const [template,setTemplate]=useState<AveryTemplate>('5160');
  useEffect(()=>{
   let active=true;setRows([]);setError('');setLoading(true);
-  supabase.from('project_cable_records').select('prefix,sequence,room,location,model').eq('project_id',projectId).eq('retired',false).order('prefix').order('sequence').then(({data,error})=>{
-   if(!active)return;
-   if(error)setError('Cable list unavailable.');else setRows((data||[]).map(row=>({label:row.prefix+'-'+String(row.sequence).padStart(3,'0'),room:row.room,location:row.location,model:row.model})));
-   setLoading(false);
-  });
+  async function load(){try{
+   const records:any[]=[];const notes:any[]=[];
+   for(let offset=0;;offset+=500){const {data,error}=await supabase.from('project_cable_records').select('source_key,ordinal,prefix,sequence,room,location,model').eq('project_id',projectId).eq('retired',false).order('prefix').order('sequence').range(offset,offset+499);if(error)throw error;records.push(...(data||[]));if(!data||data.length<500)break;}
+   for(let offset=0;;offset+=500){const {data,error}=await supabase.rpc('project_cable_notes',{p_project_id:projectId}).order('source_key').order('ordinal').range(offset,offset+499);if(error)throw error;notes.push(...(data||[]));if(!data||data.length<500)break;}
+   const byKey=new Map(notes.map(n=>[n.source_key+':'+n.ordinal,n]));
+   if(active)setRows(records.map(row=>{const n=byKey.get(row.source_key+':'+row.ordinal);return {label:row.prefix+'-'+String(row.sequence).padStart(3,'0'),room:row.room,location:row.location,model:row.model,sourceKey:row.source_key,ordinal:row.ordinal,proposalId:n?.proposal_id,note:n?.note||''};}));
+  }catch(e){if(active)setError((e as {message?:string}).message||'Cable list unavailable.');}finally{if(active)setLoading(false);}}
+  void load();
   return()=>{active=false};
  },[projectId,revision]);
  async function generate(){setGenerating(true);setError('');try{const {error}=await supabase.rpc('generate_project_cables',{p_project_id:projectId});if(error)throw error;setRevision(v=>v+1);}catch(e){setError((e as {message?:string}).message||'Cable generation failed.');}finally{setGenerating(false);}}
@@ -30,7 +35,7 @@ export function ProjectCableTracker({projectId,projectName,readOnly=false}:{proj
  <div className="flex flex-wrap gap-2"><button type="button" onClick={()=>print(wireSheetHtml(rows,projectName))}>Print Pre-Wire Sheet</button>
  <select aria-label="Avery template" value={template} onChange={e=>setTemplate(e.target.value as AveryTemplate)}>{['5160','5167','5161','5163'].map(t=><option key={t}>{t}</option>)}</select>
  <button type="button" onClick={()=>print(averyHtml(rows,template))}>Print Avery Labels</button></div>
- <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th>Wire Label</th><th>Room</th><th>Location</th><th>Wire / Model</th></tr></thead><tbody>{rows.map(row=><tr key={row.label}><td>{row.label}</td><td>{row.room}</td><td>{row.location}</td><td>{row.model}</td></tr>)}</tbody></table></div>
+ <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th>Wire Label</th><th>Room</th><th>Wire / Model</th><th className="w-[40%]">Note</th></tr></thead><tbody>{rows.map(row=><tr key={row.label}><td>{row.label}</td><td>{row.room}</td><td>{row.model}</td><td>{!readOnly&&row.proposalId?<CableNoteInput proposalId={row.proposalId} sourceKey={row.sourceKey} ordinal={row.ordinal} label={row.label} note={row.note||''} onSaved={note=>setRows(old=>old.map(c=>c.label===row.label?{...c,note}:c))}/>:row.note}</td></tr>)}</tbody></table></div>
  </>}
  </section>;
 }
