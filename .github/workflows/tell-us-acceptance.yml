@@ -1,0 +1,19 @@
+name: Tell Us acceptance
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  behavior:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno test --no-prompt supabase/functions/_shared/tell-us-review-fix_test.ts supabase/functions/_shared/tell-us-review-plan_test.ts supabase/functions/_shared/tell-us-platform-policy_test.ts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test tests/unit/tell-us-private-attachments.test.mjs tests/unit/tell-us-worker-schedule.test.mjs
