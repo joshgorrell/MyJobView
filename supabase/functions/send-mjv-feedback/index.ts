@@ -220,6 +220,9 @@ Deno.serve(async (req: Request) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
+      if (typeof attachment.content !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(attachment.content)) {
+        return new Response(JSON.stringify({ error: 'Invalid attachment encoding' }), {status:400, headers:{...corsHeaders,'Content-Type':'application/json'}});
+      }
       const size = base64ByteLength(attachment.content);
       if (size > MAX_ATTACHMENT_BYTES) {
         return new Response(JSON.stringify({ error: `${attachment.filename} exceeds the 10 MB attachment limit` }), {
@@ -238,21 +241,21 @@ Deno.serve(async (req: Request) => {
     }
 
     // Keep legacy delivery until the platform explicitly activates the AI-first path.
-    // Attachments continue through legacy delivery until private attachment intake is ready.
-    if (Deno.env.get('TELL_US_AI_INTAKE_ENABLED') === 'true' && attachments.length === 0) {
+    if (Deno.env.get('TELL_US_AI_INTAKE_ENABLED') === 'true') {
       const requestKey = req.headers.get('X-Tell-Us-Request-Key');
       if (!requestKey || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestKey)) {
         return new Response(JSON.stringify({ error: 'Valid submission request key required' }), {
           status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-      const { data: submissionId, error: intakeError } = await supabase.rpc('tell_us_enqueue_investigation', {
+      const { data: submissionId, error: intakeError } = await supabase.rpc('tell_us_enqueue_with_attachments', {
         p_user_id: authData.user.id,
         p_organization_id: profile.organization_id || null,
         p_request_key: requestKey,
         p_feedback_type: payload.type,
         p_message: message,
         p_page_path: null,
+        p_attachments: attachments.map(({filename, contentType, content}) => ({filename, contentType, content})),
       });
       if (intakeError || !submissionId) throw new Error('Unable to save feedback; please retry');
       return new Response(JSON.stringify({ success: true, submissionId }), {
