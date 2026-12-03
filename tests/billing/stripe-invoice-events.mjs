@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {verifyStripeInvoiceEvent,classifyStripeInvoiceEvent} from '../../supabase/functions/_shared/stripe-invoice-events.mjs';
+const secret='whsec_fixture',t=1700000000,now=t*1000;
+const event={id:'evt_test',livemode:false,type:'charge.refunded',data:{object:{object:'charge',payment_intent:'pi_test',card:{number:'not stored'}}}};
+const raw=JSON.stringify(event),signature='t='+t+',v1='+createHmac('sha256',secret).update(t+'.'+raw).digest('hex');
+const args={raw,signature,secret,now};
+assert.deepEqual(classifyStripeInvoiceEvent(await verifyStripeInvoiceEvent(args)),{eventId:'evt_test',kind:'refund_review',intentId:'pi_test',sessionId:null});
+await assert.rejects(verifyStripeInvoiceEvent({...args,raw:raw+' '}));
+await assert.rejects(verifyStripeInvoiceEvent({...args,now:now+301000}));
+await assert.rejects(verifyStripeInvoiceEvent({...args,secret:'whsec_wrong'}));
+assert.equal(classifyStripeInvoiceEvent({...event,type:'unrelated'}),null);
+assert.equal(classifyStripeInvoiceEvent({...event,type:'checkout.session.async_payment_failed',data:{object:{object:'checkout.session',id:'cs_test_123'}}}).kind,'payment_failure');
