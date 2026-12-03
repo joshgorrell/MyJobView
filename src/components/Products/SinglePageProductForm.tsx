@@ -61,11 +61,8 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   const { profile } = useAuth();
   const [cablePrefixes,setCablePrefixes]=useState<{prefix:string;description:string;active:boolean}[]>([]);
   const [prefixError,setPrefixError]=useState('');
-  const [newPrefix,setNewPrefix]=useState('');
-  const [newPrefixDescription,setNewPrefixDescription]=useState('');
   const loadCablePrefixes=async()=>{const {data,error}=await supabase.rpc('list_cable_prefixes');if(error){setPrefixError(error.message);return;}setCablePrefixes(data||[]);setPrefixError('');};
   useEffect(()=>{setCablePrefixes([]);if(profile?.organization_id)void loadCablePrefixes();},[profile?.organization_id]);
-  const saveCablePrefix=async(prefix:string,description:string,active:boolean)=>{if(!profile?.organization_id)return;const {error}=await supabase.from('dealer_cable_prefixes').upsert({organization_id:profile.organization_id,prefix,description,active});if(error){setPrefixError(error.message);return;}setNewPrefix('');setNewPrefixDescription('');await loadCablePrefixes();};
   const [editorTab, setEditorTab] = useState<'overview' | 'pricing' | 'details' | 'instructions' | 'accessories'>(initialTab);
   const selectEditorTab = (tab: typeof editorTab) => {
     setEditorTab(tab);
@@ -2255,12 +2252,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
             </label>
             <p className="text-xs text-gray-500">Include this item on project wire sheets.</p>
             {prefixError && <p role="alert">{prefixError}</p>}
-            {profile?.role==='admin' && !readOnly && <details><summary className="text-sm cursor-pointer">Manage dealer cable prefixes</summary>
-              {cablePrefixes.map(p=><div key={p.prefix} className="flex items-center gap-2 text-sm"><span>{p.prefix} — {p.description}</span><button type="button" onClick={()=>void saveCablePrefix(p.prefix,p.description,!p.active)}>{p.active?'Deactivate':'Activate'}</button></div>)}
-              <input aria-label="New prefix" value={newPrefix} onChange={e=>setNewPrefix(e.target.value.toUpperCase())} placeholder="Prefix" maxLength={12}/>
-              <input aria-label="Prefix description" value={newPrefixDescription} onChange={e=>setNewPrefixDescription(e.target.value)} placeholder="Description" maxLength={100}/>
-              <button type="button" disabled={!/^[A-Z][A-Z0-9]{0,11}$/.test(newPrefix)||!newPrefixDescription.trim()} onClick={()=>void saveCablePrefix(newPrefix,newPrefixDescription.trim(),true)}>Save prefix</button>
-            </details>}
+
             {formData.cable_prefix && <label className="block text-sm text-gray-700">Cable Prefix
               <select disabled={readOnly} value={formData.cable_prefix} onChange={event => setFormData(prev => ({ ...prev, cable_prefix: event.target.value }))} className="block w-full mt-1 rounded border border-gray-300 p-2">
                 {Array.from(new Set([...cablePrefixes.filter(p=>p.active).map(p=>p.prefix),formData.cable_prefix])).map(prefix => <option key={prefix} value={prefix}>{prefix} {cablePrefixes.find(p=>p.prefix===prefix)?.description}</option>)}
