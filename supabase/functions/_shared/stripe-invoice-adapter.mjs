@@ -1,0 +1,27 @@
+// Read-only merchant verification and checkout request construction. No network charge path.
+export async function verifyStripeMerchant({secret,environment,fetcher=fetch}) {
+ const prefix=environment==='sandbox'?'sk_test_':environment==='production'?'sk_live_':null;
+ if (!prefix || typeof secret!=='string' || !secret.startsWith(prefix)) throw new Error('Stripe credential environment mismatch');
+ const response=await fetcher('https://api.stripe.com/v1/account',{headers:{Authorization:'Bearer '+secret}});
+ if (!response.ok) throw new Error('Stripe merchant verification failed');
+ const account=await response.json();
+ if (!/^acct_[A-Za-z0-9]+$/.test(account.id)||account.charges_enabled!==true) throw new Error('Stripe merchant not charge enabled');
+ return {merchantAccountId:account.id,environment,chargesEnabled:true,payoutsEnabled:account.payouts_enabled===true};
+}
+export function buildStripeInvoiceCheckout({invoiceId,organizationId,amountCents,currency,attemptId,successUrl,cancelUrl,method}) {
+ if (![invoiceId,organizationId,attemptId].every(v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(v)) || !Number.isSafeInteger(amountCents)||amountCents<=0||currency!=='usd'||!['card','ach'].includes(method)) throw new Error('Invalid invoice checkout');
+ for(const url of [successUrl,cancelUrl]) if(new URL(url).protocol!=='https:') throw new Error('Invalid return URL');
+ return new URLSearchParams({'mode':'payment','client_reference_id':invoiceId,'metadata[organization_id]':organizationId,'metadata[attempt_id]':attemptId,'payment_intent_data[metadata][attempt_id]':attemptId,'payment_method_types[0]':method==='card'?'card':'us_bank_account','line_items[0][price_data][currency]':currency,'line_items[0][price_data][unit_amount]':String(amountCents),'line_items[0][price_data][product_data][name]':'Invoice payment','line_items[0][quantity]':'1',success_url:successUrl,cancel_url:cancelUrl});
+}
+// Explicit allowlist: never persist raw processor payloads or payment credentials.
+export function stripePaymentDetails(charge) {
+ const result={}; const card=charge?.payment_method_details?.card;
+ const id=(v,p)=>typeof v==='string'&&new RegExp('^'+p+'_[A-Za-z0-9]+$').test(v);
+ if(id(charge?.id,'ch')) result.charge_id=charge.id;
+ if(id(charge?.balance_transaction,'txn')) result.balance_transaction_id=charge.balance_transaction;
+ if(id(charge?.payment_intent,'pi')) result.payment_intent_id=charge.payment_intent;
+ if(card&&/^[0-9]{4}$/.test(card.last4)) result.last4=card.last4;
+ if(card&&['visa','mastercard','amex','discover','diners','jcb','unionpay','unknown'].includes(card.brand)) result.card_brand=card.brand;
+ if(card&&['credit','debit','prepaid','unknown'].includes(card.funding)) result.funding=card.funding;
+ return result;
+}
