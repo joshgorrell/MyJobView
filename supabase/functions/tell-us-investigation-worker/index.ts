@@ -1,3 +1,4 @@
+import { reviewSkipReason } from "../_shared/tell-us-review-outcome.ts";
 import { collectTellUsEvidence, canStartTellUsReview } from "../_shared/tell-us-evidence-bundle.ts";
 import { tellUsPlatformPolicy } from "../_shared/tell-us-platform-policy.ts";
 import { validateReviewPlan } from "../_shared/tell-us-review-plan.ts";
@@ -41,8 +42,11 @@ Deno.serve(async (req) => {
           "\nRecommended action: " + redactTellUsReport(assessment.nextAction);
         if (incomplete) outcome += "\nRepository evidence incomplete; admin verification required.";
         const writeToken = policy.reviewToken;
-        if (assessment.category === "bug" && Deno.env.get("TELL_US_REVIEW_ENABLED") === "true" && writeToken) {
-          const plan = validateReviewPlan(assessment.correction, source);
+        const enabled = Deno.env.get("TELL_US_REVIEW_ENABLED") === "true";
+        const plan = assessment.category === "bug" && enabled && writeToken ? validateReviewPlan(assessment.correction, source) : null;
+        const skip = reviewSkipReason(assessment.category, enabled, Boolean(writeToken), Boolean(plan));
+        if (skip) outcome += "\n" + skip;
+        if (plan && writeToken) {
           if (plan && !canStartTellUsReview(report.investigation_lease_until,report.investigation_deadline)) {
             outcome += "\nCorrective PR deferred: insufficient investigation lease. Admin review required.";
           } else if (plan) {
