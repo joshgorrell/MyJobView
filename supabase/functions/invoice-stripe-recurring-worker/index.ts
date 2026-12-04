@@ -21,6 +21,8 @@ Deno.serve(async(req:Request)=>{
  await rpc('bind_sandbox_stripe_recurring_result',{...args,p_intent:result.paymentIntentId,p_status:result.status});
  return reply(200,{status:result.status});
  }
+ const settledPaymentId=await rpc('read_sandbox_recurring_settlement_receipt',args);
+ if(settledPaymentId)return reply(200,{paymentId:settledPaymentId});
  const context=await rpc('read_sandbox_recurring_context',args);
  if(!context||context.attempt.execution_state!=='submitted')return reply(409,{error:'review_required'});
  const evidence=await retrieveRecurringSettlement(context);
