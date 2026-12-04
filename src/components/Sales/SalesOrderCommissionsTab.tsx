@@ -206,7 +206,6 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
   const approvedCOs = changeOrders.filter(co => co.status === 'approved' && co.is_billable !== false);
   const totalCOBillable = approvedCOs.reduce((s, co) => s + Number(co.change_amount) + (co.tax_amount || 0), 0);
   const totalCOBilled = approvedCOs.reduce((s, co) => s + (co.amount_billed || 0), 0);
-  const totalCOUnbilled = Math.max(0, totalCOBillable - totalCOBilled);
 
   const { totalInvoiced: totalInvoicedFromRecords, unbilled: totalUnbilledAmount, potential: futurePotential } = estimateOrderCommission(originalTotal, totalCOBillable, records, avgCommRate);
   const originalUnbilled = Math.max(0, originalTotal - totalInvoicedFromRecords + totalCOBilled);
