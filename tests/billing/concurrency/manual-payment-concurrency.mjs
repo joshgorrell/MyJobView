@@ -287,3 +287,10 @@ assert.equal(await setupRetry(6000,id(97)),'t');
 await sql(`update stripe_recurring_setup_requests set created_at=clock_timestamp()-interval '24 hours' where organization_id='${org}';`);
 assert.equal(await setupRetry(),'f');
 assert.equal(await setupRetry(6000,id(97)),'t');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261204021000_stripe_recurring_settlement_receipt.sql',import.meta.url),'utf8'));
+const recurringReceipt=(dealer=org,isolated='on',role='service_role')=>sql(`set mjv.isolated_payment_test_database='${isolated}'; set role ${role}; select coalesce(read_sandbox_recurring_settlement_receipt('${dealer}','${attempt2}')::text,'none');`);
+assert.equal(await recurringReceipt(),await sql("select id from payments where stripe_payment_intent_id='pi_recurring82'"));
+assert.equal(await recurringReceipt(id(97)),'none');
+assert.equal(await recurringReceipt(org,'off'),'none');
+await assert.rejects(recurringReceipt(org,'on','authenticated'),/permission denied/);
