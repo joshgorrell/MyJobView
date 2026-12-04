@@ -8,6 +8,8 @@ on:
       - 'src/lib/compensation*.ts'
       - 'supabase/migrations/*compensation_program*'
       - 'tests/commissions/**'
+      - 'supabase/migrations/*proposal*design*'
+      - 'src/components/Proposals/ProposalDesignerAssignment.tsx'
       - 'supabase/migrations/*sales_compensation*'
       - 'tests/user-setup/**'
       - '.github/workflows/sales-compensation-review.yml'
@@ -32,6 +34,10 @@ jobs:
           node tests/commissions/reconciliation-protection.mjs
           node tests/commissions/program-engine.mjs
           node tests/commissions/fixed-project-incentives.mjs
+      - name: Designer ancestry database regression
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -f tests/commissions/designer-ancestry.sql
       - name: TypeScript
         run: npm run typecheck
       - name: Frontend build
