@@ -160,19 +160,25 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { data: settings, error: settingsError } = await supabaseAdmin
-      .from("company_settings")
+    // Prefer the private organization credential store. Legacy settings remain
+    // a same-organization compatibility fallback, never a global lookup.
+    const { data: secrets, error: secretsError } = await supabaseAdmin
+      .from("organization_secrets")
       .select("openai_api_key")
       .eq("organization_id", profile.organization_id)
-      .single();
-
-    if (settingsError || !settings?.openai_api_key) {
-      throw new Error(
-        "OpenAI API key not configured. Please add your OpenAI API key in Admin > Settings > Integrations."
-      );
+      .maybeSingle();
+    if (secretsError) throw new Error("Unable to resolve dealer AI configuration");
+    let apiKey = secrets?.openai_api_key?.trim();
+    if (!apiKey) {
+      const { data: settings, error: settingsError } = await supabaseAdmin
+        .from("company_settings")
+        .select("openai_api_key")
+        .eq("organization_id", profile.organization_id)
+        .maybeSingle();
+      if (settingsError) throw new Error("Unable to resolve dealer AI configuration");
+      apiKey = settings?.openai_api_key?.trim();
     }
-
-    const apiKey = settings.openai_api_key;
+    if (!apiKey) throw new Error("OpenAI API key not configured for this dealer");
 
     // Rate limiting
     const { data: recentRequests } = await supabaseClient
