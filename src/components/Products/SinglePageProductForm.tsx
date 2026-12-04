@@ -1331,7 +1331,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         role="dialog" aria-modal="true" aria-labelledby="product-form-title"
         className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl max-w-5xl w-full h-[100dvh] sm:h-[calc(100dvh-2rem)] flex flex-col min-h-0 overflow-hidden"
       >
-        <div className="shrink-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
+        <div className="shrink-0 bg-white border-b border-gray-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <Package className="w-6 h-6 text-blue-600" />
             <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -1351,17 +1351,17 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           </button>
         </div>
 
-        <nav aria-label="Product editor sections" className="shrink-0 flex gap-1 overflow-x-auto border-b border-gray-200 bg-white px-4 sm:px-6 py-2">
+        <nav aria-label="Product editor sections" className="shrink-0 flex flex-wrap gap-1 border-b border-gray-200 bg-white px-3 sm:px-4 py-1">
           {(['overview', 'pricing', 'details', 'instructions', 'accessories'] as const).map(tab => (
             <button key={tab} type="button" onClick={() => selectEditorTab(tab)}
               aria-current={editorTab === tab ? 'page' : undefined}
-              className={`shrink-0 rounded-lg px-3 py-2 text-sm font-medium ${editorTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
+              className={`min-w-0 rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm font-medium ${editorTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
               {{ overview: 'Overview', pricing: 'Pricing & Labor', details: 'Details', instructions: 'Instructions & Resources', accessories: 'Accessories' }[tab]}
             </button>
           ))}
         </nav>
 
-        <div ref={scrollContainerRef} role="tabpanel" aria-label={`${editorTab} product fields`} className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 sm:p-4 bg-gray-50/50 grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4 items-start content-start">
+        <div ref={scrollContainerRef} role="tabpanel" aria-label={`${editorTab} product fields`} className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2 sm:p-3 bg-gray-50/50 grid grid-cols-1 lg:grid-cols-2 gap-2 sm:gap-3 items-start content-start">
           {editorTab === 'overview' && (<React.Fragment>
           {/* AUTO-SAVE INFO */}
           {!readOnly && (
@@ -1375,7 +1375,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
           {/* ADD FROM WEB */}
           {!readOnly && !productId && showAddFromWeb && (
-            <div className="lg:col-span-2 bg-white border border-blue-200 rounded-xl p-4">
+            <div className="lg:col-span-2 bg-white border border-blue-200 rounded-xl p-2 sm:p-3">
               <div className="flex items-center gap-2 mb-2">
                 <Globe className="w-4 h-4 text-blue-600 flex-shrink-0" />
                 <span className="text-xs font-medium text-gray-700">Import from URL</span>
@@ -1446,8 +1446,8 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           )}
 
           {/* BASIC INFO */}
-          <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white border border-gray-200 rounded-xl p-4 sm:p-5">
-            <h3 className="sm:col-span-2 text-base font-semibold text-gray-900 border-b border-gray-100 pb-3">Basic Information</h3>
+          <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 bg-white border border-gray-200 rounded-xl p-3">
+            <h3 className="sm:col-span-2 text-sm font-semibold text-gray-900 border-b border-gray-100 pb-1">Basic Information</h3>
 
             {/* Manufacturer */}
             <div>
