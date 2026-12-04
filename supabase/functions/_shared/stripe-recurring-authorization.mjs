@@ -7,9 +7,13 @@ export async function verifyStripeRecurringAuthorization({secret,merchantAccount
  if(!response.ok)throw Error('Setup intent unavailable');
  const s=await response.json();
  if(s.id!==setupIntentId||s.livemode!==false||s.status!=='succeeded'||s.usage!=='off_session'||s.customer!==customerId||!/^pm_[A-Za-z0-9]+$/.test(s.payment_method)||s.metadata?.organization_id!==organizationId||s.metadata?.contact_id!==contactId||s.metadata?.consent_reference!==consentReference||s.metadata?.max_amount_cents!==String(maxAmountCents))throw Error('Setup authorization mismatch');
- const methodResponse=await fetcher('https://api.stripe.com/v1/payment_methods/'+s.payment_method,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
+ await verifySandboxRecurringCard({secret,customerId,paymentMethodId:s.payment_method,fetcher});
+ return {organizationId,contactId,merchantAccountId,setupIntentId,customerId,paymentMethodId:s.payment_method,consentReference,maxAmountCents};
+}
+
+export async function verifySandboxRecurringCard({secret,customerId,paymentMethodId,fetcher}){
+ const methodResponse=await fetcher('https://api.stripe.com/v1/payment_methods/'+paymentMethodId,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
  if(!methodResponse.ok)throw Error('Payment method unavailable');
  const method=await methodResponse.json();
- if(method.id!==s.payment_method||method.livemode!==false||method.customer!==customerId||method.type!=='card')throw Error('Payment method authorization mismatch');
- return {organizationId,contactId,merchantAccountId,setupIntentId,customerId,paymentMethodId:s.payment_method,consentReference,maxAmountCents};
+ if(method.id!==paymentMethodId||method.livemode!==false||method.customer!==customerId||method.type!=='card')throw Error('Payment method authorization mismatch');
 }
