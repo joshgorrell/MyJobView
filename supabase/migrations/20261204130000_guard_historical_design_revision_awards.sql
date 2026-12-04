@@ -18,8 +18,7 @@ BEGIN
  )
  SELECT id INTO root_id FROM ancestry WHERE parent_proposal_id IS NULL;
  IF root_id IS NULL THEN RETURN NEW; END IF;
- -- Serialize awards for this proposal family, including historical intermediate roots.
- PERFORM 1 FROM public.proposals WHERE id=root_id AND organization_id=NEW.organization_id FOR UPDATE;
+ -- Historical intermediate roots are immutable evidence; the unique root index handles concurrent new awards.
  IF EXISTS (
    WITH RECURSIVE family AS (
      SELECT root_id AS id
