@@ -1226,44 +1226,30 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       // Preserve the actual source supplied by the user, not an AI-generated URL.
       updates.product_link = productUrl.trim();
 
-      // Set SKU to model number (preferred) or UPC code
-      if (extractedData.manufacturer_model_number) {
+      // Match existing catalog records only when the normalized name is unique.
+      const normalize = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const uniqueMatch = <T,>(items: T[], name: unknown, getName: (item: T) => string): T | undefined => {
+        if (typeof name !== 'string' || !normalize(name)) return;
+        const matches = items.filter(item => normalize(getName(item)) === normalize(name));
+        return matches.length === 1 ? matches[0] : undefined;
+      };
+      const manufacturer = uniqueMatch(manufacturers, extractedData.manufacturer_name, m => m.name);
+      if (manufacturer) updates.manufacturer_id = manufacturer.id;
+      const vendor = uniqueMatch(vendors, extractedData.vendor_name, v => v.vendor_name);
+      if (vendor) updates.default_vendor_id = vendor.id;
+      if (extractedData.vendor_sku && vendor) {
+        updates.sku = extractedData.vendor_sku;
+        setSkuManuallyEdited(true);
+      } else if (!formData.sku && extractedData.manufacturer_model_number) {
         updates.sku = extractedData.manufacturer_model_number;
-      } else if (extractedData.upc_code) {
-        updates.sku = extractedData.upc_code;
       }
-
-      // Try to match manufacturer
-      if (extractedData.manufacturer_name) {
-        const matchedManufacturer = manufacturers.find(m =>
-          m.name.toLowerCase() === extractedData.manufacturer_name.toLowerCase()
-        );
-        if (matchedManufacturer) {
-          updates.manufacturer_id = matchedManufacturer.id;
-        }
-      }
-
-      // Try to match category
-      if (extractedData.category) {
-        const matchedCategory = categories.find(c =>
-          c.name.toLowerCase().includes(extractedData.category.toLowerCase()) ||
-          extractedData.category.toLowerCase().includes(c.name.toLowerCase())
-        );
-        if (matchedCategory) {
-          updates.category_id = matchedCategory.id;
-
-          // Try to match subcategory
-          if (extractedData.subcategory) {
-            const matchedSubcategory = subcategories.find(s =>
-              s.category_id === matchedCategory.id &&
-              (s.name.toLowerCase().includes(extractedData.subcategory.toLowerCase()) ||
-                extractedData.subcategory.toLowerCase().includes(s.name.toLowerCase()))
-            );
-            if (matchedSubcategory) {
-              updates.subcategory_id = matchedSubcategory.id;
-            }
-          }
-        }
+      if (extractedData.item_color) updates.item_color = extractedData.item_color;
+      const category = uniqueMatch(categories, extractedData.category, c => c.name);
+      if (category) {
+        updates.category_id = category.id;
+        if (category.id !== formData.category_id) updates.subcategory_id = '';
+        const subcategory = uniqueMatch(subcategories.filter(s => s.category_id === category.id), extractedData.subcategory, s => s.name);
+        if (subcategory) updates.subcategory_id = subcategory.id;
       }
 
       setFormData(prev => ({ ...prev, ...updates }));
