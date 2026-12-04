@@ -26,6 +26,12 @@ Deno.serve(async(req:Request)=>{
  const {data:merchant,error:me}=await db.rpc('read_sandbox_recurring_enrollment_merchant',scope);
  if(me||!merchant)return reply(409,{error:'merchant_unavailable'});
  if(body.requestId!==undefined&&(typeof body.requestId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId)))return reply(400,{error:'invalid_request_id'});
+ if(body.requestId!==undefined){
+ const {data:reserved,error:reservationError}=await db.rpc('reserve_sandbox_stripe_setup_retry',{
+ ...scope,p_request:body.requestId,p_merchant:merchant.merchantAccountId,p_max:body.maxAmountCents
+ });
+ if(reservationError||reserved!==true)return reply(409,{error:'setup_retry_requires_review'});
+ }
  const consentReference=body.requestId===undefined?crypto.randomUUID():await recurringSetupRetryReference({
  organizationId:profile.organization_id,contactId:profile.contact_id,merchantAccountId:merchant.merchantAccountId,requestId:body.requestId
  });
