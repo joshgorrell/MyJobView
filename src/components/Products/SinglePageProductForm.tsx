@@ -953,6 +953,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   }
 
   function requestSave() {
+    if (extracting || saving) return;
     if (!validateForm()) return;
     if (formData.item_type === 'material' && !formData.image_url.trim()) {
       setShowMissingImagePrompt(true);
@@ -962,6 +963,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   }
 
   async function handleSave() {
+    if (extracting || saving) return;
     if (!validateForm()) return;
     if (duplicateFromId && !duplicateReady) return;
     setSaving(true);
@@ -1157,6 +1159,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   }
 
   async function handleExtractFromWeb() {
+    if (extracting || saving) return;
     if (!productUrl.trim()) {
       setExtractError('Please enter a product URL');
       return;
@@ -1164,7 +1167,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
     setExtracting(true);
     setExtractError('');
-    setExtractSuccess(false);
+    // Preserve the previous review state if a subsequent import fails.
 
     try {
       const { data, error } = await supabase.functions.invoke('extract-product-from-url', {
@@ -1173,7 +1176,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
       if (error) throw error;
 
-      if (data.error) {
+      if (data?.error) {
         throw new Error(data.error);
       }
 
@@ -1297,7 +1300,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         <div className="overflow-y-auto min-h-0 px-4 py-3 space-y-3">
           <p className="text-sm text-gray-500">Duplicating from <strong className="text-gray-900">{selectedManufacturerName} {duplicateSource}</strong></p>
           {!duplicateReady ? <p role="status">{duplicateError || 'Loading original product…'}</p> : <>
-          <div className="grid grid-cols-2 gap-2 sm:gap-3 text-sm">
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 sm:gap-3 text-sm">
             <label>Brand / Manufacturer<select className="block w-full border rounded p-2" value={formData.manufacturer_id} onChange={e=>setFormData(p=>({...p,manufacturer_id:e.target.value}))}>{manufacturers.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
             <label>New Model / Alias *<input ref={duplicateModelRef} className="block w-full border rounded p-2" value={formData.manufacturer_model_number} onChange={e=>setFormData(p=>({...p,manufacturer_model_number:e.target.value,...(!skuManuallyEdited?{sku:e.target.value}:{})}))}/></label>
             <label>Ordering SKU *<input className="block w-full border rounded p-2" value={formData.sku} onChange={e=>{setSkuManuallyEdited(true);setFormData(p=>({...p,sku:e.target.value}));}}/></label>
@@ -1376,7 +1379,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                   disabled={extracting} />
                 <button type="button" onClick={handleExtractFromWeb}
                   aria-label={extracting ? "Importing product" : "Import with AI"} title="Import with AI"
-                  aria-busy={extracting} disabled={extracting || !productUrl.trim()}
+                  aria-busy={extracting} disabled={extracting || saving || !productUrl.trim()}
                   className="h-10 w-10 shrink-0 flex items-center justify-center rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed">
                   {extracting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5" />}
                 </button>
@@ -2291,7 +2294,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
             </button>
             <button
               onClick={requestSave}
-              disabled={saving}
+              disabled={saving || extracting}
               className="px-4 sm:px-6 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-300 flex items-center gap-2"
             >
               <Save className="w-4 h-4" />
