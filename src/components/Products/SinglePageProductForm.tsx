@@ -1206,17 +1206,17 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         }
       }
 
-      // Public webpage prices are not verified dealer costs or selling prices.
-      if (extractedData.list_price) {
-        // Store list price in purchase description or a note
-        const listPriceNote = `\nMSRP: $${extractedData.list_price}`;
-        if (updates.purchase_description) {
-          updates.purchase_description += listPriceNote;
-        } else if (formData.purchase_description) {
-          updates.purchase_description = formData.purchase_description + listPriceNote;
-        } else {
-          updates.purchase_description = listPriceNote.trim();
-        }
+      // The extraction endpoint only returns prices supported by source evidence.
+      if (typeof extractedData.cost === 'number' && extractedData.cost > 0) {
+        updates.cost = extractedData.cost;
+      }
+      const retail = extractedData.list_price ?? extractedData.our_price;
+      if (typeof retail === 'number' && Number.isFinite(retail) && retail > 0) {
+        updates.vendor_retail_price = retail;
+        updates.our_price = retail;
+        updates.pricing_mode = 'fixed';
+        setUserHasSetCustomPrice(true);
+        setLastEditedField('price');
       }
 
       if (extractedData.image_url) {
