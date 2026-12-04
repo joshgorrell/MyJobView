@@ -18,3 +18,18 @@ The customer portal opens the stored QuickBooks payment URL for each eligible in
 - For each enabled test method, compare the invoice principal, fee, tax, charged amount, processor transaction, payout and accounting entries. Match the QuickBooks invoice and payment identities to the dealer’s MJV invoice and payment records. A provider fee may be tracked separately, so verify actual records and how commissions exclude fees. [QuickBooks payment sync](../supabase/functions/quickbooks-sync-payments/index.ts) · [QuickBooks payment webhook](../supabase/functions/quickbooks-payment-webhook/index.ts)
 - Collect sandbox evidence for delayed ACH settlement, a returned ACH payment, full and partial refunds, repeated notifications, and polling and webhook updates in both orders. Compare QuickBooks and MJV balances after each event. Confirm a duplicate event leaves one allocation and one principal balance adjustment. Existing tests cover fee calculation and allocation classification with synthetic data. [Billing payment regression](../.github/workflows/billing-payment-regression.yml)
 - Verify total and receipt text for credit, debit or prepaid, and ACH when enabled. Show a nonzero fee as a separate line only where the actual charge supports it. Confirm zero fees are omitted. Keep invoice payment activation and merchant setting changes gated on evidence for that dealer.
+
+## MJV Pay cutover with QuickBooks Online accounting
+
+Use an isolated MJV staging environment, a Stripe test account and a QuickBooks test company. Keep customer email delivery disabled. Keep the dealer’s existing processor selection until the cutover cases pass.
+
+| Case | Pass condition |
+| --- | --- |
+| Eligible invoice paid through MJV Pay | One settled payment is applied to the intended invoice in MJV and one linked accounting payment is recorded in QuickBooks. Both invoice balances match. |
+| Pending ACH and duplicate events | Pending ACH does not reduce the balance. Confirmed settlement reduces it once, including after duplicate delivery or an accounting retry. |
+| Card payout with fees | For a synthetic $100 invoice payment with a $3 processing fee, the invoice receives $100 and the net payout is $97. Match the payment and fee to the payout without recording the deposit as a second sale. Track any approved platform fee separately and keep zero fee lines hidden. |
+| Partial refund and ACH return | Both systems reflect the approved accounting treatment and agree on the remaining invoice balance. Replaying either event does not post another adjustment. |
+| Hosted payment link and AutoPay transition | Confirm previously issued QuickBooks hosted links for open invoices cannot cause a second payment after cutover. Inventory existing AutoPay authorizations and confirm each account has an explicit transition or remains on its current payment route. |
+| Restore the previous payment route | Restore the prior route for new attempts. Confirm that in-flight MJV Pay settlements can still reconcile and that switching routes does not create a duplicate payment. |
+
+Capture the test invoice, provider transaction, MJV payment, QuickBooks payment, and payout IDs, along with the balances and reconciliation outcome. Record Stripe revenue-share eligibility and terms separately from any customer-facing fee. [MJV Pay rollout issue #1686](https://github.com/joshgorrell/MyJobView/issues/1686)
