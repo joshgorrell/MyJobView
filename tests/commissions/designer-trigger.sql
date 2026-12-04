@@ -18,20 +18,20 @@ UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-0000000
 UPDATE proposals SET status='approved';
 UPDATE proposals SET status='draft';
 UPDATE proposals SET status='approved';
-DO $$ BEGIN
+DO $test$ BEGIN
  IF (SELECT count(*) FROM commission_records)<>1 OR NOT EXISTS(SELECT 1 FROM commission_records WHERE amount_earned=10 AND basis_amount=1000 AND design_proposal_root_id='00000000-0000-0000-0000-000000000100' AND amount_paid=0 AND approval_status='pending_approval') THEN RAISE EXCEPTION 'incorrect or duplicate design accrual'; END IF;
-END $$;
+END $test$;
 INSERT INTO proposals SELECT '00000000-0000-0000-0000-000000000200',NULL,'00000000-0000-0000-0000-000000000011','draft',designer_id,sales_order_id,total,tax_amount,credit_card_fee_amount FROM proposals LIMIT 1;
 UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-000000000200';
-DO $$ BEGIN IF (SELECT count(*) FROM commission_records)<>1 THEN RAISE EXCEPTION 'cross-tenant designer accrued'; END IF; END $$;
+DO $test$ BEGIN IF (SELECT count(*) FROM commission_records)<>1 THEN RAISE EXCEPTION 'cross-tenant designer accrued'; END IF; END $test$;
 -- Simulate an award created by the original one-hop trigger.
 UPDATE commission_records SET design_proposal_root_id='00000000-0000-0000-0000-000000000101',amount_paid=10,status='paid';
 \ir ../../supabase/migrations/20261204130000_guard_historical_design_revision_awards.sql
 UPDATE proposals SET status='draft' WHERE id='00000000-0000-0000-0000-000000000102';
 UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-000000000102';
-DO $ BEGIN
+DO $test$ BEGIN
  IF (SELECT count(*) FROM commission_records)<>1 OR NOT EXISTS(SELECT 1 FROM commission_records WHERE amount_paid=10 AND status='paid' AND design_proposal_root_id='00000000-0000-0000-0000-000000000101') THEN RAISE EXCEPTION 'historical award duplicated or modified'; END IF;
-END $;
+END $test$;
 CREATE TABLE public.projects(id uuid PRIMARY KEY,organization_id uuid,sales_order_id uuid);
 ALTER TABLE public.commission_records ADD COLUMN project_id uuid;
 INSERT INTO projects VALUES ('00000000-0000-0000-0000-000000000030','00000000-0000-0000-0000-000000000010','00000000-0000-0000-0000-000000000040');
@@ -39,9 +39,9 @@ INSERT INTO proposals SELECT '00000000-0000-0000-0000-000000000300',NULL,organiz
 INSERT INTO commission_records(organization_id,employee_id,role_type,amount_earned,amount_paid,status,approval_status,project_id) VALUES ('00000000-0000-0000-0000-000000000010','00000000-0000-0000-0000-000000000001','design',10,10,'paid','approved','00000000-0000-0000-0000-000000000030');
 \ir ../../supabase/migrations/20261204131500_guard_manual_project_design_credit.sql
 UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-000000000300';
-DO $ BEGIN IF (SELECT count(*) FROM commission_records)<>2 THEN RAISE EXCEPTION 'manual project credit duplicated'; END IF; END $;
+DO $test$ BEGIN IF (SELECT count(*) FROM commission_records)<>2 THEN RAISE EXCEPTION 'manual project credit duplicated'; END IF; END $test$;
 UPDATE proposals SET status='draft' WHERE id='00000000-0000-0000-0000-000000000300';
 UPDATE commission_records SET approval_status='rejected',amount_paid=0 WHERE project_id IS NOT NULL;
 UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-000000000300';
-DO $ BEGIN IF (SELECT count(*) FROM commission_records)<>3 THEN RAISE EXCEPTION 'rejected manual credit blocked valid award'; END IF; END $;
+DO $test$ BEGIN IF (SELECT count(*) FROM commission_records)<>3 THEN RAISE EXCEPTION 'rejected manual credit blocked valid award'; END IF; END $test$;
 ROLLBACK;
