@@ -61,6 +61,10 @@ Deno.serve(async (req: Request) => {
     );
     const payments = result.ok ? readQboPaymentQuery(result.data) : null;
     if (payments === null) {
+      await supabase
+        .from('quickbooks_settings')
+        .update({ payment_sync_status: 'error', sync_health: 'degraded' })
+        .eq('id', connection.id);
       if (runId) await completeSyncRun(supabase, runId, 'failed', 0, 'Failed to fetch a valid QuickBooks payment list');
       return jsonResponse({ error: 'Failed to fetch payments from QuickBooks' }, 500);
     }
@@ -85,7 +89,7 @@ Deno.serve(async (req: Request) => {
     if (runId) {
       await completeSyncRun(supabase, runId, failed > 0 ? 'failed' : 'completed', synced, failed > 0 ? `${failed} payment records failed` : null);
     }
-    return jsonResponse({ success: true, total: payments.length, synced, failed });
+    return jsonResponse({ success: failed === 0, total: payments.length, synced, failed });
   } catch (error: any) {
     console.error('Payment sync error:', error);
     return jsonResponse({ error: 'Payment sync failed' }, 500);

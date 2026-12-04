@@ -121,3 +121,8 @@ for (const response of [{}, { Fault: {} }, { QueryResponse: [] }, { QueryRespons
   { QueryResponse: { Payment: {} } }, { QueryResponse: { Payment: [null] } }]) {
   assert.equal(readQboPaymentQuery(response), null);
 }
+
+const invalidPaymentQuery = syncSource.slice(syncSource.indexOf('if (payments === null)'), syncSource.indexOf('let synced = 0'));
+assert.match(invalidPaymentQuery, /payment_sync_status: 'error', sync_health: 'degraded'/);
+assert.doesNotMatch(invalidPaymentQuery, /last_(?:payment_)?sync/);
+assert.match(syncSource, /success: failed === 0, total: payments.length, synced, failed/);
