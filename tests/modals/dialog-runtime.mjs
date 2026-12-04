@@ -70,6 +70,7 @@ const invoice = harness('src/components/Invoices/CreateInvoiceModal.tsx', {
   '../Products/ProductStatusNotice': { default: 'ProductStatusNotice' },
   '../Shared/ContactSearchSelect': { ContactSearchSelect: 'ContactSearchSelect' },
   '../Proposals/InlineProductSearch': { default: 'InlineProductSearch' },
+  '../Proposals/packageProposalRows': { buildPackageLines() { throw new Error('Unexpected package selection'); } },
   './InvoiceCatalogBrowser': { default: 'InvoiceCatalogBrowser' },
   '../Shared/TaxRulesBadge': { TaxRulesBadge: 'TaxRulesBadge' },
 });
