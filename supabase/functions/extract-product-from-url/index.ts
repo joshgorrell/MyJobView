@@ -1,6 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
+import { matchesImageSignature } from "./image-signature.ts";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -62,7 +64,7 @@ function validatePublicUrl(urlStr: string): URL {
   return parsed;
 }
 
-async function safeFetch(urlStr: string, headers: Record<string, string>, maxRedirects = 5): Promise<Response> {
+async function safeFetch(urlStr: string, headers: Record<string, string>, maxRedirects = 5): Promise<{ response: Response; finalUrl: URL }> {
   let currentUrl = validatePublicUrl(urlStr);
   for (let i = 0; i <= maxRedirects; i++) {
     const addresses = (await Promise.allSettled([Deno.resolveDns(currentUrl.hostname, 'A'), Deno.resolveDns(currentUrl.hostname, 'AAAA')])).flatMap(result => result.status === 'fulfilled' ? result.value : []);
@@ -75,7 +77,7 @@ async function safeFetch(urlStr: string, headers: Record<string, string>, maxRed
       currentUrl = validatePublicUrl(new URL(loc, currentUrl).href);
       continue;
     }
-    return resp;
+    return { response: resp, finalUrl: currentUrl };
   }
   throw new Error("Too many redirects");
 }
@@ -188,8 +190,8 @@ Deno.serve(async (req: Request) => {
     }
 
     // Fetch the webpage content
-    console.log(`Fetching content from: ${url}`);
-    const webpageResponse = await safeFetch(url, {
+    console.log('Fetching product webpage');
+    const { response: webpageResponse, finalUrl: pageUrl } = await safeFetch(url, {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     });
 
@@ -280,6 +282,7 @@ ${truncatedHtml}`;
         "https://api.openai.com/v1/chat/completions",
         {
           method: "POST",
+          signal: AbortSignal.timeout(30000),
           headers: {
             "Content-Type": "application/json",
             "Authorization": `Bearer ${apiKey}`,
@@ -361,16 +364,16 @@ ${truncatedHtml}`;
     // Download and upload the main image if available
     if (extractedData.image_url) {
       try {
-        console.log(`Downloading image from: ${extractedData.image_url}`);
+        console.log('Downloading product image');
 
         // Handle relative URLs
         let imageUrl = extractedData.image_url;
         delete extractedData.image_url;
         if (!imageUrl.startsWith('http')) {
-          imageUrl = new URL(imageUrl, validUrl.href).href;
+          imageUrl = new URL(imageUrl, pageUrl.href).href;
         }
 
-        const imageResponse = await safeFetch(imageUrl, {
+        const { response: imageResponse } = await safeFetch(imageUrl, {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         });
 
@@ -380,6 +383,7 @@ ${truncatedHtml}`;
           const extension = extensions[contentType];
           if (!extension) { await imageResponse.body?.cancel(); throw new Error('Unsupported image format'); }
           const imageBuffer = await readBounded(imageResponse, 8 * 1024 * 1024);
+          if (!matchesImageSignature(imageBuffer, contentType)) throw new Error('Invalid image contents');
           const fileName = `product-${Date.now()}-${Math.random().toString(36).substring(7)}.${extension}`;
 
           // Upload to Supabase Storage
