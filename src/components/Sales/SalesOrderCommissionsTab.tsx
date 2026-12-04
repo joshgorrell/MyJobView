@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { estimateOrderCommission } from '../../lib/compensationOrderForecast';
+import { estimateOrderCommission, resolveOrderSalesRate } from '../../lib/compensationOrderForecast';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -44,9 +44,8 @@ interface CommissionSettings {
 
 interface EmployeeConfig {
   employee_id: string;
-  role_type: string;
-  commission_rate: number;
-  is_eligible: boolean;
+  eligible_for_commissions: boolean;
+  custom_sales_projects_rate: number | null;
 }
 
 const roleTypeLabels: Record<string, { label: string; color: string; icon: typeof DollarSign }> = {
@@ -72,7 +71,9 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
   const { profile } = useAuth();
   const [records, setRecords] = useState<CommissionRecord[]>([]);
   const [settings, setSettings] = useState<CommissionSettings | null>(null);
-  const [_employeeConfigs, setEmployeeConfigs] = useState<EmployeeConfig[]>([]);
+  const [employeeConfig, setEmployeeConfig] = useState<EmployeeConfig | null>(null);
+  const [salespersonId, setSalespersonId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showDetail, setShowDetail] = useState(false);
 
@@ -84,7 +85,15 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
   }, [projectId, order.id, profile?.id]);
 
   async function loadData() {
+    setLoading(true);
+    setLoadError(false);
     try {
+      const { data: salesOrder, error: orderError } = await supabase.from('sales_orders').select('sales_rep_id').eq('id', order.id).eq('organization_id', order.organization_id).single();
+      if (orderError) throw orderError;
+      const project = projectId ? await supabase.from('projects').select('salesperson_id').eq('id', projectId).eq('organization_id', order.organization_id).single() : null;
+      if (project?.error) throw project.error;
+      const assigned = project?.data?.salesperson_id ?? salesOrder.sales_rep_id ?? null;
+      setSalespersonId(assigned);
       const { data: proposals, error: proposalError } = await supabase.from('proposals').select('id,parent_proposal_id').eq('organization_id', order.organization_id).eq('sales_order_id', order.id);
       if (proposalError) throw proposalError;
       const roots = [...new Set((proposals || []).flatMap(p => [p.id, p.parent_proposal_id]).filter(Boolean))];
@@ -109,15 +118,22 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
         supabase
           .from('company_commission_settings')
           .select('commission_basis, default_sales_projects_rate, default_design_rate, default_pm_rate')
+          .eq('organization_id', order.organization_id)
+          .order('updated_at', { ascending: false, nullsFirst: false })
+          .order('id', { ascending: true })
           .limit(1)
           .maybeSingle(),
         supabase
           .from('employee_commission_config')
-          .select('employee_id, role_type, commission_rate, eligible_for_commissions')
-          .eq('eligible_for_commissions', true),
+          .select('employee_id, custom_sales_projects_rate, eligible_for_commissions')
+          .eq('organization_id', order.organization_id)
+          .eq('employee_id', assigned || '00000000-0000-0000-0000-000000000000')
+          .maybeSingle(),
       ]);
 
       if (recordsResult.error) throw recordsResult.error;
+      if (settingsResult.error) throw settingsResult.error;
+      if (configResult.error) throw configResult.error;
 
       const rawRecords = recordsResult.data || [];
       const invoiceIds = rawRecords.map((r: any) => r.invoice_id).filter(Boolean);
@@ -152,16 +168,10 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
 
       setRecords(formatted);
       setSettings(settingsResult.data || null);
-      setEmployeeConfigs(
-        (configResult.data || []).map((c: any) => ({
-          employee_id: c.employee_id,
-          role_type: c.role_type,
-          commission_rate: Number(c.commission_rate),
-          is_eligible: c.eligible_for_commissions,
-        }))
-      );
+      setEmployeeConfig(configResult.data || null);
     } catch (error) {
       console.error('Error loading commissions:', error);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -174,6 +184,8 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
       </div>
     );
   }
+
+  if (loadError) return <div role="alert" className="p-4 text-amber-400">Commission data could not be loaded. <button onClick={loadData} className="underline">Retry</button></div>;
 
   // ─── Derived Totals ───────────────────────────────────────────
   const totalEarned = records.reduce((s, r) => s + (r.amount_earned || 0), 0);
@@ -188,7 +200,7 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
 
   // Future potential = commission on unbilled contract + unbilled approved COs
   // We calculate this from the commission rate on existing records or employee configs
-  const avgCommRate = Number(settings?.default_sales_projects_rate || 0);
+  const avgCommRate = resolveOrderSalesRate(salespersonId, profile?.id, isAdmin, Number(settings?.default_sales_projects_rate || 0), employeeConfig);
 
   const originalTotal = order.original_contract_total || order.contract_total || 0;
   const approvedCOs = changeOrders.filter(co => co.status === 'approved' && co.is_billable !== false);
