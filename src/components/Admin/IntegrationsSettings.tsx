@@ -539,6 +539,17 @@ export function IntegrationsSettings() {
             </p>
           </div>
 
+          <section aria-label="MJV Pay" className="flex flex-col items-start gap-3 rounded-lg border border-gray-200 p-4 sm:flex-row sm:items-center sm:gap-4">
+            <img
+              src="/mjv-pay-logo.webp"
+              alt="MJV Pay"
+              width={768}
+              height={256}
+              className="h-auto w-40 max-w-full rounded"
+            />
+            <p className="text-sm text-gray-600">Live payments through MJV Pay are pending rollout.</p>
+          </section>
+
           {/* Processor Selection Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
