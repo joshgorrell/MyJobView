@@ -1177,7 +1177,10 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         throw new Error(data.error);
       }
 
-      const extractedData = data.data;
+      const extractedData = data?.data;
+      if (!extractedData || ![extractedData.manufacturer_model_number, extractedData.sales_description, extractedData.purchase_description, extractedData.specifications].some(value => typeof value === 'string' && value.trim())) {
+        throw new Error('No identifiable product information found');
+      }
 
       // Populate form with extracted data
       const updates: any = {};
@@ -1206,7 +1209,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       }
 
       // The extraction endpoint only returns prices supported by source evidence.
-      if (typeof extractedData.cost === 'number' && extractedData.cost > 0) {
+      if (typeof extractedData.cost === 'number' && Number.isFinite(extractedData.cost) && extractedData.cost > 0) {
         updates.cost = extractedData.cost;
       }
       const retail = extractedData.list_price ?? extractedData.our_price;
@@ -1251,7 +1254,15 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         if (subcategory) updates.subcategory_id = subcategory.id;
       }
 
-      setFormData(prev => ({ ...prev, ...updates }));
+      setFormData(prev => {
+        const next = { ...prev, ...updates };
+        if (updates.cost !== undefined || updates.our_price !== undefined) {
+          next.margin_percent = next.our_price > 0
+            ? Math.round(((next.our_price - next.cost) / next.our_price) * 10000) / 100
+            : 0;
+        }
+        return next;
+      });
       setExtractSuccess(true);
       setExtractError('');
 
@@ -1266,7 +1277,11 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   }
 
   const importReviewFields = [["manufacturer_id","overview"],["manufacturer_model_number","overview"],["sku","overview"],["category_id","overview"],["image_url","overview"],["cost","pricing"],["our_price","pricing"],["default_vendor_id","pricing"],["sales_description","details"],["purchase_description","details"]] as const;
-  const needsImportReview = (field: typeof importReviewFields[number][0]) => extractSuccess && !formData[field];
+  const needsImportReview = (field: typeof importReviewFields[number][0]) => {
+    if (!extractSuccess || (field === 'image_url' && formData.item_type !== 'material')) return false;
+    const value = formData[field];
+    return typeof value === 'string' ? !value.trim() : !value;
+  };
   const importReviewCount = (tab: string) => importReviewFields.filter(([field, section]) => section === tab && needsImportReview(field)).length;
   function handleClose() {
     // Keep auto-saved data so user can resume later
@@ -1517,7 +1532,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                   value={formData.image_url}
                   onChange={(e) => setFormData(prev => ({ ...prev, image_url: e.target.value }))}
                   placeholder="Or paste image URL here"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm"
+                  className={`w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm ${needsImportReview("image_url") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                 />
                 <p className="text-xs text-gray-500">
                   Search opens Google Images. Right-click image → "Copy image address" → Paste URL above. Or paste image directly (Ctrl+V)
