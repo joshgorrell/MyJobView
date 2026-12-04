@@ -8,7 +8,8 @@ import { ContactSearchSelect } from '../Shared/ContactSearchSelect';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
-import InlineProductSearch from '../Proposals/InlineProductSearch';
+import InlineProductSearch, { type ProductPackage } from '../Proposals/InlineProductSearch';
+import { buildPackageLines } from '../Proposals/packageProposalRows';
 import InvoiceCatalogBrowser from './InvoiceCatalogBrowser';
 import { computeInvoiceTax, lookupTaxRateByZip, verifyAndSubmitInvoice, type TaxEnvironment, type TaxProjectType, type ItemType } from '../../lib/taxCalculations';
 import { TaxRulesBadge } from '../Shared/TaxRulesBadge';
@@ -489,20 +490,50 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
     setNewRowId(nextRow?.id || entryRow.id);
   }
 
-  function handlePackageSelect(packageData: any, rowId: string) {
-    const newItems: LineItem[] = (packageData.items || []).map((item: any) => snapshotDocumentLine({
-      id: crypto.randomUUID(),
-      product_id: item.product?.id,
-      sku: item.product?.sku,
-      model: item.product?.manufacturer_model_number || undefined,
-      description: item.product?.name || 'Unknown Product',
-      quantity: item.quantity,
-      unit_price: item.product?.our_price || 0,
-      cost: item.product?.cost,
-      amount: (item.product?.our_price || 0) * item.quantity,
-      is_taxable: item.product?.is_taxable !== false,
-      source_type: 'package' as const
-    }));
+  function handlePackageSelect(packageData: ProductPackage, rowId: string) {
+    let newItems: LineItem[];
+    try {
+      if (packageData.items?.some(item => item.include_labor && item.package_labor_per_line)) {
+        const products = new Map(packageData.items.map(item => [item.product_id, item.product]));
+        newItems = buildPackageLines(packageData).flatMap(row => {
+          const lines: LineItem[] = [];
+          if (row.product_id) {
+            const product = products.get(row.product_id);
+            lines.push(snapshotDocumentLine({
+              id: crypto.randomUUID(), product_id: row.product_id, description: product?.name || row.description,
+              sku: product?.sku, model: product?.manufacturer_model_number || undefined,
+              quantity: row.quantity, unit_price: row.unit_price, cost: row.cost, amount: row.line_total,
+              is_taxable: row.is_taxable, source_type: 'package',
+            }));
+          }
+          if (row.labor_hours > 0) {
+            lines.push({
+              id: crypto.randomUUID(), description: row.product_id ? `Labor — ${row.description}` : row.description,
+              quantity: row.quantity * row.labor_hours, unit_price: row.labor_rate, amount: row.labor_total,
+              is_taxable: true, item_type: 'labor', source_type: 'package',
+            });
+          }
+          return lines;
+        });
+      } else {
+        newItems = (packageData.items || []).map(item => snapshotDocumentLine({
+          id: crypto.randomUUID(),
+          product_id: item.product?.id,
+          sku: item.product?.sku,
+          model: item.product?.manufacturer_model_number || undefined,
+          description: item.product?.name || 'Unknown Product',
+          quantity: item.quantity,
+          unit_price: item.product?.our_price || 0,
+          cost: item.product?.cost,
+          amount: (item.product?.our_price || 0) * item.quantity,
+          is_taxable: item.product?.is_taxable !== false,
+          source_type: 'package' as const
+        }));
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not add package', { theme: 'amber', tone: 'warning' });
+      return;
+    }
     if (!newItems.length) return;
     const index = lineItems.findIndex(item => item.id === rowId);
     const row = lineItems[index];

@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 import vm from 'node:vm';
-function load(path){const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports});return exports;}
-const {buildPackageProposalRows}=load('src/components/Proposals/packageProposalRows.ts');
+function load(path, globals = {}){const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports, ...globals});return exports;}
+const packagePricing = load('src/components/Products/packagePricing.ts');
+const {buildPackageProposalRows}=load('src/components/Proposals/packageProposalRows.ts', {
+  require: path => {
+    assert.equal(path, '../Products/packagePricing');
+    return packagePricing;
+  },
+});
 const {reconcileCableRecords}=load('src/lib/cableTrackerReconcile.ts');
 const products=[{id:'cat',name:'Cat6',is_active:true,our_price:10},{id:'coax',name:'RG6',is_active:true,our_price:5}];
 const pkg={is_active:true,package_price:25,items:products.map((product,i)=>({product,quantity:i===0?2:1}))};
