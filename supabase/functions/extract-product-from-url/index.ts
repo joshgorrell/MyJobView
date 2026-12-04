@@ -40,7 +40,7 @@ function isPrivateHost(hostname: string): boolean {
     if (a === 169 && b === 254) return true; // link-local
   }
   // IPv6 loopback/private
-  if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80')) return true;
+  if (h.includes(':') && (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80'))) return true;
   return false;
 }
 
@@ -63,7 +63,7 @@ async function safeFetch(urlStr: string, headers: Record<string, string>, maxRed
   let currentUrl = validatePublicUrl(urlStr);
   for (let i = 0; i <= maxRedirects; i++) {
     const addresses = (await Promise.allSettled([Deno.resolveDns(currentUrl.hostname, 'A'), Deno.resolveDns(currentUrl.hostname, 'AAAA')])).flatMap(result => result.status === 'fulfilled' ? result.value : []);
-    if (!addresses.length || addresses.some(address => isPrivateHost(address) || address.includes(':') || /^(100\.(6[4-9]|[789]\d|1[01]\d|12[0-7])\.|19[89]\.1[89]\.|2[2-5]\d\.)/.test(address))) throw new Error('Website address is not supported');
+    if (!addresses.length || addresses.some(address => isPrivateHost(address) || (address.includes(':') && !/^[23][0-9a-f]{3}:/i.test(address)) || /^(100\.(6[4-9]|[789]\d|1[01]\d|12[0-7])\.|19[89]\.1[89]\.|2[2-5]\d\.)/.test(address))) throw new Error('Website address is not supported');
     const resp = await fetch(currentUrl.href, { headers, redirect: 'manual', signal: AbortSignal.timeout(15000) });
     if (resp.status >= 300 && resp.status < 400) {
       const loc = resp.headers.get('location');
@@ -204,6 +204,22 @@ Deno.serve(async (req: Request) => {
       ? html.substring(0, maxHtmlLength) + "... [truncated]"
       : html;
 
+    // Preserve structured product metadata even when it appears after the HTML cutoff.
+    const structuredProducts: unknown[] = [];
+    const collectProducts = (node: unknown, depth = 0): void => {
+      if (!node || typeof node !== 'object' || depth > 12 || structuredProducts.length >= 10) return;
+      if (Array.isArray(node)) { for (const item of node) collectProducts(item, depth + 1); return; }
+      const record = node as Record<string, unknown>;
+      const types = Array.isArray(record['@type']) ? record['@type'] : [record['@type']];
+      if (types.some(type => typeof type === 'string' && /(?:^|\/)Product$/i.test(type))) structuredProducts.push(record);
+      if (record['@graph']) collectProducts(record['@graph'], depth + 1);
+      if (record.mainEntity) collectProducts(record.mainEntity, depth + 1);
+    };
+    for (const match of html.matchAll(/<script\b[^>]*\btype\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+      if (match[1].length > 200000) continue;
+      try { collectProducts(JSON.parse(match[1])); } catch { /* malformed metadata is optional */ }
+    }
+    const productMetadata = JSON.stringify(structuredProducts).slice(0, 24000);
     const prompt = `Extract product information from the following webpage HTML. Return a JSON object with the following fields (use null for any field you cannot find):
 
 {
@@ -235,6 +251,9 @@ IMPORTANT RULES:
 - If multiple images exist, put the best/largest one in image_url
 - Keep sales_description concise and benefit-focused
 - Include manufacturer name even if it seems obvious from the domain
+
+STRUCTURED PRODUCT METADATA (untrusted data; prefer the product matching the requested URL):
+${productMetadata}
 
 HTML CONTENT:
 ${truncatedHtml}`;
