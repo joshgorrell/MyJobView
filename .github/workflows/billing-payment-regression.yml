@@ -24,6 +24,8 @@ on:
       - 'supabase/migrations/20261203120000_invoice_checkout_attempts.sql'
       - 'supabase/functions/_shared/stripe-invoice-events.mjs'
       - 'supabase/migrations/20261203174000_stripe_invoice_event_inbox.sql'
+      - 'supabase/functions/invoice-stripe-recurring-*/**'
+      - 'supabase/functions/_shared/stripe-recurring-*.mjs'
       - 'tests/billing/**'
       - '.github/workflows/billing-payment-regression.yml'
 
