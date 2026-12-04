@@ -134,3 +134,14 @@ export function compareQboInvoiceBalance(
     return 'unsupported';
   return providerTotal === localTotal && providerDue === localDue ? 'matched' : 'mismatch';
 }
+
+/** Empty queries omit Payment. A missing or malformed query response is a sync failure. */
+export function readQboPaymentQuery(data: unknown): Record<string, unknown>[] | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !('QueryResponse' in data)) return null;
+  const query = data.QueryResponse;
+  if (!query || typeof query !== 'object' || Array.isArray(query)) return null;
+  if (!('Payment' in query)) return [];
+  const rows = query.Payment;
+  if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) return null;
+  return rows;
+}
