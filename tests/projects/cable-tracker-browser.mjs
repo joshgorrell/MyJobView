@@ -13,7 +13,7 @@ try{
  const rows=[{source_key:'l1',ordinal:1,prefix:'DATA',sequence:1,note:'Touchscreen'},{source_key:'l1',ordinal:2,prefix:'DATA',sequence:2,note:''}];
  window.saved=[];window.failSave=false;
  const q={select(){return this},eq(){return this},order(){return this},range(){return Promise.resolve({data:rows,error:null})}};
- export const supabase={from(table){if(table==='project_cable_records')return {...q,range(){return Promise.resolve({data:rows.map(r=>({...r,room:'Kitchen',location:'TV wall',model:'CAT6'})),error:null})}};return q},rpc(name,args){if(name==='project_cable_notes')return {...q,range(){return Promise.resolve({data:[],error:null})}};if(window.failSave)return {error:{message:'Save failed'}};window.saved.push(args);rows.find(r=>r.ordinal===args.p_ordinal).note=args.p_note;return {error:null}}};
+ export const supabase={from(table){if(table==='project_cable_records')return {...q,range(){return Promise.resolve({data:rows.map(r=>({...r,room:'Kitchen',location:'TV wall',model:'CAT6'})),error:null})}};return q},rpc(name,args){if(name==='project_cable_notes')return {...q,range(){return Promise.resolve({data:rows.map(r=>({...r,proposal_id:'p1'})),error:null})}};if(window.failSave)return {error:{message:'Save failed'}};window.saved.push(args);rows.find(r=>r.ordinal===args.p_ordinal).note=args.p_note;return {error:null}}};
  ` }));}}]});
  const css=(await readdir('dist/assets')).find(f=>f.startsWith('index-')&&f.endsWith('.css'));assert.ok(css,'Production CSS exists');await writeFile(join(dir,'style.css'),await readFile('dist/assets/'+css));
  await writeFile(join(dir,'index.html'),'<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>');
@@ -33,6 +33,15 @@ try{
  }
  await page.goto('http://127.0.0.1:'+server.address().port+'/?project=1');
  await page.getByRole('button',{name:'Print Avery Labels'}).waitFor();
+ const techNote=page.getByRole('textbox',{name:'Note for DATA-001'});
+ await techNote.waitFor();
+ assert.equal(await techNote.inputValue(),'Touchscreen');
+ await techNote.fill('Field verified');await techNote.press('Enter');
+ await page.waitForFunction(()=>window.saved.some(s=>s.p_note==='Field verified'));
+ await page.waitForFunction(()=>!document.querySelector('input[aria-label="Note for DATA-001"]').disabled);
+ await page.evaluate(()=>{window.printed='';window.open=()=>({opener:null,document:{open(){},write(html){window.printed=html},close(){}},focus(){},print(){}})});
+ await page.getByRole('button',{name:'Print Pre-Wire Sheet'}).click();
+ assert.ok((await page.evaluate(()=>window.printed)).includes('Field verified'),'Printed sheet includes technician note');
  const firstLabel=page.getByRole('spinbutton',{name:'First label'});
  const print=page.getByRole('button',{name:'Print Avery Labels'});
  await firstLabel.fill('31');assert.equal(await print.isDisabled(),true);
