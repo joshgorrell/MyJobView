@@ -4,7 +4,7 @@ Deno.test("retry recovers a committed correction from wrapped GitHub base64", as
  const revision="a".repeat(40), branchSha="b".repeat(40), blob="c".repeat(40);
  const id="12345678-1234-1234-1234-123456789abc";
  const path="src/components/Example.tsx";
- const before="old value", after="new value";
+ const before=">old value<", after=">new value<";
  const wrapped=btoa(after).match(/.{1,4}/g)!.join("\n");
  let posts=0;
  const transport: typeof fetch=async (input,init)=>{
