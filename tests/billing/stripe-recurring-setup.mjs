@@ -13,3 +13,8 @@ const run=(overrides={},patch={})=>createRecurringSetup({...args,fetcher:async(u
 assert.equal((await run()).setupIntentId,'seti_test');
 await run();assert.deepEqual(keys,['mjv-setup-customer-consent1','mjv-setup-intent-consent1','mjv-setup-customer-consent1','mjv-setup-intent-consent1']);
 await assert.rejects(run({secret:'sk_live_fixture'}));await assert.rejects(run({maxAmountCents:0}));await assert.rejects(run({}, {customer:'cus_other'}));await assert.rejects(run({}, {livemode:true}));
+
+for (const merchantAccountId of [undefined, '', 'acct_bad-id']) {
+ await assert.rejects(run({merchantAccountId,fetcher:async()=>assert.fail('Unexpected provider request')}),/Merchant unavailable/);
+}
+await assert.rejects(run({merchantAccountId:'acct_other'}),/merchant account mismatch/);

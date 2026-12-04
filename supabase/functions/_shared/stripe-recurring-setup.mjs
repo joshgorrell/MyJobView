@@ -1,6 +1,7 @@
 import {verifyStripeMerchant} from './stripe-invoice-adapter.mjs';
 export async function createRecurringSetup({secret,merchantAccountId,organizationId,contactId,consentReference,maxAmountCents,fetcher=fetch}){
  if(![organizationId,contactId,consentReference].every(v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v))||!Number.isSafeInteger(maxAmountCents)||maxAmountCents<=0||maxAmountCents>9999999999)throw Error('Invalid consent');
+ if(typeof merchantAccountId!=='string'||!/^acct_[A-Za-z0-9]+$/.test(merchantAccountId))throw Error('Merchant unavailable');
  await verifyStripeMerchant({secret,environment:'sandbox',expectedMerchantAccountId:merchantAccountId,fetcher});
  const metadata={'metadata[organization_id]':organizationId,'metadata[contact_id]':contactId};
  async function post(path,body,key){const r=await fetcher('https://api.stripe.com/v1/'+path,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret,'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key},body:new URLSearchParams(body)});if(!r.ok)throw Error('Setup unavailable');return r.json();}
