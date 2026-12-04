@@ -1,6 +1,6 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {verifyStripeRecurringAuthorization} from '../_shared/stripe-recurring-authorization.mjs';
-import {createRecurringSetup} from '../_shared/stripe-recurring-setup.mjs';
+import {createRecurringSetup,recurringSetupRetryReference} from '../_shared/stripe-recurring-setup.mjs';
 Deno.serve(async(req:Request)=>{
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
  const url=Deno.env.get('SUPABASE_URL'),anon=Deno.env.get('SUPABASE_ANON_KEY'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -25,7 +25,11 @@ Deno.serve(async(req:Request)=>{
  if(body.accepted!==true||!Number.isSafeInteger(body.maxAmountCents)||body.maxAmountCents<=0||body.maxAmountCents>9999999999)return reply(400,{error:'explicit_consent_required'});
  const {data:merchant,error:me}=await db.rpc('read_sandbox_recurring_enrollment_merchant',scope);
  if(me||!merchant)return reply(409,{error:'merchant_unavailable'});
- const setup=await createRecurringSetup({...merchant,organizationId:profile.organization_id,contactId:profile.contact_id,consentReference:crypto.randomUUID(),maxAmountCents:body.maxAmountCents});
+ if(body.requestId!==undefined&&(typeof body.requestId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId)))return reply(400,{error:'invalid_request_id'});
+ const consentReference=body.requestId===undefined?crypto.randomUUID():await recurringSetupRetryReference({
+ organizationId:profile.organization_id,contactId:profile.contact_id,merchantAccountId:merchant.merchantAccountId,requestId:body.requestId
+ });
+ const setup=await createRecurringSetup({...merchant,organizationId:profile.organization_id,contactId:profile.contact_id,consentReference,maxAmountCents:body.maxAmountCents});
  return reply(200,setup);
  }
  if(body.action!=='enroll'||body.accepted!==true||!Number.isSafeInteger(body.maxAmountCents)||body.maxAmountCents<=0||body.maxAmountCents>9999999999)return reply(400,{error:'explicit_consent_required'});

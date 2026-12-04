@@ -11,3 +11,10 @@ export async function createRecurringSetup({secret,merchantAccountId,organizatio
  if(!/^seti_[A-Za-z0-9]+$/.test(setup.id)||setup.livemode!==false||setup.customer!==customer.id||setup.usage!=='off_session'||setup.metadata?.consent_reference!==consentReference||setup.metadata?.organization_id!==organizationId||setup.metadata?.contact_id!==contactId||setup.metadata?.max_amount_cents!==String(maxAmountCents)||typeof setup.client_secret!=='string'||!setup.client_secret.startsWith(setup.id+'_secret_'))throw Error('Setup mismatch');
  return {customerId:customer.id,setupIntentId:setup.id,clientSecret:setup.client_secret,consentReference,maxAmountCents};
 }
+
+/** Scope a retry to the same dealer, customer, merchant and user action. */
+export async function recurringSetupRetryReference({organizationId,contactId,merchantAccountId,requestId}) {
+ const scope=JSON.stringify([organizationId,contactId,merchantAccountId,requestId.toLowerCase()]);
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(scope));
+ return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
