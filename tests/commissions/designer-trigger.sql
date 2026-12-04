@@ -24,4 +24,12 @@ END $$;
 INSERT INTO proposals SELECT '00000000-0000-0000-0000-000000000200',NULL,'00000000-0000-0000-0000-000000000011','draft',designer_id,sales_order_id,total,tax_amount,credit_card_fee_amount FROM proposals LIMIT 1;
 UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-000000000200';
 DO $$ BEGIN IF (SELECT count(*) FROM commission_records)<>1 THEN RAISE EXCEPTION 'cross-tenant designer accrued'; END IF; END $$;
+-- Simulate an award created by the original one-hop trigger.
+UPDATE commission_records SET design_proposal_root_id='00000000-0000-0000-0000-000000000101',amount_paid=10,status='paid';
+\ir ../../supabase/migrations/20261204130000_guard_historical_design_revision_awards.sql
+UPDATE proposals SET status='draft' WHERE id='00000000-0000-0000-0000-000000000102';
+UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-000000000102';
+DO $ BEGIN
+ IF (SELECT count(*) FROM commission_records)<>1 OR NOT EXISTS(SELECT 1 FROM commission_records WHERE amount_paid=10 AND status='paid' AND design_proposal_root_id='00000000-0000-0000-0000-000000000101') THEN RAISE EXCEPTION 'historical award duplicated or modified'; END IF;
+END $;
 ROLLBACK;
