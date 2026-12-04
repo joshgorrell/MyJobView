@@ -7,6 +7,8 @@ export function validateReviewPlan(value: unknown, source: string) {
  // Initial policy permits only literal UI text corrections, not executable code.
  const literal=/^[A-Za-z][A-Za-z0-9 ,.!?'-]{1,100}$/;
  if (p.before===p.after) return null;
+ // Unknown correction kinds must not silently fall back to text edits.
+ if (p.kind !== undefined && p.kind !== "text" && p.kind !== "layout") return null;
  const layout = p.kind==="layout";
  const allowedClass=/^(?:min-w-0|w-full|max-w-full|flex-wrap|shrink-0|overflow-x-auto)$/;
  if (layout ? !(allowedClass.test(p.after) && /^className="[A-Za-z0-9 :/_.-]{1,180}"$/.test(p.before) && !p.before.slice(11,-1).split(" ").includes(p.after)) : (!literal.test(p.before)||!literal.test(p.after))) return null;
