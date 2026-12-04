@@ -18,3 +18,11 @@ for (const merchantAccountId of [undefined, '', 'acct_bad-id']) {
  await assert.rejects(run({merchantAccountId,fetcher:async()=>assert.fail('Unexpected provider request')}),/Merchant unavailable/);
 }
 await assert.rejects(run({merchantAccountId:'acct_other'}),/merchant account mismatch/);
+
+import {recurringSetupRetryReference} from '../../supabase/functions/_shared/stripe-recurring-setup.mjs';
+const retry={organizationId:'org',contactId:'contact',merchantAccountId:'acct_test',requestId:'a1234567-1234-4234-8234-123456789abc'};
+const reference=await recurringSetupRetryReference(retry);
+assert.equal(await recurringSetupRetryReference({...retry,requestId:retry.requestId.toUpperCase()}),reference);
+for(const patch of [{organizationId:'other'},{contactId:'other'},{merchantAccountId:'acct_other'},{requestId:'b'+retry.requestId.slice(1)}]){
+ assert.notEqual(await recurringSetupRetryReference({...retry,...patch}),reference);
+}
