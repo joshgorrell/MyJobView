@@ -32,4 +32,16 @@ UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-0000000
 DO $ BEGIN
  IF (SELECT count(*) FROM commission_records)<>1 OR NOT EXISTS(SELECT 1 FROM commission_records WHERE amount_paid=10 AND status='paid' AND design_proposal_root_id='00000000-0000-0000-0000-000000000101') THEN RAISE EXCEPTION 'historical award duplicated or modified'; END IF;
 END $;
+CREATE TABLE public.projects(id uuid PRIMARY KEY,organization_id uuid,sales_order_id uuid);
+ALTER TABLE public.commission_records ADD COLUMN project_id uuid;
+INSERT INTO projects VALUES ('00000000-0000-0000-0000-000000000030','00000000-0000-0000-0000-000000000010','00000000-0000-0000-0000-000000000040');
+INSERT INTO proposals SELECT '00000000-0000-0000-0000-000000000300',NULL,organization_id,'draft',designer_id,'00000000-0000-0000-0000-000000000040',total,tax_amount,credit_card_fee_amount FROM proposals WHERE id='00000000-0000-0000-0000-000000000100';
+INSERT INTO commission_records(organization_id,employee_id,role_type,amount_earned,amount_paid,status,approval_status,project_id) VALUES ('00000000-0000-0000-0000-000000000010','00000000-0000-0000-0000-000000000001','design',10,10,'paid','approved','00000000-0000-0000-0000-000000000030');
+\ir ../../supabase/migrations/20261204131500_guard_manual_project_design_credit.sql
+UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-000000000300';
+DO $ BEGIN IF (SELECT count(*) FROM commission_records)<>2 THEN RAISE EXCEPTION 'manual project credit duplicated'; END IF; END $;
+UPDATE proposals SET status='draft' WHERE id='00000000-0000-0000-0000-000000000300';
+UPDATE commission_records SET approval_status='rejected',amount_paid=0 WHERE project_id IS NOT NULL;
+UPDATE proposals SET status='approved' WHERE id='00000000-0000-0000-0000-000000000300';
+DO $ BEGIN IF (SELECT count(*) FROM commission_records)<>3 THEN RAISE EXCEPTION 'rejected manual credit blocked valid award'; END IF; END $;
 ROLLBACK;
