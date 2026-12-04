@@ -11,4 +11,17 @@ for(const [amount,method,settings] of [[0,'credit_card',cfg],[100,'bank_transfer
   assert.equal(formatFeeLine(result),'');
 }
 assert.equal(formatFeeLine(quote(100,'credit_card',cfg)),'Card Fee: +$3.00');
+
+for (const method of ['google_pay', 'unknown']) {
+  assert.equal(formatFeeLine(quote(100, method, cfg)), '');
+}
+for (const settings of [
+  { ...cfg, cc_convenience_fee_percentage: 0 },
+  { ...cfg, cc_convenience_fee_type: 'flat', cc_convenience_fee_flat_amount: 0 },
+]) {
+  assert.deepEqual(quote(100, 'credit_card', settings), {
+    feeAmount: 0, totalWithFee: 100, label: '', applies: false,
+  });
+}
+
 console.log('Convenience fee boundary checks passed');
