@@ -1280,6 +1280,9 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
     }
   }
 
+  const importReviewFields = [["manufacturer_id","overview"],["manufacturer_model_number","overview"],["sku","overview"],["category_id","overview"],["image_url","overview"],["cost","pricing"],["our_price","pricing"],["default_vendor_id","pricing"],["sales_description","details"],["purchase_description","details"]] as const;
+  const needsImportReview = (field: typeof importReviewFields[number][0]) => extractSuccess && !formData[field];
+  const importReviewCount = (tab: string) => importReviewFields.filter(([field, section]) => section === tab && needsImportReview(field)).length;
   function handleClose() {
     // Keep auto-saved data so user can resume later
     // Data will only be cleared on successful save
@@ -1345,6 +1348,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
               aria-current={editorTab === tab ? 'page' : undefined}
               className={`min-w-0 rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm font-medium ${editorTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
               {{ overview: 'Overview', pricing: 'Pricing & Labor', details: 'Details', instructions: 'Instructions & Resources', accessories: 'Accessories' }[tab]}
+              {importReviewCount(tab) > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 text-amber-900" aria-label={`${importReviewCount(tab)} fields need review`}>{importReviewCount(tab)}</span>}
             </button>
           ))}
         </nav>
@@ -1401,7 +1405,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                   ) : (
                     <>
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Extract</span>
+                      <span>Import with AI</span>
                     </>
                   )}
                 </button>
@@ -1417,7 +1421,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
               {extractSuccess && (
                 <div className="flex items-start gap-1.5 mt-2 p-1.5 bg-green-50 border border-green-200 rounded">
                   <Sparkles className="w-3.5 h-3.5 text-green-600 flex-shrink-0 mt-0.5" />
-                  <div className="min-w-0"><p className="text-xs text-green-700">Details extracted. Verify pricing manually.</p><div className="flex flex-wrap gap-1 mt-1" aria-label="Missing product fields">{([["Manufacturer", !formData.manufacturer_id, "overview"], ["Model", !formData.manufacturer_model_number, "overview"], ["Category", !formData.category_id, "overview"], ["Image", !formData.image_url, "overview"], ["Vendor", !formData.default_vendor_id, "pricing"], ["Dealer cost", !formData.cost, "pricing"], ["Selling price", !formData.our_price, "pricing"], ["Sales description", !formData.sales_description, "details"]] as const).filter(([,missing]) => missing).map(([label,,tab]) => <button key={label} type="button" onClick={() => selectEditorTab(tab)} className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">{label} missing</button>)}</div></div>
+                  <p role="status" className="text-xs text-green-700">Product fields imported. Complete highlighted fields in the existing form.</p>
                 </div>
               )}
             </div>
@@ -1475,7 +1479,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     onChange={(e) => setFormData(prev => ({ ...prev, manufacturer_id: e.target.value }))}
                     className={`flex-1 min-w-0 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
                       errors.manufacturer ? 'border-red-500' : 'border-gray-300'
-                    }`}
+                    } ${needsImportReview("manufacturer_id") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                   >
                     <option value="">Select Brand / Manufacturer</option>
                     {manufacturers.map(m => (
@@ -1507,7 +1511,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                 onChange={(e) => setFormData(prev => ({ ...prev, manufacturer_model_number: e.target.value }))}
                 className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
                   errors.model ? 'border-red-500' : 'border-gray-300'
-                }`}
+                } ${needsImportReview("manufacturer_model_number") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                 placeholder="Enter model number"
               />
               {errors.model && (
@@ -1623,7 +1627,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                 }}
                 className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
                   errors.sku ? 'border-red-500' : 'border-gray-300'
-                }`}
+                } ${needsImportReview("sku") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                 placeholder="Initially copied from Model / Alias; editable for purchasing"
               />
               {errors.sku && (
@@ -1723,7 +1727,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     onChange={(e) => setFormData(prev => ({ ...prev, category_id: e.target.value, subcategory_id: '' }))}
                     className={`flex-1 min-w-0 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
                       errors.category ? 'border-red-500' : 'border-gray-300'
-                    }`}
+                    } ${needsImportReview("category_id") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                   >
                     <option value="">Select Category</option>
                     {categories.map(c => (
@@ -1841,7 +1845,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                       setFormData(prev => ({ ...prev, cost: parseFloat(e.target.value) || 0 }));
                     }}
                     placeholder="0.00"
-                    className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className={`w-full pl-8 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${needsImportReview("cost") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                   />
                 </div>
               </div>
@@ -1882,7 +1886,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     placeholder="0.00"
                     className={`w-full pl-8 pr-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
                       errors.price ? 'border-red-500' : 'border-gray-300'
-                    }`}
+                    } ${needsImportReview("our_price") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                   />
                 </div>
                 {errors.price && (
@@ -2042,7 +2046,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                   <select
                     value={formData.default_vendor_id}
                     onChange={(e) => setFormData(prev => ({ ...prev, default_vendor_id: e.target.value }))}
-                    className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className={`flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${needsImportReview("default_vendor_id") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                   >
                     <option value="">Select Vendor</option>
                     {vendors.map(v => (
@@ -2128,7 +2132,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                 value={formData.sales_description}
                 onChange={(e) => setFormData(prev => ({ ...prev, sales_description: e.target.value }))}
                 rows={5}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                className={`w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${needsImportReview("sales_description") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                 placeholder="Description that customers will see on proposals"
               />
             </div>
@@ -2145,7 +2149,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                   setUserEditedPurchaseDesc(true);
                 }}
                 rows={5}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                className={`w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${needsImportReview("purchase_description") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                 placeholder="Auto-copied from sales description, edit if needed"
               />
             </div>
