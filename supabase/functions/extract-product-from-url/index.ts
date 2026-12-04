@@ -22,6 +22,9 @@ interface ExtractedProduct {
   additional_images?: string[];
   specifications?: string;
   upc_code?: string;
+  vendor_name?: string;
+  vendor_sku?: string;
+  item_color?: string;
 }
 
 function isPrivateHost(hostname: string): boolean {
@@ -223,7 +226,10 @@ Deno.serve(async (req: Request) => {
     const prompt = `Extract product information from the following webpage HTML. Return a JSON object with the following fields (use null for any field you cannot find):
 
 {
-  "manufacturer_model_number": "The product model number or SKU",
+  "manufacturer_model_number": "Manufacturer model or MPN, never distributor SKU",
+  "vendor_name": "Explicit identity of the distributor selling this product, not the manufacturer unless also the seller",
+  "vendor_sku": "Explicit distributor ordering SKU or item number, never UPC or MPN unless explicitly labeled as ordering SKU",
+  "item_color": "Explicit product color or finish",
   "manufacturer_name": "The brand or manufacturer name",
   "category": "General product category (e.g., 'Cameras', 'Access Control', 'Lighting')",
   "subcategory": "More specific subcategory (e.g., 'IP Cameras', 'Door Locks', 'LED Strips')",
@@ -304,7 +310,7 @@ ${truncatedHtml}`;
           const parsed = JSON.parse(content);
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid product extraction');
           extractedData = {};
-          for (const key of ['manufacturer_model_number','manufacturer_name','category','subcategory','sales_description','purchase_description','image_url','specifications','upc_code'] as const) {
+          for (const key of ['manufacturer_model_number','manufacturer_name','category','subcategory','sales_description','purchase_description','image_url','specifications','upc_code','vendor_name','vendor_sku','item_color'] as const) {
             if (typeof parsed[key] === 'string' && parsed[key].trim()) extractedData[key] = parsed[key].trim().slice(0, 8000);
           }
           const visibleText = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').toLowerCase();
