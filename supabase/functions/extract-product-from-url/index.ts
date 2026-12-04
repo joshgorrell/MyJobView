@@ -213,9 +213,12 @@ Deno.serve(async (req: Request) => {
   "subcategory": "More specific subcategory (e.g., 'IP Cameras', 'Door Locks', 'LED Strips')",
   "sales_description": "A compelling customer-facing description (1-2 sentences)",
   "purchase_description": "Technical specifications and details",
-  "cost": "The wholesale or cost price as a number (no currency symbols)",
-  "our_price": "The retail/selling price as a number. Look for fields labeled: 'Price', 'Our Price', 'Retail', 'Retail Price', 'MSRP', 'Suggested Retail', 'Suggested Retail Price', 'List Price', or 'Sale Price'",
-  "list_price": "The manufacturer's MSRP or list price as a number (no currency symbols)",
+  "cost": "Explicitly labeled dealer cost, wholesale price or your cost in USD, otherwise null",
+  "cost_evidence": "Exact visible text containing the dealer cost label and amount, otherwise null",
+  "our_price": "Explicit public retail price in USD, otherwise null",
+  "retail_evidence": "Exact visible text containing the retail price label and amount, otherwise null",
+  "list_price": "Explicit MSRP or list price in USD, otherwise null",
+  "list_evidence": "Exact visible text containing the MSRP or list price label and amount, otherwise null",
   "product_link": "${url}",
   "image_url": "The main product image URL (absolute URL)",
   "additional_images": ["array of additional image URLs"],
@@ -285,7 +288,17 @@ ${truncatedHtml}`;
           for (const key of ['manufacturer_model_number','manufacturer_name','category','subcategory','sales_description','purchase_description','image_url','specifications','upc_code'] as const) {
             if (typeof parsed[key] === 'string' && parsed[key].trim()) extractedData[key] = parsed[key].trim().slice(0, 8000);
           }
-          if (typeof parsed.list_price === 'number' && Number.isFinite(parsed.list_price) && parsed.list_price >= 0) extractedData.list_price = parsed.list_price;
+          const visibleText = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').toLowerCase();
+          const verifiedPrice = (value: unknown, evidence: unknown, label: RegExp): number | undefined => {
+            if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || typeof evidence !== 'string') return;
+            const normalized = evidence.trim().replace(/\s+/g, ' ').toLowerCase();
+            if (!normalized || normalized.length > 250 || !visibleText.includes(normalized) || !label.test(normalized) || /\b(?:cad|aud|eur|gbp)\b|[€£]/i.test(normalized)) return;
+            const amounts = [...normalized.matchAll(/(?:\$|usd\s*)\s*(\d[\d,]*(?:\.\d{1,2})?)(?![\d.])/gi)].map(m => Number(m[1].replace(/,/g, '')));
+            if (amounts.length === 1 && amounts[0] === value) return value;
+          };
+          extractedData.cost = verifiedPrice(parsed.cost, parsed.cost_evidence, /\b(?:dealer cost|dealer price|wholesale(?: price)?|your cost)\b/i);
+          extractedData.list_price = verifiedPrice(parsed.list_price, parsed.list_evidence, /\b(?:msrp|list price|suggested retail)\b/i);
+          extractedData.our_price = extractedData.list_price ?? verifiedPrice(parsed.our_price, parsed.retail_evidence, /\b(?:retail(?: price)?|sale price|our price)\b/i);
           extractedData.product_link = validUrl.href;
           break;
         }
