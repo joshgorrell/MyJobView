@@ -35,7 +35,7 @@ export async function openReviewFix(token: string, id: string, revision: string,
   const comparison=await request("/compare/"+revision+"..."+branchSha);
   if(comparison.ahead_by!==1 || comparison.behind_by!==0 || comparison.files?.length!==1 || comparison.files[0].filename!==path || comparison.files[0].status!=="modified") throw Error("Unexpected review branch changes");
   const recovered=await request("/contents/"+encoded+"?ref="+branchSha);
-  if(recovered.encoding!=="base64" || new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(atob(recovered.content.replace(/\\s/g,"")),c=>c.charCodeAt(0)))!==updated) throw Error("Review branch content mismatch");
+  if(recovered.encoding!=="base64" || new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(atob(recovered.content.replace(/\s/g,"")),c=>c.charCodeAt(0)))!==updated) throw Error("Review branch content mismatch");
  }
  const bytes=new TextEncoder().encode(updated);
  if(branchSha===revision) await request("/contents/"+encoded,"PUT",{message:"Tell Us: proposed UI correction for review",content:btoa(Array.from(bytes,c=>String.fromCharCode(c)).join("")),sha:file.sha,branch},[200]);
