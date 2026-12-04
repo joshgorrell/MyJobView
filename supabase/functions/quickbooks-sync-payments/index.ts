@@ -41,7 +41,11 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const runId = await createSyncRun(supabase, profile.organization_id, body.runType === 'manual' ? 'manual' : 'scheduled', 'payment');
-    const paymentId = body.paymentId as string | undefined;
+    const paymentId = body.paymentId;
+    if (paymentId != null && (typeof paymentId !== 'string' || !paymentId.trim() || paymentId !== paymentId.trim())) {
+      if (runId) await completeSyncRun(supabase, runId, 'failed', 0, 'Invalid QuickBooks payment ID');
+      return jsonResponse({ error: 'Invalid QuickBooks payment ID' }, 400);
+    }
 
     if (paymentId) {
       const result = await syncPayment(supabase, connection, profile.organization_id, paymentId);
@@ -95,8 +99,11 @@ async function syncPayment(
   organizationId: string,
   paymentId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const result = await qboRequest(supabase, connection, 'GET', `payment/${paymentId}?minorversion=40`);
+  const result = await qboRequest(supabase, connection, 'GET', `payment/${encodeURIComponent(paymentId)}?minorversion=40`);
   if (!result.ok || !result.data?.Payment) return { success: false, error: 'Payment not found in QuickBooks' };
+  if (String(result.data.Payment.Id) !== paymentId) {
+    return { success: false, error: 'Provider payment ID does not match requested payment' };
+  }
   return syncPaymentData(supabase, connection, organizationId, result.data.Payment);
 }
 
