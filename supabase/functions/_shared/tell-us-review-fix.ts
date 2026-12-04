@@ -1,10 +1,20 @@
 import {tellUsReviewChecks} from "./tell-us-review-checks.ts";
+import {validateReviewPlan} from "./tell-us-review-plan.ts";
+export function isAllowedReviewReplacement(path:string,revision:string,before:string,after:string):boolean{
+ const source="Revision "+revision+"\n"+path+"\n"+before;
+ const candidates:unknown[]=[];
+ if(before.startsWith(">")&&before.endsWith("<")&&after.startsWith(">")&&after.endsWith("<")) candidates.push({kind:"text",path,before:before.slice(1,-1),after:after.slice(1,-1)});
+ if(before.startsWith('className="')&&before.endsWith('"')&&after.startsWith(before.slice(0,-1)+" ")&&after.endsWith('"')) candidates.push({kind:"layout",path,before,after:after.slice(before.length,-1)});
+ candidates.push({kind:"button-type",path,before,after:"button"});
+ return candidates.some(candidate=>{const plan=validateReviewPlan(candidate,source);return plan?.before===before&&plan.after===after;});
+}
 // Review-only remediation: fixed repository, deterministic branch, no merge endpoint.
 export async function openReviewFix(token: string, id: string, revision: string, path: string, before: string, after: string, transport: typeof fetch = fetch): Promise<string> {
  if (!/^[a-f0-9-]{36}$/.test(id) || !/^[a-f0-9]{40}$/.test(revision)) throw Error("Invalid identity");
  // Restrict initial rollout to UI source, excluding privileged and infrastructure code.
  if (!/^src\/components\/[A-Za-z0-9_/-]+\.tsx$/.test(path) || /auth|admin|payment|billing|security|credential|tellus/i.test(path)) throw Error("Path not eligible");
  if (!before.trim() || before.length>1500 || !after.trim() || after.length>1500 || before===after) throw Error("Invalid replacement");
+ if(!isAllowedReviewReplacement(path,revision,before,after)) throw Error("Replacement outside review policy");
  const base="https://api.github.com/repos/joshgorrell/MyJobView";
  const branch="tell-us-review/"+id;
  const request=async (suffix:string,method="GET",body?:unknown,allowed:number[]=[200])=>{
