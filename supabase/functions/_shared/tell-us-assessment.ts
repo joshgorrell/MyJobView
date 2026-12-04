@@ -13,9 +13,10 @@ export async function assessTellUs(apiKey: string, report: string, transport: ty
   const payload = await response.json();
   const choice = payload.choices?.[0];
   if (choice?.finish_reason !== "stop") throw new Error("Incomplete assessment");
+  if (choice.message?.refusal || typeof choice.message?.content !== "string" || choice.message.content.length > 12000) throw new Error("Invalid assessment response");
   const result = JSON.parse(choice.message.content);
   if (!result || !["bug", "idea", "clarification", "general"].includes(result.category) ||
       typeof result.summary !== "string" || !result.summary.trim() ||
       typeof result.nextAction !== "string" || !result.nextAction.trim()) throw new Error("Invalid assessment");
-  return { correction: result.correction as unknown, category: result.category as string, summary: result.summary.slice(0, 1500), nextAction: result.nextAction.slice(0, 1500) };
+  return { correction: result.category === "bug" ? result.correction as unknown : undefined, category: result.category as string, summary: result.summary.slice(0, 1500), nextAction: result.nextAction.slice(0, 1500) };
 }
