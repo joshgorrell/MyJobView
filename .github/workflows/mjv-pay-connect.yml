@@ -44,8 +44,10 @@ jobs:
           INSERT INTO organizations VALUES ('00000000-0000-0000-0000-000000000001'), ('00000000-0000-0000-0000-000000000002');
           SQL
           docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/20261204032500_mjv_pay_connect_sandbox.sql
+          docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/20261204131000_mjv_pay_connect_provisioning.sql
           docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
           SET ROLE service_role;
+          INSERT INTO mjv_pay_connect_provisioning (organization_id) VALUES ('00000000-0000-0000-0000-000000000001') ON CONFLICT DO NOTHING;
           INSERT INTO mjv_pay_connect_accounts (organization_id,stripe_account_id)
             VALUES ('00000000-0000-0000-0000-000000000001','acct_test');
           DO $$
