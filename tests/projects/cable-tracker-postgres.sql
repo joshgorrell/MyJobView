@@ -71,4 +71,36 @@ do $check$begin
  if (select array_agg(sequence order by sequence) from project_cable_records where not retired) is distinct from array[1,4,5,6] then raise exception 'Committed change duplicated or renumbered cables'; end if;
  if not exists(select 1 from project_cable_notes('00000000-0000-0000-0000-000000000302') where ordinal=1 and note='Touchscreen') then raise exception 'Change lost note'; end if;
 end$check$;
+-- Exercise actual authenticated-role grants, not just mocked auth.uid as postgres.
+grant usage on schema auth to authenticated;
+grant select on public.profiles,public.proposals,public.projects,public.sales_orders to authenticated;
+alter table public.project_cable_records enable row level security;
+revoke all on public.project_cable_records from public,anon,authenticated;
+grant select on public.project_cable_records to authenticated;
+create function public.get_user_org_id() returns uuid language sql stable as $org$ select organization_id from public.profiles where id=auth.uid() $org$;
+create policy project_cable_read on public.project_cable_records for select to authenticated
+using (exists(select 1 from public.projects p where p.id=project_id and p.organization_id=public.get_user_org_id())
+ and exists(select 1 from public.profiles u where u.id=auth.uid() and u.organization_id=public.get_user_org_id() and u.is_active));
+insert into profiles values ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000010',true,'technician');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',true);
+do $staff$begin
+ if (select count(*) from project_cable_records where not retired) <> 4 then raise exception 'Technician cannot read cables'; end if;
+ if not exists(select 1 from project_cable_notes('00000000-0000-0000-0000-000000000302') where note='Touchscreen') then raise exception 'Technician cannot read notes'; end if;
+ if has_function_privilege(current_user,'public.sync_project_cables_internal(uuid)','EXECUTE') then raise exception 'Internal sync exposed'; end if;
+ begin
+ perform generate_project_cables('00000000-0000-0000-0000-000000000302');
+ raise exception 'Technician can regenerate';
+ exception when insufficient_privilege then null; end;
+ begin
+ perform save_cable_note('00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000101',1,'Unauthorized');
+ raise exception 'Technician can edit notes';
+ exception when insufficient_privilege then null; end;
+end$staff$;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
+do $tenant$begin
+ if exists(select 1 from project_cable_records) then raise exception 'Cross dealer cable read'; end if;
+ if exists(select 1 from project_cable_notes('00000000-0000-0000-0000-000000000302')) then raise exception 'Cross dealer note read'; end if;
+end$tenant$;
+reset role;
 rollback;
