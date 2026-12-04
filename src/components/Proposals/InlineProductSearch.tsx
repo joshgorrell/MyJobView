@@ -15,6 +15,7 @@ export interface ProductPackageItem {
   package_labor_phase_id?: string | null;
   package_labor_hours?: number | null;
   package_labor_rate?: number | null;
+  package_labor_per_line?: boolean;
   product?: {
     id: string;
     sku: string;
@@ -72,7 +73,7 @@ export async function loadSearchPackages(companyId: string): Promise<ProductPack
         (pkgData || []).map(async (pkg) => {
           const { data: items, error: itemsError } = await supabase
             .from('product_package_items')
-            .select('id, product_id, quantity, include_labor, package_unit_price, package_labor_phase_id, package_labor_hours, package_labor_rate, product:products(id, sku, manufacturer_model_number, name, description, our_price, cost, unit, is_taxable, is_active, is_discontinued, item_type, labor_phase_id, default_labor_hours, labor_phases(default_price))')
+            .select('id, product_id, quantity, include_labor, package_unit_price, package_labor_phase_id, package_labor_hours, package_labor_rate, package_labor_per_line, product:products(id, sku, manufacturer_model_number, name, description, our_price, cost, unit, is_taxable, is_active, is_discontinued, item_type, labor_phase_id, default_labor_hours, labor_phases(default_price))')
             .eq('package_id', pkg.id)
             .order('sort_order').overrideTypes<ProductPackageItem[], { merge: false }>();
           if (itemsError) {

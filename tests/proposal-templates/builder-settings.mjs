@@ -166,7 +166,7 @@ console.log('Multi-room item and accessory save uses a single batch, preserves t
 const packagePriceSource = await readFile('src/components/Products/packagePricing.ts','utf8');
 const packagePriceAst = ts.createSourceFile('packagePricing.ts',packagePriceSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
 const pricingContext = vm.createContext({exports:{}});
-vm.runInContext(handler('packageItemTotal',packagePriceAst),pricingContext);
+vm.runInContext(handler('fixedPackageLaborTotal',packagePriceAst) + handler('packageItemTotal',packagePriceAst),pricingContext);
 const priceLine=pricingContext.packageItemTotal ?? pricingContext.exports.packageItemTotal;
 const master={our_price:400,default_labor_hours:2,labor_phases:{default_price:100}};
 assert.equal(priceLine({quantity:2,include_labor:true,package_unit_price:347.5,labor_hours:1.5,package_labor_rate:100,product:master}),995);
@@ -177,8 +177,8 @@ console.log('Package-specific pricing and per-unit labor totals preserve master 
 
 const packageRowsSource=await readFile('src/components/Proposals/packageProposalRows.ts','utf8');
 const packageRowsAst=ts.createSourceFile('packageProposalRows.ts',packageRowsSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
-const rowsContext=vm.createContext({exports:{}});
-vm.runInContext(handler('buildPackageProposalRows',packageRowsAst),rowsContext);
+const rowsContext=vm.createContext({exports:{}, fixedPackageLaborTotal:pricingContext.fixedPackageLaborTotal});
+vm.runInContext(handler('buildPackageLines',packageRowsAst) + handler('buildPackageProposalRows',packageRowsAst),rowsContext);
 const buildRows=rowsContext.buildPackageProposalRows ?? rowsContext.exports.buildPackageProposalRows;
 const configuredPackage={is_active:true,package_price:995,items:[{quantity:2,include_labor:true,package_unit_price:347.5,package_labor_hours:1.5,package_labor_rate:100,package_labor_phase_id:'trim',product:{id:'speaker',is_active:true,our_price:400,cost:150,default_labor_hours:2,labor_phases:{default_price:150},unit:'ea',name:'Speaker',is_taxable:true}}]};
 const packageRows=buildRows(configuredPackage,'proposal',['room-a','room-b','room-a'],'class');
@@ -441,3 +441,64 @@ assert.deepEqual(changeEvents, [
 ]);
 
 await import('../proposals/item-inline-picker-contract.mjs');
+
+
+const wireLine = {
+  quantity: 100, include_labor: true, package_unit_price: 0.38,
+  package_labor_hours: 0.33, package_labor_rate: 125, package_labor_per_line: true,
+  package_labor_phase_id: 'rough-in',
+  product: { id: 'cable', name: 'Cat6', unit: 'ft', is_active: true },
+};
+const wirePriceLine = { ...wireLine, labor_hours: '.33' };
+assert.equal(priceLine(wirePriceLine), 79.25);
+const fractionalCentLine = { ...wireLine, package_labor_rate: 125.50 };
+assert.equal(priceLine({ ...wirePriceLine, package_labor_rate: 125.50 }), 79.42);
+assert.equal(buildRows({ is_active: true, package_price: 158.84, items: [fractionalCentLine, fractionalCentLine] },
+  'proposal', [], null).filter(row => row.item_type === 'labor').reduce((sum, row) => sum + row.labor_total, 0), 82.84);
+assert.equal(priceLine({ ...wirePriceLine, quantity: 200 }), 117.25);
+assert.equal(priceLine({ ...wirePriceLine, include_labor: false }), 38);
+assert.equal(priceLine({ ...wirePriceLine, package_labor_per_line: false }), 4163);
+
+const wirePackage = { is_active: true, package_price: 79.25, items: [wireLine] };
+const wireRows = buildRows(wirePackage, 'proposal', ['living', 'garage'], null);
+assert.equal(wireRows.length, 4);
+for (const room of ['living', 'garage']) {
+  const [cable, labor] = wireRows.filter(row => row.room_id === room);
+  assert.equal(cable.product_id, 'cable');
+  assert.equal(cable.quantity, 100);
+  assert.equal(cable.line_total, 38);
+  assert.equal(cable.labor_total, 0);
+  assert.equal(labor.product_id, null);
+  assert.equal(labor.item_type, 'labor');
+  assert.equal(labor.quantity, 1);
+  assert.equal(labor.labor_hours, 0.33);
+  assert.equal(labor.labor_phase_id, 'rough-in');
+  assert.equal(labor.labor_total, 41.25);
+}
+const zeroLabor = { ...wireLine, package_labor_hours: 0 };
+assert.equal(buildRows({ ...wirePackage, package_price: 38, items: [zeroLabor] }, 'proposal', [], null).length, 1);
+console.log('Wire packages preserve fractional hours and apply fixed labor once in each selected room.');
+
+const invoiceSource = await readFile('src/components/Invoices/CreateInvoiceModal.tsx', 'utf8');
+const invoiceAst = ts.createSourceFile('CreateInvoiceModal.tsx', invoiceSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const documentSource = await readFile('src/lib/documentPriceSnapshot.ts', 'utf8');
+const documentAst = ts.createSourceFile('documentPriceSnapshot.ts', documentSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+let invoiceRows;
+let sequence = 0;
+const invoiceContext = vm.createContext({
+  exports: {}, wirePackage,
+  lineItems: [{ id: 'blank', description: '', quantity: 1, unit_price: 0 }],
+  crypto: { randomUUID: () => String(++sequence) },
+  buildPackageLines: rowsContext.buildPackageLines,
+  money: value => Number.isFinite(value) && value >= 0,
+  keepEntryRow(rows) { invoiceRows = rows; },
+  notify(message) { assert.fail(message); },
+});
+vm.runInContext(handler('snapshotDocumentLine', documentAst) + handler('handlePackageSelect', invoiceAst) +
+  "; handlePackageSelect(wirePackage, 'blank')", invoiceContext);
+assert.equal(invoiceRows.length, 2);
+assert.equal(invoiceRows[0].amount, 38);
+assert.equal(invoiceRows[1].item_type, 'labor');
+assert.equal(invoiceRows[1].quantity, 0.33);
+assert.equal(invoiceRows[1].amount, 41.25);
+console.log('Direct invoice package selection keeps fixed wire-run labor and material pricing.');
