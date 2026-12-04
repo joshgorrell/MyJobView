@@ -1,6 +1,6 @@
 import { collectTellUsEvidence, canStartTellUsReview } from "../_shared/tell-us-evidence-bundle.ts";
 import { tellUsPlatformPolicy } from "../_shared/tell-us-platform-policy.ts";
-import { validateReviewPlan } from "../_shared/tell-us-review-plan.ts";
+import { visibleReviewPlan } from "../_shared/tell-us-visible-plan.ts";
 import { openReviewFix } from "../_shared/tell-us-review-fix.ts";
 import { sourceEvidence } from "../_shared/tell-us-source-evidence.ts";
 import { repositoryEvidence } from "../_shared/tell-us-repository.ts";
@@ -42,7 +42,7 @@ Deno.serve(async (req) => {
         if (incomplete) outcome += "\nRepository evidence incomplete; admin verification required.";
         const writeToken = policy.reviewToken;
         if (assessment.category === "bug" && Deno.env.get("TELL_US_REVIEW_ENABLED") === "true" && writeToken) {
-          const plan = validateReviewPlan(assessment.correction, source);
+          const plan = visibleReviewPlan(assessment.correction, source);
           if (plan && !canStartTellUsReview(report.investigation_lease_until,report.investigation_deadline)) {
             outcome += "\nCorrective PR deferred: insufficient investigation lease. Admin review required.";
           } else if (plan) {
