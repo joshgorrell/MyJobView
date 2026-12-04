@@ -109,3 +109,7 @@ console.log('Pending payment downstream error propagation checks passed');
 
 assert.match(webhook, /if \(String\(payment.Id\) !== paymentId\) \{\s*await markEventProcessed\([^\n]+,'? ?'failed'/);
 assert.match(webhook, /if \(invoice.Id == null \|\| String\(invoice.Id\) !== invoiceId\) \{\s*await markEventProcessed\([^\n]+,'? ?'failed'/);
+
+const singlePaymentSync=syncSource.slice(syncSource.indexOf('async function syncPayment('),syncSource.indexOf('async function syncPaymentData('));
+assert.match(singlePaymentSync,/payment\/\$\{encodeURIComponent\(paymentId\)\}/);
+assert.match(singlePaymentSync,/if \(String\(result.data.Payment.Id\) !== paymentId\) \{\s*return \{ success: false,/);
