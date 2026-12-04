@@ -17,7 +17,12 @@ Deno.serve(async (req: Request) => {
  const {data:binding,error:be}=await db.from('mjv_pay_connect_accounts').select('stripe_account_id').eq('organization_id',profile.organization_id).maybeSingle();
  if(be)return reply(503,{error:'binding_unavailable'});
  const action=new URL(req.url).searchParams.get('action');
- if(action==='provision'){
+ const startOnboarding=action==='start_onboarding';
+ const returnUrl=Deno.env.get('MJV_PAY_CONNECT_RETURN_URL'),refreshUrl=Deno.env.get('MJV_PAY_CONNECT_REFRESH_URL');
+ if((startOnboarding||action==='onboard')&&
+  (url!==Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')||!returnUrl||!refreshUrl))return reply(503,{error:'sandbox_onboarding_unavailable'});
+ let stripeAccountId=binding?.stripe_account_id;
+ if(action==='provision'||(startOnboarding&&!stripeAccountId)){
   if(url!==Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL'))return reply(503,{error:'sandbox_onboarding_unavailable'});
   if(binding)return reply(200,{connected:true,enabled:false});
   const organizationId=profile.organization_id;
@@ -26,21 +31,19 @@ Deno.serve(async (req: Request) => {
   const {data:reservation,error:readError}=await db.from('mjv_pay_connect_provisioning').select('created_at').eq('organization_id',organizationId).single();
   const age=Date.now()-Date.parse(reservation?.created_at??'');
   if(readError||!Number.isFinite(age)||age<0||age>=23*3600000)return reply(409,{error:'provisioning_requires_review'});
-  const stripeAccountId=await createSandboxConnectAccount({secret,organizationId});
+  stripeAccountId=await createSandboxConnectAccount({secret,organizationId});
   const {error:insertError}=await db.from('mjv_pay_connect_accounts').upsert({organization_id:organizationId,stripe_account_id:stripeAccountId},{onConflict:'organization_id',ignoreDuplicates:true});
   if(insertError)return reply(409,{error:'binding_unavailable'});
   const {data:linked,error:linkError}=await db.from('mjv_pay_connect_accounts').select('stripe_account_id').eq('organization_id',organizationId).single();
   if(linkError||linked?.stripe_account_id!==stripeAccountId)return reply(409,{error:'binding_changed'});
-  return reply(200,{connected:true,enabled:false});
+  if(!startOnboarding)return reply(200,{connected:true,enabled:false});
  }
- if(!binding)return reply(200,{connected:false,enabled:false});
- if(action==='onboard'){
-  const returnUrl=Deno.env.get('MJV_PAY_CONNECT_RETURN_URL'),refreshUrl=Deno.env.get('MJV_PAY_CONNECT_REFRESH_URL');
-  if(url!==Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')||!returnUrl||!refreshUrl)return reply(503,{error:'sandbox_onboarding_unavailable'});
-  return reply(200,await createConnectOnboardingLink({secret,accountId:binding.stripe_account_id,returnUrl,refreshUrl}));
+ if(!stripeAccountId)return reply(200,{connected:false,enabled:false});
+ if((startOnboarding||action==='onboard')&&returnUrl&&refreshUrl){
+  return reply(200,await createConnectOnboardingLink({secret,accountId:stripeAccountId,returnUrl,refreshUrl}));
  }
- const state=await readConnectAccount({secret,accountId:binding.stripe_account_id});
- const {data:updated,error:ue}=await db.from('mjv_pay_connect_accounts').update({...state,checked_at:new Date().toISOString()}).eq('organization_id',profile.organization_id).eq('stripe_account_id',binding.stripe_account_id).select('organization_id').maybeSingle();
+ const state=await readConnectAccount({secret,accountId:stripeAccountId});
+ const {data:updated,error:ue}=await db.from('mjv_pay_connect_accounts').update({...state,checked_at:new Date().toISOString()}).eq('organization_id',profile.organization_id).eq('stripe_account_id',stripeAccountId).select('organization_id').maybeSingle();
  if(ue||!updated)return reply(409,{error:'binding_changed'});
  return reply(200,{connected:true,enabled:false,...state});
  }catch{return reply(503,{error:'verification_unavailable'});}
