@@ -129,6 +129,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
   // Add from Web state
   const [productUrl, setProductUrl] = useState('');
+  const [aiImportOpen, setAiImportOpen] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState('');
   const [extractSuccess, setExtractSuccess] = useState(false);
@@ -1267,6 +1268,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         return next;
       });
       setExtractSuccess(true);
+      setAiImportOpen(false);
       setExtractError('');
 
       // Keep the review visible until the user finishes editing.
@@ -1325,7 +1327,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         role="dialog" aria-modal="true" aria-labelledby="product-form-title"
         className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl max-w-5xl w-full h-[100dvh] sm:h-[calc(100dvh-2rem)] flex flex-col min-h-0 overflow-hidden"
       >
-        <div className="shrink-0 bg-white border-b border-gray-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="relative shrink-0 bg-white border-b border-gray-200 px-3 sm:px-4 py-1 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <Package className="w-6 h-6 text-blue-600" />
             <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -1340,37 +1342,15 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
             </div>
           </div>
           {!readOnly && productId && <div className="flex gap-2 text-xs">{onDuplicate && <button type="button" onClick={onDuplicate} className="rounded border px-3 py-2">Duplicate</button>}{onDelete && <button type="button" onClick={onDelete} className="rounded border px-3 py-2 text-red-700">Delete</button>}</div>}
+          <div className="ml-auto flex items-center gap-1">
+          {!readOnly && !productId && <button type="button" aria-label="AI product assistant" aria-expanded={aiImportOpen} title="Import with AI" onClick={() => setAiImportOpen(open => !open)} className="rounded-lg p-2 text-blue-600 hover:bg-blue-50"><Sparkles className="w-5 h-5" /></button>}
           <button onClick={handleClose} aria-label="Close product form" className="p-3 shrink-0 hover:bg-gray-100 rounded-lg">
             <X className="w-5 h-5" />
           </button>
-        </div>
-
-        <nav aria-label="Product editor sections" className="shrink-0 flex flex-wrap gap-1 border-b border-gray-200 bg-white px-3 sm:px-4 py-1">
-          {(['overview', 'pricing', 'details', 'instructions', 'accessories'] as const).map(tab => (
-            <button key={tab} type="button" onClick={() => selectEditorTab(tab)}
-              aria-current={editorTab === tab ? 'page' : undefined}
-              className={`min-w-0 rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm font-medium ${editorTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
-              {{ overview: 'Overview', pricing: 'Pricing & Labor', details: 'Details', instructions: 'Instructions & Resources', accessories: 'Accessories' }[tab]}
-              {importReviewCount(tab) > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 text-amber-900" aria-label={`${importReviewCount(tab)} fields need review`}>{importReviewCount(tab)}</span>}
-            </button>
-          ))}
-        </nav>
-
-        <div ref={scrollContainerRef} role="tabpanel" aria-label={`${editorTab} product fields`} className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2 sm:p-3 bg-gray-50/50 grid grid-cols-1 lg:grid-cols-2 gap-2 sm:gap-3 items-start content-start">
-          {editorTab === 'overview' && (<React.Fragment>
-          {/* AUTO-SAVE INFO */}
-          {!readOnly && (
-            <div className="lg:col-span-2 flex items-center gap-2 text-gray-500">
-              <Save className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
-              <p className="text-xs text-gray-500">
-                Product draft saves as you type. Use Save accessory for accessory changes.
-              </p>
-            </div>
-          )}
-
+          </div>
           {/* ADD FROM WEB */}
-          {!readOnly && !productId && (
-            <div className="lg:col-span-2 min-w-0">
+          {!readOnly && !productId && aiImportOpen && (
+            <div className="absolute right-2 sm:right-4 top-full z-50 w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
               <div className="flex items-center gap-2">
                 <input type="url" aria-label="Product webpage URL" value={productUrl}
                   onChange={e => { setProductUrl(e.target.value); setExtractError(''); }}
@@ -1389,9 +1369,24 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
             </div>
           )}
 
+        </div>
+
+        <nav aria-label="Product editor sections" className="shrink-0 flex flex-wrap gap-1 border-b border-gray-200 bg-white px-3 sm:px-4 py-1">
+          {(['overview', 'pricing', 'details', 'instructions', 'accessories'] as const).map(tab => (
+            <button key={tab} type="button" onClick={() => selectEditorTab(tab)}
+              aria-current={editorTab === tab ? 'page' : undefined}
+              className={`min-w-0 rounded-lg px-2 sm:px-3 py-2 text-xs sm:text-sm font-medium ${editorTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
+              {{ overview: 'Overview', pricing: 'Pricing & Labor', details: 'Details', instructions: 'Instructions & Resources', accessories: 'Accessories' }[tab]}
+              {importReviewCount(tab) > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 text-amber-900" aria-label={`${importReviewCount(tab)} fields need review`}>{importReviewCount(tab)}</span>}
+            </button>
+          ))}
+        </nav>
+
+        <div ref={scrollContainerRef} role="tabpanel" aria-label={`${editorTab} product fields`} className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2 sm:p-3 bg-gray-50/50 grid grid-cols-1 lg:grid-cols-2 gap-2 sm:gap-3 items-start content-start">
+          {editorTab === 'overview' && (<React.Fragment>
           {/* BASIC INFO */}
-          <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 bg-white border border-gray-200 rounded-xl p-3">
-            <h3 className="sm:col-span-2 text-sm font-semibold text-gray-900 border-b border-gray-100 pb-1">Basic Information</h3>
+          <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 bg-white border border-gray-200 rounded-xl p-2">
+            <h3 className="sm:col-span-2 lg:col-span-3 text-sm font-semibold text-gray-900 border-b border-gray-100 pb-1">Basic Information</h3>
 
             {/* Manufacturer */}
             <div>
@@ -1472,16 +1467,11 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
             </div>
 
             {/* Product Image */}
-            <div ref={imageSectionRef} className="sm:col-span-2">
+            <div ref={imageSectionRef} className="sm:col-span-2 lg:col-span-1 lg:col-start-3 lg:row-start-2 lg:row-span-4">
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Product Image
               </label>
               <div className="space-y-2">
-                {!formData.image_url && formData.item_type === 'material' && (
-                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                    Add a product photo so this item is easy to recognize in the catalog and on documents.
-                  </p>
-                )}
                 {searchingPhotos && <p className="text-xs text-gray-600 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" />Finding photos for this make and model…</p>}
                 {!searchingPhotos && photoSearchMessage && <p className="text-xs text-gray-600">{photoSearchMessage}</p>}
                 {suggestedPhotos.length > 0 && !formData.image_url && (() => {
@@ -1512,7 +1502,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     className="flex-1 min-w-0 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-300 flex items-center justify-center gap-2"
                   >
                     <Search className="w-4 h-4" />
-                    Search Image
+                    Search
                   </button>
                   <button
                     onClick={() => fileInputRef.current?.click()}
@@ -1520,7 +1510,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     className="flex-1 min-w-0 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center justify-center gap-2"
                   >
                     <Upload className="w-4 h-4" />
-                    {uploadingImage ? 'Uploading...' : 'Upload Image'}
+                    {uploadingImage ? 'Uploading...' : 'Upload'}
                   </button>
                   <input
                     ref={fileInputRef}
@@ -1537,12 +1527,9 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                   placeholder="Or paste image URL here"
                   className={`w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm ${needsImportReview("image_url") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                 />
-                <p className="text-xs text-gray-500">
-                  Search opens Google Images. Right-click image → "Copy image address" → Paste URL above. Or paste image directly (Ctrl+V)
-                </p>
                 {formData.image_url && (
                   <div className="relative inline-block">
-                    <div className="relative w-32 h-32 border-2 border-gray-300 rounded-lg overflow-hidden bg-gray-50">
+                    <div className="relative w-24 h-24 border-2 border-gray-300 rounded-lg overflow-hidden bg-gray-50">
                       <img
                         src={formData.image_url}
                         alt="Product preview"
