@@ -138,9 +138,32 @@ Deno.serve(async (req: Request) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
     );
 
+    // Resolve tenant exclusively from the authenticated user's server-side profile.
+    const { data: profile, error: profileError } = await supabaseAdmin
+      .from("profiles")
+      .select("organization_id,is_active")
+      .eq("id", user.id)
+      .single();
+    if (profileError || !profile?.organization_id || profile.is_active !== true) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" }
+      });
+    }
+    const { data: organization, error: organizationError } = await supabaseAdmin
+      .from("organizations")
+      .select("is_active")
+      .eq("id", profile.organization_id)
+      .single();
+    if (organizationError || organization?.is_active !== true) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" }
+      });
+    }
+
     const { data: settings, error: settingsError } = await supabaseAdmin
       .from("company_settings")
       .select("openai_api_key")
+      .eq("organization_id", profile.organization_id)
       .single();
 
     if (settingsError || !settings?.openai_api_key) {
