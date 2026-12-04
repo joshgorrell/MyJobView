@@ -44,6 +44,8 @@ jobs:
           sudo -u postgres psql -d designer_trigger_ci -v ON_ERROR_STOP=1 -f tests/commissions/designer-trigger.sql
           sudo -u postgres createdb invoice_basis_ci
           sudo -u postgres psql -d invoice_basis_ci -v ON_ERROR_STOP=1 -f tests/commissions/invoice-basis-reconciliation.sql
+          sudo -u postgres createdb invoice_attribution_ci
+          sudo -u postgres psql -d invoice_attribution_ci -v ON_ERROR_STOP=1 -f tests/commissions/invoice-attribution.sql
       - name: TypeScript
         run: npm run typecheck
       - name: Frontend build
