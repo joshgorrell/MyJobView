@@ -5,7 +5,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAutoSave } from '../../hooks/useAutoSave';
-import { X, Save, Package, Plus, Search, Upload, DollarSign, AlertCircle, Link2, FileText, Video, Sparkles, Globe, Loader2, ListChecks, Trash2, GripVertical, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from 'lucide-react';
+import { X, Save, Package, Plus, Search, Upload, DollarSign, AlertCircle, Link2, FileText, Video, Sparkles, Loader2, ListChecks, Trash2, GripVertical, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from 'lucide-react';
 import ConfirmModal from '../ui/ConfirmModal';
 import { resolveVendorSellingPrice, type VendorPricingMode } from '../../lib/vendorPricing';
 
@@ -132,7 +132,6 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState('');
   const [extractSuccess, setExtractSuccess] = useState(false);
-  const [showAddFromWeb, setShowAddFromWeb] = useState(false);
 
   // Track if there's saved draft data
   const [hasSavedDraft, setHasSavedDraft] = useState(false);
@@ -1260,7 +1259,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
     } catch (error: any) {
       console.error('Error extracting product:', error);
-      setExtractError(error.message || 'Failed to extract product information. Please check the URL and try again.');
+      setExtractError('Unable to read this webpage. Try another product URL or enter the product information manually.');
     } finally {
       setExtracting(false);
     }
@@ -1352,75 +1351,24 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           )}
 
           {/* ADD FROM WEB */}
-          {!readOnly && !productId && showAddFromWeb && (
-            <div className="lg:col-span-2 bg-white border border-blue-200 rounded-xl p-2 sm:p-3">
-              <div className="flex items-center gap-2 mb-2">
-                <Globe className="w-4 h-4 text-blue-600 flex-shrink-0" />
-                <span className="text-xs font-medium text-gray-700">Import from URL</span>
-                <button
-                  onClick={() => setShowAddFromWeb(false)}
-                  className="ml-auto text-gray-400 hover:text-gray-600"
-                  title="Hide"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="url"
-                  value={productUrl}
-                  onChange={(e) => {
-                    setProductUrl(e.target.value);
-                    setExtractError('');
-                  }}
+          {!readOnly && !productId && (
+            <div className="lg:col-span-2 min-w-0">
+              <div className="flex items-center gap-2">
+                <input type="url" aria-label="Product webpage URL" value={productUrl}
+                  onChange={e => { setProductUrl(e.target.value); setExtractError(''); }}
                   placeholder="Paste product URL..."
-                  className="flex-1 min-w-0 px-2 py-1.5 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                  disabled={extracting}
-                />
-                <button
-                  onClick={handleExtractFromWeb}
-                  disabled={extracting || !productUrl.trim()}
-                  className="px-3 py-1.5 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed flex items-center gap-1.5 text-xs font-medium whitespace-nowrap"
-                >
-                  {extracting ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Extracting</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Import with AI</span>
-                    </>
-                  )}
+                  className="flex-1 min-w-0 h-10 px-3 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500"
+                  disabled={extracting} />
+                <button type="button" onClick={handleExtractFromWeb}
+                  aria-label={extracting ? "Importing product" : "Import with AI"} title="Import with AI"
+                  aria-busy={extracting} disabled={extracting || !productUrl.trim()}
+                  className="h-10 w-10 shrink-0 flex items-center justify-center rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed">
+                  {extracting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5" />}
                 </button>
               </div>
-
-              {extractError && (
-                <div className="flex items-start gap-1.5 mt-2 p-1.5 bg-red-50 border border-red-200 rounded">
-                  <AlertCircle className="w-3.5 h-3.5 text-red-600 flex-shrink-0 mt-0.5" />
-                  <p className="text-xs text-red-700">{extractError}</p>
-                </div>
-              )}
-
-              {extractSuccess && (
-                <div className="flex items-start gap-1.5 mt-2 p-1.5 bg-green-50 border border-green-200 rounded">
-                  <Sparkles className="w-3.5 h-3.5 text-green-600 flex-shrink-0 mt-0.5" />
-                  <p role="status" className="text-xs text-green-700">Product fields imported. Complete highlighted fields in the existing form.</p>
-                </div>
-              )}
+              {extractError && <p role="alert" className="mt-1 text-xs text-red-700">{extractError}</p>}
+              {extractSuccess && <span role="status" className="sr-only">Product imported. Review highlighted fields.</span>}
             </div>
-          )}
-
-          {!showAddFromWeb && !readOnly && !productId && (
-            <button
-              onClick={() => setShowAddFromWeb(true)}
-              className="lg:col-span-2 w-full p-3 border border-dashed border-gray-300 rounded hover:border-blue-400 hover:bg-blue-50 transition-colors flex items-center justify-center gap-1.5 text-gray-600 hover:text-blue-600"
-            >
-              <Globe className="w-4 h-4" />
-              <span className="text-xs font-medium">Import from URL</span>
-            </button>
           )}
 
           {/* BASIC INFO */}
