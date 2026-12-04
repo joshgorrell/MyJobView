@@ -1,0 +1,10 @@
+// Platform credentials remain server-only; this batch is sandbox and read-only.
+export async function readConnectAccount({secret,accountId,fetcher=fetch}) {
+ if(typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)) throw new Error('Sandbox platform credential required');
+ if(typeof accountId!=='string'||!/^acct_[A-Za-z0-9]+$/.test(accountId)) throw new Error('Invalid connected account');
+ const response=await fetcher('https://api.stripe.com/v1/accounts/'+accountId,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
+ if(!response.ok) throw new Error('Connected account verification failed');
+ const account=await response.json();
+ if(account?.id!==accountId || account.object!=='account') throw new Error('Connected account mismatch');
+ return {stripe_account_id:accountId,environment:'sandbox',charges_enabled:account.charges_enabled===true,payouts_enabled:account.payouts_enabled===true,card_active:account.capabilities?.card_payments==='active',ach_active:account.capabilities?.us_bank_account_ach_payments==='active',details_submitted:account.details_submitted===true};
+}
