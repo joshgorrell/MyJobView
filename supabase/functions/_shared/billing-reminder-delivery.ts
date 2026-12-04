@@ -67,6 +67,12 @@ export function billingReminderCorrelationTag(intent: ReminderIntent): string {
   return `${intent.organizationId}_${intent.contactId}_${intent.cadenceDate}`;
 }
 
+function isValidBillingDate(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000-')) return false;
+  const parsedDate = new Date(date);
+  return Number.isFinite(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === date;
+}
+
 /** Map an already verified Resend event to the acknowledgment for this intent. */
 export function billingReminderAcknowledgmentFromResendEvent(
   intent: ReminderIntent,
@@ -78,8 +84,7 @@ export function billingReminderAcknowledgmentFromResendEvent(
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(sentAt) ||
     !Number.isFinite(Date.parse(sentAt)) || !data || typeof data !== 'object') return null;
 
-  const date = sentAt.slice(0, 10);
-  if (date.startsWith('0000-') || new Date(date).toISOString().slice(0, 10) !== date) return null;
+  if (!isValidBillingDate(sentAt.slice(0, 10))) return null;
 
   const { email_id: deliveryId, tags } = data as Record<string, unknown>;
   if (typeof deliveryId !== 'string' ||
@@ -114,11 +119,7 @@ export async function reconcileVerifiedResendBillingReminder(
   const [organizationId, contactId, cadenceDate, trailing] = correlation.split('_');
   const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
   if (trailing !== undefined || !uuid.test(organizationId) || !uuid.test(contactId) ||
-    !cadenceDate || !/^\d{4}-\d{2}-\d{2}$/.test(cadenceDate)) return 'ignored';
-  const parsedDate = new Date(cadenceDate);
-  if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== cadenceDate) {
-    return 'ignored';
-  }
+    !cadenceDate || !isValidBillingDate(cadenceDate)) return 'ignored';
 
   const intent = { organizationId, contactId, cadenceDate };
   const acknowledgment = billingReminderAcknowledgmentFromResendEvent(intent, event);
