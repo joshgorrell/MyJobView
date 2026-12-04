@@ -4,8 +4,12 @@ CREATE ROLE anon;
 CREATE ROLE authenticated;
 CREATE TABLE public.invoices(id uuid PRIMARY KEY,organization_id uuid,total numeric,subtotal numeric,amount_paid numeric,tax_snapshot_id uuid);
 CREATE TABLE public.commission_records(invoice_id uuid,organization_id uuid,basis_amount numeric,total_potential_commission numeric,amount_collected numeric,amount_earned numeric,amount_paid numeric,status text,updated_at timestamptz,compensation_program_revision int,basis_type text,approval_status text,commission_rate numeric);
-CREATE TABLE public.invoice_line_items(id uuid PRIMARY KEY,invoice_id uuid,amount numeric,item_type text);
-CREATE FUNCTION public.commissionable_invoice_amount(public.invoices) RETURNS numeric LANGUAGE sql AS $ SELECT $1.subtotal-coalesce((SELECT sum(amount) FROM public.invoice_line_items WHERE invoice_id=$1.id AND item_type='credit_card_fee'),0) $;
+CREATE TABLE public.invoice_line_items(id uuid PRIMARY KEY,invoice_id uuid,amount numeric,item_type text,tax_classification_id uuid);
+CREATE TABLE public.tax_snapshots(id uuid PRIMARY KEY,organization_id uuid,credit_card_fee_amount numeric);
+CREATE TABLE public.tax_classifications(id uuid PRIMARY KEY,code text);
+-- Minimal trigger stub permits applying the actual original migration, including its guarded patch.
+CREATE FUNCTION public.create_commission_records_for_invoice() RETURNS trigger LANGUAGE plpgsql AS $ DECLARE v_basis_amount numeric; BEGIN v_basis_amount := NEW.total; RETURN NEW; END $;
+\ir ../../supabase/migrations/20261016150000_commission_exclude_tax_card_fees.sql
 \ir ../../supabase/migrations/20261204133000_reconcile_current_invoice_commission_basis.sql
 \ir ../../supabase/migrations/20261204134500_reconcile_commission_on_invoice_revision.sql
 INSERT INTO invoices VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',2200,2000,550,NULL);
@@ -20,11 +24,17 @@ UPDATE invoices SET total=0,subtotal=0,amount_paid=0;
 DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM commission_records WHERE status='pending' AND amount_earned=0 AND total_potential_commission=0) THEN RAISE EXCEPTION 'zero invoice not reconciled'; END IF; END $$;
 \ir ../../supabase/migrations/20261204140000_reconcile_commission_on_invoice_lines.sql
 UPDATE invoices SET total=1100,subtotal=1000,amount_paid=550;
-INSERT INTO invoice_line_items VALUES ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001',100,'credit_card_fee');
+INSERT INTO invoice_line_items VALUES ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001',100,'credit_card_fee',NULL);
 SET CONSTRAINTS ALL IMMEDIATE;
 DO $ BEGIN IF NOT EXISTS(SELECT 1 FROM commission_records WHERE status='accruing' AND basis_amount=900 AND amount_earned=27) THEN RAISE EXCEPTION 'fee insertion not reconciled'; END IF; END $;
 UPDATE invoice_line_items SET amount=200;
 DO $ BEGIN IF NOT EXISTS(SELECT 1 FROM commission_records WHERE status='accruing' AND basis_amount=800 AND amount_earned=24) THEN RAISE EXCEPTION 'fee update not reconciled'; END IF; END $;
 DELETE FROM invoice_line_items;
 DO $ BEGIN IF NOT EXISTS(SELECT 1 FROM commission_records WHERE status='accruing' AND basis_amount=1000 AND amount_earned=30) THEN RAISE EXCEPTION 'fee deletion not reconciled'; END IF; END $;
+INSERT INTO tax_classifications VALUES ('00000000-0000-0000-0000-000000000004','credit_card_fee');
+INSERT INTO invoice_line_items VALUES ('00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001',50,'other','00000000-0000-0000-0000-000000000004');
+DO $ BEGIN IF NOT EXISTS(SELECT 1 FROM commission_records WHERE status='accruing' AND basis_amount=950 AND amount_earned=28.50) THEN RAISE EXCEPTION 'classified fee not excluded'; END IF; END $;
+INSERT INTO tax_snapshots VALUES ('00000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000002',150);
+UPDATE invoices SET tax_snapshot_id='00000000-0000-0000-0000-000000000006';
+DO $ BEGIN IF NOT EXISTS(SELECT 1 FROM commission_records WHERE status='accruing' AND basis_amount=850 AND amount_earned=25.50) THEN RAISE EXCEPTION 'snapshot fee not authoritative'; END IF; END $;
 ROLLBACK;
