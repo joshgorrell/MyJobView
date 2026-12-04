@@ -6,10 +6,10 @@ select name, ready from (values
  ('global control table',to_regclass('public.tell_us_platform_control') is not null),
  ('investigation claim RPC',to_regprocedure('public.tell_us_claim_investigation()') is not null),
  ('delivery freeze RPC',to_regprocedure('public.tell_us_freeze_delivery(uuid,uuid,text)') is not null),
- ('investigation scheduler',exists(select 1 from cron.job where jobname='tell-us-investigation-worker' and active)),
- ('notification scheduler',exists(select 1 from cron.job where jobname='tell-us-notification-worker' and active)),
+ ('background scheduler',exists(select 1 from cron.job where jobname='tell-us-background-worker' and active)),
+ ('scheduler opt-in',exists(select 1 from vault.decrypted_secrets where name='tell_us_scheduler_enabled' and decrypted_secret='true')),
  ('project URL vault entry',exists(select 1 from vault.secrets where name='tell_us_project_url')),
- ('service role vault entry',exists(select 1 from vault.secrets where name='tell_us_service_role_key'))
+ ('service role vault entry',exists(select 1 from vault.secrets where name='tell_us_scheduler_service_key'))
 ) as checks(name,ready);
 select c.relname,c.relrowsecurity as rls_enabled,
  has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE') as anon_access,
