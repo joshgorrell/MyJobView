@@ -8,7 +8,7 @@ CREATE TABLE public.invoice_line_items(id uuid PRIMARY KEY,invoice_id uuid,amoun
 CREATE TABLE public.tax_snapshots(id uuid PRIMARY KEY,organization_id uuid,credit_card_fee_amount numeric);
 CREATE TABLE public.tax_classifications(id uuid PRIMARY KEY,code text);
 -- Minimal trigger stub permits applying the actual original migration, including its guarded patch.
-CREATE FUNCTION public.create_commission_records_for_invoice() RETURNS trigger LANGUAGE plpgsql AS $ DECLARE v_basis_amount numeric; BEGIN v_basis_amount := NEW.total; RETURN NEW; END $test$;
+CREATE FUNCTION public.create_commission_records_for_invoice() RETURNS trigger LANGUAGE plpgsql AS $stub$ DECLARE v_basis_amount numeric; BEGIN v_basis_amount := NEW.total; RETURN NEW; END $stub$;
 \ir ../../supabase/migrations/20261016150000_commission_exclude_tax_card_fees.sql
 \ir ../../supabase/migrations/20261204133000_reconcile_current_invoice_commission_basis.sql
 \ir ../../supabase/migrations/20261204134500_reconcile_commission_on_invoice_revision.sql
