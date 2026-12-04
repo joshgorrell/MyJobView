@@ -1,3 +1,4 @@
+import {validateReviewPlan} from "./tell-us-review-plan.ts";
 import {tellUsReviewChecks} from "./tell-us-review-checks.ts";
 // Review-only remediation: fixed repository, deterministic branch, no merge endpoint.
 export async function openReviewFix(token: string, id: string, revision: string, path: string, before: string, after: string, transport: typeof fetch = fetch): Promise<string> {
@@ -5,6 +6,14 @@ export async function openReviewFix(token: string, id: string, revision: string,
  // Restrict initial rollout to UI source, excluding privileged and infrastructure code.
  if (!/^src\/components\/[A-Za-z0-9_/-]+\.tsx$/.test(path) || /auth|admin|payment|billing|security|credential|tellus/i.test(path)) throw Error("Path not eligible");
  if (!before.trim() || before.length>1500 || !after.trim() || after.length>1500 || before===after) throw Error("Invalid replacement");
+ // Reconstruct the allowed structured proposal at the write boundary.
+ const evidence="Revision "+revision+"\n"+path+"\n"+before;
+ const candidates:unknown[]=[
+ {path,before:before.slice(1,-1),after:after.slice(1,-1),kind:"text"},
+ {path,before,after:"button",kind:"button-type"},
+ ...["min-w-0","w-full","max-w-full","flex-wrap","shrink-0","overflow-x-auto"].map(value=>({path,before,after:value,kind:"layout"}))
+ ];
+ if(!candidates.some(candidate=>{const plan=validateReviewPlan(candidate,evidence);return plan?.before===before&&plan.after===after;}))throw Error("Replacement violates review policy");
  const base="https://api.github.com/repos/joshgorrell/MyJobView";
  const branch="tell-us-review/"+id;
  const request=async (suffix:string,method="GET",body?:unknown,allowed:number[]=[200])=>{
