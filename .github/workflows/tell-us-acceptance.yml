@@ -12,7 +12,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno test --no-prompt supabase/functions/_shared/tell-us-review-fix_test.ts supabase/functions/_shared/tell-us-review-plan_test.ts supabase/functions/_shared/tell-us-platform-policy_test.ts supabase/functions/_shared/tell-us-outcome-email_test.ts supabase/functions/_shared/tell-us-evidence-bundle_test.ts supabase/functions/_shared/tell-us-review-checks_test.ts supabase/functions/_shared/tell-us-final-review_test.ts
+      - run: deno test --no-prompt supabase/functions/_shared/tell-us-review-fix_test.ts supabase/functions/_shared/tell-us-review-plan_test.ts supabase/functions/_shared/tell-us-platform-policy_test.ts supabase/functions/_shared/tell-us-outcome-email_test.ts supabase/functions/_shared/tell-us-evidence-bundle_test.ts supabase/functions/_shared/tell-us-review-checks_test.ts supabase/functions/_shared/tell-us-final-review_test.ts supabase/functions/_shared/tell-us-write-gate_test.ts
       - uses: actions/setup-node@v4
         with:
           node-version: 22
