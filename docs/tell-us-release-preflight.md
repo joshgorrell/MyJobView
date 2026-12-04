@@ -16,3 +16,8 @@ Disable Global Admin AI and environment AI/review gates first. Keep workers runn
 
 ## Known limitations
 Review remediation is restricted to literal UI text and allowlisted additive layout classes. CI snapshots do not establish functional correctness. Email retries use stable provider keys, not an unlimited exactly-once guarantee. Supabase preview branch capacity may prevent preview validation; isolated CI does not replace staging acceptance.
+
+## Repeatable database audit
+Run `psql -v ON_ERROR_STOP=1 -f scripts/tell-us-release-preflight.sql` as a platform operator against the intended project. All readiness rows must be true before intake activation. All private tables must have RLS enabled and no client grants; only global-control RPCs may grant authenticated execution, with their internal global-admin check. This audit does not establish Edge Function secret validity or email delivery.
+
+2026-12-04 follow-up: legacy send-mjv-feedback active (version 26); both new workers absent, both Vault names absent, no Tell Us cron jobs. Keep legacy intake until coordinated deployment approval.
