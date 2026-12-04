@@ -113,3 +113,11 @@ assert.match(webhook, /if \(invoice.Id == null \|\| String\(invoice.Id\) !== inv
 const singlePaymentSync=syncSource.slice(syncSource.indexOf('async function syncPayment('),syncSource.indexOf('async function syncPaymentData('));
 assert.match(singlePaymentSync,/payment\/\$\{encodeURIComponent\(paymentId\)\}/);
 assert.match(singlePaymentSync,/if \(String\(result.data.Payment.Id\) !== paymentId\) \{\s*return \{ success: false,/);
+
+import { readQboPaymentQuery } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.deepEqual(readQboPaymentQuery({ QueryResponse: {} }), []);
+assert.deepEqual(readQboPaymentQuery({ QueryResponse: { Payment: [{ Id: '123' }] } }), [{ Id: '123' }]);
+for (const response of [{}, { Fault: {} }, { QueryResponse: [] }, { QueryResponse: null },
+  { QueryResponse: { Payment: {} } }, { QueryResponse: { Payment: [null] } }]) {
+  assert.equal(readQboPaymentQuery(response), null);
+}
