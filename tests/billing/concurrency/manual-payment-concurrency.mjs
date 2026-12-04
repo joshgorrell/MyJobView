@@ -277,3 +277,13 @@ assert.equal(await enrollmentContext(),'acct_test');
 assert.equal(await enrollmentContext(id(97)),'none');
 assert.equal(await enrollmentContext(org,id(99)),'none');
 await assert.rejects(enrollmentContext(org,contact,'authenticated'),/permission denied/);
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261204020000_stripe_recurring_setup_retry.sql',import.meta.url),'utf8'));
+const setupRetry=(amount=5000,tenant=org,merchant='acct_test')=>sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select reserve_sandbox_stripe_setup_retry('${tenant}','${contact}','${id(98)}','${merchant}',${amount});`);
+assert.deepEqual(await Promise.all([setupRetry(),setupRetry()]),['t','t']);
+assert.equal(await setupRetry(6000),'f');
+assert.equal(await setupRetry(5000,org,'acct_other'),'f');
+assert.equal(await setupRetry(6000,id(97)),'t');
+await sql(`update stripe_recurring_setup_requests set created_at=clock_timestamp()-interval '24 hours' where organization_id='${org}';`);
+assert.equal(await setupRetry(),'f');
+assert.equal(await setupRetry(6000,id(97)),'t');
