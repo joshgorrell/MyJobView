@@ -1,3 +1,16 @@
+// Keep a single contiguous excerpt so review-plan matching cannot cross artificial joins.
+export function relevantSourceWindow(source: string, terms: string[], limit = 2200): string {
+ if (source.length <= limit) return source;
+ const lower = source.toLowerCase();
+ let best = 0, bestScore = 0;
+ for (let start = 0; start < source.length; start += 550) {
+   const offset = Math.min(start, source.length - limit);
+   const window = lower.slice(offset, offset + limit);
+   const score = terms.reduce((n, term) => n + (window.includes(term) ? 1 : 0), 0);
+   if (score > bestScore) { best = offset; bestScore = score; }
+ }
+ return source.slice(best, best + limit);
+}
 // Fixed repository, bounded source reads pinned to a verified commit.
 export async function sourceEvidence(token: string, report: string, transport: typeof fetch = fetch): Promise<string> {
  const base = "https://api.github.com/repos/joshgorrell/MyJobView";
@@ -16,7 +29,7 @@ export async function sourceEvidence(token: string, report: string, transport: t
  .map((x:any)=>({path:x.path,score:terms.reduce((n,t)=>n+(x.path.toLowerCase().includes(t)?1:0),0)})).filter((x:any)=>x.score>0).sort((a:any,b:any)=>b.score-a.score||a.path.localeCompare(b.path)).slice(0,2);
  const chunks = await Promise.all(files.map(async (x:any)=> {
    const res = await get("/contents/"+x.path.split("/").map(encodeURIComponent).join("/")+"?ref="+head.sha,true);
-   return x.path+"\n"+(await res.text()).slice(0,2200);
+   return x.path+"\n"+relevantSourceWindow(await res.text(), terms);
  }));
  return chunks.length ? "Revision "+head.sha+"\n"+chunks.join("\n") : "";
 }
