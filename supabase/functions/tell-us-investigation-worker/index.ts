@@ -1,3 +1,4 @@
+import { reviewUnavailableReason } from "../_shared/tell-us-review-availability.ts";
 import { collectTellUsEvidence, canStartTellUsReview } from "../_shared/tell-us-evidence-bundle.ts";
 import { tellUsPlatformPolicy } from "../_shared/tell-us-platform-policy.ts";
 import { gateTellUsWrite } from "../_shared/tell-us-write-gate.ts";
@@ -41,6 +42,8 @@ Deno.serve(async (req) => {
           "\nRecommended action: " + redactTellUsReport(assessment.nextAction);
         if (incomplete) outcome += "\nRepository evidence incomplete; admin verification required.";
         const writeToken = policy.reviewToken;
+        const unavailable = reviewUnavailableReason(assessment.category,Deno.env.get("TELL_US_REVIEW_ENABLED")==="true",writeToken);
+        if(unavailable) outcome += "\n"+unavailable;
         if (assessment.category === "bug" && Deno.env.get("TELL_US_REVIEW_ENABLED") === "true" && writeToken) {
           const gate = await gateTellUsWrite(assessment.correction,source,redactTellUsReport(source).slice(0,5000),async()=>{
             const current=await db.from("tell_us_platform_control").select("ai_enabled").eq("singleton",true).single();
