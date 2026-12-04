@@ -1,4 +1,4 @@
-import { validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
+import { readQboPaymentQuery, validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
   corsHeaders,
@@ -59,12 +59,11 @@ Deno.serve(async (req: Request) => {
       'GET',
       'query?query=select%20*%20from%20Payment%20STARTPOSITION%201%20MAXRESULTS%201000'
     );
-    if (!result.ok) {
-      if (runId) await completeSyncRun(supabase, runId, 'failed', 0, 'Failed to fetch payments');
+    const payments = result.ok ? readQboPaymentQuery(result.data) : null;
+    if (payments === null) {
+      if (runId) await completeSyncRun(supabase, runId, 'failed', 0, 'Failed to fetch a valid QuickBooks payment list');
       return jsonResponse({ error: 'Failed to fetch payments from QuickBooks' }, 500);
     }
-
-    const payments = result.data?.QueryResponse?.Payment || [];
     let synced = 0;
     let failed = 0;
     for (const payment of payments) {
