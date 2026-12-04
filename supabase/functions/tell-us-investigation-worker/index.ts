@@ -1,6 +1,6 @@
 import { collectTellUsEvidence, canStartTellUsReview } from "../_shared/tell-us-evidence-bundle.ts";
 import { tellUsPlatformPolicy } from "../_shared/tell-us-platform-policy.ts";
-import { validateReviewPlan } from "../_shared/tell-us-review-plan.ts";
+import { gateTellUsWrite } from "../_shared/tell-us-write-gate.ts";
 import { openReviewFix } from "../_shared/tell-us-review-fix.ts";
 import { sourceEvidence } from "../_shared/tell-us-source-evidence.ts";
 import { repositoryEvidence } from "../_shared/tell-us-repository.ts";
@@ -42,7 +42,12 @@ Deno.serve(async (req) => {
         if (incomplete) outcome += "\nRepository evidence incomplete; admin verification required.";
         const writeToken = policy.reviewToken;
         if (assessment.category === "bug" && Deno.env.get("TELL_US_REVIEW_ENABLED") === "true" && writeToken) {
-          const plan = validateReviewPlan(assessment.correction, source);
+          const gate = await gateTellUsWrite(assessment.correction,source,redactTellUsReport(source).slice(0,5000),async()=>{
+            const current=await db.from("tell_us_platform_control").select("ai_enabled").eq("singleton",true).single();
+            return !current.error&&current.data?.ai_enabled===true;
+          });
+          const plan=gate.plan;
+          if(!plan) outcome += "\n"+gate.reason+" Admin review required.";
           if (plan && !canStartTellUsReview(report.investigation_lease_until,report.investigation_deadline)) {
             outcome += "\nCorrective PR deferred: insufficient investigation lease. Admin review required.";
           } else if (plan) {
