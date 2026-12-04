@@ -38,6 +38,8 @@ jobs:
         run: |
           sudo systemctl start postgresql
           sudo -u postgres psql -v ON_ERROR_STOP=1 -f tests/commissions/designer-ancestry.sql
+          sudo -u postgres createdb designer_trigger_ci
+          sudo -u postgres psql -d designer_trigger_ci -v ON_ERROR_STOP=1 -f tests/commissions/designer-trigger.sql
       - name: TypeScript
         run: npm run typecheck
       - name: Frontend build
