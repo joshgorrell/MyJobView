@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
+import { resolveDealerAiKey } from "./dealer-ai-key.ts";
 import { matchesImageSignature } from "./image-signature.ts";
 
 const corsHeaders = {
@@ -160,25 +161,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Prefer the private organization credential store. Legacy settings remain
-    // a same-organization compatibility fallback, never a global lookup.
-    const { data: secrets, error: secretsError } = await supabaseAdmin
-      .from("organization_secrets")
-      .select("openai_api_key")
-      .eq("organization_id", profile.organization_id)
-      .maybeSingle();
-    if (secretsError) throw new Error("Unable to resolve dealer AI configuration");
-    let apiKey = secrets?.openai_api_key?.trim();
-    if (!apiKey) {
-      const { data: settings, error: settingsError } = await supabaseAdmin
-        .from("company_settings")
-        .select("openai_api_key")
-        .eq("organization_id", profile.organization_id)
-        .maybeSingle();
-      if (settingsError) throw new Error("Unable to resolve dealer AI configuration");
-      apiKey = settings?.openai_api_key?.trim();
-    }
-    if (!apiKey) throw new Error("OpenAI API key not configured for this dealer");
+    const apiKey = await resolveDealerAiKey(profile.organization_id, async (table, organizationId) => {
+      const { data, error } = await supabaseAdmin.from(table)
+        .select("openai_api_key").eq("organization_id", organizationId).maybeSingle();
+      return { key: data?.openai_api_key, error };
+    });
 
     // Rate limiting
     const { data: recentRequests } = await supabaseClient
