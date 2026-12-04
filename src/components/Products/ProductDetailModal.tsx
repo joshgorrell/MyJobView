@@ -280,9 +280,9 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-start sm:items-center justify-center z-50 p-0 sm:p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="catalog-product-title" className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl w-full max-w-6xl flex flex-col h-[100dvh] sm:h-[calc(100dvh-2rem)] min-h-0 overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-labelledby="catalog-product-title" className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl w-full max-w-5xl flex flex-col h-[100dvh] sm:h-[calc(100dvh-2rem)] min-h-0 overflow-hidden">
         {/* Header */}
-        <div className="px-3 sm:px-6 pt-3 sm:pt-4 pb-2 sm:pb-3 border-b border-gray-200 grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-2 gap-y-1 shrink-0">
+        <div className="px-3 sm:px-4 py-2 border-b border-gray-200 grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-2 gap-y-1 shrink-0">
           <div className="min-w-0 flex-1">
             <h2 id="catalog-product-title" className="text-lg font-semibold text-gray-900 break-words">{panelData.productName}</h2>
             <ProductStatusNotice product={productStatus} />
@@ -293,8 +293,8 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
             )}
           </div>
           <div className="contents">
-            <div className="col-span-full order-last w-full min-w-0 lg:col-span-1 lg:w-auto lg:order-none flex gap-1 overflow-x-auto overscroll-x-contain bg-gray-100 p-1 rounded-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {(['overview','details','instructions','accessories','history'] as const).map(tab => <button key={tab} type="button" onClick={() => { setEditError(''); setActiveTab(tab); }} aria-pressed={activeTab === tab} className={`shrink-0 px-3 py-2 text-xs font-medium rounded-lg whitespace-nowrap ${activeTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{({ overview: 'Overview', details: 'Details', instructions: 'Instructions & Tasks', accessories: accessoryCount > 0 ? `Accessories (${accessoryCount})` : 'Accessories', history: 'History' })[tab]}</button>)}
+            <div className="col-span-full order-last w-full min-w-0 lg:col-span-1 lg:w-auto lg:order-none flex flex-wrap gap-1 bg-gray-100 p-1 rounded-xl">
+              {(['overview','details','instructions','accessories','history'] as const).map(tab => <button key={tab} type="button" onClick={() => { setEditError(''); setActiveTab(tab); }} aria-pressed={activeTab === tab} className={`min-w-0 px-2 sm:px-3 py-2 text-xs font-medium rounded-lg ${activeTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{({ overview: 'Overview', details: 'Details', instructions: 'Instructions & Tasks', accessories: accessoryCount > 0 ? `Accessories (${accessoryCount})` : 'Accessories', history: 'History' })[tab]}</button>)}
             </div>
             {canEdit && (
               <button type="button" onClick={isEditing ? cancelEditing : startEditing} disabled={savingEdits} aria-label={isEditing ? 'Cancel editing' : 'Edit product'} title="Edit product"

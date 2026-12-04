@@ -25,13 +25,14 @@ await productContext.route('https://security-test.supabase.co/**',async route=>{
  return route.fulfill({json:[]});
 });
 const productPage=await productContext.newPage();
-for(const width of [320,390,768,1440]) {
- await productPage.setViewportSize({width,height:844});
+for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],[1024,768],[1366,768],[1920,1080]]) {
+ await productPage.setViewportSize({width,height});
  await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?product');
  await productPage.getByRole('heading',{name:'QN85Q8F',exact:true}).waitFor();
  const dialog=productPage.getByRole('dialog',{name:'QN85Q8F'});
  const geometry=async()=>Promise.all([dialog.boundingBox(),dialog.getByRole('heading',{name:'QN85Q8F',exact:true}).boundingBox(),dialog.getByRole('button',{name:'Overview',exact:true}).locator('..').boundingBox(),dialog.getByRole('button',{name:'Close',exact:true}).boundingBox(),dialog.locator('[data-product-tab-content]').boundingBox()]);
  const initial=await geometry();
+ assert.ok(await dialog.getByRole('button',{name:'Overview',exact:true}).locator('..').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Detail tabs fit without horizontal scrolling');
  for(const tab of ['Details','Instructions & Tasks','Accessories','History','Overview']){
   await dialog.getByRole('button',{name:tab==='Accessories'?/^Accessories/:tab,exact:tab!=='Accessories'}).click();
   const current=await geometry();
@@ -48,18 +49,19 @@ for(const width of [320,390,768,1440]) {
  assert.ok((await description.innerText()).endsWith('DESCRIPTION END'));
  assert.ok(await productPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Product modal fits '+width);
  const close=productPage.getByRole('button',{name:'Close',exact:true});
- const rect=await close.boundingBox();assert.ok(rect.y+rect.height<=844,'Close stays inside visible viewport');
+ const rect=await close.boundingBox();assert.ok(rect.y+rect.height<=height,'Close stays inside visible viewport');
  await close.click();assert.equal(await productPage.title(),'Product closed');
 }
 
-for(const width of [320,390,768,1440]) {
- await productPage.setViewportSize({width,height:844});
+for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],[1024,768],[1366,768],[1920,1080]]) {
+ await productPage.setViewportSize({width,height});
  await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?add-product');
  await productPage.getByRole('heading',{name:'New Product',exact:true}).waitFor();
  const editor=productPage.getByRole('dialog',{name:'New Product',exact:true});
  const editorNav=editor.getByRole('navigation',{name:'Product editor sections'});
  const editorGeometry=async()=>Promise.all([editor.boundingBox(),editorNav.boundingBox(),editor.getByRole('button',{name:'Save Product',exact:true}).boundingBox()]);
  const editorInitial=await editorGeometry();
+ assert.ok(await editorNav.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Editor tabs fit without horizontal scrolling');
  for(const tab of await editorNav.getByRole('button').all()){
   await tab.click();
   const current=await editorGeometry();
@@ -87,7 +89,7 @@ for(const width of [320,390,768,1440]) {
  assert.ok(await productPage.getByRole('dialog',{name:'New Product',exact:true}).evaluate(el=>el.scrollWidth<=el.clientWidth),'Add product dialog fits '+width);
  assert.ok(await productPage.locator('.product-form-controls .overflow-y-auto').first().evaluate(el=>el.scrollWidth<=el.clientWidth),'Add product content fits '+width);
  const saveRect=await productPage.getByRole('button',{name:'Save Product',exact:true}).boundingBox();
- assert.ok(saveRect.y+saveRect.height<=844,'Save stays visible while editing description');
+ assert.ok(saveRect.y+saveRect.height<=height,'Save stays visible while editing description');
  await productPage.getByRole('button',{name:'Close product form',exact:true}).click();
  assert.equal(await productPage.title(),'Product form closed');
 }
