@@ -136,12 +136,14 @@ test('verified Resend recovery stores and confirms the same receipt on replay', 
     'billing_reminder_store_acknowledgment', 'billing_reminder_confirm_delivery',
     'billing_reminder_store_acknowledgment', 'billing_reminder_confirm_delivery',
   ]);
-  assert.equal(await reconcileVerifiedResendBillingReminder({
-    ...event,
-    data: { ...event.data, tags: { billing_reminder_intent: billingReminderCorrelationTag({
-      ...scope, cadenceDate: '2026-02-30',
-    }) } },
-  }, assert.fail), 'ignored');
+  for (const cadenceDate of ['2026-02-30', '0000-01-01']) {
+    assert.equal(await reconcileVerifiedResendBillingReminder({
+      ...event,
+      data: { ...event.data, tags: { billing_reminder_intent: billingReminderCorrelationTag({
+        ...scope, cadenceDate,
+      }) } },
+    }, assert.fail), 'ignored');
+  }
   await assert.rejects(reconcileVerifiedResendBillingReminder(event, async name => {
     assert.equal(name, 'billing_reminder_store_acknowledgment');
     return { data: false, error: null };
