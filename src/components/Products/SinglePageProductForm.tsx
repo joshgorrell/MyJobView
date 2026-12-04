@@ -1206,15 +1206,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         }
       }
 
-      if (extractedData.cost) {
-        updates.cost = extractedData.cost;
-        setLastEditedField('cost');
-      }
-
-      if (extractedData.our_price) {
-        updates.our_price = extractedData.our_price;
-      }
-
+      // Public webpage prices are not verified dealer costs or selling prices.
       if (extractedData.list_price) {
         // Store list price in purchase description or a note
         const listPriceNote = `\nMSRP: $${extractedData.list_price}`;
@@ -1231,11 +1223,8 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         updates.image_url = extractedData.image_url;
       }
 
-      // Set both product_link and supplier_url to the extracted URL
-      if (extractedData.product_link || productUrl) {
-        updates.product_link = extractedData.product_link || productUrl;
-        updates.supplier_url = extractedData.product_link || productUrl;
-      }
+      // Preserve the actual source supplied by the user, not an AI-generated URL.
+      updates.product_link = productUrl.trim();
 
       // Set SKU to model number (preferred) or UPC code
       if (extractedData.manufacturer_model_number) {
@@ -1281,8 +1270,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       setExtractSuccess(true);
       setExtractError('');
 
-      // Show success message briefly
-      setTimeout(() => setExtractSuccess(false), 5000);
+      // Keep the review visible until the user finishes editing.
 
     } catch (error: any) {
       console.error('Error extracting product:', error);
@@ -1429,7 +1417,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
               {extractSuccess && (
                 <div className="flex items-start gap-1.5 mt-2 p-1.5 bg-green-50 border border-green-200 rounded">
                   <Sparkles className="w-3.5 h-3.5 text-green-600 flex-shrink-0 mt-0.5" />
-                  <p className="text-xs text-green-700">Details extracted! Review below.</p>
+                  <div className="min-w-0"><p className="text-xs text-green-700">Details extracted. Verify pricing manually.</p><div className="flex flex-wrap gap-1 mt-1" aria-label="Missing product fields">{([["Manufacturer", !formData.manufacturer_id, "overview"], ["Model", !formData.manufacturer_model_number, "overview"], ["Category", !formData.category_id, "overview"], ["Image", !formData.image_url, "overview"], ["Vendor", !formData.default_vendor_id, "pricing"], ["Dealer cost", !formData.cost, "pricing"], ["Selling price", !formData.our_price, "pricing"], ["Sales description", !formData.sales_description, "details"]] as const).filter(([,missing]) => missing).map(([label,,tab]) => <button key={label} type="button" onClick={() => selectEditorTab(tab)} className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">{label} missing</button>)}</div></div>
                 </div>
               )}
             </div>

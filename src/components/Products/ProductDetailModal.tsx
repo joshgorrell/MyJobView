@@ -1,7 +1,7 @@
 import CatalogProductOverview from './CatalogProductOverview';
 import ProductAccessories from './ProductAccessories';
 import { useState, useEffect, useRef } from 'react';
-import { X, Pencil as Edit, Search, Upload, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, Pencil as Edit, Search, Upload, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { ProductUsageHistory } from './ProductUsageHistory';
 import { useAuth } from '../../contexts/AuthContext';
@@ -230,7 +230,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         manufacturerName: p.manufacturers?.name || null,
         vendorName: taxonomy.vendorName || null,
         imageUrl: p.image_url || p.thumbnail_url || null,
-        manufacturerUrl: p.manufacturer_url || p.product_link || null,
+        manufacturerUrl: p.product_link || p.manufacturer_url || null,
         supplierUrl: p.supplier_url || null,
         productSheetUrl: p.product_sheet_url || null,
         installVideoUrl: p.install_video_url || null,
@@ -284,7 +284,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         {/* Header */}
         <div className="px-3 sm:px-4 py-2 border-b border-gray-200 grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-2 gap-y-1 shrink-0">
           <div className="min-w-0 flex-1">
-            <h2 id="catalog-product-title" className="text-lg font-semibold text-gray-900 break-words">{panelData.productName}</h2>
+            <div className="flex items-center gap-2 min-w-0"><h2 id="catalog-product-title" className="text-lg font-semibold text-gray-900 break-words min-w-0">{panelData.productName}</h2>{panelData.manufacturerUrl && /^https?:\/\//i.test(panelData.manufacturerUrl) && <a href={panelData.manufacturerUrl} target="_blank" rel="noopener noreferrer" title={panelData.manufacturerUrl} aria-label="Open product source" className="shrink-0 p-1 text-blue-600 hover:bg-blue-50 rounded"><ExternalLink className="w-4 h-4" /></a>}</div>
             <ProductStatusNotice product={productStatus} />
             {panelData.category && (
               <p className="text-xs text-gray-500 mt-0.5 truncate">
