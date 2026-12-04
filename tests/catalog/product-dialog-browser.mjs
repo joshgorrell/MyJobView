@@ -93,6 +93,40 @@ for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],
  await productPage.getByRole('button',{name:'Close product form',exact:true}).click();
  assert.equal(await productPage.title(),'Product form closed');
 }
+// Exercise the real editor against a mocked extraction endpoint, without live AI calls.
+let importResponse = { data: { manufacturer_model_number: 'AI-100', sales_description: 'Imported customer description', purchase_description: 'Imported technical description', cost: 400, list_price: 699 } };
+await productContext.route('**/functions/v1/extract-product-from-url', async route => {
+  assert.equal(route.request().postDataJSON().url, 'https://example.com/product');
+  await route.fulfill({json:importResponse});
+});
+for (const [width,height] of [[390,844],[1366,768]]) {
+  await productPage.setViewportSize({width,height});
+  await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?add-product');
+  const url = productPage.getByRole('textbox',{name:'Product webpage URL'});
+  const trigger = productPage.getByRole('button',{name:'Import with AI',exact:true});
+  await url.waitFor();
+  assert.ok(await trigger.isDisabled());
+  await url.fill('https://example.com/product');
+  assert.equal(await trigger.innerText(),'','Import uses an icon only');
+  await trigger.click();
+  await productPage.waitForFunction(()=>document.querySelector('input[placeholder="Enter model number"]')?.value==='AI-100');
+  const image = productPage.getByPlaceholder('Or paste image URL here');
+  assert.ok((await image.getAttribute('class')).includes('ring-amber-400'));
+  await image.fill('https://example.com/photo.jpg');
+  assert.ok(!(await image.getAttribute('class')).includes('ring-amber-400'));
+  const nav=productPage.getByRole('navigation',{name:'Product editor sections'});
+  await nav.getByRole('button',{name:/Pricing & Labor/}).click();
+  const prices=await productPage.locator('input[type=number]').evaluateAll(inputs=>inputs.map(input=>Number(input.value)));
+  assert.ok(prices.includes(400) && prices.includes(699),'Dealer cost and selling price are populated separately');
+  await nav.getByRole('button',{name:/Details/}).click();
+  assert.equal(await productPage.getByPlaceholder('Description that customers will see on proposals').inputValue(),'Imported customer description');
+  await nav.getByRole('button',{name:/Overview/}).click();
+  importResponse={data:{}};
+  await trigger.click();
+  await productPage.getByRole('alert').filter({hasText:'Unable to read this webpage'}).waitFor();
+  assert.equal(await productPage.getByPlaceholder('Enter model number').inputValue(),'AI-100','Failed import preserves product fields');
+  importResponse={data:{manufacturer_model_number:'AI-100',sales_description:'Imported customer description',purchase_description:'Imported technical description',cost:400,list_price:699}};
+}
 await productContext.close();
 } finally { await browser.close(); server.kill(); }
 console.log('Product detail and form checks passed at phone, tablet and desktop widths.');
