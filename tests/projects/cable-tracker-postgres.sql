@@ -17,6 +17,7 @@ create table public.project_cable_records(project_id uuid,source_key text,ordina
 \ir ../../supabase/migrations/20261203183000_proposal_cable_numbering.sql
 \ir ../../supabase/migrations/20261203190000_cable_notes.sql
 \ir ../../supabase/migrations/20261203200000_cable_tracker_auto_sync.sql
+\ir ../../supabase/migrations/20261204154000_shared_cable_notes.sql
 insert into profiles values ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000010',true,'admin'),('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000020',true,'admin');
 insert into proposals values ('00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000010');
 insert into proposal_line_items(id,proposal_id,organization_id,quantity,cable_prefix_snapshot) values ('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000010',3,'DATA');
@@ -92,10 +93,8 @@ do $staff$begin
  perform generate_project_cables('00000000-0000-0000-0000-000000000302');
  raise exception 'Technician can regenerate';
  exception when insufficient_privilege then null; end;
- begin
- perform save_cable_note('00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000101',1,'Unauthorized');
- raise exception 'Technician can edit notes';
- exception when insufficient_privilege then null; end;
+ perform save_cable_note('00000000-0000-0000-0000-000000000100','00000000-0000-0000-0000-000000000101',1,'Technician update');
+ if not exists(select 1 from project_cable_notes('00000000-0000-0000-0000-000000000302') where note='Technician update') then raise exception 'Shared note update missing'; end if;
 end$staff$;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
 do $tenant$begin
