@@ -47,3 +47,19 @@ const refused=mockOnboarding();
 await assert.rejects(createConnectOnboardingLink({...onboarding,secret:'sk_live_fixture',fetcher:refused.fetcher}));
 await assert.rejects(createConnectOnboardingLink({...onboarding,refreshUrl:'https://other.test/retry',fetcher:refused.fetcher}));
 assert.deepEqual(refused.requests,[]);
+
+import {createSandboxConnectAccount} from '../../supabase/functions/_shared/mjv-pay-connect.mjs';
+const dealer='00000000-0000-0000-0000-000000000001';
+const calls=[];
+const provision={secret:'sk_test_fixture',organizationId:dealer,fetcher:async(url,options)=>{
+ assert.equal(url,'https://api.stripe.com/v1/accounts');
+ assert.equal(options.method,'POST');
+ assert.equal(options.body.get('controller[fees][payer]'),'account');
+ calls.push(options.headers['Idempotency-Key']);
+ return Response.json({object:'account',id:'acct_test',metadata:{mjv_organization_id:dealer}});
+}};
+assert.equal(await createSandboxConnectAccount(provision),'acct_test');
+assert.equal(await createSandboxConnectAccount(provision),'acct_test');
+await assert.rejects(createSandboxConnectAccount({...provision,secret:'sk_live_fixture'}));
+assert.deepEqual(calls,Array(2).fill('mjv-connect-sandbox-v1-'+dealer));
+await assert.rejects(createSandboxConnectAccount({...provision,fetcher:async()=>Response.json({object:'account',id:'acct_test',metadata:{mjv_organization_id:'other'}})}),/Invalid sandbox account/);
