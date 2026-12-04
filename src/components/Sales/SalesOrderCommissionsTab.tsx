@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { estimateOrderCommission } from '../../lib/compensationOrderForecast';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -80,10 +81,13 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
 
   useEffect(() => {
     loadData();
-  }, [projectId, profile?.id]);
+  }, [projectId, order.id, profile?.id]);
 
   async function loadData() {
     try {
+      const { data: proposals, error: proposalError } = await supabase.from('proposals').select('id,parent_proposal_id').eq('organization_id', order.organization_id).eq('sales_order_id', order.id);
+      if (proposalError) throw proposalError;
+      const roots = [...new Set((proposals || []).flatMap(p => [p.id, p.parent_proposal_id]).filter(Boolean))];
       let recordsQuery = supabase
         .from('commission_records')
         .select(`
@@ -92,14 +96,16 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
           amount_earned, amount_paid, status, invoice_id, created_at,
           profiles!commission_records_employee_id_fkey(full_name)
         `)
-        .eq('project_id', projectId || '00000000-0000-0000-0000-000000000000');
+        .eq('organization_id', order.organization_id);
+      const projectFilter = `project_id.eq.${projectId || '00000000-0000-0000-0000-000000000000'}`;
+      recordsQuery = roots.length ? recordsQuery.or(`${projectFilter},design_proposal_root_id.in.(${roots.join(',')})`) : recordsQuery.or(projectFilter);
 
       if (!isAdmin && profile?.id) {
         recordsQuery = recordsQuery.eq('employee_id', profile.id);
       }
 
       const [recordsResult, settingsResult, configResult] = await Promise.all([
-        projectId ? recordsQuery.order('created_at', { ascending: true }) : Promise.resolve({ data: [], error: null }),
+        recordsQuery.order('created_at', { ascending: true }),
         supabase
           .from('company_commission_settings')
           .select('commission_basis, default_sales_projects_rate, default_design_rate, default_pm_rate')
@@ -182,21 +188,18 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
 
   // Future potential = commission on unbilled contract + unbilled approved COs
   // We calculate this from the commission rate on existing records or employee configs
-  const avgCommRate = records.length > 0
-    ? records.reduce((s, r) => s + Number(r.commission_rate), 0) / records.length
-    : (settings?.default_sales_projects_rate ? Number(settings.default_sales_projects_rate) : 0);
+  const avgCommRate = Number(settings?.default_sales_projects_rate || 0);
 
   const originalTotal = order.original_contract_total || order.contract_total || 0;
   const approvedCOs = changeOrders.filter(co => co.status === 'approved' && co.is_billable !== false);
-  const totalCOBillable = approvedCOs.reduce((s, co) => s + Math.abs(co.change_amount) + (co.tax_amount || 0), 0);
+  const totalCOBillable = approvedCOs.reduce((s, co) => s + Number(co.change_amount) + (co.tax_amount || 0), 0);
   const totalCOBilled = approvedCOs.reduce((s, co) => s + (co.amount_billed || 0), 0);
   const totalCOUnbilled = Math.max(0, totalCOBillable - totalCOBilled);
 
-  const totalInvoicedFromRecords = records.reduce((s, r) => s + (r.invoice_total || 0), 0);
+  const { totalInvoiced: totalInvoicedFromRecords, unbilled: totalUnbilledAmount, potential: futurePotential } = estimateOrderCommission(originalTotal, totalCOBillable, records, avgCommRate);
   const originalUnbilled = Math.max(0, originalTotal - totalInvoicedFromRecords + totalCOBilled);
 
-  const totalUnbilledAmount = originalUnbilled + totalCOUnbilled;
-  const futurePotential = totalUnbilledAmount * (avgCommRate / 100);
+
 
   // Total potential (all)
   const totalPotentialOnRecords = records.reduce((s, r) => s + (r.total_potential_commission || 0), 0);
@@ -229,7 +232,7 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
             </div>
           </div>
           <div className="text-2xl font-bold text-green-400">${fmt(totalEarned)}</div>
-          <div className="text-xs text-gray-500 mt-1">Based on payments received</div>
+          <div className="text-xs text-gray-500 mt-1">Includes approved design earnings and collected sales earnings</div>
           {totalOwed > 0 && (
             <div className="mt-3 pt-3 border-t border-gray-700/50 flex items-center justify-between">
               <span className="text-xs text-gray-500">Awaiting payout</span>
@@ -381,7 +384,7 @@ export function SalesOrderCommissionsTab({ order, changeOrders }: SalesOrderComm
               </div>
             )}
             {approvedCOs.filter(co => co.billing_status !== 'fully_billed').map(co => {
-              const coTotal = Math.abs(co.change_amount) + (co.tax_amount || 0);
+              const coTotal = Number(co.change_amount) + (co.tax_amount || 0);
               const remaining = Math.max(0, coTotal - (co.amount_billed || 0));
               if (remaining <= 0) return null;
               return (
