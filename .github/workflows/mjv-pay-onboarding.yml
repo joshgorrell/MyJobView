@@ -1,0 +1,19 @@
+name: MJV Pay hosted onboarding regression
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/_shared/mjv-pay-*.mjs'
+      - 'supabase/functions/mjv-pay-connect-*/**'
+      - 'tests/billing/mjv-pay-*.mjs'
+      - '.github/workflows/mjv-pay-onboarding.yml'
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/billing/mjv-pay-connect.mjs tests/billing/mjv-pay-onboarding.mjs
