@@ -317,7 +317,7 @@ function CustomerDetailModal({
                 className="w-full flex items-center gap-3 px-4 py-3.5 bg-red-900/20 hover:bg-red-900/40 active:bg-red-900/60 border border-red-800/60 text-red-400 hover:text-red-300 rounded-2xl transition-colors font-medium text-sm"
               >
                 <Trash2 className="w-5 h-5 flex-shrink-0" />
-                Delete Access & All Tasks
+                Remove Access
               </button>
             )}
           </div>
@@ -532,6 +532,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   const [deleteConfirm, setDeleteConfirm] = useState<{
     grantId: string;
     contactName: string;
+    projectName?: string | null;
   } | null>(null);
   const [actionInProgress, setActionInProgress] = useState(false);
   const [_infoPopoverFor, _setInfoPopoverFor] = useState<string | null>(null);
@@ -1057,32 +1058,23 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   }
 
   async function handleDeleteAccessGrant() {
-    if (!deleteConfirm) return;
+    if (!deleteConfirm || !organizationId || actionInProgress) return;
     setActionInProgress(true);
     try {
-      const { data: grant } = await supabase
-        .from('punchlist_access_grants')
-        .select('contact_id')
-        .eq('id', deleteConfirm.grantId)
-        .maybeSingle();
-
-      if (grant?.contact_id) {
-        await supabase
-          .from('punchlist_tasks')
-          .delete()
-          .eq('contact_id', grant.contact_id);
-      }
-
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('punchlist_access_grants')
         .delete()
-        .eq('id', deleteConfirm.grantId);
+        .eq('organization_id', organizationId)
+        .eq('id', deleteConfirm.grantId)
+        .select('id')
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error('This access grant could not be removed. It may already be gone or you may no longer have permission.');
       setDeleteConfirm(null);
-      loadInvites();
+      void loadInvites();
     } catch (error: any) {
-      console.error('Error deleting access grant:', error);
-      toast.error(error.message, 'Failed to delete');
+      console.error('Error removing access grant:', error);
+      toast.error(error.message, 'Failed to remove access');
     } finally {
       setActionInProgress(false);
     }
@@ -2295,11 +2287,12 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                           e.stopPropagation();
                           setDeleteConfirm({
                             grantId: access.id,
-                            contactName: access.contact?.full_name || 'this customer'
+                            contactName: access.contact?.full_name || 'this customer',
+                            projectName: access.project?.name,
                           });
                         }}
                         className="p-1.5 text-gray-500 hover:bg-red-900/30 hover:text-red-400 rounded transition-colors"
-                        title="Delete access grant and all tasks"
+                        title="Remove access" aria-label="Remove access"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -2901,7 +2894,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               setSelectedCustomer(null);
               setDeleteConfirm({
                 grantId: customer.grant_id,
-                contactName: customer.contact_name
+                contactName: customer.contact_name,
+                projectName: customer.project_name,
               });
             }}
             resendingEmail={resendingEmailFor === customer.contact_id}
@@ -2999,19 +2993,19 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       {/* Delete Confirmation Modal */}
       {deleteConfirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 border border-red-900/60 rounded-xl shadow-2xl max-w-sm w-full p-6">
+          <div role="dialog" aria-modal="true" aria-labelledby="remove-access-title"
+            className="bg-gray-900 border border-red-900/60 rounded-xl shadow-2xl max-w-sm w-full p-6">
             <div className="flex items-start gap-3 mb-4">
               <div className="w-10 h-10 rounded-full bg-red-900/40 border border-red-700 flex items-center justify-center flex-shrink-0">
                 <Trash2 className="w-5 h-5 text-red-400" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">Delete Access Grant</h3>
+                <h3 id="remove-access-title" className="text-base font-semibold text-white">Remove Access Grant</h3>
                 <p className="text-sm text-gray-400 mt-1">
-                  Permanently delete access for <span className="text-white font-medium">{deleteConfirm.contactName}</span>?
+                  Remove this access grant for <span className="text-white font-medium">{deleteConfirm.contactName}</span>
+                  {deleteConfirm.projectName ? <> on <span className="text-white font-medium">{deleteConfirm.projectName}</span></> : null}?
                 </p>
-                <p className="text-sm text-red-400 mt-2">
-                  This will also delete all of their punchlist tasks and history. This cannot be undone.
-                </p>
+                <p className="text-sm text-gray-400 mt-2">Punchlist tasks and project history will be kept.</p>
               </div>
             </div>
             <div className="flex gap-3">
@@ -3025,7 +3019,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 ) : (
                   <>
                     <Trash2 className="w-4 h-4" />
-                    Delete Permanently
+                    Remove Access
                   </>
                 )}
               </button>
