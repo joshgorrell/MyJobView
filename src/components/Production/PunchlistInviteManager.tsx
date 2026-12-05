@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   Mail,
   CheckCircle2,
@@ -423,8 +424,28 @@ function ResendConfirmModal({
   );
 }
 
+const ACCESS_CHECK_INTERVAL = 30_000;
+type TestTuneGrant = {
+  id: string;
+  status: string;
+  expiration_date: string | null;
+  contact_id: string | null;
+  project_id: string | null;
+};
+
+function testTuneAccessSnapshot(grants: TestTuneGrant[]) {
+  return JSON.stringify(grants.map(grant => [
+    grant.id, grant.status, grant.expiration_date, grant.contact_id, grant.project_id,
+  ]).sort((first, second) => String(first[0]).localeCompare(String(second[0]))));
+}
+
 export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTasks, onOpenSalesOrder }: PunchlistInviteManagerProps) {
   const toast = useToast();
+  const { profile } = useAuth();
+  const organizationId = profile?.organization_id;
+  const accessSnapshot = useRef<string>();
+  const activeOrganization = useRef<string | undefined>();
+  const loadRevision = useRef(0);
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   const [pendingAcceptance, setPendingAcceptance] = useState<any[]>([]);
   const [activeAccess, setActiveAccess] = useState<any[]>([]);
@@ -515,23 +536,58 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   }
 
   useEffect(() => {
-    loadInvites();
+    if (!organizationId) return;
+
+    activeOrganization.current = organizationId;
+    accessSnapshot.current = undefined;
+    setLoading(true);
+    void loadInvites();
+
+    let disposed = false;
+    let checking = false;
+    const checkAccess = async () => {
+      if (disposed || checking || document.hidden) return;
+      checking = true;
+      try {
+        const { data, error } = await supabase
+          .from('punchlist_access_grants')
+          .select('id,status,expiration_date,contact_id,project_id')
+          .eq('organization_id', organizationId)
+          .eq('access_type', 'test_and_tune');
+
+        if (!disposed && !error && testTuneAccessSnapshot(data || []) !== accessSnapshot.current) {
+          await loadInvites();
+        }
+      } catch (error) {
+        if (!disposed) console.error('Error checking Test & Tune access:', error);
+      } finally {
+        checking = false;
+      }
+    };
+    const onVisible = () => void checkAccess();
+    const timer = window.setInterval(onVisible, ACCESS_CHECK_INTERVAL);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
 
     const subscription = supabase
-      .channel('pending_invites_changes')
+      .channel(`pending-invites:${organizationId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'pending_punchlist_invites' },
-        () => {
-          loadInvites();
-        }
+        { event: '*', schema: 'public', table: 'pending_punchlist_invites', filter: `organization_id=eq.${organizationId}` },
+        () => void loadInvites()
       )
       .subscribe();
 
     return () => {
-      subscription.unsubscribe();
+      disposed = true;
+      activeOrganization.current = undefined;
+      loadRevision.current += 1;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(subscription);
     };
-  }, []);
+  }, [organizationId]);
 
   useEffect(() => {
     if (openInviteCount > 0) {
@@ -549,6 +605,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   }, [selectedContact]);
 
   async function loadInvites() {
+    if (!organizationId || activeOrganization.current !== organizationId) return;
+    const revision = ++loadRevision.current;
     try {
       // Load pending and declined invites
       const { data: invitesData, error: invitesError } = await supabase
@@ -556,6 +614,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
         .select('*')
         .order('created_at', { ascending: false });
 
+      if (revision !== loadRevision.current) return;
       if (invitesError) throw invitesError;
 
       const pending = invitesData?.filter(i => i.status === 'pending') || [];
@@ -572,6 +631,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           contact:contacts(id, full_name, email, phone),
           project:projects(id, name, project_number)
         `)
+        .eq('organization_id', organizationId)
         .order('created_at', { ascending: false });
 
       if (accessError) throw accessError;
@@ -595,6 +655,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
         })
       );
 
+      if (revision !== loadRevision.current) return;
+      accessSnapshot.current = testTuneAccessSnapshot((accessData || []).filter(grant => grant.access_type === 'test_and_tune'));
       const pendingAcc = accessWithStats.filter(a => a.status === 'pending') || [];
       const active = accessWithStats.filter(a => a.status === 'active' || a.status === 'suspended') || [];
       const expired = accessWithStats.filter(a => a.status === 'expired') || [];
@@ -628,20 +690,22 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           })
         );
 
+        if (revision !== loadRevision.current) return;
         setAllCustomers(customersWithStats);
       }
 
       // Load upcoming customers (in-progress projects not yet on T&T)
       const { data: upcomingData, error: upcomingError } = await supabase.rpc('get_upcoming_punchlist_customers');
+      if (revision !== loadRevision.current) return;
       if (upcomingError) {
         console.error('Error loading upcoming customers:', upcomingError);
       } else {
         setUpcomingCustomers((upcomingData as UpcomingCustomer[]) || []);
       }
     } catch (error) {
-      console.error('Error loading invites:', error);
+      if (revision === loadRevision.current) console.error('Error loading invites:', error);
     } finally {
-      setLoading(false);
+      if (revision === loadRevision.current) setLoading(false);
     }
   }
 
