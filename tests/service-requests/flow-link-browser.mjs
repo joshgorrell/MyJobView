@@ -23,7 +23,7 @@ export const useFlow=(filters)=>{
     && (!filters.category||filters.category===event.category)
     && (!filters.mentions_only)
     && (!filters.viewed_only||viewed.includes(event.id))
-    && (!filters.new_only||!viewed.includes(event.id))
+    // The live hook updates the viewed flag without removing the loaded row.
   ).map(event=>({...event,viewed:viewed.includes(event.id)}));
   return {events:selected,loading:false,loadingMore:false,hasMore:false,error:'',pending:0,connected:true,
     markViewed:async(ids)=>setViewed(previous=>[...previous,...ids]),refresh};
@@ -72,13 +72,21 @@ try{
   assert.equal(new URL(page.url()).searchParams.get('theme'),'dark');
   assert.equal(await page.evaluate(()=>window.activityFilters.source_id),undefined);
 
+  const viewedStatus=filters.getByRole('combobox',{name:'Viewed status'});
+  await viewedStatus.selectOption('unviewed');
   await request.click();
-  await page.getByRole('link',{name:/^Open service request/}).waitFor();
-  assert.equal(await request.getAttribute('aria-expanded'),'true');
-  assert.equal(await page.locator('.flow-row').filter({hasText:'First Customer'})
-    .getByRole('button',{name:'Mark as unviewed'}).count(),1);
-  await filters.getByRole('combobox',{name:'Viewed status'}).selectOption('viewed');
+  const openedLink=page.getByRole('link',{name:/^Open service request/});
+  await openedLink.waitFor();
+  await page.locator('.flow-row').filter({hasText:'First Customer'})
+    .getByRole('button',{name:'Mark as unviewed'}).waitFor();
+  assert.equal(await request.getAttribute('aria-expanded'),'true','Marking viewed keeps the details open');
+
+  await request.click();
+  await request.waitFor({state:'hidden'});
+  assert.equal(await openedLink.count(),0);
+  await viewedStatus.selectOption('viewed');
   await request.waitFor();
+  assert.equal(await request.getAttribute('aria-expanded'),'false','Viewed history retains the collapsed request');
  }
  await page.goto(url+'/?tab=service_requests&serviceRequestId='+second);await page.getByTestId(`service-request-${second}`).getByRole('button',{name:'Collapse request',exact:true}).waitFor();
  await page.goto(url+'/service-requests?serviceRequestId='+closed);await page.getByTestId(`service-request-${closed}`).getByRole('button',{name:'Collapse request',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Schedule Work Order',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Mark Contacted',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Cancel',exact:true}).count(),0);assert.deepEqual(await page.evaluate(()=>window.writes),[]);
