@@ -943,6 +943,36 @@ console.log(
  )).rows;
  assert.deepEqual(todayEvents,[{source_id:id(210)}],'Manual recording does not backfill yesterday or cross dealers');
  assert.equal(await previewLedgerCount(),beforeInspection+1,'Manual recording never creates deliveries');
+
+ // Reproduce the missing support flag and the production UUID decline actor.
+ await ledgerDb.exec(`
+   ALTER TABLE tasks DROP COLUMN is_support_request;
+   ALTER TABLE proposals ALTER COLUMN declined_by TYPE uuid USING declined_by::uuid;
+   ALTER TABLE contacts ADD COLUMN portal_user_id uuid;
+   UPDATE contacts SET portal_user_id='${id(220)}' WHERE id='${id(80)}';
+   INSERT INTO contacts(id,organization_id,email,portal_user_id)
+   VALUES('${id(221)}','${id(2)}','foreign@example.test','${id(222)}');
+   INSERT INTO proposals(id,organization_id,status,decline_reason,declined_by,contact_id) VALUES
+     ('${id(223)}','${id(1)}','declined','budget','${id(220)}','${id(80)}'),
+     ('${id(224)}','${id(1)}','declined','budget','${id(10)}','${id(80)}'),
+     ('${id(225)}','${id(1)}','declined','budget','${id(222)}','${id(221)}'),
+     ('${id(226)}','${id(1)}','declined','no_response','${id(220)}','${id(80)}');
+ `);
+ const liveCompatibility = await readFile(new URL('../../supabase/migrations/20261205194000_feedback_live_source_compatibility.sql', import.meta.url),'utf8');
+ await ledgerDb.exec(liveCompatibility);
+ const proposalReason = async proposal => (await ledgerDb.query(
+   "SELECT public.feedback_proposal_suppression($1,$2,'lost_opportunity',now()) AS reason",
+   [id(1),id(proposal)],
+ )).rows[0].reason;
+ assert.equal(await proposalReason(223),'customer_responded','The proposal contact’s verified portal user supplied a reason');
+ assert.equal(await proposalReason(224),null,'A staff decline does not count as a customer response');
+ assert.equal(await proposalReason(225),null,'Another dealer’s portal identity does not count');
+ assert.equal(await proposalReason(226),null,'No response is not customer feedback');
+ assert.equal((await ledgerDb.query('SELECT is_support_request FROM tasks WHERE id=$1',[id(146)])).rows[0].is_support_request,false);
+ await ledgerDb.query("UPDATE tasks SET is_support_request=true,status='completed',completed_at=now() WHERE id=$1",[id(146)]);
+ await ledgerDb.exec(liveCompatibility);
+ assert.equal(await resolutionGuard(146,'support_completion'),null,'The existing support path recognizes tasks marked by the form');
+ assert.equal((await ledgerDb.query('SELECT is_support_request FROM tasks WHERE id=$1',[id(146)])).rows[0].is_support_request,true,'Replay preserves request classification');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
 
