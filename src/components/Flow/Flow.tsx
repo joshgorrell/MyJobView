@@ -409,7 +409,10 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
         </Fragment>;
       })}
     </div>
-    {flow.hasMore && !flow.loading && <button className="flow-load-more" disabled={flow.loadingMore} onClick={() => void flow.loadMore()}>{flow.loadingMore ? 'Loading…' : 'Load older activity'}</button>}
+    {flow.olderError && <div className="flow-error" role="alert">{flow.olderError}</div>}
+    {flow.hasMore && !flow.loading && <button className="flow-load-more" disabled={flow.loadingMore} onClick={() => void flow.loadMore()}>
+      {flow.loadingMore ? 'Loading…' : flow.olderError ? 'Retry loading older activity' : 'Load older activity'}
+    </button>}
     </>}
     </div>
   </section></div>;
