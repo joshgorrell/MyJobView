@@ -657,5 +657,26 @@ console.log(
  assert.equal(await candidate(145),'unavailable_template');
  await ledgerDb.exec(`UPDATE feedback_timeline_events SET cancelled_at=now(),cancellation_reason='test' WHERE source_id='${id(145)}' AND occurrence_key='candidate-test'`);
  assert.equal(await candidate(145),'cancelled_event');
+
+ // Existing drafts are preserved on migration. Subsequent writes require the
+ // active dedicated template from the draft's own dealer.
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205163500_feedback_draft_active_template.sql', import.meta.url),'utf8'));
+ const draftSteps = async (template) => ledgerDb.query(
+   'UPDATE feedback_timeline_drafts SET steps=$1::jsonb WHERE organization_id=$2 AND timeline_key=$3 RETURNING steps',
+   [JSON.stringify(template ? [{delay_days:0, template_key:template}] : []), id(1), 'service_completion'],
+ );
+ const serviceTemplate = 'feedback_service_completion';
+ const readServiceDraft = async () => (await ledgerDb.query(
+   "SELECT steps FROM feedback_timeline_drafts WHERE organization_id=$1 AND timeline_key='service_completion'", [id(1)],
+ )).rows[0].steps;
+ assert.equal((await readServiceDraft())[0].template_key, 'example');
+ await assert.rejects(draftSteps(serviceTemplate), /Choose an active template for this dealer/);
+ await assert.rejects(draftSteps('feedback_job_completion'), /Choose a dedicated template/);
+ assert.equal((await readServiceDraft())[0].template_key, 'example', 'Invalid writes preserve the previous draft');
+ await ledgerDb.query('UPDATE email_templates SET is_active=true WHERE organization_id=$1 AND template_type=$2', [id(1), serviceTemplate]);
+ assert.equal((await draftSteps(serviceTemplate)).rows[0].steps[0].template_key, serviceTemplate);
+ await ledgerDb.query('DELETE FROM email_templates WHERE organization_id=$1 AND template_type=$2', [id(1), serviceTemplate]);
+ await assert.rejects(draftSteps(serviceTemplate), /Choose an active template for this dealer/);
+ assert.deepEqual((await draftSteps(null)).rows[0].steps, [], 'An unavailable template does not prevent clearing the draft');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
