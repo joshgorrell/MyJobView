@@ -31,7 +31,7 @@ export const supabase={from(table){
    }
    return Promise.resolve({data,error:null}).then(resolve,reject);
   }};return q;
-},rpc:async(name,args)=>{if(name==='get_test_tune_workspace')return {data:JSON.parse(JSON.stringify(projects)),error:null};window.calls.push([name,args]);if(name==='request_project_punchlist_visit'){for(const p of projects)for(const t of p.tasks)if(args.p_task_ids.includes(t.id))t.request_id='req1';localStorage.setItem('test-projects',JSON.stringify(projects));return {data:'req1',error:null};}return {data:null,error:null};},channel:()=>({on(){return this;},subscribe(){return this;}}),removeChannel(){}};`;
+},rpc:async(name,args)=>{if(name==='get_all_punchlist_customers')return {data:[{contact_id:'vip1',contact_name:'VIP Fixture Customer',contact_email:'vip@example.test',access_type:'vip_membership',status:'active',grant_id:null}],error:null};if(name==='get_test_tune_workspace')return {data:JSON.parse(JSON.stringify(projects)),error:null};window.calls.push([name,args]);if(name==='request_project_punchlist_visit'){for(const p of projects)for(const t of p.tasks)if(args.p_task_ids.includes(t.id))t.request_id='req1';localStorage.setItem('test-projects',JSON.stringify(projects));return {data:'req1',error:null};}return {data:null,error:null};},channel:()=>({on(){return this;},subscribe(){return this;}}),removeChannel(){}};`;
 const source=`import React from 'react';import{createRoot}from'react-dom/client';import{PunchlistAdminDashboard}from'./src/components/Production/PunchlistAdminDashboard';import{PunchlistInviteManager as Customers}from'./src/components/Production/PunchlistInviteManager.tsx';createRoot(document.getElementById('root')).render(<main className="p-2">{location.pathname==='/customers'?<Customers/>:<PunchlistAdminDashboard/>}</main>);`;
 let browser;
 const server=createServer(async(req,res)=>{const name=req.url.includes('app.js')?'app.js':req.url.includes('style.css')?'style.css':'index.html';res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,name)));});
@@ -83,9 +83,16 @@ for(const width of [375,390,1280]){
  await page.goBack();await page.getByRole('button',{name: width < 768 ? 'Open task Adjustment d' : 'Preview Adjustment d'}).first().waitFor();
 }
 await page.goto('http://127.0.0.1:'+server.address().port+'/customers');
-const accessStatus=page.locator('select').filter({has:page.locator('option[value="active"]')});
+const accessStatus=page.getByRole('combobox',{name:'Customer access status'});
+const accessType=page.getByRole('combobox',{name:'Customer access type'});
 await accessStatus.selectOption('active');
 await page.getByRole('heading',{name:'Active Fixture Customer',exact:true}).waitFor();
+await page.getByText('VIP Fixture Customer',{exact:true}).waitFor();
+assert.equal(await accessStatus.locator('option[value="active"]').textContent(),'Active Access (2)');
+await accessType.selectOption('test_and_tune');
+assert.equal(await accessStatus.inputValue(),'active','Changing type keeps the status filter selected');
+assert.equal(await page.getByText('VIP Fixture Customer',{exact:true}).count(),0);
+assert.equal(await accessStatus.locator('option[value="active"]').textContent(),'Active Access (1)');
 await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
 await page.waitForFunction(()=>window.grantChecks===1);
 assert.equal(await page.evaluate(()=>window.fullGrantLoads),1,'An unchanged background check does not reload customer details');
@@ -93,8 +100,18 @@ await page.evaluate(()=>{
  window.grantStatus='suspended';
  window.dispatchEvent(new Event('focus'));
 });
-await page.getByText('Suspended',{exact:true}).waitFor();
+await page.getByText('No active access grants',{exact:true}).waitFor();
 assert.equal(await accessStatus.inputValue(),'active','The current filter is preserved');
+assert.equal(await accessStatus.locator('option[value="active"]').textContent(),'Active Access (0)');
+assert.equal(await accessStatus.locator('option[value="suspended"]').textContent(),'Suspended (1)');
+await accessStatus.selectOption('suspended');
+await page.getByRole('heading',{name:'Active Fixture Customer',exact:true}).waitFor();
+await page.getByText('Suspended',{exact:true}).waitFor();
+await accessType.selectOption('vip_membership');
+await page.getByText('No suspended access grants',{exact:true}).waitFor();
+await accessStatus.selectOption('active');
+await page.getByText('VIP Fixture Customer',{exact:true}).waitFor();
+assert.equal(await accessStatus.locator('option[value="active"]').textContent(),'Active Access (1)');
 assert.equal(await page.evaluate(()=>window.fullGrantLoads),2,'A changed grant refreshes the list without navigating');
 assert.deepEqual(errors,[]);
 console.log('PASS: phone/desktop layout, exact grouped handoff, expired/project guards, persisted reload, history, missing context and browser back.');
