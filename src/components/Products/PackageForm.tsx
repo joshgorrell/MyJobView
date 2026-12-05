@@ -54,6 +54,11 @@ interface PackageItem {
 
 export default function PackageForm({ packageId, readOnly: _readOnly = false, onClose, onSave }: PackageFormProps) {
   const [loading, setLoading] = useState(false);
+  const [loadedPackageId, setLoadedPackageId] = useState<string | null>(null);
+  const [failedPackageId, setFailedPackageId] = useState<string | null>(null);
+  const packageLoadRequest = useRef(0);
+  const packageReady = !packageId || loadedPackageId === packageId;
+  const packageLoadFailed = Boolean(packageId && failedPackageId === packageId);
   const [saving, setSaving] = useState(false);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [products, setProducts] = useState<Product[]>([]);
@@ -86,8 +91,9 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
     loadProducts();
     loadLaborPhases();
     if (packageId) {
-      loadPackage();
+      void loadPackage();
     }
+    return () => { packageLoadRequest.current += 1; };
   }, [packageId]);
 
   async function loadProducts() {
@@ -153,9 +159,12 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
 
   async function loadPackage() {
     if (!packageId) return;
+    const request = ++packageLoadRequest.current;
+    setLoading(true);
+    setFailedPackageId(null);
+    setLoadedPackageId(null);
 
     try {
-      setLoading(true);
 
       const { data: pkgData, error: pkgError } = await supabase
         .from('product_packages')
@@ -164,15 +173,6 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         .single();
 
       if (pkgError) throw pkgError;
-
-      setFormData({
-        package_name: pkgData.package_name || '',
-        package_sku: pkgData.package_sku || '',
-        description: pkgData.description || '',
-        package_price: pkgData.package_price?.toString() || '',
-        thumbnail_url: pkgData.thumbnail_url || '',
-        is_active: pkgData.is_active ?? true
-      });
 
       const { data: itemsData, error: itemsError } = await supabase
         .from('product_package_items')
@@ -223,14 +223,25 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         };
       }) || [];
 
+      if (request !== packageLoadRequest.current) return;
+      setFormData({
+        package_name: pkgData.package_name || '',
+        package_sku: pkgData.package_sku || '',
+        description: pkgData.description || '',
+        package_price: pkgData.package_price?.toString() || '',
+        thumbnail_url: pkgData.thumbnail_url || '',
+        is_active: pkgData.is_active ?? true
+      });
       setLegacyPriceNeedsReview(Boolean(itemsData?.some(item => item.package_unit_price == null)));
       setAcceptLegacyPriceChange(false);
       setPackageItems(itemsWithLaborCost);
+      setLoadedPackageId(packageId);
     } catch (error) {
+      if (request !== packageLoadRequest.current) return;
       console.error('Error loading package:', error);
-      notify('Failed to load package', { theme: 'amber', tone: 'error' });
+      setFailedPackageId(packageId);
     } finally {
-      setLoading(false);
+      if (request === packageLoadRequest.current) setLoading(false);
     }
   }
 
@@ -397,6 +408,8 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
       e.preventDefault();
     }
 
+    if (!packageReady || loading || saving) return;
+
     if (!formData.package_name.trim()) {
       notify('Package name is required', { theme: 'amber', tone: 'warning' });
       return;
@@ -521,7 +534,14 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4 sm:space-y-6">
-          {loading ? (
+          {packageLoadFailed ? (
+            <div className="space-y-3 py-8 text-center">
+              <p role="alert" className="text-red-300">Could not load the package. Retry before editing.</p>
+              <button type="button" onClick={() => void loadPackage()} className="rounded-lg bg-blue-600 px-4 py-2 text-white">
+                Retry package load
+              </button>
+            </div>
+          ) : loading || !packageReady ? (
             <div className="flex items-center justify-center py-12">
               <div className="text-gray-400">Loading...</div>
             </div>
@@ -916,7 +936,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={saving || loading}
+            disabled={saving || loading || !packageReady}
             className="px-4 sm:px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium flex items-center gap-2 disabled:bg-gray-600 disabled:cursor-not-allowed text-sm sm:text-base touch-manipulation"
           >
             <Save size={14} className="sm:w-4 sm:h-4" />
