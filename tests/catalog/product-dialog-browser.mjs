@@ -194,7 +194,7 @@ for (const [width,height] of [[390,844],[1366,768]]) {
   await packagePage.getByText('$79.25',{exact:true}).first().waitFor();
   await save.click();
   await packagePage.getByText('Failed to save package',{exact:true}).waitFor();
-  assert.equal(await hours.inputValue(),'.33','Failed save keeps entered hours');
+  assert.equal(await hours.inputValue(),'0.33','Failed save keeps entered hours');
   assert.equal(saves.length,1);
   assert.equal(packageLine.package_labor_hours,0.2,'Rejected save leaves the stored fixture unchanged');
 
