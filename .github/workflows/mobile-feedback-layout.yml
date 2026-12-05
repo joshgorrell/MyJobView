@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/components/Layout/**'
       - 'src/components/Admin/IntegrationsSettings.tsx'
+      - 'src/components/Admin/MjvPaySettings.tsx'
       - 'src/components/Admin/ProposalTemplateSettings.tsx'
       - 'src/components/Finance/BonusApprovalDashboard.tsx'
       - 'src/components/Portal/PortalVIPServices.tsx'

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { DollarSign, Map, MessageSquare, Save, ExternalLink, Sparkles, Mail, Eye, EyeOff, AlertTriangle, CreditCard, Check, CheckCircle2, ShieldCheck, ChevronRight, PackageSearch } from 'lucide-react';
+import { MjvPaySettings } from './MjvPaySettings';
 import { QuickBooksSettings } from './QuickBooksSettings';
 import { RingCentralSettings } from './RingCentralSettings';
 import { TechsafeSettings } from './TechsafeSettings';
@@ -539,16 +540,10 @@ export function IntegrationsSettings() {
             </p>
           </div>
 
-          <section aria-label="MJV Pay" className="flex flex-col items-start gap-3 rounded-lg border border-gray-200 p-4 sm:flex-row sm:items-center sm:gap-4">
-            <img
-              src="/mjv-pay-logo.webp"
-              alt="MJV Pay"
-              width={768}
-              height={256}
-              className="h-auto w-40 max-w-full rounded"
-            />
-            <p className="text-sm text-gray-600">Live payments through MJV Pay are pending rollout.</p>
-          </section>
+          <MjvPaySettings
+            key={profile?.role === 'admin' && profile.is_active ? profile.organization_id : 'restricted'}
+            organizationId={profile?.role === 'admin' && profile.is_active ? profile.organization_id ?? undefined : undefined}
+          />
 
           {/* Processor Selection Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

@@ -1,12 +1,16 @@
-// Only pre-bound sandbox accounts; never accept browser-provided callback URLs.
-export async function createOnboardingLink({secret,accountId,returnUrl,refreshUrl,fetcher=fetch}) {
- if(typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)) throw new Error('Sandbox credential required');
- if(typeof accountId!=='string'||!/^acct_[A-Za-z0-9]+$/.test(accountId)) throw new Error('Invalid account');
+export function validateOnboardingCallbacks(returnUrl, refreshUrl) {
  for(const value of [returnUrl,refreshUrl]){
   const u=new URL(value);
   if(u.protocol!=='https:'||u.username||u.password||u.hash) throw new Error('Invalid callback');
  }
  if(new URL(returnUrl).origin!==new URL(refreshUrl).origin) throw new Error('Callback origin mismatch');
+}
+
+// Only pre-bound sandbox accounts; never accept browser-provided callback URLs.
+export async function createOnboardingLink({secret,accountId,returnUrl,refreshUrl,fetcher=fetch}) {
+ if(typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)) throw new Error('Sandbox credential required');
+ if(typeof accountId!=='string'||!/^acct_[A-Za-z0-9]+$/.test(accountId)) throw new Error('Invalid account');
+ validateOnboardingCallbacks(returnUrl, refreshUrl);
  const response=await fetcher('https://api.stripe.com/v1/account_links',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({account:accountId,type:'account_onboarding',return_url:returnUrl,refresh_url:refreshUrl})});
  if(!response.ok) throw new Error('Onboarding unavailable');
  const link=await response.json();

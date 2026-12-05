@@ -1,3 +1,5 @@
+import { createOnboardingLink, validateOnboardingCallbacks } from './mjv-pay-onboarding.mjs';
+
 // Platform credentials remain server-only; this integration is sandbox-only.
 export async function readConnectAccount({secret,accountId,fetcher=fetch}) {
  if(typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)) throw new Error('Sandbox platform credential required');
@@ -6,27 +8,44 @@ export async function readConnectAccount({secret,accountId,fetcher=fetch}) {
  if(!response.ok) throw new Error('Connected account verification failed');
  const account=await response.json();
  if(account?.id!==accountId || account.object!=='account') throw new Error('Connected account mismatch');
- return {stripe_account_id:accountId,environment:'sandbox',charges_enabled:account.charges_enabled===true,payouts_enabled:account.payouts_enabled===true,card_active:account.capabilities?.card_payments==='active',ach_active:account.capabilities?.us_bank_account_ach_payments==='active',details_submitted:account.details_submitted===true};
+ const requirements = account.requirements;
+ return {
+  stripe_account_id: accountId,
+  environment: 'sandbox',
+  charges_enabled: account.charges_enabled === true,
+  payouts_enabled: account.payouts_enabled === true,
+  card_active: account.capabilities?.card_payments === 'active',
+  ach_active: account.capabilities?.us_bank_account_ach_payments === 'active',
+  details_submitted: account.details_submitted === true,
+  requirements_due: requirements?.disabled_reason === 'requirements.past_due'
+    || !Array.isArray(requirements?.currently_due) || !Array.isArray(requirements?.past_due)
+    || requirements.currently_due.length > 0 || requirements.past_due.length > 0,
+  verification_pending: requirements?.disabled_reason === 'requirements.pending_verification'
+    || (Array.isArray(requirements?.pending_verification) && requirements.pending_verification.length > 0),
+  restricted: !requirements || (Boolean(requirements.disabled_reason)
+    && !['requirements.past_due', 'requirements.pending_verification'].includes(requirements.disabled_reason)),
+ };
 }
 
-/** Create a hosted link for the server-selected account and configured redirects. */
-export async function createConnectOnboardingLink({secret,accountId,returnUrl,refreshUrl,fetcher=fetch}) {
- const redirects=[returnUrl,refreshUrl].map(value=>new URL(value));
- if(redirects.some(url=>url.protocol!=='https:'||url.username||url.password)||redirects[0].origin!==redirects[1].origin) {
-  throw new Error('Invalid onboarding redirects');
- }
- await readConnectAccount({secret,accountId,fetcher});
- const body=new URLSearchParams({account:accountId,type:'account_onboarding',return_url:returnUrl,refresh_url:refreshUrl});
- const response=await fetcher('https://api.stripe.com/v1/account_links',{
-  method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
-  headers:{Authorization:'Bearer '+secret,'Content-Type':'application/x-www-form-urlencoded'},body
+export async function createConnectOnboardingLink(options) {
+ validateOnboardingCallbacks(options.returnUrl, options.refreshUrl);
+ await readConnectAccount(options);
+ const link = await createOnboardingLink(options);
+ return { url: link.url, expiresAt: link.expires_at };
+}
+
+export async function readSandboxPlatformId({ secret, fetcher = fetch }) {
+ if (!/^sk_test_[A-Za-z0-9_]+$/.test(secret)) throw new Error('Sandbox platform credential required');
+ const response = await fetcher('https://api.stripe.com/v1/account', {
+  method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10000),
+  headers: { Authorization: 'Bearer ' + secret },
  });
- if(!response.ok)throw new Error('Onboarding link unavailable');
- const link=await response.json();
- if(link?.object!=='account_link'||typeof link.url!=='string'||!Number.isSafeInteger(link.expires_at)||link.expires_at<=Date.now()/1000)throw new Error('Invalid onboarding link');
- const url=new URL(link.url);
- if(url.origin!=='https://connect.stripe.com'||url.username||url.password)throw new Error('Invalid onboarding link');
- return {url:url.href,expiresAt:link.expires_at};
+ if (!response.ok) throw new Error('Sandbox platform unavailable');
+ const account = await response.json();
+ if (account.object !== 'account' || !/^acct_[A-Za-z0-9]+$/.test(account.id)) {
+  throw new Error('Invalid sandbox platform');
+ }
+ return account.id;
 }
 
 export async function createSandboxConnectAccount({secret,organizationId,fetcher=fetch}) {
