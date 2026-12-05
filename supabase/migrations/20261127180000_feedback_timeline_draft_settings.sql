@@ -1,5 +1,5 @@
 -- Issue #1287: configuration only. No delivery, enrollment, cron or activation.
-CREATE TABLE public.feedback_timeline_drafts (
+CREATE TABLE IF NOT EXISTS public.feedback_timeline_drafts (
   organization_id uuid NOT NULL,
   timeline_key text NOT NULL CHECK (timeline_key IN (
     'proposal_check','lost_opportunity','job_completion','service_completion',
@@ -14,6 +14,7 @@ COMMENT ON TABLE public.feedback_timeline_drafts IS
 ALTER TABLE public.feedback_timeline_drafts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.feedback_timeline_drafts FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.feedback_timeline_drafts TO authenticated;
+DROP POLICY IF EXISTS feedback_timeline_draft_admin ON public.feedback_timeline_drafts;
 CREATE POLICY feedback_timeline_draft_admin ON public.feedback_timeline_drafts
   FOR ALL TO authenticated
   USING (EXISTS (

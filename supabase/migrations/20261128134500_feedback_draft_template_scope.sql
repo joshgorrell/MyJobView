@@ -17,6 +17,6 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public.validate_feedback_draft_template_scope() FROM PUBLIC, anon, authenticated;
-CREATE TRIGGER validate_feedback_draft_template_scope
+CREATE OR REPLACE TRIGGER validate_feedback_draft_template_scope
 BEFORE INSERT OR UPDATE ON public.feedback_timeline_drafts
 FOR EACH ROW EXECUTE FUNCTION public.validate_feedback_draft_template_scope();
