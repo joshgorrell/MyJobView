@@ -1,4 +1,4 @@
-create function public.save_product_package(
+create or replace function public.save_product_package(
   p_package_id uuid,
   p_company_id uuid,
   p_package jsonb,
