@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { readFile } from 'node:fs/promises';
+import { authenticateConnectEvent, connectAccountFetch, requireConnectPaymentCapability } from '../../supabase/functions/_shared/mjv-pay-direct.mjs';
+import { executeSandboxCheckout } from '../../supabase/functions/_shared/stripe-sandbox-checkout.mjs';
+import { processStripeInvoiceEvent } from '../../supabase/functions/_shared/stripe-invoice-webhook-processing.mjs';
+
+const secret = 'sk_test_fixture';
+const account = 'acct_dealer';
+const org = '00000000-0000-0000-0000-000000000001';
+const invoice = '00000000-0000-0000-0000-000000000002';
+const contact = '00000000-0000-0000-0000-000000000003';
+
+test('Checkout creation uses the dealer account and the durable attempt key', async () => {
+  const calls = [];
+  const scoped = connectAccountFetch(account, async (url, options) => {
+    assert.equal(options.headers.get('Stripe-Account'), account);
+    assert.equal(options.headers.get('Authorization'), 'Bearer ' + secret);
+    if (url.endsWith('/account')) return Response.json({ id: account, charges_enabled: true });
+    assert.equal(options.body.get('line_items[0][price_data][unit_amount]'), '1200');
+    calls.push(options.headers.get('Idempotency-Key'));
+    return Response.json({ id: 'cs_test_fixturesession', livemode: false, url: 'https://checkout.stripe.com/c/pay/fixture' });
+  });
+  const attempt = { id: 'attempt', organization_id: org, invoice_id: invoice, merchant_account_id: account, created_at: new Date().toISOString(), state: 'reserved', amount_cents: 1200, method: 'card' };
+  const args = { attempt, secret, fetcher: scoped, returnOrigin: 'https://sandbox.test', successUrl: 'https://sandbox.test/portal', cancelUrl: 'https://sandbox.test/portal' };
+  await Promise.all([executeSandboxCheckout(args), executeSandboxCheckout(args)]);
+  assert.deepEqual(calls, ['mjv-invoice-attempt', 'mjv-invoice-attempt']);
+  await assert.rejects(executeSandboxCheckout({ ...args, attempt: { ...attempt, merchant_account_id: 'acct_other' } }));
+  assert.throws(() => scoped('https://wrong.test/v1/account', {}));
+  assert.throws(() => scoped('https://api.stripe.com/v1/account', { headers: { Authorization: 'Bearer sk_live_fixture' } }));
+});
+
+test('fresh Connect capability gates card eligibility and ACH independently', async () => {
+  const verified = {
+    id: account, object: 'account', details_submitted: true, charges_enabled: true, payouts_enabled: true,
+    capabilities: { card_payments: 'active' },
+    requirements: { currently_due: [], past_due: [], pending_verification: [] },
+  };
+  const check = (method, patch) => requireConnectPaymentCapability({ secret, accountId: account, method, fetcher: async () => Response.json({ ...verified, ...patch }) });
+  await check('card');
+  await assert.rejects(check('ach'));
+  await assert.rejects(check('card', { payouts_enabled: false }));
+  await assert.rejects(check('card', { requirements: { ...verified.requirements, currently_due: ['external_account'] } }));
+});
+
+test('webhook requires a valid signature, sandbox mode, and a connected account', async () => {
+  const signingSecret = 'whsec_fixture';
+  const time = 1796510000;
+  const signed = async (event, tamper = false) => {
+    const raw = JSON.stringify(event);
+    const signature = await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', Buffer.from(signingSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), Buffer.from(time + '.' + raw));
+    return new Request('https://sandbox.test/webhook', {
+      method: 'POST', body: tamper ? raw.replace(account, 'acct_other') : raw,
+      headers: { 'stripe-signature': 't=' + time + ',v1=' + Buffer.from(signature).toString('hex') },
+    });
+  };
+  const event = { id: 'evt_fixture', account, livemode: false, type: 'checkout.session.completed' };
+  assert.equal((await authenticateConnectEvent(await signed(event), signingSecret, time * 1000)).account, account);
+  for (const payload of [{ ...event, account: undefined }, { ...event, livemode: true }]) {
+    await assert.rejects(authenticateConnectEvent(await signed(payload), signingSecret, time * 1000));
+  }
+  await assert.rejects(authenticateConnectEvent(await signed(event, true), signingSecret, time * 1000));
+});
+
+test('Connect settlement revalidates the charge bundle under the bound account and retries early events', async () => {
+  const binding = { organization_id: org, merchant_account_id: account };
+  const normalized = { eventId: 'evt_fixture', kind: 'settlement', sessionId: 'cs_test_fixture', intentId: 'pi_fixture' };
+  const result = { id: 'attempt', organization_id: org, invoice_id: invoice, merchant_account_id: account, amount_cents: 1200, method: 'card', state: 'open', session_id: normalized.sessionId };
+  const metadata = { attempt_id: 'attempt', organization_id: org, invoice_id: invoice };
+  const responses = {
+    '/v1/account': { id: account, charges_enabled: false },
+    '/v1/checkout/sessions/cs_test_fixture': { id: normalized.sessionId, livemode: false, status: 'complete', payment_status: 'paid', amount_total: 1200, currency: 'usd', client_reference_id: invoice, metadata, payment_intent: normalized.intentId },
+    '/v1/payment_intents/pi_fixture': { id: normalized.intentId, livemode: false, status: 'succeeded', amount_received: 1200, currency: 'usd', metadata, latest_charge: 'ch_fixture' },
+    '/v1/charges/ch_fixture': { id: 'ch_fixture', livemode: false, paid: true, refunded: false, amount_refunded: 0, amount: 1200, currency: 'usd', payment_intent: normalized.intentId, disputed: false, captured: true, amount_captured: 1200, payment_method_details: { type: 'card' } },
+  };
+  let row = null;
+  let recorded = 0;
+  const db = {
+    from(table) {
+      if (table === 'stripe_invoice_event_inbox') return { upsert: async () => ({}) };
+      assert.equal(table, 'invoice_checkout_attempts');
+      const filters = {};
+      const query = {
+        select: () => query,
+        eq: (key, value) => { filters[key] = value; return query; },
+        maybeSingle: async () => {
+          assert.deepEqual(filters, { ...binding, connect_direct: true, session_id: normalized.sessionId });
+          return { data: row };
+        },
+      };
+      return query;
+    },
+    rpc: async (action, args) => {
+      assert.equal(action, 'record_sandbox_invoice_settlement');
+      assert.equal(args.p_org, org);
+      assert.equal(args.p_intent, 'pi_fixture');
+      row.state = 'verified';
+      recorded++;
+      return {};
+    },
+  };
+  const options = {
+    db, binding, event: { data: { object: { payment_status: 'paid' } } }, normalized, connectDirect: true,
+    checkoutSecret: async () => secret,
+    fetcher: connectAccountFetch(account, async (url, request) => {
+      assert.equal(request.headers.get('Stripe-Account'), account);
+      return Response.json(responses[new URL(url).pathname]);
+    }),
+  };
+  assert.equal((await processStripeInvoiceEvent(options)).status, 503);
+  row = result;
+  assert.equal((await processStripeInvoiceEvent(options)).status, 204);
+  assert.equal((await processStripeInvoiceEvent(options)).status, 204);
+  assert.equal(recorded, 1);
+});
+
+test('database reserves only activated tenant invoices and shares duplicate protection with merchant checkout', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      CREATE ROLE anon;
+      CREATE ROLE authenticated;
+      CREATE ROLE service_role BYPASSRLS;
+      CREATE TABLE organizations(id uuid PRIMARY KEY);
+      CREATE TABLE invoices(id uuid PRIMARY KEY, organization_id uuid, contact_id uuid, status text, amount_due numeric);
+      CREATE SCHEMA vault;
+      CREATE TABLE vault.secrets(id uuid PRIMARY KEY);
+      CREATE VIEW vault.decrypted_secrets AS SELECT id, 'sk_test_fixture'::text AS decrypted_secret FROM vault.secrets;
+      CREATE TABLE invoice_provider_connections(id uuid, organization_id uuid, provider text, environment text, merchant_account_id text, vault_secret_id uuid, verified_at timestamptz, enabled boolean);
+      CREATE TABLE invoice_provider_routes(organization_id uuid, provider text, environment text, method text);
+      INSERT INTO organizations VALUES ('${org}');
+      INSERT INTO invoices VALUES ('${invoice}','${org}','${contact}','sent',12);
+    `);
+    for (const migration of [
+      '20261203120000_invoice_checkout_attempts.sql', '20261203121500_sandbox_checkout_session_binding.sql',
+      '20261204032500_mjv_pay_connect_sandbox.sql', '20261204131000_mjv_pay_connect_provisioning.sql',
+      '20261205220000_mjv_pay_connect_activation.sql', '20261205221500_mjv_pay_checkout_attempts.sql',
+    ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
+    await db.query('INSERT INTO mjv_pay_connect_accounts (organization_id,stripe_account_id) VALUES ($1,$2)', [org, account]);
+    const reserve = (method = 'card', customer = contact) => db.query('SELECT (reserve_mjv_pay_invoice_checkout($1,$2,$3,$4)).*', [org, invoice, customer, method]);
+    await assert.rejects(reserve(), /Sandbox ledger disabled/);
+    await db.exec("SET mjv.isolated_payment_test_database = 'on'; SET ROLE service_role");
+    await assert.rejects(reserve(), /MJV Pay unavailable/);
+    await db.exec('UPDATE mjv_pay_connect_accounts SET charges_enabled=true, payouts_enabled=true, card_active=true, details_submitted=true, requirements_due=false, restricted=false, activated_at=now()');
+    await assert.rejects(reserve('ach'), /MJV Pay unavailable/);
+    await assert.rejects(reserve('card', invoice), /Invoice unavailable/);
+    const { rows: [attempt] } = await reserve();
+    assert.equal(attempt.connect_direct, true);
+    assert.equal(attempt.vault_secret_id, null);
+    assert.equal((await reserve()).rows[0].id, attempt.id);
+    await assert.rejects(db.query('INSERT INTO invoice_checkout_attempts (organization_id,invoice_id,merchant_account_id,vault_secret_id,amount_cents,method) SELECT organization_id,invoice_id,merchant_account_id,$1,amount_cents,method FROM invoice_checkout_attempts', [invoice]), /duplicate key/);
+    await db.exec('SET ROLE authenticated');
+    await assert.rejects(reserve(), /permission denied/);
+  } finally {
+    await db.close();
+  }
+});

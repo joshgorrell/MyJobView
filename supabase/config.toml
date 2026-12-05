@@ -397,3 +397,7 @@ verify_jwt = false
 
 [functions.tell-us-notification-worker]
 verify_jwt = false
+
+# External Stripe Connect requests authenticate against the signed event body.
+[functions.mjv-pay-connect-webhook]
+verify_jwt = false

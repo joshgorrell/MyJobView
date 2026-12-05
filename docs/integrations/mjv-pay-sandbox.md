@@ -26,3 +26,14 @@ Concurrent requests use the same dealer-scoped Stripe idempotency key and the sa
 - [Stripe Accounts v1 SaaS guide](https://docs.stripe.com/connect/end-to-end-saas-platform?platform=web)
 - [Stripe-hosted onboarding](https://docs.stripe.com/connect/hosted-onboarding?accounts-namespace=v1)
 - [Stripe idempotent requests](https://docs.stripe.com/api/idempotent_requests)
+
+## Batch 2 direct checkout
+
+The sandbox checkout endpoint `mjv-pay-invoice-checkout` accepts an invoice ID and card or ACH method from an authenticated customer. An activated dealer mapping and a fresh Stripe account check are required. Checkout uses the invoice balance in integer cents and the same invoice attempt table as legacy Stripe. The provider call uses the existing attempt ID for idempotency. If a previous attempt used another processor or amount, the endpoint requires review.
+
+Direct checkout requires `MJV_PAY_SANDBOX_CHECKOUT_ENABLED=true`, an HTTPS `INVOICE_SANDBOX_PORTAL_ORIGIN`, and the isolated ledger setting `mjv.isolated_payment_test_database=on`. Configure `MJV_PAY_CONNECT_WEBHOOK_SECRET` for the sandbox Stripe Connect endpoint `mjv-pay-connect-webhook`. Configure destination events for connected accounts. The signed Stripe account ID determines the dealer mapping. The webhook retrieves payment and reversal evidence in that account and uses the existing ledger and event inbox. Reversal posting retains the existing sandbox-only opt-in, `INVOICE_SANDBOX_REFUND_POSTING_ENABLED`.
+
+The checkout endpoint is available for sandbox client integration. The existing portal processor selection remains in place. Connected-account recurring enrollment, saved-payment authorization, and recurring execution are pending.
+
+- [Stripe authentication for connected accounts](https://docs.stripe.com/connect/authentication)
+- [Stripe Connect webhooks](https://docs.stripe.com/connect/webhooks)

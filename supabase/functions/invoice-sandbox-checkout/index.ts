@@ -18,7 +18,7 @@ Deno.serve(async(req:Request)=>{
  if(typeof body?.invoiceId!=='string'||!['card','ach'].includes(body.method))return reply(400,{error:'invalid_request'});
  const db=createClient(url,service,{auth:{persistSession:false}});
  const {data:a,error:ae}=await db.rpc('reserve_sandbox_invoice_checkout',{p_org:profile.organization_id,p_invoice:body.invoiceId,p_contact:profile.contact_id,p_method:body.method});
- if(ae||!a)return reply(409,{error:'checkout_unavailable'});
+ if(ae||!a||a.connect_direct)return reply(409,{error:'checkout_unavailable'});
  if(a.state==='open'&&a.checkout_url)return reply(200,{url:a.checkout_url,attemptId:a.id});
  const {data:secret,error:se}=await db.rpc('read_sandbox_checkout_secret',{p_attempt:a.id,p_org:profile.organization_id});
  if(se||!secret)return reply(409,{error:'merchant_unavailable'});
