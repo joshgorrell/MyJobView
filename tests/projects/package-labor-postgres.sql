@@ -56,7 +56,10 @@ $check$;
 create role anon;
 create role authenticated;
 create function public.get_user_org_id() returns uuid language sql stable as $org$
-  select nullif(current_setting('test.organization_id', true), '')::uuid
+  select coalesce(
+    nullif(current_setting('test.organization_id', true), ''),
+    nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'organization_id'
+  )::uuid
 $org$;
 create table public.product_packages (
   id uuid primary key default gen_random_uuid(),
@@ -143,4 +146,10 @@ begin
 end;
 $save$;
 reset role;
+\if :{?package_rest}
+create role package_rest_authenticator login noinherit password 'package-rest-test';
+grant anon, authenticated to package_rest_authenticator;
+commit;
+\else
 rollback;
+\endif
