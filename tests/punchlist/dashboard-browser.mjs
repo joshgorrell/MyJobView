@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const directory=await mkdtemp(join(tmpdir(),'punchlist-dashboard-'));
 const fixture=`import React from 'react';
 window.calls=[];
-window.grantStatus='active';window.grantChecks=0;window.fullGrantLoads=0;
+window.grantStatus='active';window.grantChecks=0;window.fullGrantLoads=0;window.removeGrant=false;
 const initial=[{id:'p1',contact_id:'c1',customer:'Alpha',name:'Living room',number:'P1',can_submit:true,end_date:'2026-12-01',tasks:['a','b','c','d','e'].map(id=>({id,title:id,customer_description:'Adjustment '+id,visibility:'customer_visible',status:'open',request_id:null}))},{id:'p2',contact_id:'c1',customer:'Alpha',name:'Other project',can_submit:true,tasks:[{id:'other',title:'Other project',visibility:'internal',status:'open',request_id:null}]},{id:'p3',contact_id:'c2',customer:'Expired',name:'Old project',can_submit:false,tasks:[{id:'expired',title:'Expired adjustment',status:'open',request_id:null}]}];
 const projects=JSON.parse(localStorage.getItem('test-projects')||JSON.stringify(initial));
 export const useAuth=()=>({profile:{id:'admin',organization_id:'org'}});
@@ -25,14 +25,14 @@ export const supabase={from(table){
    if(table==='punchlist_access_grants'){
     if(selection.startsWith('id,status'))window.grantChecks++;
     else window.fullGrantLoads++;
-    if(filters.organization_id==='org')data=[{id:'grant1',organization_id:'org',contact_id:'c1',project_id:'p1',
+    if(filters.organization_id==='org'&&!window.removeGrant)data=[{id:'grant1',organization_id:'org',contact_id:'c1',project_id:'p1',
       access_type:'test_and_tune',status:window.grantStatus,expiration_date:'2027-01-01',granted_date:'2026-12-01',
       contact:{full_name:'Active Fixture Customer',email:'fixture@example.test'},project:{name:'Living room'}}];
    }
    return Promise.resolve({data,error:null}).then(resolve,reject);
   }};return q;
 },rpc:async(name,args)=>{if(name==='get_all_punchlist_customers')return {data:[{contact_id:'vip1',contact_name:'VIP Fixture Customer',contact_email:'vip@example.test',access_type:'vip_membership',status:'active',grant_id:null},
- {contact_id:'c1',contact_name:'Active Fixture Customer',access_type:'test_and_tune',status:'expired',grant_id:'grant1',days_remaining:0}],error:null};if(name==='get_test_tune_workspace')return {data:JSON.parse(JSON.stringify(projects)),error:null};window.calls.push([name,args]);if(name==='request_project_punchlist_visit'){for(const p of projects)for(const t of p.tasks)if(args.p_task_ids.includes(t.id))t.request_id='req1';localStorage.setItem('test-projects',JSON.stringify(projects));return {data:'req1',error:null};}return {data:null,error:null};},channel:()=>({on(){return this;},subscribe(){return this;}}),removeChannel(){}};`;
+ ...(!window.removeGrant?[{contact_id:'c1',contact_name:'Active Fixture Customer',access_type:'test_and_tune',status:'expired',grant_id:'grant1',days_remaining:0}]:[])],error:null};if(name==='get_test_tune_workspace')return {data:JSON.parse(JSON.stringify(projects)),error:null};window.calls.push([name,args]);if(name==='request_project_punchlist_visit'){for(const p of projects)for(const t of p.tasks)if(args.p_task_ids.includes(t.id))t.request_id='req1';localStorage.setItem('test-projects',JSON.stringify(projects));return {data:'req1',error:null};}return {data:null,error:null};},channel:()=>({on(){return this;},subscribe(){return this;}}),removeChannel(){}};`;
 const source=`import React from 'react';import{createRoot}from'react-dom/client';import{PunchlistAdminDashboard}from'./src/components/Production/PunchlistAdminDashboard';import{PunchlistInviteManager as Customers}from'./src/components/Production/PunchlistInviteManager.tsx';createRoot(document.getElementById('root')).render(<main className="p-2">{location.pathname==='/customers'?<Customers/>:<PunchlistAdminDashboard/>}</main>);`;
 let browser;
 const server=createServer(async(req,res)=>{const name=req.url.includes('app.js')?'app.js':req.url.includes('style.css')?'style.css':'index.html';res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,name)));});
@@ -123,13 +123,30 @@ assert.equal(await summaryCard.locator('span').filter({hasText:/^Expired$/}).cou
 await accessStatus.selectOption('active');
 await page.getByRole('heading',{name:'Active Fixture Customer',exact:true}).waitFor();
 assert.equal(await accessStatus.locator('option[value="active"]').textContent(),'Active Access (1)');
+await accessStatus.selectOption('all');
+await summaryCard.click();
+const details=page.getByRole('dialog',{name:'Customer access: Active Fixture Customer'});
+await details.getByRole('button',{name:'Suspend Access'}).waitFor();
 await page.clock.setFixedTime(new Date('2027-01-02T00:01:00Z'));
 await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+await details.getByText('Access has expired',{exact:true}).waitFor();
+assert.equal(await details.getByRole('button',{name:'Suspend Access'}).count(),0,'Expired grants lose their suspend action');
+await details.getByRole('button',{name:'Close customer access'}).click();
+await accessStatus.selectOption('active');
 await page.getByText('No active access grants',{exact:true}).waitFor();
 assert.equal(await accessStatus.locator('option[value="expired"]').textContent(),'Expired (1)');
 await accessStatus.selectOption('expired');
 await page.getByRole('heading',{name:'Active Fixture Customer',exact:true}).waitFor();
 assert.equal(await page.evaluate(()=>window.fullGrantLoads),1,'Crossing midnight does not require a grant write or full reload');
+await accessStatus.selectOption('all');
+await summaryCard.click();
+await details.waitFor();
+await page.evaluate(()=>{
+ window.removeGrant=true;
+ window.dispatchEvent(new Event('focus'));
+});
+await details.waitFor({state:'hidden'});
+assert.equal(await summaryCard.count(),0,'A removed grant cannot leave a stale detail panel open');
 assert.deepEqual(errors,[]);
 console.log('PASS: phone/desktop layout, exact grouped handoff, expired/project guards, persisted reload, history, missing context and browser back.');
 }finally{await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}
