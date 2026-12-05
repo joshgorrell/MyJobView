@@ -26,6 +26,11 @@ const previewReasons: Record<string, string> = {
   service_ineligible: 'Service request no longer qualifies',
   support_ineligible: 'Support request no longer qualifies',
   missing_source: 'Source record unavailable',
+  missing_source_contact: 'Source record has no contact',
+  missing_contact: 'Contact unavailable for this dealer',
+  invalid_recipient: 'Contact email is missing or invalid',
+  recipient_opted_out: 'Recipient opted out',
+  recipient_consent_unverified: 'Recipient consent is unverified',
 };
 
 export default function FeedbackTimelines({ organizationId }: { organizationId: string }) {
