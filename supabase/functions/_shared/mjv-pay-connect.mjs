@@ -17,9 +17,11 @@ export async function readConnectAccount({secret,accountId,fetcher=fetch}) {
   card_active: account.capabilities?.card_payments === 'active',
   ach_active: account.capabilities?.us_bank_account_ach_payments === 'active',
   details_submitted: account.details_submitted === true,
-  requirements_due: !Array.isArray(requirements?.currently_due) || !Array.isArray(requirements?.past_due)
+  requirements_due: requirements?.disabled_reason === 'requirements.past_due'
+    || !Array.isArray(requirements?.currently_due) || !Array.isArray(requirements?.past_due)
     || requirements.currently_due.length > 0 || requirements.past_due.length > 0,
-  verification_pending: Array.isArray(requirements?.pending_verification) && requirements.pending_verification.length > 0,
+  verification_pending: requirements?.disabled_reason === 'requirements.pending_verification'
+    || (Array.isArray(requirements?.pending_verification) && requirements.pending_verification.length > 0),
   restricted: !requirements || (Boolean(requirements.disabled_reason)
     && !['requirements.past_due', 'requirements.pending_verification'].includes(requirements.disabled_reason)),
  };

@@ -180,6 +180,8 @@ test('requires explicit activation with fresh Stripe evidence and clears it when
     { details_submitted: false }, { payouts_enabled: false }, { charges_enabled: false },
     { requirements: { ...verified.requirements, currently_due: ['external_account'] } },
     { requirements: { ...verified.requirements, pending_verification: ['company.verification.document'] } },
+    { requirements: { ...verified.requirements, disabled_reason: 'requirements.pending_verification' } },
+    { requirements: { ...verified.requirements, disabled_reason: 'requirements.past_due' } },
     { requirements: { ...verified.requirements, disabled_reason: 'rejected.fraud' } },
     { capabilities: { card_payments: 'inactive', us_bank_account_ach_payments: 'active' } },
   ]) {
