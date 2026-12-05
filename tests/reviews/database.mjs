@@ -788,5 +788,49 @@ console.log(
  await ledgerDb.query('UPDATE feedback_recipient_preferences SET opted_out=false WHERE organization_id=$1 AND contact_id=$2', [id(1),id(80)]);
  assert.equal(await dryRunReason(),null,'Explicit consent and a valid address pass the recipient gate');
  assert.equal(await previewLedgerCount(),beforeInspection+1,'Recipient inspection remains read-only');
+
+ await ledgerDb.exec(`
+ CREATE TABLE punchlist_access_grants(
+   id uuid PRIMARY KEY, organization_id uuid, project_id uuid, contact_id uuid,
+   access_type text, status text, expiration_date date, created_at timestamptz
+ );
+ INSERT INTO projects(id,organization_id,substantial_completion_date,contact_id)
+ VALUES('${id(180)}','${id(1)}','2025-12-01','${id(80)}');
+ INSERT INTO feedback_timeline_drafts(organization_id,timeline_key,steps) VALUES
+ ('${id(1)}','one_year','[{"delay_days":0,"template_key":"feedback_one_year"}]'),
+ ('${id(1)}','test_tune','[{"delay_days":0,"template_key":"feedback_test_tune"}]');
+ INSERT INTO feedback_timeline_events(organization_id,timeline_key,source_id,occurrence_key,occurred_at,recorded_at) VALUES
+ ('${id(1)}','job_completion','${id(180)}','milestone-preview','2025-12-01T00:00Z','2025-12-01T00:00Z'),
+ ('${id(1)}','one_year','${id(180)}','milestone-preview','2026-12-01T00:00Z','2026-12-01T01:00Z'),
+ ('${id(1)}','test_tune','${id(180)}','milestone-preview','2026-12-01T00:00Z','2026-12-01T01:00Z');
+ INSERT INTO punchlist_access_grants VALUES
+ ('${id(181)}','${id(2)}','${id(180)}','${id(80)}','test_and_tune','expired','2026-12-01','2026-11-01'),
+ ('${id(182)}','${id(1)}','${id(180)}','${id(80)}','vip_trial','active','2026-12-01','2026-11-02');
+ `);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205174500_feedback_current_project_milestones.sql', import.meta.url),'utf8'));
+ const projectReasons = async () => Object.fromEntries(
+   (await inspect()).filter(row=>['one_year','test_tune'].includes(row.timeline_key)).map(row=>[row.timeline_key,row.suppression_reason]),
+ );
+ assert.deepEqual(await projectReasons(),{one_year:null,test_tune:'test_tune_access_unavailable'});
+ const jobEvent = (await ledgerDb.query(
+   "SELECT id FROM feedback_timeline_events WHERE source_id=$1 AND timeline_key='job_completion' AND occurrence_key='milestone-preview'",[id(180)],
+ )).rows[0].id;
+ const jobReason = async () => (await ledgerDb.query(
+   "SELECT public.feedback_project_milestone_suppression($1,$2,'job_completion') AS reason",[id(1),jobEvent],
+ )).rows[0].reason;
+ assert.equal(await jobReason(),null);
+ await ledgerDb.exec(`
+   INSERT INTO punchlist_access_grants VALUES
+   ('${id(183)}','${id(1)}','${id(180)}','${id(80)}','test_and_tune','expired','2026-12-01','2026-11-03');
+ `);
+ assert.deepEqual(await projectReasons(),{one_year:null,test_tune:null});
+ await ledgerDb.query("UPDATE projects SET substantial_completion_date='2025-12-03' WHERE id=$1",[id(180)]);
+ await ledgerDb.query("UPDATE punchlist_access_grants SET expiration_date='2026-12-03' WHERE id=$1",[id(183)]);
+ assert.deepEqual(await projectReasons(),{one_year:'project_milestone_changed',test_tune:'project_milestone_changed'});
+ await ledgerDb.query("UPDATE punchlist_access_grants SET status='suspended' WHERE id=$1",[id(183)]);
+ assert.equal((await projectReasons()).test_tune,'test_tune_access_unavailable');
+ await ledgerDb.query('UPDATE projects SET substantial_completion_date=NULL WHERE id=$1',[id(180)]);
+ assert.equal((await projectReasons()).one_year,'project_milestone_unavailable');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Milestone inspection does not mutate deliveries');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');

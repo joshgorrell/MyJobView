@@ -31,6 +31,9 @@ const previewReasons: Record<string, string> = {
   invalid_recipient: 'Contact email is missing or invalid',
   recipient_opted_out: 'Recipient opted out',
   recipient_consent_unverified: 'Recipient consent is unverified',
+  test_tune_access_unavailable: 'Test & Tune access unavailable',
+  project_milestone_unavailable: 'Project milestone date unavailable',
+  project_milestone_changed: 'Project milestone date changed',
 };
 
 export default function FeedbackTimelines({ organizationId }: { organizationId: string }) {
