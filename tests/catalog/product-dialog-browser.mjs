@@ -102,13 +102,20 @@ await productContext.route('**/functions/v1/extract-product-from-url', async rou
 for (const [width,height] of [[390,844],[1366,768]]) {
   await productPage.setViewportSize({width,height});
   await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?add-product');
+  const assistant = productPage.getByRole('button',{name:'AI product assistant',exact:true});
   const url = productPage.getByRole('textbox',{name:'Product webpage URL'});
-  const trigger = productPage.getByRole('button',{name:'Import with AI',exact:true});
+  const importButton = productPage.getByRole('button',{name:'Import with AI',exact:true});
+  assert.equal(await assistant.getAttribute('aria-expanded'),'false');
+  assert.equal(await assistant.innerText(),'','Assistant uses an icon only');
+  assert.equal(await url.count(),0,'URL input starts hidden');
+  await assistant.click();
   await url.waitFor();
-  assert.ok(await trigger.isDisabled());
+  assert.equal(await assistant.getAttribute('aria-expanded'),'true');
+  assert.ok(await importButton.isDisabled());
   await url.fill('https://example.com/product');
-  assert.equal(await trigger.innerText(),'','Import uses an icon only');
-  await trigger.click();
+  await importButton.click();
+  await url.waitFor({state:'hidden'});
+  assert.equal(await assistant.getAttribute('aria-expanded'),'false','Assistant collapses after import');
   await productPage.waitForFunction(()=>document.querySelector('input[placeholder="Enter model number"]')?.value==='AI-100');
   const image = productPage.getByPlaceholder('Or paste image URL here');
   assert.ok((await image.getAttribute('class')).includes('ring-amber-400'));
@@ -122,8 +129,11 @@ for (const [width,height] of [[390,844],[1366,768]]) {
   assert.equal(await productPage.getByPlaceholder('Description that customers will see on proposals').inputValue(),'Imported customer description');
   await nav.getByRole('button',{name:/Overview/}).click();
   importResponse={data:{}};
-  await trigger.click();
+  await assistant.click();
+  await url.fill('https://example.com/product');
+  await importButton.click();
   await productPage.getByRole('alert').filter({hasText:'Unable to read this webpage'}).waitFor();
+  assert.equal(await assistant.getAttribute('aria-expanded'),'true','Assistant stays open on import failure');
   assert.equal(await productPage.getByPlaceholder('Enter model number').inputValue(),'AI-100','Failed import preserves product fields');
   importResponse={data:{manufacturer_model_number:'AI-100',sales_description:'Imported customer description',purchase_description:'Imported technical description',cost:400,list_price:699}};
 }
