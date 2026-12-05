@@ -18,7 +18,7 @@ export const getOrganizationTimezone=async()=> 'America/Chicago';
 export const formatDateInTimezone=()=> '2026-10-09';
 export const formatTimeInTimezone=()=> '8:00 AM';
 export const createTimestampInTimezone=(date,time)=>date+'T'+time+':00Z';
-window.actions=[];
+window.actions=[]; window.failPreview=true;
 const survey = {
   id: 'survey-1',
   customer_name: 'Example Customer',
@@ -28,7 +28,15 @@ const survey = {
   survey_type: 'job_completion',
 };
 const records=Array.from({length:10},(_,i)=>({id:'notice-'+i,type:i===0?'auto_clock_out':'work_order_assignment',related_id:'wo-'+i,title:i===0?'Auto Clock-Out: Needs Approval':'Work order assigned',body:'Technicians completed the installation. Follow up with the customer regarding remaining programming and additional equipment before returning to the project.',created_at:new Date(Date.now()-i*60000).toISOString(),is_read:i>1}));
-export const supabase={auth:{getSession:async()=>({data:{session:{access_token:'test'}}})},from(table){const q=new Proxy({},{get(_,key){if(key==='then'){let data=table==='company_offices'?[{id:'a',office_name:'North',google_review_url:'https://g.page/r/north/review'},{id:'b',office_name:'South',google_review_url:'https://g.page/r/south/review'}]:table==='notifications'?records:table==='customer_satisfaction'?[survey]:table==='organizations'?{header_logo_url:'/logo.svg'}:table==='company_settings'?{}:table==='business_cards'?{}:table==='daily_clock_entries'?null:[];return(a,b)=>Promise.resolve({data,error:null}).then(a,b);}return()=>q;}});return q;},channel(){const q={on(){return q;},subscribe(){return q;},unsubscribe(){}};return q;},removeChannel(){}};
+export const supabase={async rpc(name,args){
+  window.actions.push({name,args});
+  if(name!=='preview_feedback_timeline_summary')return {data:[],error:null};
+  if(window.failPreview){window.failPreview=false;return {data:null,error:{message:'Preview unavailable'}};}
+  return {data:[
+    {timeline_key:'service_completion',suppression_reason:null,step_count:2},
+    {timeline_key:'service_completion',suppression_reason:'delivery_already_recorded',step_count:1},
+  ],error:null};
+},auth:{getSession:async()=>({data:{session:{access_token:'test'}}})},from(table){const q=new Proxy({},{get(_,key){if(key==='then'){let data=table==='company_offices'?[{id:'a',office_name:'North',google_review_url:'https://g.page/r/north/review'},{id:'b',office_name:'South',google_review_url:'https://g.page/r/south/review'}]:table==='notifications'?records:table==='customer_satisfaction'?[survey]:table==='organizations'?{header_logo_url:'/logo.svg'}:table==='company_settings'?{}:table==='business_cards'?{}:table==='daily_clock_entries'?null:[];return(a,b)=>Promise.resolve({data,error:null}).then(a,b);}return()=>q;}});return q;},channel(){const q={on(){return q;},subscribe(){return q;},unsubscribe(){}};return q;},removeChannel(){}};
 `;
 const source = `import React from 'react';import {createRoot} from 'react-dom/client';import {Header} from './src/components/Layout/Header';import {QuickAccessNavigation} from './src/components/Layout/QuickAccessNavigation';import ReviewsView from './src/components/Sales/ReviewsView';import {ToastProvider} from './src/components/Shared/Toast';createRoot(document.getElementById('root')).render(<ToastProvider><Header activeTab="reviews" isAdmin onCreateContact={()=>{}} onCreateLead={()=>{}} onCreateServiceRequest={()=>{}} onCreateTask={()=>{}} onLeadClick={()=>{}} onTabChange={()=>{}} onMenuToggle={()=>{}}/><div className="px-3 py-1.5"><QuickAccessNavigation activeModule="reviews" onModuleChange={()=>{}}/></div><main className="px-3 py-3"><ReviewsView/></main></ToastProvider>);`;
 const server = createServer(async (req, res) => {
@@ -63,6 +71,18 @@ try {
       for(const b of buttons.slice(i+1))assert.ok(a.right<=b.x+.5||b.right<=a.x+.5||a.bottom<=b.y||b.bottom<=a.y,'header overlap '+width);
     }
     await page.getByRole('navigation',{name:'Feedback sections'}).getByRole('button',{name:'Timelines',exact:true}).click();
+    if(width===390||width===1440){
+      const dryRun=page.getByRole('region',{name:'Timeline dry run'});
+      const run=dryRun.getByRole('button',{name:'Run preview',exact:true});
+      await run.click();
+      await dryRun.getByRole('alert').waitFor();
+      await run.click();
+      await dryRun.getByText('Passed initial checks · 2',{exact:true}).waitFor();
+      await dryRun.getByText('Delivery already recorded · 1',{exact:true}).waitFor();
+      assert.equal(await dryRun.getByRole('alert').count(),0);
+      const previews=await page.evaluate(()=>window.actions.filter(action=>action.name==='preview_feedback_timeline_summary'));
+      assert.deepEqual(previews.map(action=>action.args),[{p_organization_id:'org'},{p_organization_id:'org'}]);
+    }
     const section=page.getByRole('region',{name:'Job review emails'});await section.waitFor();
     for(const card of await section.locator('article').all()){
       const rect=await card.boundingBox();assert.ok(rect.x>=0&&rect.x+rect.width<=width,'card containment '+width);

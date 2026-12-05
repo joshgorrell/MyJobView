@@ -724,5 +724,30 @@ console.log(
  await ledgerDb.exec('RESET ROLE; GRANT SELECT ON email_templates TO service_role; SET ROLE service_role');
  assert.deepEqual((await inspect()).map(row=>row.suppression_reason), ['unavailable_template','delivery_already_recorded']);
  await ledgerDb.exec('RESET ROLE');
+
+ await ledgerDb.exec(`
+ ALTER TABLE profiles ADD COLUMN is_active boolean DEFAULT true;
+ UPDATE feedback_timeline_events
+ SET occurred_at=now()-interval '2 days', recorded_at=now()-interval '1 day'
+ WHERE occurrence_key='dry-run' AND cancelled_at IS NULL;
+ `);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205170500_feedback_admin_dry_run.sql', import.meta.url),'utf8'));
+ const summary = async org => (await ledgerDb.query(
+   'SELECT * FROM public.preview_feedback_timeline_summary($1)', [org],
+ )).rows;
+ await ledgerDb.exec(`SET test.uid='${id(10)}'; SET ROLE authenticated`);
+ await assert.rejects(summary(id(2)), /requires dealer administrator access/);
+ const adminSummary = await summary(id(1));
+ assert.ok(adminSummary.some(row=>row.timeline_key==='service_completion' && row.suppression_reason==='delivery_already_recorded' && row.step_count===1));
+ assert.ok(adminSummary.some(row=>row.suppression_reason==='unavailable_template' && row.step_count>0));
+ assert.ok(adminSummary.every(row=>Object.keys(row).length===3 && !('event_id' in row)));
+ await ledgerDb.exec(`RESET ROLE; SET test.uid='${id(11)}'; SET ROLE authenticated`);
+ await assert.rejects(summary(id(1)), /requires dealer administrator access/);
+ await ledgerDb.exec(`RESET ROLE; UPDATE profiles SET is_active=false WHERE id='${id(10)}'; SET test.uid='${id(10)}'; SET ROLE authenticated`);
+ await assert.rejects(summary(id(1)), /requires dealer administrator access/);
+ await ledgerDb.exec('RESET ROLE; SET ROLE anon');
+ await assert.rejects(summary(id(1)), /permission denied for function/);
+ await ledgerDb.exec('RESET ROLE');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'The administrator dry run does not schedule emails');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
