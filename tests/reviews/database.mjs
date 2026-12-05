@@ -770,9 +770,13 @@ console.log(
  const dryRunReason = async () => (await inspect()).find(row=>row.event_id===recipientEvent)?.suppression_reason;
  assert.equal(await recipientReason(id(2)),'event_ineligible');
  assert.equal(await dryRunReason(),'missing_contact','Another dealer cannot supply the contact');
- await ledgerDb.query('UPDATE service_requests SET contact_id=NULL WHERE id=$1', [id(145)]);
- assert.equal(await recipientReason(),'missing_source_contact');
- await ledgerDb.query('UPDATE service_requests SET contact_id=$1 WHERE id=$2', [id(80),id(145)]);
+ const noContactEvent = (await ledgerDb.query(`
+   INSERT INTO feedback_timeline_events(organization_id,timeline_key,source_id,occurrence_key,occurred_at,recorded_at)
+   VALUES($1,'service_completion',$2,'recipient-no-contact','2026-11-01T15:00Z','2026-11-01T16:00Z') RETURNING id
+ `, [id(1), id(141)])).rows[0].id;
+ assert.equal((await ledgerDb.query(
+   'SELECT public.feedback_recipient_suppression($1,$2) AS reason', [id(1),noContactEvent],
+ )).rows[0].reason,'missing_source_contact');
  await ledgerDb.query('UPDATE contacts SET organization_id=$1,email=$2 WHERE id=$3', [id(1),'wrong-address',id(80)]);
  assert.equal(await dryRunReason(),'invalid_recipient');
  await ledgerDb.query('UPDATE contacts SET email=$1 WHERE id=$2', ['  test@example.test  ',id(80)]);
