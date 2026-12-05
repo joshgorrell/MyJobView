@@ -958,6 +958,7 @@ try {
     CREATE TABLE public.profiles(id uuid PRIMARY KEY, organization_id uuid, role text);
     GRANT SELECT ON public.profiles TO authenticated;
     CREATE TABLE public.email_templates(organization_id uuid, template_type text, is_active boolean);
+    GRANT SELECT ON public.email_templates TO authenticated;
     CREATE TABLE public.feedback_timeline_events(timeline_key text);
     INSERT INTO public.profiles VALUES
       ('${id(10)}','${id(1)}','admin'), ('${id(11)}','${id(1)}','sales'), ('${id(20)}','${id(2)}','admin');
