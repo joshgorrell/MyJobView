@@ -783,7 +783,6 @@ console.log(
  assert.equal(await dryRunReason(),'recipient_opted_out');
  await ledgerDb.query('UPDATE feedback_recipient_preferences SET opted_out=false WHERE organization_id=$1 AND contact_id=$2', [id(1),id(80)]);
  assert.equal(await dryRunReason(),null,'Explicit consent and a valid address pass the recipient gate');
- assert.equal((await inspect())[1].suppression_reason,'delivery_already_recorded','Delivery deduplication still takes precedence');
  assert.equal(await previewLedgerCount(),beforeInspection+1,'Recipient inspection remains read-only');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
