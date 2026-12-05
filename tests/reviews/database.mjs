@@ -839,7 +839,8 @@ console.log(
  VALUES('${id(190)}','${id(1)}','2025-12-01','${id(80)}'),
  ('${id(192)}','${id(1)}','2025-11-25','${id(80)}');
  INSERT INTO punchlist_access_grants VALUES
- ('${id(191)}','${id(1)}','${id(190)}','${id(80)}','test_and_tune','active','2026-12-01','2026-11-03');
+ ('${id(191)}','${id(1)}','${id(190)}','${id(80)}','test_and_tune','active','2026-12-01','2026-11-03'),
+ ('${id(193)}','${id(1)}','${id(192)}','${id(80)}','test_and_tune','active','9999-12-31','2026-11-03');
  GRANT SELECT ON projects, punchlist_access_grants TO service_role;
  `);
  const recordMilestone = async (timeline='one_year',org=id(1),project=id(190),floor='2026-12-01',asOf='2026-12-05') => (await ledgerDb.query(
@@ -852,7 +853,7 @@ console.log(
  assert.equal(await recordMilestone('one_year',id(2)),null,'No cross-dealer source lookup');
  assert.equal(await recordMilestone('job_completion'),null,'Existing completion adapter owns that timeline');
  assert.equal(await recordMilestone('one_year',id(1),id(190),'2026-12-02'),null,'No events before the supplied floor');
- assert.equal(await recordMilestone('one_year',id(1),id(190),'2026-12-01','2026-12-08'),null,'A future as-of date cannot record events');
+ assert.equal(await recordMilestone('test_tune',id(1),id(192),'9999-12-30','9999-12-31'),null,'A future as-of date cannot record events');
  assert.equal(await recordMilestone('one_year',id(1),id(192),'2026-11-20'),null,'An old milestone cannot be backfilled');
  assert.equal(await recordMilestone('one_year',id(1),id(180)),null,'An existing occurrence is not duplicated');
  assert.equal(await recordMilestone('test_tune',id(1),id(180)),null,'Suspended access is ineligible');
