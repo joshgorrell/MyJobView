@@ -56,7 +56,7 @@ $check$;
 create role anon;
 create role authenticated;
 create function public.get_user_org_id() returns uuid language sql stable as $org$
-  select current_setting('test.organization_id')::uuid
+  select nullif(current_setting('test.organization_id', true), '')::uuid
 $org$;
 create table public.product_packages (
   id uuid primary key default gen_random_uuid(),
