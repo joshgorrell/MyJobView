@@ -2,9 +2,9 @@ import {verifyStripeMerchant,stripePaymentDetails} from './stripe-invoice-adapte
 export class RecurringSettlementPendingError extends Error {
  constructor(){super('Recurring payment is still processing');}
 }
-export async function retrieveRecurringSettlement({attempt:a,authorization:c,secret,fetcher=fetch}){
+export async function retrieveRecurringSettlement({attempt:a,authorization:c,secret,allowInactive=false,fetcher=fetch}){
  if(a.execution_state!=='submitted'||!/^pi_[A-Za-z0-9]+$/.test(a.payment_intent_id)||a.authorization_id!==c.id||a.organization_id!==c.organization_id||a.merchant_account_id!==c.merchant_account_id)throw Error('Settlement requires review');
- await verifyStripeMerchant({secret,environment:'sandbox',expectedMerchantAccountId:a.merchant_account_id,fetcher});
+ await verifyStripeMerchant({secret,environment:'sandbox',expectedMerchantAccountId:a.merchant_account_id,allowInactive,fetcher});
  async function get(path){const r=await fetcher('https://api.stripe.com/v1/'+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});if(!r.ok)throw Error('Settlement unavailable');return r.json();}
  const p=await get('payment_intents/'+a.payment_intent_id),amount=Number(a.amount_cents);
  if(p.id!==a.payment_intent_id||p.livemode!==false||p.amount!==amount||p.currency!=='usd'||p.customer!==c.stripe_customer_id||p.payment_method!==c.payment_method_id||p.metadata?.attempt_id!==a.id||p.metadata?.authorization_id!==c.id||p.metadata?.organization_id!==a.organization_id||p.metadata?.invoice_id!==a.invoice_id)throw Error('Settlement requires review');

@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { connectAccountFetch } from '../../supabase/functions/_shared/mjv-pay-direct.mjs';
+import { createRecurringSetup } from '../../supabase/functions/_shared/stripe-recurring-setup.mjs';
+import { executeSandboxRecurringCharge } from '../../supabase/functions/_shared/stripe-recurring-execution.mjs';
+import { settleMjvPayRecurring } from '../../supabase/functions/_shared/mjv-pay-recurring-settlement.mjs';
+
+const org = '00000000-0000-0000-0000-000000000001';
+const contact = '00000000-0000-0000-0000-000000000002';
+const invoice = '00000000-0000-0000-0000-000000000003';
+const other = '00000000-0000-0000-0000-000000000004';
+const account = 'acct_dealer';
+const secret = 'sk_test_example';
+
+test('recurring Connect setup and execution send all Stripe operations under the same account', async () => {
+  const history = [];
+  const opts = { secret, merchantAccountId: account, organizationId: org, contactId: contact, consentReference: 'connect-example', maxAmountCents: 2000 };
+  const authorization = {
+    id: 'auth1', organization_id: org, contact_id: contact, merchant_account_id: account,
+    max_amount_cents: 2000, stripe_customer_id: 'cus_dealer', payment_method_id: 'pm_dealer',
+  };
+  const attempt = {
+    id: 'attempt1', authorization_id: authorization.id, organization_id: org, merchant_account_id: account,
+    invoice_id: invoice, amount_cents: 1200, created_at: new Date().toISOString(),
+  };
+  const fetcher = connectAccountFetch(account, async (url, request) => {
+    assert.equal(request.headers.get('Stripe-Account'), account);
+    assert.equal(request.headers.get('Authorization'), 'Bearer ' + secret);
+    const path = new URL(url).pathname;
+    history.push([path, request.headers.get('Idempotency-Key')]);
+    const responses = {
+      '/v1/account': { id: account, charges_enabled: true },
+      '/v1/customers': { id: 'cus_dealer', livemode: false, metadata: { organization_id: org, contact_id: contact } },
+      '/v1/setup_intents': { id: 'seti_dealer', livemode: false, customer: 'cus_dealer', usage: 'off_session',
+        client_secret: 'seti_dealer_secret_fixture', metadata: { consent_reference: opts.consentReference,
+          organization_id: org, contact_id: contact, max_amount_cents: '2000' } },
+      '/v1/payment_methods/pm_dealer': { id: 'pm_dealer', customer: 'cus_dealer', livemode: false, type: 'card' },
+      '/v1/payment_intents': { id: 'pi_dealer', livemode: false, amount: 1200, currency: 'usd',
+        customer: 'cus_dealer', payment_method: 'pm_dealer', status: 'succeeded',
+        metadata: { attempt_id: attempt.id, organization_id: org, invoice_id: invoice, authorization_id: authorization.id } },
+    };
+    return Response.json(responses[path]);
+  });
+  assert.equal((await createRecurringSetup({ ...opts, fetcher })).customerId, 'cus_dealer');
+  assert.equal((await executeSandboxRecurringCharge({ attempt, authorization, secret, fetcher })).paymentIntentId, 'pi_dealer');
+  assert.deepEqual(history.filter(([, key]) => key), [
+    ['/v1/customers', 'mjv-setup-customer-connect-example'],
+    ['/v1/setup_intents', 'mjv-setup-intent-connect-example'],
+    ['/v1/payment_intents', 'mjv-recurring-attempt1'],
+  ]);
+  await assert.rejects(executeSandboxRecurringCharge({ attempt, authorization: { ...authorization, revoked_at: 'now' }, secret, fetcher }));
+});
+
+test('signed-event settlement helper requires the same Connect account, intent and persisted attempt before returning a receipt', async () => {
+  const attempt = { connect_direct: true, execution_state: 'submitted', merchant_account_id: account, payment_intent_id: 'pi_dealer' };
+  const calls = [];
+  const db = { rpc: async (name, args) => {
+    calls.push(name);
+    assert.deepEqual(args, { p_org: org, p_attempt: 'attempt' });
+    return { data: name === 'read_mjv_pay_recurring_context' ? { attempt } : 'receipt' };
+  }};
+  const options = { db, secret, organizationId: org, attemptId: 'attempt', expectedIntentId: 'pi_dealer', expectedAccountId: account,
+    fetcher: () => assert.fail('Existing receipt needs no Stripe calls') };
+  await assert.rejects(settleMjvPayRecurring({ ...options, expectedAccountId: 'acct_other' }));
+  await assert.rejects(settleMjvPayRecurring({ ...options, expectedIntentId: 'pi_other' }));
+  assert.equal(await settleMjvPayRecurring(options), 'receipt');
+  assert.equal(calls.filter(name => name === 'read_sandbox_recurring_settlement_receipt').length, 1);
+});
+
+test('database scopes recurring consent and blocks cross-tenant, over-limit, duplicate, and revoked execution', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      CREATE ROLE anon;
+      CREATE ROLE authenticated;
+      CREATE ROLE service_role BYPASSRLS;
+      CREATE TABLE organizations(id uuid PRIMARY KEY, payment_processor text);
+      CREATE TABLE company_settings(organization_id uuid, cc_convenience_fee_enabled boolean DEFAULT false, portal_invoices_enabled boolean DEFAULT true);
+      CREATE TABLE contacts(id uuid PRIMARY KEY, organization_id uuid);
+      CREATE TABLE invoices(id uuid PRIMARY KEY, organization_id uuid, contact_id uuid, status text, amount_due numeric,
+        portal_visible boolean DEFAULT true, security_billing_cycle_id uuid, qbo_payment_url text, source_type text, invoice_type text);
+      CREATE SCHEMA vault;
+      CREATE TABLE vault.secrets(id uuid PRIMARY KEY);
+      CREATE VIEW vault.decrypted_secrets AS SELECT id, 'sk_test_example'::text AS decrypted_secret FROM vault.secrets;
+      CREATE TABLE invoice_provider_connections(organization_id uuid, provider text, environment text, merchant_account_id text, vault_secret_id uuid, verified_at timestamptz, enabled boolean);
+      CREATE TABLE invoice_provider_routes(organization_id uuid, provider text, environment text, method text);
+      INSERT INTO organizations VALUES ('${org}', NULL), ('${other}', NULL);
+      INSERT INTO company_settings (organization_id) VALUES ('${org}');
+      INSERT INTO contacts VALUES ('${contact}', '${org}');
+      INSERT INTO invoices (id,organization_id,contact_id,status,amount_due,source_type,invoice_type)
+        VALUES ('${invoice}','${org}','${contact}','sent',12,'recurring','recurring');
+    `);
+    for (const migration of [
+      '20261203120000_invoice_checkout_attempts.sql', '20261203121500_sandbox_checkout_session_binding.sql',
+      '20261204000000_stripe_recurring_authorizations.sql', '20261204001500_stripe_recurring_reservation.sql',
+      '20261204002000_record_stripe_recurring_authorization.sql', '20261204003000_stripe_recurring_execution_claim.sql',
+      '20261204032500_mjv_pay_connect_sandbox.sql', '20261204131000_mjv_pay_connect_provisioning.sql',
+      '20261205220000_mjv_pay_connect_activation.sql', '20261205221500_mjv_pay_checkout_attempts.sql',
+      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql',
+    ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
+
+    const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
+    const enroll = (tenant = org, amount = 2000) => scalar('SELECT record_mjv_pay_recurring_authorization($1,$2,$3,$4,$5,$6,$7,$8)',
+      [tenant, contact, account, 'cus_dealer', 'seti_dealer', 'pm_dealer', 'connect-reference', amount]);
+    const claim = (id, tenant = org) => scalar('SELECT claim_mjv_pay_recurring_invoice($1,$2,$3)', [tenant, invoice, id]);
+    await db.exec(`INSERT INTO mjv_pay_connect_accounts (organization_id,stripe_account_id,charges_enabled,payouts_enabled,
+      card_active,details_submitted,requirements_due,restricted,activated_at) VALUES ('${org}','${account}',true,true,true,true,false,false,now())`);
+    await assert.rejects(enroll(), /authorization unavailable/);
+    await db.exec("SET mjv.isolated_payment_test_database = 'on'");
+    await assert.rejects(enroll(other), /authorization unavailable/);
+    const id = await enroll();
+    assert.equal(await enroll(), id);
+    await assert.rejects(enroll(org, 5000), /replay mismatch/);
+    await assert.rejects(claim(id, other));
+    await db.exec("UPDATE invoices SET amount_due=21");
+    await assert.rejects(claim(id), /outside authorization/);
+    await db.exec("UPDATE invoices SET amount_due=12, source_type='service'");
+    await assert.rejects(claim(id), /outside authorization/);
+    await db.exec("UPDATE invoices SET source_type='recurring'");
+    const attempt = await claim(id);
+    assert.equal(typeof attempt, 'string');
+    assert.equal(await claim(id), null);
+    await assert.rejects(db.query('SELECT reserve_mjv_pay_invoice_checkout($1,$2,$3,$4,$5)', [org, invoice, contact, 'card', 1200]), /Recurring charge already reserved/);
+    assert.equal(await scalar('SELECT revoke_sandbox_stripe_recurring_authorization($1,$2,$3)', [org, contact, id]), false);
+    assert.equal(await scalar('SELECT revoke_mjv_pay_recurring_authorization($1,$2,$3)', [org, contact, id]), true);
+    assert.equal(await scalar('SELECT read_mjv_pay_recurring_context($1,$2)', [org, attempt]), null);
+    await db.exec('SET ROLE authenticated');
+    await assert.rejects(claim(id), /permission denied/);
+  } finally {
+    await db.close();
+  }
+});
