@@ -121,6 +121,9 @@ function CustomerDetailModal({
         @keyframes slideUpSheet{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:translateY(0)}}
       `}</style>
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Customer access: ${customer.contact_name}`}
         className="bg-gray-900 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden border-t border-gray-700/60 sm:border"
         style={{ animation: 'slideUpSheet 0.22s ease-out', maxHeight: '92dvh' }}
         onClick={e => e.stopPropagation()}
@@ -149,6 +152,7 @@ function CustomerDetailModal({
             </div>
             <button
               onClick={onClose}
+              aria-label="Close customer access"
               className="w-8 h-8 flex items-center justify-center rounded-full bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700 transition-colors flex-shrink-0 mt-0.5"
             >
               <X className="w-4 h-4" />
@@ -291,7 +295,7 @@ function CustomerDetailModal({
             </button>
 
             {/* Suspend / Resume */}
-            {hasGrant && (
+            {hasGrant && !isExpired && (
               <button
                 onClick={onSuspendToggle}
                 className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl transition-colors font-medium text-sm border ${
@@ -531,7 +535,11 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   } | null>(null);
   const [actionInProgress, setActionInProgress] = useState(false);
   const [_infoPopoverFor, _setInfoPopoverFor] = useState<string | null>(null);
-  const [selectedCustomerDetail, setSelectedCustomerDetail] = useState<any | null>(null);
+  const [selectedCustomer, setSelectedCustomer] = useState<{
+    contactId: string;
+    grantId: string | null;
+    accessType: string;
+  } | null>(null);
   const [resendConfirm, setResendConfirm] = useState<{
     type: 'invite_email' | 'magic_link';
     customer: any;
@@ -551,6 +559,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
     activeOrganization.current = organizationId;
     accessSnapshot.current = undefined;
+    setSelectedCustomer(null);
     setLoading(true);
     void loadInvites();
 
@@ -728,7 +737,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
     accessTypeFilter === 'all' || customer.access_type === accessTypeFilter ||
     (accessTypeFilter === 'vip_trial' && customer.access_type === 'promotional');
   const grantsById = new Map([...activeAccess, ...expiredAccess].map(grant => [grant.id, grant]));
-  const visibleCustomers = allCustomers.filter(matchesAccessType).map(customer => {
+  const customersWithCurrentAccess = allCustomers.map(customer => {
     const grant = grantsById.get(customer.grant_id);
     if (customer.access_type !== 'test_and_tune' || !grant) return customer;
 
@@ -738,6 +747,15 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       : null;
     return { ...customer, status, days_remaining: daysRemaining };
   });
+  const visibleCustomers = customersWithCurrentAccess.filter(matchesAccessType);
+  const selectedCustomerDetail = selectedCustomer && customersWithCurrentAccess.find(customer =>
+    customer.contact_id === selectedCustomer.contactId &&
+    (customer.grant_id ?? null) === selectedCustomer.grantId &&
+    customer.access_type === selectedCustomer.accessType);
+  useEffect(() => {
+    if (selectedCustomer && !selectedCustomerDetail) setSelectedCustomer(null);
+  }, [selectedCustomer, selectedCustomerDetail]);
+
   const visiblePending = pendingAcceptance.filter(matchesAccessType);
   const visibleActive = activeAccess.filter(grant => accessStatusOnDate(grant, accessDate) === 'active' && matchesAccessType(grant));
   const visibleSuspended = activeAccess.filter(grant => grant.status === 'suspended' && matchesAccessType(grant));
@@ -1834,7 +1852,11 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               <button
                 key={customer.contact_id}
                 type="button"
-                onClick={() => setSelectedCustomerDetail(customer)}
+                onClick={() => setSelectedCustomer({
+                  contactId: customer.contact_id,
+                  grantId: customer.grant_id ?? null,
+                  accessType: customer.access_type,
+                })}
                 className={`w-full text-left bg-gray-800 border rounded-xl px-4 py-3 transition-colors hover:border-gray-500 active:bg-gray-750 focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${
                   isSuspended
                     ? 'border-yellow-700/50 opacity-80'
@@ -2855,20 +2877,20 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             accessColor={accessColor}
             daysRemaining={daysRemaining}
             isSuspended={isSuspended}
-            onClose={() => setSelectedCustomerDetail(null)}
+            onClose={() => setSelectedCustomer(null)}
             onViewTasks={(status) => {
               onViewCustomerTasks?.(customer.contact_id, customer.contact_name, status);
             }}
             onResendEmail={() => {
-              setSelectedCustomerDetail(null);
+              setSelectedCustomer(null);
               setResendConfirm({ type: 'invite_email', customer });
             }}
             onResendMagicLink={() => {
-              setSelectedCustomerDetail(null);
+              setSelectedCustomer(null);
               setResendConfirm({ type: 'magic_link', customer });
             }}
             onSuspendToggle={() => {
-              setSelectedCustomerDetail(null);
+              setSelectedCustomer(null);
               setSuspendConfirm({
                 grantId: customer.grant_id,
                 contactName: customer.contact_name,
@@ -2876,7 +2898,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               });
             }}
             onDelete={() => {
-              setSelectedCustomerDetail(null);
+              setSelectedCustomer(null);
               setDeleteConfirm({
                 grantId: customer.grant_id,
                 contactName: customer.contact_name
