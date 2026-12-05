@@ -58,7 +58,8 @@ try{
   await filters.getByRole('combobox',{name:'Viewed status'}).selectOption('viewed');
   const activity=filters.getByRole('combobox',{name:'Activity',exact:true});
   await activity.selectOption('service');
-  await filters.getByRole('button',{name:'@ Mentions'}).click();
+  const mentions=page.getByRole('button',{name:'@ Mentions',exact:true});
+  await mentions.click();
   assert.equal(await page.locator('.flow-row-main').count(),0);
 
   await page.evaluate(id=>window.dispatchEvent(new CustomEvent('mjv-service-request-created',{detail:id})),first);
@@ -66,7 +67,7 @@ try{
   await request.waitFor();
   assert.equal(await filters.getByRole('combobox',{name:'Viewed status'}).inputValue(),'all');
   assert.equal(await activity.inputValue(),'');
-  assert.equal(await filters.getByRole('button',{name:'@ Mentions'}).getAttribute('aria-pressed'),'false');
+  assert.equal(await mentions.getAttribute('aria-pressed'),'false');
   assert.equal(new URL(page.url()).searchParams.has('flowUpdateId'),false);
   assert.equal(new URL(page.url()).searchParams.get('theme'),'dark');
   assert.equal(await page.evaluate(()=>window.activityFilters.source_id),undefined);
