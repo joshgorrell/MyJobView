@@ -236,7 +236,11 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
     if (view === 'voicemails' && !canViewVoicemail) setView('all');
   }, [view, canViewVoicemail]);
   // Keep the normal Flow chronology and presentation for every item, including new service requests.
-  const visibleEvents = flow.events.filter(event => matchesView(event, view, messageFilter) && (viewedStatus === 'all' || (viewedStatus === 'viewed' ? event.viewed : !event.viewed)));
+  const visibleEvents = flow.events.filter(event => {
+    if (!matchesView(event, view, messageFilter)) return false;
+    if (viewedStatus === 'unviewed') return !event.viewed || event.id === expanded;
+    return viewedStatus === 'all' || event.viewed;
+  });
   const activeFilterCount = chips.length + Number(mentionsOnly) + Number(viewedStatus !== 'all');
   // Counts only items whose read status is actually known. Conversation,
   // assignment and voicemail counts require their own recipient read-state APIs.
@@ -393,7 +397,7 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
           {showDay && <h3 className="flow-day">{group}</h3>}
           <div className={`flow-row ${event.viewed ? '' : 'flow-row--new'} ${open ? 'flow-row--open' : ''}`}>
             <button className="flow-read-toggle" aria-label={event.viewed ? 'Mark as unviewed' : 'Mark as viewed'} title={event.viewed ? 'Viewed — mark as unviewed' : 'New — mark as viewed'} onClick={() => void flow.markViewed([event.id], !event.viewed)}>{event.viewed ? <Check size={13} /> : <span className="flow-dot" />}</button>
-            <button className="flow-row-main" aria-expanded={open} aria-controls={`flow-detail-${event.id}`} title={`${event.summary}${event.source_table === 'service_requests' ? '' : event.preview ? '\n' + event.preview : event.details ? '\n' + event.details : ''}`} onClick={() => { if (!event.viewed) void flow.markViewed([event.id]); if (event.source_table === 'leads' && hasModuleAccess('leads')) { window.location.href = `?tab=leads&leadId=${encodeURIComponent(event.source_id)}`; return; } setExpanded(open ? null : event.id); }}>
+            <button className="flow-row-main" aria-expanded={open} aria-controls={`flow-detail-${event.id}`} title={`${event.summary}${event.source_table === 'service_requests' ? '' : event.preview ? '\n' + event.preview : event.details ? '\n' + event.details : ''}`} onClick={() => { if (!open && !event.viewed) void flow.markViewed([event.id]); if (event.source_table === 'leads' && hasModuleAccess('leads')) { window.location.href = `?tab=leads&leadId=${encodeURIComponent(event.source_id)}`; return; } setExpanded(open ? null : event.id); }}>
               <time dateTime={event.created_at} title={new Date(event.created_at).toLocaleString()}>{new Date(event.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</time>
               <span className="flow-context" title={[event.customer_name, job, event.location_name].filter(Boolean).join(' · ')}>{event.customer_name}{job && <small> · {job}</small>}</span>
               <span className="flow-summary"><Icon size={15} className={`flow-icon flow-icon--${event.category}`} /><span><b className="flow-kind-label">{eventKind(event)}</b>{event.summary}{event.source_table !== 'service_requests' && event.preview && <small> · {event.preview}</small>}</span>{profile?.id && event.mentioned_user_ids?.includes(profile.id) && <strong className="flow-mention">@ You</strong>}</span>
