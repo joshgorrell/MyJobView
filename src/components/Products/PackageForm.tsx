@@ -434,36 +434,9 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         is_active: formData.is_active
       };
 
-      let pkgId = packageId;
-      if (!pkgId && !companySettings?.id) throw new Error('Company not loaded');
+      if (!packageId && !companySettings?.id) throw new Error('Company not loaded');
 
-      if (packageId) {
-        const { error } = await supabase
-          .from('product_packages')
-          .update(packageData)
-          .eq('id', packageId);
-
-        if (error) throw error;
-
-        const { error: deleteError } = await supabase
-          .from('product_package_items')
-          .delete()
-          .eq('package_id', packageId);
-
-        if (deleteError) throw deleteError;
-      } else {
-        const { data, error } = await supabase
-          .from('product_packages')
-          .insert({ ...packageData, company_id: companySettings?.id })
-          .select()
-          .single();
-
-        if (error) throw error;
-        pkgId = data.id;
-      }
-
-      const items = packageItems.map((item, index) => ({
-        package_id: pkgId,
+      const items = packageItems.map(item => ({
         product_id: item.product_id,
         quantity: item.quantity,
         include_labor: item.include_labor,
@@ -472,14 +445,15 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         package_labor_hours: Number(item.labor_hours || 0),
         package_labor_per_line: item.package_labor_per_line,
         package_labor_rate: item.package_labor_rate ?? 0,
-        sort_order: index
       }));
 
-      const { error: itemsError } = await supabase
-        .from('product_package_items')
-        .insert(items);
-
-      if (itemsError) throw itemsError;
+      const { data: pkgId, error } = await supabase.rpc('save_product_package', {
+        p_package_id: packageId ?? null,
+        p_company_id: companySettings?.id ?? null,
+        p_package: packageData,
+        p_items: items,
+      });
+      if (error) throw error;
 
       // Upload image if a new one was selected
       if (newImage && pkgId) {
