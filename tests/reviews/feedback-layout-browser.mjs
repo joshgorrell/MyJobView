@@ -30,6 +30,10 @@ const survey = {
 const records=Array.from({length:10},(_,i)=>({id:'notice-'+i,type:i===0?'auto_clock_out':'work_order_assignment',related_id:'wo-'+i,title:i===0?'Auto Clock-Out: Needs Approval':'Work order assigned',body:'Technicians completed the installation. Follow up with the customer regarding remaining programming and additional equipment before returning to the project.',created_at:new Date(Date.now()-i*60000).toISOString(),is_read:i>1}));
 export const supabase={async rpc(name,args){
   window.actions.push({name,args});
+  if(name==='record_today_feedback_project_milestones'){
+    return {data:[{run_date:'2026-12-05',projects_examined:1,test_tune_recorded:args.p_after?1:0,
+      annual_check_in_recorded:0,next_after:args.p_after?null:'next-project'}],error:null};
+  }
   if(name!=='preview_feedback_timeline_summary')return {data:[],error:null};
   if(window.failPreview){window.failPreview=false;return {data:null,error:{message:'Preview unavailable'}};}
   return {data:[
@@ -82,6 +86,17 @@ try {
       assert.equal(await dryRun.getByRole('alert').count(),0);
       const previews=await page.evaluate(()=>window.actions.filter(action=>action.name==='preview_feedback_timeline_summary'));
       assert.deepEqual(previews.map(action=>action.args),[{p_organization_id:'org'},{p_organization_id:'org'}]);
+      await dryRun.getByRole('button',{name:'Record today’s milestones',exact:true}).click();
+      const more=dryRun.getByRole('button',{name:'Continue checking projects',exact:true});
+      await more.waitFor();
+      await more.click();
+      await dryRun.getByRole('status').filter({hasText:'2 projects checked · 1 Test & Tune · 0 Annual Check-In · Complete'}).waitFor();
+      assert.equal(await dryRun.getByRole('list',{name:'Preview results'}).count(),0,'Recorded milestones invalidate the previous preview');
+      const batches=await page.evaluate(()=>window.actions.filter(action=>action.name==='record_today_feedback_project_milestones'));
+      assert.deepEqual(batches.map(action=>action.args),[
+        {p_organization_id:'org',p_after:null,p_run_date:null},
+        {p_organization_id:'org',p_after:'next-project',p_run_date:'2026-12-05'},
+      ]);
     }
     const section=page.getByRole('region',{name:'Job review emails'});await section.waitFor();
     for(const card of await section.locator('article').all()){
