@@ -154,6 +154,7 @@ let packageHeader;
 let packageLine;
 let saves;
 let directWrites;
+let failPackageRead;
 await packageContext.route('https://security-test.supabase.co/**', async route => {
   const request = route.request();
   const {pathname} = new URL(request.url());
@@ -172,6 +173,10 @@ await packageContext.route('https://security-test.supabase.co/**', async route =
       directWrites.push(request.method());
       return route.fulfill({status:405, json:{message:'Package writes must use the RPC'}});
     }
+    if (pathname.endsWith('/product_package_items') && failPackageRead) {
+      failPackageRead = false;
+      return route.fulfill({status:503, json:{message:'Package lines temporarily unavailable'}});
+    }
     return route.fulfill({json:pathname.endsWith('/product_packages') ? packageHeader : [packageLine]});
   }
   if (pathname.endsWith('/products')) return route.fulfill({json:[wire]});
@@ -184,11 +189,20 @@ for (const [width,height] of [[390,844],[1366,768]]) {
   packageLine = {...originalLine};
   saves = [];
   directWrites = [];
+  failPackageRead = true;
   await packagePage.setViewportSize({width,height});
   await packagePage.goto(packageUrl);
 
   const hours = packagePage.getByRole('textbox',{name:'Labor Hours:'});
   const save = packagePage.getByRole('button',{name:'Save Package',exact:true});
+  await packagePage.getByRole('alert').filter({hasText:'Could not load the package'}).waitFor();
+  assert.equal(await save.isEnabled(),false,'An incomplete edit cannot be saved');
+  assert.equal(await hours.count(),0,'Partial package details are hidden');
+  assert.deepEqual(saves,[]);
+  await packagePage.getByRole('button',{name:'Retry package load'}).click();
+  await hours.waitFor();
+  assert.equal(await hours.inputValue(),'0.2','Retry restores the original line');
+  assert.equal(await save.isEnabled(),true);
   await hours.fill('.33');
   assert.equal(await packagePage.getByRole('combobox',{name:'Apply labor'}).inputValue(),'line');
   await packagePage.getByText('$79.25',{exact:true}).first().waitFor();
