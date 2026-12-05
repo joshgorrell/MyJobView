@@ -13,8 +13,23 @@ const programs = [
 ] as const;
 type Step = { delay_days: number; template_key: string };
 type Draft = { timeline_key: string; steps: Step[] };
+type PreviewRow = { timeline_key: string; suppression_reason: string | null; step_count: number };
+type Preview = { status: 'loading' | 'error' } | { status: 'ready'; rows: PreviewRow[] };
+const previewReasons: Record<string, string> = {
+  delivery_already_recorded: 'Delivery already recorded',
+  unavailable_template: 'Template unavailable',
+  incompatible_template: 'Template incompatible',
+  customer_responded: 'Customer already responded',
+  legacy_work_order_feedback_exists: 'Work order feedback already sent',
+  legacy_proposal_check_exists: 'Proposal check-in already sent',
+  legacy_lost_review_exists: 'Lost opportunity feedback already sent',
+  service_ineligible: 'Service request no longer qualifies',
+  support_ineligible: 'Support request no longer qualifies',
+  missing_source: 'Source record unavailable',
+};
 
 export default function FeedbackTimelines({ organizationId }: { organizationId: string }) {
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<{id:string;source_id:string;recipient:string;subject:string;sent_at:string}[]>([]);
   const [historyState, setHistoryState] = useState<'loading'|'ready'|'error'>('loading');
@@ -41,6 +56,7 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
   useEffect(() => {
     let current = true;
     setReady(false);
+    setPreview(null);
     setMessage('');
     setDrafts({});
     setTemplates([]);
@@ -67,7 +83,7 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
     setError('');
   };
   const save = async (key: string) => {
-    if (!ready || saving) return;
+    if (!ready || saving || preview?.status === 'loading') return;
     const steps = drafts[key] || [];
     if (steps.length > 12 || steps.some((step, i) => !Number.isInteger(step.delay_days) || step.delay_days < 0 || step.delay_days > 365 || (i > 0 && step.delay_days <= steps[i - 1].delay_days) || (!templates.includes(step.template_key) || step.template_key !== 'feedback_' + key))) {
       setError('Use increasing whole-number days from 0 to 365 and an available active email template for every step.');
@@ -81,12 +97,45 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
         return;
       }
       if (result.error) throw result.error;
+      setPreview(null);
       setMessage('Draft saved. No email was scheduled.');
     } catch { setError('Unable to save draft. Your edits are still here.'); }
     finally { setSaving(false); }
   };
+  const runPreview = async () => {
+    if (saving || preview?.status === 'loading') return;
+    setPreview({ status: 'loading' });
+    try {
+      const result = await supabase.rpc('preview_feedback_timeline_summary', { p_organization_id: organizationId });
+      if (result.error) throw result.error;
+      setPreview({ status: 'ready', rows: result.data || [] });
+    } catch {
+      setPreview({ status: 'error' });
+    }
+  };
+
   return <section aria-label="Feedback timelines" className="space-y-4">
     <div><h2 className="text-lg font-semibold text-white">Timelines</h2><p className="text-sm text-gray-300">Draft configuration only. Saving does not change existing automations, enroll customers or send emails. Select the dedicated active feedback template. If none is available, leave the draft empty until the template is configured.</p></div>
+    <section aria-label="Timeline dry run" className="space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold text-white">Timeline dry run</h3>
+        <button type="button" onClick={() => void runPreview()} disabled={!ready || saving || preview?.status === 'loading'}
+          className="min-h-11 rounded border border-gray-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
+          {preview?.status === 'loading' ? 'Running preview…' : 'Run preview'}
+        </button>
+      </div>
+      <p className="text-sm text-gray-300">Checks up to 100 due steps from the past seven days using saved drafts. No emails are scheduled or sent.</p>
+      {preview?.status === 'error' && <p role="alert" className="text-amber-300">Unable to run the timeline preview. Try again.</p>}
+      {preview?.status === 'ready' && (
+        preview.rows.length === 0 ? <p role="status" className="text-sm text-gray-300">No due steps found for saved drafts.</p> :
+        <ul aria-label="Preview results" className="divide-y divide-gray-700 text-sm text-gray-200">
+          {preview.rows.map(row => <li key={row.timeline_key + ':' + (row.suppression_reason ?? '')} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2">
+            <span>{programs.find(([key]) => key === row.timeline_key)?.[1] ?? 'Feedback timeline'}</span>
+            <span>{row.suppression_reason ? (previewReasons[row.suppression_reason] ?? 'Blocked by a safety check') : 'Passed initial checks'} · {row.step_count}</span>
+          </li>)}
+        </ul>
+      )}
+    </section>
     <div className="rounded-xl border border-gray-700 bg-gray-800 p-4">
       <button type="button" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(v=>!v)} className="min-h-11 font-semibold text-white">{historyOpen?'Hide':'Show'} sent email history</button>
       {historyOpen && <div className="space-y-2"><p className="text-xs text-gray-400">Latest 50 archived timeline emails. Drafts do not send emails.</p>{historyState==='loading'?<p>Loading history…</p>:historyState==='error'?<p role="alert" className="text-amber-300">Timeline email archive unavailable.</p>:!history.length?<p className="text-gray-400">No archived timeline emails.</p>:history.map(row=><div key={row.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 py-2"><div className="min-w-0 break-words text-sm text-gray-200"><p>{row.subject}</p><p className="text-gray-400">{row.recipient} · {new Date(row.sent_at).toLocaleString()}</p></div><button type="button" className="min-h-11 text-cyan-300" onClick={()=>setSelectedEmail(row.id)}>View Email</button></div>)}</div>}
@@ -99,7 +148,7 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
       const steps = drafts[key] || [];
       const compatibleTemplates = templates.filter(template => template === 'feedback_' + key);
       const defaultTemplate = compatibleTemplates[0];
-      return <fieldset key={key} disabled={saving} className="min-w-0 space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
+      return <fieldset key={key} disabled={saving || preview?.status === 'loading'} className="min-w-0 space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
         <legend className="px-1 font-semibold text-white">{label}</legend>
         {!defaultTemplate && <p className="text-sm text-gray-400">Activate this timeline’s dedicated template before adding steps.</p>}
         {!steps.length && defaultTemplate && <p className="text-sm text-gray-400">No draft steps configured.</p>}
