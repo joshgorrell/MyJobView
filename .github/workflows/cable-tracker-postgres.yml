@@ -4,6 +4,7 @@ on:
     paths:
       - 'supabase/migrations/**'
       - 'tests/projects/cable-tracker-postgres.sql'
+      - 'tests/projects/package-labor-postgres.sql'
       - '.github/workflows/cable-tracker-postgres.yml'
 jobs:
   lifecycle:
@@ -22,6 +23,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
-      - run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/projects/cable-tracker-postgres.sql
+      - run: |
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/projects/cable-tracker-postgres.sql
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/projects/package-labor-postgres.sql
         env:
           PGPASSWORD: postgres
