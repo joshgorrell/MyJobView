@@ -869,5 +869,44 @@ console.log(
  assert.deepEqual(recordedMilestones,[{timeline_key:'one_year',date:'2026-12-01'},{timeline_key:'test_tune',date:'2026-12-01'}]);
  await ledgerDb.exec('RESET ROLE');
  assert.equal(await previewLedgerCount(),beforeInspection+1,'Recording milestone events never schedules deliveries');
+
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205183000_feedback_project_milestone_batches.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ INSERT INTO projects(id,organization_id,substantial_completion_date,contact_id) VALUES
+ ('${id(200)}','${id(1)}','2024-01-01','${id(80)}'),
+ ('${id(201)}','${id(2)}','2025-12-01',NULL),
+ ('${id(202)}','${id(1)}','2025-12-01','${id(80)}');
+ INSERT INTO punchlist_access_grants VALUES
+ ('${id(203)}','${id(1)}','${id(202)}','${id(80)}','test_and_tune','expired','2026-12-01','2026-11-03');
+ `);
+ const milestoneBatch = async (after=id(199),limit=1,floor='2026-12-01') => (await ledgerDb.query(
+   'SELECT * FROM public.record_feedback_project_milestone_batch($1,$2::date,$3::date,$4,$5)',
+   [id(1),floor,'2026-12-05',after,limit],
+ )).rows[0];
+ await ledgerDb.exec('SET ROLE authenticated');
+ await assert.rejects(milestoneBatch(), /permission denied for function/);
+ await ledgerDb.exec('RESET ROLE; SET ROLE service_role');
+ await assert.rejects(milestoneBatch(id(199),101), /valid milestone date window and a batch size/);
+ await assert.rejects(milestoneBatch(id(199),1,'2026-12-06'), /valid milestone date window and a batch size/);
+ const emptyBatch = await milestoneBatch();
+ assert.deepEqual(emptyBatch,{
+   projects_examined:1,test_tune_recorded:0,annual_check_in_recorded:0,next_after:id(200),
+ },'An ineligible page still advances the cursor');
+ assert.deepEqual(await milestoneBatch(emptyBatch.next_after),{
+   projects_examined:1,test_tune_recorded:1,annual_check_in_recorded:1,next_after:null,
+ },'The batch skips foreign projects and finishes after the last project');
+ assert.deepEqual(await milestoneBatch(emptyBatch.next_after),{
+   projects_examined:1,test_tune_recorded:0,annual_check_in_recorded:0,next_after:null,
+ },'Replaying a page does not record duplicate events');
+ assert.deepEqual(await milestoneBatch(id(202)),{
+   projects_examined:0,test_tune_recorded:0,annual_check_in_recorded:0,next_after:null,
+ });
+ const pageMilestones = (await ledgerDb.query(
+   "SELECT source_id,timeline_key FROM feedback_timeline_events WHERE source_id IN ($1,$2,$3) ORDER BY source_id,timeline_key",
+   [id(200),id(201),id(202)],
+ )).rows;
+ assert.deepEqual(pageMilestones,[{source_id:id(202),timeline_key:'one_year'},{source_id:id(202),timeline_key:'test_tune'}]);
+ await ledgerDb.exec('RESET ROLE');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Batch recording never creates deliveries');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
