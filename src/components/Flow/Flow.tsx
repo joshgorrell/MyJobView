@@ -146,12 +146,28 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
   useEffect(() => {
     if (!createdRequestId) return;
     window.sessionStorage.removeItem('mjv-new-service-request');
+    if (focusUpdateId) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('flowUpdateId');
+      window.history.replaceState(window.history.state, '', url);
+    }
     setView('all');
     setViewedStatus('all');
     setSearch('');
     setDebouncedSearch('');
+    setMentionsOnly(false);
+    setCategory('');
+    setKind('');
+    setOffice('');
+    setActor('');
+    setLocation('');
+    setFrom('');
+    setTo('');
+    setTarget(null);
+    setExpanded(null);
+    setCreatedRequestId(null);
     void flow.refresh();
-  }, [createdRequestId]);
+  }, [createdRequestId, focusUpdateId, flow.refresh]);
   const scopeModule = workOrderId ? 'work_orders' : projectId ? 'projects' : contactId ? 'contacts' : null;
   const canPost = scopeModule ? hasModuleAccess(scopeModule) : ['contacts', 'projects', 'work_orders'].some(hasModuleAccess);
   useEffect(() => {
