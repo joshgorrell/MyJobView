@@ -6,6 +6,7 @@ import { Star, Mail, Users, ExternalLink, Send, Check, FileText, Eye, X, Search,
 import ProposalFollowUps from '../Reviews/ProposalFollowUps';
 import FeedbackInbox from '../Reviews/FeedbackInbox';
 import SentFeedbackEmailViewer from '../Reviews/SentFeedbackEmailViewer';
+import FeedbackSchedule from '../Reviews/FeedbackSchedule';
 import FeedbackTimelines from '../Reviews/FeedbackTimelines';
 import LostOpportunityReviews from '../Reviews/LostOpportunityReviews';
 import { CustomerSatisfactionDashboard } from './CustomerSatisfactionDashboard';
@@ -102,10 +103,10 @@ export default function ReviewsView() {
   const canManageCustomerFeedback = isAdmin || ((profile as any)?.can_manage_customer_feedback ?? false);
   const canSendLostOpportunities = isAdmin || ((profile as any)?.can_send_lost_opportunity_reviews ?? false);
   const canViewLostOpportunities = isAdmin || ((profile as any)?.can_view_lost_opportunity_submissions ?? false);
-  type ReviewTab = 'dashboard' | 'send' | 'lost' | 'proposal' | 'inbox' | 'timelines';
+  type ReviewTab = 'dashboard' | 'send' | 'lost' | 'proposal' | 'inbox' | 'timelines' | 'schedule';
   const getReviewTabFromUrl = (): ReviewTab => {
     const tab = new URLSearchParams(window.location.search).get('reviewType');
-    return tab === 'proposal' || tab === 'send' || tab === 'lost' || tab === 'dashboard' || tab === 'inbox' || tab === 'timelines' ? tab : 'dashboard';
+    return tab === 'proposal' || tab === 'send' || tab === 'lost' || tab === 'dashboard' || tab === 'inbox' || tab === 'timelines' || tab === 'schedule' ? tab : 'dashboard';
   };
   const [activeTab, setActiveTabState] = useState<ReviewTab>(getReviewTabFromUrl);
   const setActiveTab = useCallback((tab: ReviewTab, options?: { replace?: boolean }) => {
@@ -889,8 +890,10 @@ export default function ReviewsView() {
           <MessageSquare className="mr-1 hidden h-4 w-4 text-violet-400 sm:inline" /><span className="text-xs font-semibold text-white sm:text-sm">Lost Opportunities</span>
         </button>}
         {isAdmin && <button type="button" onClick={() => setActiveTab('timelines')} aria-current={activeTab === 'timelines' ? 'page' : undefined} className={`min-h-11 shrink-0 whitespace-nowrap border-b-2 px-3 text-sm font-semibold ${activeTab === 'timelines' ? 'border-cyan-400 text-white' : 'border-transparent text-gray-300'}`}>Timelines</button>}
+        {isAdmin && <button type="button" onClick={() => setActiveTab('schedule')} aria-current={activeTab === 'schedule' ? 'page' : undefined} className={`min-h-11 shrink-0 whitespace-nowrap border-b-2 px-3 text-sm font-semibold ${activeTab === 'schedule' ? 'border-cyan-400 text-white' : 'border-transparent text-gray-300'}`}>Schedule</button>}
       </nav>
       {activeTab === 'timelines' && (isAdmin && profile?.organization_id ? <FeedbackTimelines key={profile.organization_id} organizationId={profile.organization_id} /> : <p role="status" className="text-gray-300">Administrator access required.</p>)}
+      {activeTab === 'schedule' && (isAdmin && profile?.organization_id ? <FeedbackSchedule key={profile.organization_id} organizationId={profile.organization_id} /> : <p role="status" className="text-gray-300">Administrator access required.</p>)}
 
       {activeTab === 'inbox' && <FeedbackInbox onNavigate={tab => setActiveTab(tab)} canJob={canViewCustomerFeedback} canProposal={canManageCustomerFeedback} canLost={canViewLostOpportunities} />}
 
