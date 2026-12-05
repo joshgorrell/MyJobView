@@ -678,5 +678,51 @@ console.log(
  await ledgerDb.query('DELETE FROM email_templates WHERE organization_id=$1 AND template_type=$2', [id(1), serviceTemplate]);
  await assert.rejects(draftSteps(serviceTemplate), /Choose an active template for this dealer/);
  assert.deepEqual((await draftSteps(null)).rows[0].steps, [], 'An unavailable template does not prevent clearing the draft');
+
+ await ledgerDb.exec(defaults);
+ await draftSteps(serviceTemplate);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205165000_feedback_dry_run_suppression.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ INSERT INTO feedback_timeline_events(organization_id,timeline_key,source_id,occurrence_key,occurred_at,recorded_at)
+ VALUES
+ ('${id(1)}','service_completion','${id(144)}','dry-run','2026-12-01T10:00Z','2026-12-01T11:00Z'),
+ ('${id(1)}','service_completion','${id(145)}','dry-run','2026-12-01T12:00Z','2026-12-01T13:00Z'),
+ ('${id(1)}','service_completion','${id(146)}','dry-run','2026-12-01T14:00Z','2026-12-01T15:00Z');
+ UPDATE feedback_timeline_events SET cancelled_at='2026-12-01T16:00Z', cancellation_reason='test'
+ WHERE source_id='${id(146)}' AND occurrence_key='dry-run';
+ `);
+ const inspect = async (org=id(1), limit=100, floor='2026-12-01T00:00Z') => (await ledgerDb.query(
+   "SELECT * FROM public.inspect_feedback_timeline_candidates($1,'2026-12-02T00:00Z',$2,$3)", [org,floor,limit],
+ )).rows;
+ const previewLedgerCount = async () => (await ledgerDb.query('SELECT count(*)::integer AS count FROM feedback_timeline_deliveries')).rows[0].count;
+ const beforeInspection = await previewLedgerCount();
+ const dryCandidates = await inspect();
+ assert.deepEqual(dryCandidates.map(row=>row.suppression_reason), ['legacy_work_order_feedback_exists',null]);
+ assert.deepEqual(dryCandidates.map(row=>row.delivery_status), [null,null]);
+ assert.equal((await inspect(id(1),1)).length,1);
+ assert.equal((await inspect(id(2))).length,0);
+ assert.equal((await inspect(id(1),100,'2026-12-03T00:00Z')).length,0);
+ assert.equal(await previewLedgerCount(),beforeInspection,'Inspection never creates deliveries');
+
+ await ledgerDb.query(
+   "INSERT INTO feedback_timeline_deliveries(organization_id,event_id,step_number,template_key,due_at) VALUES($1,$2,1,$3,$4)",
+   [id(1),dryCandidates[1].event_id,serviceTemplate,dryCandidates[1].due_at],
+ );
+ assert.equal((await inspect())[1].suppression_reason,'delivery_already_recorded');
+ assert.equal((await inspect())[1].delivery_status,'planned');
+ await ledgerDb.query('UPDATE email_templates SET is_active=false WHERE organization_id=$1 AND template_type=$2', [id(1),serviceTemplate]);
+ assert.equal((await inspect())[0].suppression_reason,'unavailable_template');
+ assert.equal((await inspect())[1].suppression_reason,'delivery_already_recorded');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Inspection never mutates the delivery ledger');
+ const inspectionSignature='public.inspect_feedback_timeline_candidates(uuid,timestamptz,timestamptz,integer)';
+ for (const [role,allowed] of [['anon',false],['authenticated',false],['service_role',true]]) {
+   const privilege = await ledgerDb.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",[role,inspectionSignature]);
+   assert.equal(privilege.rows[0].allowed,allowed);
+ }
+ await ledgerDb.exec('SET ROLE authenticated');
+ await assert.rejects(inspect(), /permission denied for function/);
+ await ledgerDb.exec('RESET ROLE; GRANT SELECT ON email_templates TO service_role; SET ROLE service_role');
+ assert.deepEqual((await inspect()).map(row=>row.suppression_reason), ['unavailable_template','delivery_already_recorded']);
+ await ledgerDb.exec('RESET ROLE');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
