@@ -141,6 +141,9 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
   const [quickViewContactId, setQuickViewContactId] = useState<string | null>(null);
   const [contactLogTarget, setContactLogTarget] = useState<ServiceRequest | null>(null);
   const [contactLogRevision, setContactLogRevision] = useState(0);
+  const requestLoadRevision = useRef(0);
+  const activeRequestScope = useRef<string | null>(null);
+  const requestScope = JSON.stringify([profile?.id, profile?.organization_id, requestId, filterPriority, filterSourceType]);
 
   const isManager = profile?.role === 'admin' ||
     String(profile?.role) === 'service_manager' ||
@@ -149,11 +152,14 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
   useEffect(() => {
     if (authLoading) return;
     if (!profile) {
+      setRequests([]);
       setLoading(false);
       return;
     }
-    loadData();
-    loadTechs();
+
+    activeRequestScope.current = requestScope;
+    void loadData();
+    void loadTechs();
 
     const channel = supabase
       .channel('service-requests-queue')
@@ -165,11 +171,15 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
       .subscribe();
 
     return () => {
+      activeRequestScope.current = null;
+      requestLoadRevision.current += 1;
       channel.unsubscribe();
     };
-  }, [profile, authLoading, filterPriority, filterSourceType, requestId]);
+  }, [profile, authLoading, requestScope]);
 
   async function loadData() {
+    if (activeRequestScope.current !== requestScope) return;
+    const revision = ++requestLoadRevision.current;
     setLoadError('');
     try {
       let query = supabase
@@ -218,10 +228,10 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
 
       const { data, error } = await query;
 
+      if (revision !== requestLoadRevision.current) return;
       if (error) throw error;
       setRequests(data || []);
       if (requestId && data?.length) {
-        setExpandedRequest(requestId);
         const action = new URLSearchParams(window.location.search).get('serviceRequestAction');
         const target = (data as ServiceRequest[]).find(item => item.id === requestId);
         if (target && !['cancelled', 'closed'].includes(target.status)) {
@@ -237,10 +247,11 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
         }
       }
     } catch (error) {
+      if (revision !== requestLoadRevision.current) return;
       console.error('Error loading service requests:', error);
       setLoadError('Unable to load the service request. Please try again.');
     } finally {
-      setLoading(false);
+      if (revision === requestLoadRevision.current) setLoading(false);
     }
   }
 

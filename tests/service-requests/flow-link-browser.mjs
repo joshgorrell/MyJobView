@@ -45,7 +45,9 @@ export const supabase={async rpc(name,args){
     return {data:null,error:{message:'History unavailable'}};
   }
   return {data:historyEvents.filter(event=>args.p_before==null||event.id<args.p_before).slice(0,args.p_limit),error:null};
-},removeChannel(){},channel:()=>({on(){return this},subscribe(){return this},unsubscribe(){}}),from(table){const filters=[];let exclude=false;const result=()=>{window.queries.push({table,filters});let data=table==='service_requests'?requests:[];for(const [key,value]of filters)data=data.filter(r=>r[key]===value);if(exclude)data=data.filter(r=>!['closed','cancelled'].includes(r.status));return Promise.resolve({data,error:table==='service_requests'&&window.failReads?{message:'Unavailable'}:null});};const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>result().then(a,b);if(key==='maybeSingle')return()=>result().then(({data,error})=>({data:data[0]||null,error}));if(key==='eq')return(k,v)=>{filters.push([k,v]);return q};if(key==='not')return()=>{exclude=true;return q};if(['insert','update','delete'].includes(key))return value=>{window.writes.push({table,value});return q};return()=>q}});return q}};`;
+},removeChannel(){},channel:name=>({on(type,filter,callback){if(name==='service-requests-queue')window.refreshQueue=callback;return this},subscribe(){return this},unsubscribe(){}}),from(table){const filters=[];let exclude=false;const result=()=>{window.queries.push({table,filters});let data=table==='service_requests'?requests:[];for(const [key,value]of filters)data=data.filter(r=>r[key]===value);if(exclude)data=data.filter(r=>!['closed','cancelled'].includes(r.status));if(table==='service_requests'&&filters.some(([key,value])=>key==='priority'&&value==='emergency')){
+  return new Promise(resolve=>{window.releaseStaleQueueLoad=()=>resolve({data:null,error:{message:'Stale emergency load failed'}});});
+}return Promise.resolve({data,error:table==='service_requests'&&window.failReads?{message:'Unavailable'}:null});};const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>result().then(a,b);if(key==='maybeSingle')return()=>result().then(({data,error})=>({data:data[0]||null,error}));if(key==='eq')return(k,v)=>{filters.push([k,v]);return q};if(key==='not')return()=>{exclude=true;return q};if(['insert','update','delete'].includes(key))return value=>{window.writes.push({table,value});return q};return()=>q}});return q}};`;
 const entry=`import React from'react';import{createRoot}from'react-dom/client';import Flow from'./src/components/Flow/Flow';import{ServiceRequestConsole}from'./src/components/Dispatch/ServiceRequestConsole';const params=new URLSearchParams(location.search);document.documentElement.dataset.theme=params.get('theme')||sessionStorage.getItem('fixtureTheme')||'dark';sessionStorage.setItem('fixtureTheme',document.documentElement.dataset.theme);createRoot(document.getElementById('root')).render(<main className="p-3">{location.pathname==='/service-requests'||params.get('tab')==='service_requests'?<ServiceRequestConsole/>:<Flow/>}</main>);`;
 let browser;
 const server=createServer(async(req,res)=>{const name=req.url.startsWith('/app.js')?'app.js':req.url.startsWith('/style.css')?'style.css':'index.html';res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,name)));});
@@ -105,6 +107,34 @@ try{
   await request.waitFor();
   assert.equal(await request.getAttribute('aria-expanded'),'false','Viewed history retains the collapsed request');
  }
+ await page.goto(url+'/service-requests?serviceRequestId='+first);
+ const linkedCard=page.getByTestId(`service-request-${first}`);
+ await linkedCard.getByRole('button',{name:'Collapse request',exact:true}).click();
+ await linkedCard.getByRole('button',{name:'Expand request',exact:true}).waitFor();
+ await page.evaluate(async()=>{
+  window.refreshQueue();
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+ });
+ assert.equal(await linkedCard.getByRole('button',{name:'Expand request',exact:true}).count(),1,
+   'Realtime refresh respects a manually collapsed request');
+ await page.goto(url+'/service-requests');
+ await page.getByTestId(`service-request-${first}`).waitFor();
+ await page.locator('button[aria-controls="service-request-filters"]').click();
+ const priority=page.locator('#service-request-filters').getByRole('combobox').first();
+ await priority.selectOption('emergency');
+ await page.waitForFunction(()=>typeof window.releaseStaleQueueLoad==='function');
+ await priority.selectOption('normal');
+ await page.waitForFunction(()=>window.queries.some(query=>query.table==='service_requests'
+  &&query.filters.some(([key,value])=>key==='priority'&&value==='normal')));
+ await page.getByTestId(`service-request-${first}`).waitFor();
+ await page.evaluate(async()=>{
+  window.releaseStaleQueueLoad();
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+ });
+ assert.equal(await page.getByTestId(`service-request-${first}`).count(),1,'Late filter response leaves the latest results intact');
+ assert.equal(await page.getByRole('alert').filter({hasText:'Unable to load the service request'}).count(),0);
  await page.goto(url+'/flow-history');
  const rows=page.locator('.flow-row-main');
  const older=page.getByRole('button',{name:'Load older activity',exact:true});
