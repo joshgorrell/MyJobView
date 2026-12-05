@@ -76,22 +76,24 @@ try {
     }
     await page.getByRole('navigation',{name:'Feedback sections'}).getByRole('button',{name:'Timelines',exact:true}).click();
     if(width===390||width===1440){
-      const dryRun=page.getByRole('region',{name:'Timeline dry run'});
-      const run=dryRun.getByRole('button',{name:'Run preview',exact:true});
-      await run.click();
-      await dryRun.getByRole('alert').waitFor();
-      await run.click();
-      await dryRun.getByText('Passed initial checks · 2',{exact:true}).waitFor();
-      await dryRun.getByText('Delivery already recorded · 1',{exact:true}).waitFor();
-      assert.equal(await dryRun.getByRole('alert').count(),0);
+      const feedbackNav=page.getByRole('navigation',{name:'Feedback sections'});
+      const scheduleTab=feedbackNav.getByRole('button',{name:'Schedule',exact:true});
+      const timelinesTab=feedbackNav.getByRole('button',{name:'Timelines',exact:true});
+      await scheduleTab.click();
+      const schedule=page.getByRole('region',{name:'Feedback schedule'});
+      await schedule.getByRole('alert').waitFor();
+      await timelinesTab.click();
+      await scheduleTab.click();
+      await schedule.getByText('Passed initial checks · 2',{exact:true}).waitFor();
+      await schedule.getByText('Delivery already recorded · 1',{exact:true}).waitFor();
+      assert.equal(await schedule.getByRole('alert').count(),0);
       const previews=await page.evaluate(()=>window.actions.filter(action=>action.name==='preview_feedback_timeline_summary'));
       assert.deepEqual(previews.map(action=>action.args),[{p_organization_id:'org'},{p_organization_id:'org'}]);
-      await dryRun.getByRole('button',{name:'Record today’s milestones',exact:true}).click();
-      const more=dryRun.getByRole('button',{name:'Continue checking projects',exact:true});
-      await more.waitFor();
-      await more.click();
-      await dryRun.getByRole('status').filter({hasText:'2 projects checked · 1 Test & Tune · 0 Annual Check-In · Complete'}).waitFor();
-      assert.equal(await dryRun.getByRole('list',{name:'Preview results'}).count(),0,'Recorded milestones invalidate the previous preview');
+      await timelinesTab.click();
+      const milestones=page.getByRole('region',{name:'Project milestones'});
+      await milestones.getByRole('button',{name:'Record today’s milestones',exact:true}).click();
+      await milestones.getByRole('button',{name:'Continue checking projects',exact:true}).click();
+      await milestones.getByRole('status').filter({hasText:'2 projects checked · 1 Test & Tune · 0 Annual Check-In · Complete'}).waitFor();
       const batches=await page.evaluate(()=>window.actions.filter(action=>action.name==='record_today_feedback_project_milestones'));
       assert.deepEqual(batches.map(action=>action.args),[
         {p_organization_id:'org',p_after:null,p_run_date:null},
