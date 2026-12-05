@@ -832,5 +832,39 @@ console.log(
  await ledgerDb.query('UPDATE projects SET substantial_completion_date=NULL WHERE id=$1',[id(180)]);
  assert.equal((await projectReasons()).one_year,'project_milestone_unavailable');
  assert.equal(await previewLedgerCount(),beforeInspection+1,'Milestone inspection does not mutate deliveries');
+
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205181500_feedback_record_project_milestones.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ INSERT INTO projects(id,organization_id,substantial_completion_date,contact_id)
+ VALUES('${id(190)}','${id(1)}','2025-12-01','${id(80)}');
+ INSERT INTO punchlist_access_grants VALUES
+ ('${id(191)}','${id(1)}','${id(190)}','${id(80)}','test_and_tune','active','2026-12-01','2026-11-03');
+ GRANT SELECT ON projects, punchlist_access_grants TO service_role;
+ `);
+ const recordMilestone = async (timeline='one_year',org=id(1),project=id(190),floor='2026-12-01',asOf='2026-12-05') => (await ledgerDb.query(
+   'SELECT public.record_feedback_project_milestone($1,$2,$3,$4::date,$5::date) AS event_id',
+   [org,project,timeline,floor,asOf],
+ )).rows[0].event_id;
+ await ledgerDb.exec('SET ROLE authenticated');
+ await assert.rejects(recordMilestone(), /permission denied for function/);
+ await ledgerDb.exec('RESET ROLE; SET ROLE service_role');
+ assert.equal(await recordMilestone('one_year',id(2)),null,'No cross-dealer source lookup');
+ assert.equal(await recordMilestone('job_completion'),null,'Existing completion adapter owns that timeline');
+ assert.equal(await recordMilestone('one_year',id(1),id(190),'2026-12-02'),null,'No events before the supplied floor');
+ assert.equal(await recordMilestone('one_year',id(1),id(190),'2026-12-01','2026-12-08'),null,'An old milestone cannot be backfilled');
+ assert.equal(await recordMilestone('one_year',id(1),id(180)),null,'An existing occurrence is not duplicated');
+ assert.equal(await recordMilestone('test_tune',id(1),id(180)),null,'Suspended access is ineligible');
+ const annualRecorded = await recordMilestone();
+ const tuneRecorded = await recordMilestone('test_tune');
+ assert.ok(annualRecorded && tuneRecorded && annualRecorded!==tuneRecorded);
+ assert.equal(await recordMilestone(),null,'Annual retry does not create another event');
+ assert.equal(await recordMilestone('test_tune'),null,'Test & Tune retry does not create another event');
+ const recordedMilestones = (await ledgerDb.query(
+   "SELECT timeline_key,(occurred_at AT TIME ZONE 'UTC')::date::text AS date FROM feedback_timeline_events WHERE organization_id=$1 AND source_id=$2 ORDER BY timeline_key",
+   [id(1),id(190)],
+ )).rows;
+ assert.deepEqual(recordedMilestones,[{timeline_key:'one_year',date:'2026-12-01'},{timeline_key:'test_tune',date:'2026-12-01'}]);
+ await ledgerDb.exec('RESET ROLE');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Recording milestone events never schedules deliveries');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
