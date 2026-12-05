@@ -11,9 +11,11 @@ export function useFlow(filters: FlowFilters) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
+  const [olderError, setOlderError] = useState('');
   const [pending, setPending] = useState(0);
   const [connected, setConnected] = useState(false);
   const generation = useRef(0);
+  const loadingMoreVersion = useRef<number | null>(null);
   const readRevision = useRef(0);
   const eventsRef = useRef(events); eventsRef.current = events;
   const filterKey = JSON.stringify(filters);
@@ -24,7 +26,7 @@ export function useFlow(filters: FlowFilters) {
 
   const refresh = useCallback(async () => {
     const version = ++generation.current;
-    setLoading(true); setError(''); setPending(0);
+    setLoading(true); setLoadingMore(false); setError(''); setOlderError(''); setPending(0);
     try {
       const { data, error: failure } = await supabase.rpc('get_flow_events', { p_filters: filterRef.current, p_limit: PAGE_SIZE });
       if (failure) throw failure;
@@ -43,9 +45,11 @@ export function useFlow(filters: FlowFilters) {
   }, [filterKey, userId, refresh, invalidate]);
 
   const loadMore = async () => {
-    if (loadingMore || !hasMore || !events.length) return;
     const version = generation.current;
+    if (loading || loadingMoreVersion.current === version || !hasMore || !events.length) return;
+    loadingMoreVersion.current = version;
     setLoadingMore(true);
+    setOlderError('');
     try {
       const { data, error: failure } = await supabase.rpc('get_flow_events', {
         p_filters: filterRef.current, p_before: events[events.length - 1].id, p_limit: PAGE_SIZE,
@@ -54,8 +58,12 @@ export function useFlow(filters: FlowFilters) {
       if (version !== generation.current) return;
       setEvents(previous => [...previous, ...(data || []).filter((e: FlowEvent) => !previous.some(p => p.id === e.id))]);
       setHasMore((data || []).length === PAGE_SIZE);
-    } catch { if (version === generation.current) setError('Older activity could not load. Please retry.'); }
-    finally { setLoadingMore(false); }
+    } catch {
+      if (version === generation.current) setOlderError('Older activity could not load. Please retry.');
+    } finally {
+      if (loadingMoreVersion.current === version) loadingMoreVersion.current = null;
+      if (version === generation.current) setLoadingMore(false);
+    }
   };
 
   useEffect(() => {
@@ -146,5 +154,5 @@ export function useFlow(filters: FlowFilters) {
       window.dispatchEvent(new Event('flow-views-changed'));
     } catch { setError('Viewed status could not be saved. Please try again.'); }
   };
-  return { events, loading, loadingMore, hasMore, error, pending, connected, refresh, loadMore, markViewed, markAllViewed };
+  return { events, loading, loadingMore, hasMore, error, olderError, pending, connected, refresh, loadMore, markViewed, markAllViewed };
 }
