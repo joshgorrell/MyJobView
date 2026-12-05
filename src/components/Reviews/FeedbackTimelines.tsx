@@ -76,6 +76,10 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
     setSaving(true); setError(''); setMessage('');
     try {
       const result = await supabase.from('feedback_timeline_drafts').upsert({ organization_id: organizationId, timeline_key: key, steps }, { onConflict: 'organization_id,timeline_key' });
+      if (result.error?.code === '23514' && result.error.message === 'Choose an active template for this dealer') {
+        setError('The email template is no longer active. Your edits are still here.');
+        return;
+      }
       if (result.error) throw result.error;
       setMessage('Draft saved. No email was scheduled.');
     } catch { setError('Unable to save draft. Your edits are still here.'); }
@@ -94,16 +98,18 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
     {ready && programs.map(([key, label]) => {
       const steps = drafts[key] || [];
       const compatibleTemplates = templates.filter(template => template === 'feedback_' + key);
+      const defaultTemplate = compatibleTemplates[0];
       return <fieldset key={key} disabled={saving} className="min-w-0 space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
         <legend className="px-1 font-semibold text-white">{label}</legend>
-        {!steps.length && <p className="text-sm text-gray-400">No draft steps configured.</p>}
+        {!defaultTemplate && <p className="text-sm text-gray-400">Activate this timeline’s dedicated template before adding steps.</p>}
+        {!steps.length && defaultTemplate && <p className="text-sm text-gray-400">No draft steps configured.</p>}
         {steps.map((step, i) => <div key={i} className="flex flex-wrap items-end gap-2">
           <label className="text-sm text-gray-200">Day<input aria-label={label + ' step ' + (i + 1) + ' day'} type="number" min={0} max={365} step={1} value={Number.isNaN(step.delay_days) ? '' : step.delay_days} onChange={e => change(key, steps.map((s, n) => n === i ? {...s, delay_days: e.target.valueAsNumber} : s))} className="block w-24 rounded border border-gray-600 bg-gray-900 p-2"/></label>
           <label className="min-w-0 flex-1 text-sm text-gray-200">Email template<select value={step.template_key} onChange={e => change(key, steps.map((s, n) => n === i ? {...s, template_key: e.target.value} : s))} className="block w-full rounded border border-gray-600 bg-gray-900 p-2"><option value="">Select a template</option>{step.template_key && !compatibleTemplates.includes(step.template_key) && <option value={step.template_key} disabled>{step.template_key} (unavailable)</option>}{compatibleTemplates.map(template => <option key={template} value={template}>{template.replace(/_/g, " ")}</option>)}</select></label>
           <button type="button" onClick={() => change(key, steps.filter((_, n) => n !== i))} className="min-h-11 rounded border border-gray-600 px-3 text-sm text-gray-200">Remove</button>
         </div>)}
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={steps.length >= 12 || (steps[steps.length - 1]?.delay_days ?? -1) >= 365} onClick={() => change(key, [...steps, {delay_days: (steps[steps.length - 1]?.delay_days ?? -1) + 1, template_key: ''}])} className="min-h-11 rounded border border-gray-600 px-3 text-sm text-white disabled:opacity-50">Add step</button>
+          <button type="button" disabled={!defaultTemplate || steps.length >= 12 || (steps[steps.length - 1]?.delay_days ?? -1) >= 365} onClick={() => change(key, [...steps, {delay_days: (steps[steps.length - 1]?.delay_days ?? -1) + 1, template_key: defaultTemplate}])} className="min-h-11 rounded border border-gray-600 px-3 text-sm text-white disabled:opacity-50">Add step</button>
           <button type="button" onClick={() => void save(key)} className="min-h-11 rounded bg-cyan-700 px-3 text-sm font-semibold text-white">Save draft</button>
         </div>
       </fieldset>;
