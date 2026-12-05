@@ -433,6 +433,16 @@ type TestTuneGrant = {
   project_id: string | null;
 };
 
+function currentAccessDate() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function accessStatusOnDate(grant: TestTuneGrant & { access_type: string }, day: string) {
+  if (grant.access_type === 'test_and_tune' && grant.status === 'active' &&
+      grant.expiration_date && grant.expiration_date < day) return 'expired';
+  return grant.status;
+}
+
 function testTuneAccessSnapshot(grants: TestTuneGrant[]) {
   return JSON.stringify(grants.map(grant => [
     grant.id, grant.status, grant.expiration_date, grant.contact_id, grant.project_id,
@@ -443,6 +453,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   const toast = useToast();
   const { profile } = useAuth();
   const organizationId = profile?.organization_id;
+  const [accessDate, setAccessDate] = useState(currentAccessDate);
   const accessSnapshot = useRef<string>();
   const activeOrganization = useRef<string | undefined>();
   const loadRevision = useRef(0);
@@ -564,7 +575,11 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
         checking = false;
       }
     };
-    const onVisible = () => void checkAccess();
+    const onVisible = () => {
+      if (document.hidden) return;
+      setAccessDate(currentAccessDate());
+      void checkAccess();
+    };
     const timer = window.setInterval(onVisible, ACCESS_CHECK_INTERVAL);
     window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
@@ -712,11 +727,24 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   const matchesAccessType = (customer: { access_type?: string | null }) =>
     accessTypeFilter === 'all' || customer.access_type === accessTypeFilter ||
     (accessTypeFilter === 'vip_trial' && customer.access_type === 'promotional');
-  const visibleCustomers = allCustomers.filter(matchesAccessType);
+  const grantsById = new Map([...activeAccess, ...expiredAccess].map(grant => [grant.id, grant]));
+  const visibleCustomers = allCustomers.filter(matchesAccessType).map(customer => {
+    const grant = grantsById.get(customer.grant_id);
+    if (customer.access_type !== 'test_and_tune' || !grant) return customer;
+
+    const status = accessStatusOnDate(grant, accessDate);
+    const daysRemaining = grant.expiration_date
+      ? Math.max(0, (Date.parse(grant.expiration_date) - Date.parse(accessDate)) / 86_400_000)
+      : null;
+    return { ...customer, status, days_remaining: daysRemaining };
+  });
   const visiblePending = pendingAcceptance.filter(matchesAccessType);
-  const visibleActive = activeAccess.filter(grant => grant.status === 'active' && matchesAccessType(grant));
+  const visibleActive = activeAccess.filter(grant => accessStatusOnDate(grant, accessDate) === 'active' && matchesAccessType(grant));
   const visibleSuspended = activeAccess.filter(grant => grant.status === 'suspended' && matchesAccessType(grant));
-  const visibleExpired = expiredAccess.filter(matchesAccessType);
+  const visibleExpired = [
+    ...expiredAccess,
+    ...activeAccess.filter(grant => accessStatusOnDate(grant, accessDate) === 'expired'),
+  ].filter(matchesAccessType);
   const visibleSubscriptions = visibleCustomers.filter(customer =>
     !customer.grant_id && (customer.status === 'active' || customer.status === 'trial') &&
     (customer.access_type === 'vip_membership' || customer.access_type === 'vip_trial'));
@@ -2050,7 +2078,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     </div>
                     <div className="flex items-center gap-1">
                       <Calendar className="w-3 h-3" />
-                      <span>Will expire: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString() : 'Never'}</span>
+                      <span>Will expire: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Never'}</span>
                     </div>
                     {access.notes && (
                       <div className="mt-2 p-2 bg-gray-900 rounded border border-gray-700">
@@ -2142,7 +2170,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                       </div>
                       <div className="flex items-center gap-1">
                         <Calendar className="w-3 h-3" />
-                        <span>Expires: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString() : 'Never'}</span>
+                        <span>Expires: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Never'}</span>
                       </div>
                       {access.taskStats && access.taskStats.total > 0 && (
                         <div className="flex items-center gap-2 mt-2 pt-2 border-t border-gray-700">
@@ -2284,7 +2312,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     {access.project && <div className="truncate">Project: {access.project.name}</div>}
                     <div className="flex items-center gap-1">
                       <Calendar className="w-3 h-3" />
-                      <span>Expired: {new Date(access.expiration_date).toLocaleDateString()}</span>
+                      <span>Expired: {new Date(access.expiration_date).toLocaleDateString(undefined, { timeZone: 'UTC' })}</span>
                     </div>
                   </div>
                 </div>
