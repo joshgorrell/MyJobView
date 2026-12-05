@@ -719,5 +719,10 @@ console.log(
    const privilege = await ledgerDb.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",[role,inspectionSignature]);
    assert.equal(privilege.rows[0].allowed,allowed);
  }
+ await ledgerDb.exec('SET ROLE authenticated');
+ await assert.rejects(inspect(), /permission denied for function/);
+ await ledgerDb.exec('RESET ROLE; GRANT SELECT ON email_templates TO service_role; SET ROLE service_role');
+ assert.deepEqual((await inspect()).map(row=>row.suppression_reason), ['unavailable_template','delivery_already_recorded']);
+ await ledgerDb.exec('RESET ROLE');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
