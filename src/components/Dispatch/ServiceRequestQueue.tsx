@@ -158,7 +158,6 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
     }
 
     activeRequestScope.current = requestScope;
-    setLoading(true);
     void loadData();
     void loadTechs();
 
