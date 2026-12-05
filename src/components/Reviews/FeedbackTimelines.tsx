@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import SentFeedbackEmailViewer from './SentFeedbackEmailViewer';
 import { supabase } from '../../lib/supabase';
 
-const programs = [
+export const programs = [
   ['proposal_check', 'Proposal Check'],
   ['lost_opportunity', 'Lost Opportunity'],
   ['job_completion', 'Job Completion'],
@@ -20,31 +20,8 @@ type MilestoneBatch = {
   annual_check_in_recorded: number;
   next_after: string | null;
 };
-type PreviewRow = { timeline_key: string; suppression_reason: string | null; step_count: number };
-type Preview = { status: 'loading' | 'error' } | { status: 'ready'; rows: PreviewRow[] };
-const previewReasons: Record<string, string> = {
-  delivery_already_recorded: 'Delivery already recorded',
-  unavailable_template: 'Template unavailable',
-  incompatible_template: 'Template incompatible',
-  customer_responded: 'Customer already responded',
-  legacy_work_order_feedback_exists: 'Work order feedback already sent',
-  legacy_proposal_check_exists: 'Proposal check-in already sent',
-  legacy_lost_review_exists: 'Lost opportunity feedback already sent',
-  service_ineligible: 'Service request no longer qualifies',
-  support_ineligible: 'Support request no longer qualifies',
-  missing_source: 'Source record unavailable',
-  missing_source_contact: 'Source record has no contact',
-  missing_contact: 'Contact unavailable for this dealer',
-  invalid_recipient: 'Contact email is missing or invalid',
-  recipient_opted_out: 'Recipient opted out',
-  recipient_consent_unverified: 'Recipient consent is unverified',
-  test_tune_access_unavailable: 'Test & Tune access unavailable',
-  project_milestone_unavailable: 'Project milestone date unavailable',
-  project_milestone_changed: 'Project milestone date changed',
-};
 
 export default function FeedbackTimelines({ organizationId }: { organizationId: string }) {
-  const [preview, setPreview] = useState<Preview | null>(null);
   const [milestoneRun, setMilestoneRun] = useState<MilestoneBatch | null>(null);
   const [checkingMilestones, setCheckingMilestones] = useState(false);
   const [milestoneError, setMilestoneError] = useState('');
@@ -74,7 +51,6 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
   useEffect(() => {
     let current = true;
     setReady(false);
-    setPreview(null);
     setMilestoneRun(null);
     setMilestoneError('');
     setMessage('');
@@ -103,7 +79,7 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
     setError('');
   };
   const save = async (key: string) => {
-    if (!ready || saving || checkingMilestones || preview?.status === 'loading') return;
+    if (!ready || saving || checkingMilestones) return;
     const steps = drafts[key] || [];
     if (steps.length > 12 || steps.some((step, i) => !Number.isInteger(step.delay_days) || step.delay_days < 0 || step.delay_days > 365 || (i > 0 && step.delay_days <= steps[i - 1].delay_days) || (!templates.includes(step.template_key) || step.template_key !== 'feedback_' + key))) {
       setError('Use increasing whole-number days from 0 to 365 and an available active email template for every step.');
@@ -117,25 +93,13 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
         return;
       }
       if (result.error) throw result.error;
-      setPreview(null);
       setMessage('Draft saved. No email was scheduled.');
     } catch { setError('Unable to save draft. Your edits are still here.'); }
     finally { setSaving(false); }
   };
-  const runPreview = async () => {
-    if (saving || checkingMilestones || preview?.status === 'loading') return;
-    setPreview({ status: 'loading' });
-    try {
-      const result = await supabase.rpc('preview_feedback_timeline_summary', { p_organization_id: organizationId });
-      if (result.error) throw result.error;
-      setPreview({ status: 'ready', rows: result.data || [] });
-    } catch {
-      setPreview({ status: 'error' });
-    }
-  };
 
   const recordMilestones = async () => {
-    if (!ready || saving || checkingMilestones || preview?.status === 'loading') return;
+    if (!ready || saving || checkingMilestones) return;
     const previous = milestoneRun?.next_after ? milestoneRun : null;
     setCheckingMilestones(true);
     setMilestoneError('');
@@ -158,7 +122,6 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
         test_tune_recorded: (previous?.test_tune_recorded ?? 0) + batch.test_tune_recorded,
         annual_check_in_recorded: (previous?.annual_check_in_recorded ?? 0) + batch.annual_check_in_recorded,
       });
-      if (batch.test_tune_recorded || batch.annual_check_in_recorded) setPreview(null);
     } catch {
       setMilestoneError('Unable to record this batch. Try again.');
     } finally {
@@ -167,30 +130,10 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
   };
 
   return <section aria-label="Feedback timelines" className="space-y-4">
-    <div><h2 className="text-lg font-semibold text-white">Timelines</h2><p className="text-sm text-gray-300">Draft configuration only. Saving does not change existing automations, enroll customers or send emails. Select the dedicated active feedback template. If none is available, leave the draft empty until the template is configured.</p></div>
-    <section aria-label="Timeline dry run" className="space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold text-white">Timeline dry run</h3>
-        <button type="button" onClick={() => void runPreview()} disabled={!ready || saving || checkingMilestones || preview?.status === 'loading'}
-          className="min-h-11 rounded border border-gray-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
-          {preview?.status === 'loading' ? 'Running preview…' : 'Run preview'}
-        </button>
-      </div>
-      <p className="text-sm text-gray-300">Checks up to 100 due steps from the past seven days using saved drafts. No emails are scheduled or sent.</p>
-      {preview?.status === 'error' && <p role="alert" className="text-amber-300">Unable to run the timeline preview. Try again.</p>}
-      {preview?.status === 'ready' && (
-        preview.rows.length === 0 ? <p role="status" className="text-sm text-gray-300">No due steps found for saved drafts.</p> :
-        <ul aria-label="Preview results" className="divide-y divide-gray-700 text-sm text-gray-200">
-          {preview.rows.map(row => <li key={row.timeline_key + ':' + (row.suppression_reason ?? '')} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2">
-            <span>{programs.find(([key]) => key === row.timeline_key)?.[1] ?? 'Feedback timeline'}</span>
-            <span>{row.suppression_reason ? (previewReasons[row.suppression_reason] ?? 'Blocked by a safety check') : 'Passed initial checks'} · {row.step_count}</span>
-          </li>)}
-        </ul>
-      )}
-      <div className="space-y-2 border-t border-gray-700 pt-3">
-        <p className="text-sm text-gray-300">Record Test &amp; Tune and Annual Check-In milestones due today (UTC) for this preview.</p>
+    <section aria-label="Project milestones" className="space-y-2 rounded-xl border border-gray-700 bg-gray-800 p-4">
+        <p className="text-sm text-gray-300">Record Test &amp; Tune and Annual Check-In milestones due today (UTC) for the Feedback schedule.</p>
         <button type="button" onClick={() => void recordMilestones()}
-          disabled={!ready || saving || checkingMilestones || preview?.status === 'loading'}
+          disabled={!ready || saving || checkingMilestones}
           className="min-h-11 rounded border border-gray-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
           {checkingMilestones ? 'Checking projects…' : milestoneRun?.next_after ? 'Continue checking projects' : 'Record today’s milestones'}
         </button>
@@ -199,7 +142,6 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
           {milestoneRun.projects_examined} projects checked · {milestoneRun.test_tune_recorded} Test &amp; Tune · {milestoneRun.annual_check_in_recorded} Annual Check-In
           {milestoneRun.next_after ? ' · More projects to check' : ' · Complete'}
         </p>}
-      </div>
     </section>
     <div className="rounded-xl border border-gray-700 bg-gray-800 p-4">
       <button type="button" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(v=>!v)} className="min-h-11 font-semibold text-white">{historyOpen?'Hide':'Show'} sent email history</button>
@@ -213,7 +155,7 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
       const steps = drafts[key] || [];
       const compatibleTemplates = templates.filter(template => template === 'feedback_' + key);
       const defaultTemplate = compatibleTemplates[0];
-      return <fieldset key={key} disabled={saving || checkingMilestones || preview?.status === 'loading'} className="min-w-0 space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
+      return <fieldset key={key} disabled={saving || checkingMilestones} className="min-w-0 space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
         <legend className="px-1 font-semibold text-white">{label}</legend>
         {!defaultTemplate && <p className="text-sm text-gray-400">Activate this timeline’s dedicated template before adding steps.</p>}
         {!steps.length && defaultTemplate && <p className="text-sm text-gray-400">No draft steps configured.</p>}
