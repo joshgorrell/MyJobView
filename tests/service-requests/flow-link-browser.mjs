@@ -125,6 +125,8 @@ try{
  await priority.selectOption('emergency');
  await page.waitForFunction(()=>typeof window.releaseStaleQueueLoad==='function');
  await priority.selectOption('normal');
+ await page.waitForFunction(()=>window.queries.some(query=>query.table==='service_requests'
+  &&query.filters.some(([key,value])=>key==='priority'&&value==='normal')));
  await page.getByTestId(`service-request-${first}`).waitFor();
  await page.evaluate(async()=>{
   window.releaseStaleQueueLoad();
