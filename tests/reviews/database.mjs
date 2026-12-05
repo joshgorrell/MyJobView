@@ -908,5 +908,40 @@ console.log(
  assert.deepEqual(pageMilestones,[{source_id:id(202),timeline_key:'one_year'},{source_id:id(202),timeline_key:'test_tune'}]);
  await ledgerDb.exec('RESET ROLE');
  assert.equal(await previewLedgerCount(),beforeInspection+1,'Batch recording never creates deliveries');
+
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205185000_feedback_admin_record_today.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ UPDATE profiles SET is_active=true WHERE id='${id(10)}';
+ INSERT INTO projects(id,organization_id,contact_id) VALUES
+ ('${id(210)}','${id(1)}','${id(80)}'),
+ ('${id(211)}','${id(1)}','${id(80)}'),
+ ('${id(212)}','${id(2)}','${id(80)}');
+ INSERT INTO punchlist_access_grants VALUES
+ ('${id(213)}','${id(1)}','${id(210)}','${id(80)}','test_and_tune','active',(now() AT TIME ZONE 'UTC')::date,now()),
+ ('${id(214)}','${id(1)}','${id(211)}','${id(80)}','test_and_tune','expired',(now() AT TIME ZONE 'UTC')::date-1,now()),
+ ('${id(215)}','${id(2)}','${id(212)}','${id(80)}','test_and_tune','active',(now() AT TIME ZONE 'UTC')::date,now());
+ `);
+ const todayUtc = (await ledgerDb.query("SELECT (now() AT TIME ZONE 'UTC')::date::text AS day")).rows[0].day;
+ const recordToday = async (org=id(1),day=todayUtc) => (await ledgerDb.query(
+   'SELECT run_date::text, projects_examined, test_tune_recorded, annual_check_in_recorded, next_after FROM public.record_today_feedback_project_milestones($1,$2,$3::date)',
+   [org,id(209),day],
+ )).rows[0];
+ await ledgerDb.exec(`SET test.uid='${id(11)}'; SET ROLE authenticated`);
+ await assert.rejects(recordToday(), /requires dealer administrator access/);
+ await ledgerDb.exec(`RESET ROLE; SET test.uid='${id(10)}'; SET ROLE authenticated`);
+ await assert.rejects(recordToday(id(2)), /requires dealer administrator access/);
+ await assert.rejects(recordToday(id(1),null), /Start a new milestone check/);
+ await assert.rejects(recordToday(id(1),'2000-01-01'), /Start a new milestone check/);
+ assert.deepEqual(await recordToday(),{
+   run_date:todayUtc,projects_examined:2,test_tune_recorded:1,annual_check_in_recorded:0,next_after:null,
+ });
+ assert.equal((await recordToday()).test_tune_recorded,0,'Retry does not add a duplicate');
+ await ledgerDb.exec('RESET ROLE');
+ const todayEvents = (await ledgerDb.query(
+   'SELECT source_id FROM feedback_timeline_events WHERE source_id IN ($1,$2,$3)',
+   [id(210),id(211),id(212)],
+ )).rows;
+ assert.deepEqual(todayEvents,[{source_id:id(210)}],'Manual recording does not backfill yesterday or cross dealers');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Manual recording never creates deliveries');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
