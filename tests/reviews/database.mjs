@@ -749,5 +749,41 @@ console.log(
  await assert.rejects(summary(id(1)), /permission denied for function/);
  await ledgerDb.exec('RESET ROLE');
  assert.equal(await previewLedgerCount(),beforeInspection+1,'The administrator dry run does not schedule emails');
+
+ // The dry run uses the same recipient and explicit-consent rules as future delivery.
+ await ledgerDb.exec(`
+ CREATE TABLE contacts(id uuid PRIMARY KEY, organization_id uuid NOT NULL, email text);
+ ALTER TABLE proposals ADD COLUMN contact_id uuid;
+ ALTER TABLE projects ADD COLUMN contact_id uuid;
+ INSERT INTO contacts VALUES ('${id(80)}','${id(2)}','test@example.test');
+ `);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261130221000_feedback_recipient_preferences.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205172500_feedback_dry_run_recipient_checks.sql', import.meta.url),'utf8'));
+ await ledgerDb.query('UPDATE email_templates SET is_active=true WHERE organization_id=$1 AND template_type=$2', [id(1),serviceTemplate]);
+ const recipientEvent = (await ledgerDb.query(`
+   INSERT INTO feedback_timeline_events(organization_id,timeline_key,source_id,occurrence_key,occurred_at,recorded_at)
+   VALUES($1,'service_completion',$2,'recipient-dry-run','2026-12-01T15:00Z','2026-12-01T16:00Z') RETURNING id
+ `, [id(1),id(145)])).rows[0].id;
+ const recipientReason = async (org=id(1)) => (await ledgerDb.query(
+   'SELECT public.feedback_recipient_suppression($1,$2) AS reason', [org,recipientEvent],
+ )).rows[0].reason;
+ const dryRunReason = async () => (await inspect()).find(row=>row.event_id===recipientEvent)?.suppression_reason;
+ assert.equal(await recipientReason(id(2)),'event_ineligible');
+ assert.equal(await dryRunReason(),'missing_contact','Another dealer cannot supply the contact');
+ await ledgerDb.query('UPDATE service_requests SET contact_id=NULL WHERE id=$1', [id(145)]);
+ assert.equal(await recipientReason(),'missing_source_contact');
+ await ledgerDb.query('UPDATE service_requests SET contact_id=$1 WHERE id=$2', [id(80),id(145)]);
+ await ledgerDb.query('UPDATE contacts SET organization_id=$1,email=$2 WHERE id=$3', [id(1),'wrong-address',id(80)]);
+ assert.equal(await dryRunReason(),'invalid_recipient');
+ await ledgerDb.query('UPDATE contacts SET email=$1 WHERE id=$2', ['  test@example.test  ',id(80)]);
+ assert.equal(await dryRunReason(),'recipient_consent_unverified');
+ await ledgerDb.query(`
+   INSERT INTO feedback_recipient_preferences(organization_id,contact_id,opted_out) VALUES($1,$2,true)
+ `, [id(1),id(80)]);
+ assert.equal(await dryRunReason(),'recipient_opted_out');
+ await ledgerDb.query('UPDATE feedback_recipient_preferences SET opted_out=false WHERE organization_id=$1 AND contact_id=$2', [id(1),id(80)]);
+ assert.equal(await dryRunReason(),null,'Explicit consent and a valid address pass the recipient gate');
+ assert.equal((await inspect())[1].suppression_reason,'delivery_already_recorded','Delivery deduplication still takes precedence');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Recipient inspection remains read-only');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
