@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
-import { connectAccountFetch, mjvPaySandboxConfigured, requireConnectPaymentCapability } from '../_shared/mjv-pay-direct.mjs';
+import { connectAccountFetch, mjvPaySandboxConfigured, readConnectPaymentMethods } from '../_shared/mjv-pay-direct.mjs';
 import { executeSandboxCheckout } from '../_shared/stripe-sandbox-checkout.mjs';
 
 Deno.serve(async (request: Request) => {
@@ -39,23 +39,40 @@ Deno.serve(async (request: Request) => {
     if (profileError || !profile?.organization_id || !profile.contact_id || profile.is_active !== true) {
       return reply(403, { error: 'customer_required' });
     }
-    const { invoiceId, method } = await request.json();
-    if (typeof invoiceId !== 'string' || !['card', 'ach'].includes(method)) {
+    const { action, invoiceId, method, amountCents } = await request.json();
+    if (typeof invoiceId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(invoiceId)) {
       return reply(400, { error: 'invalid_request' });
     }
-
     const org = profile.organization_id;
-    const { data: attempt, error: reserveError } = await db.rpc('reserve_mjv_pay_invoice_checkout', {
-      p_org: org, p_invoice: invoiceId, p_contact: profile.contact_id, p_method: method,
-    });
-    if (reserveError || !attempt?.connect_direct) return reply(409, { error: 'checkout_unavailable' });
+    const scope = { p_org: org, p_invoice: invoiceId, p_contact: profile.contact_id };
+    const isQuote = action === 'quote';
+    if (!isQuote && (action !== 'checkout' || !['card', 'ach'].includes(method)
+        || !Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 9999999999)) {
+      return reply(400, { error: 'invalid_request' });
+    }
+    const { data, error } = await db.rpc('read_mjv_pay_checkout_quote', scope).maybeSingle();
+    const quote = data as { amount_cents: number; stripe_account_id: string; card_available: boolean; ach_available: boolean } | null;
+    if (error || !quote || (!isQuote && quote.amount_cents !== amountCents)) {
+      return reply(409, { error: 'checkout_unavailable' });
+    }
+    const providerMethods = await readConnectPaymentMethods({ secret, accountId: quote.stripe_account_id });
+    const methods = providerMethods.filter(option => option === 'card' ? quote.card_available : quote.ach_available);
+    if (isQuote && methods.length) return reply(200, { amountCents: quote.amount_cents, currency: 'usd', methods });
+    if (!methods.includes(method)) return reply(409, { error: 'checkout_unavailable' });
 
-    await requireConnectPaymentCapability({ secret, accountId: attempt.merchant_account_id, method });
+    const { data: attempt, error: reserveError } = await db.rpc('reserve_mjv_pay_invoice_checkout', {
+      ...scope, p_method: method, p_confirmed_amount_cents: amountCents,
+    });
+    if (reserveError || !attempt?.connect_direct || attempt.merchant_account_id !== quote.stripe_account_id) {
+      return reply(409, { error: 'checkout_unavailable' });
+    }
+
     if (attempt.state === 'open' && attempt.checkout_url) {
       return reply(200, { url: attempt.checkout_url, attemptId: attempt.id });
     }
     const result = await executeSandboxCheckout({
-      attempt, secret, returnOrigin: origin, successUrl: origin + '/portal', cancelUrl: origin + '/portal',
+      attempt, secret, returnOrigin: origin, successUrl: origin + (attempt.portal_checkout ? '/portal?tab=invoices&mjvPayCheckout=returned' : '/portal'),
+      cancelUrl: origin + (attempt.portal_checkout ? '/portal?tab=invoices&mjvPayCheckout=canceled' : '/portal'),
       fetcher: connectAccountFetch(attempt.merchant_account_id),
     });
     const { error: bindError } = await db.rpc('bind_sandbox_checkout_session', {

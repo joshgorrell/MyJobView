@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { readFile } from 'node:fs/promises';
-import { authenticateConnectEvent, connectAccountFetch, requireConnectPaymentCapability } from '../../supabase/functions/_shared/mjv-pay-direct.mjs';
+import { authenticateConnectEvent, connectAccountFetch, readConnectPaymentMethods } from '../../supabase/functions/_shared/mjv-pay-direct.mjs';
 import { executeSandboxCheckout } from '../../supabase/functions/_shared/stripe-sandbox-checkout.mjs';
 import { processStripeInvoiceEvent } from '../../supabase/functions/_shared/stripe-invoice-webhook-processing.mjs';
 
@@ -37,11 +37,11 @@ test('fresh Connect capability gates card eligibility and ACH independently', as
     capabilities: { card_payments: 'active' },
     requirements: { currently_due: [], past_due: [], pending_verification: [] },
   };
-  const check = (method, patch) => requireConnectPaymentCapability({ secret, accountId: account, method, fetcher: async () => Response.json({ ...verified, ...patch }) });
-  await check('card');
-  await assert.rejects(check('ach'));
-  await assert.rejects(check('card', { payouts_enabled: false }));
-  await assert.rejects(check('card', { requirements: { ...verified.requirements, currently_due: ['external_account'] } }));
+  const check = (patch) => readConnectPaymentMethods({ secret, accountId: account, fetcher: async () => Response.json({ ...verified, ...patch }) });
+  assert.deepEqual(await check(), ['card']);
+  assert.deepEqual(await check({ capabilities: { ...verified.capabilities, us_bank_account_ach_payments: 'active' } }), ['card', 'ach']);
+  await assert.rejects(check({ payouts_enabled: false }));
+  await assert.rejects(check({ requirements: { ...verified.requirements, currently_due: ['external_account'] } }));
 });
 
 test('webhook requires a valid signature, sandbox mode, and a connected account', async () => {
@@ -122,15 +122,17 @@ test('database reserves only activated tenant invoices and shares duplicate prot
       CREATE ROLE anon;
       CREATE ROLE authenticated;
       CREATE ROLE service_role BYPASSRLS;
-      CREATE TABLE organizations(id uuid PRIMARY KEY);
-      CREATE TABLE invoices(id uuid PRIMARY KEY, organization_id uuid, contact_id uuid, status text, amount_due numeric);
+      CREATE TABLE organizations(id uuid PRIMARY KEY, payment_processor text);
+      CREATE TABLE company_settings(organization_id uuid, cc_convenience_fee_enabled boolean DEFAULT false, portal_invoices_enabled boolean DEFAULT true);
+      CREATE TABLE invoices(id uuid PRIMARY KEY, organization_id uuid, contact_id uuid, status text, amount_due numeric, portal_visible boolean DEFAULT true, security_billing_cycle_id uuid, qbo_payment_url text);
       CREATE SCHEMA vault;
       CREATE TABLE vault.secrets(id uuid PRIMARY KEY);
       CREATE VIEW vault.decrypted_secrets AS SELECT id, 'sk_test_fixture'::text AS decrypted_secret FROM vault.secrets;
       CREATE TABLE invoice_provider_connections(id uuid, organization_id uuid, provider text, environment text, merchant_account_id text, vault_secret_id uuid, verified_at timestamptz, enabled boolean);
       CREATE TABLE invoice_provider_routes(organization_id uuid, provider text, environment text, method text);
       INSERT INTO organizations VALUES ('${org}');
-      INSERT INTO invoices VALUES ('${invoice}','${org}','${contact}','sent',12);
+      INSERT INTO company_settings (organization_id) VALUES ('${org}');
+      INSERT INTO invoices (id,organization_id,contact_id,status,amount_due) VALUES ('${invoice}','${org}','${contact}','sent',12);
     `);
     for (const migration of [
       '20261203120000_invoice_checkout_attempts.sql', '20261203121500_sandbox_checkout_session_binding.sql',
@@ -152,6 +154,32 @@ test('database reserves only activated tenant invoices and shares duplicate prot
     await assert.rejects(db.query('INSERT INTO invoice_checkout_attempts (organization_id,invoice_id,merchant_account_id,vault_secret_id,amount_cents,method) SELECT organization_id,invoice_id,merchant_account_id,$1,amount_cents,method FROM invoice_checkout_attempts', [invoice]), /duplicate key/);
     await db.exec('SET ROLE authenticated');
     await assert.rejects(reserve(), /permission denied/);
+    await db.exec('RESET ROLE');
+    await db.exec(await readFile(new URL('../../supabase/migrations/20261205223000_mjv_pay_portal_checkout_quote.sql', import.meta.url), 'utf8'));
+    const readQuote = (customer = contact) => db.query('SELECT * FROM read_mjv_pay_checkout_quote($1,$2,$3)', [org, invoice, customer]);
+    const confirm = (cents = 1200, method = 'card') => db.query('SELECT (reserve_mjv_pay_invoice_checkout($1,$2,$3,$4,$5)).*', [org, invoice, contact, method, cents]);
+    assert.deepEqual((await readQuote(invoice)).rows, []);
+    assert.equal((await readQuote()).rows[0].amount_cents, 1200);
+    await assert.rejects(confirm(1199), /Checkout quote changed/);
+    await assert.rejects(confirm(1200, 'ach'), /Checkout quote changed/);
+    assert.equal((await confirm()).rows[0].portal_checkout, false, 'existing idempotency payload remains unchanged');
+    await db.exec("UPDATE invoices SET qbo_payment_url = 'https://example.test/checkout'");
+    assert.deepEqual((await readQuote()).rows, []);
+    await assert.rejects(confirm(), /Checkout quote changed/);
+    await db.exec("UPDATE invoices SET qbo_payment_url = NULL, portal_visible = false");
+    assert.deepEqual((await readQuote()).rows, []);
+    await db.exec("UPDATE invoices SET portal_visible = true; UPDATE organizations SET payment_processor = 'stripe'");
+    assert.deepEqual((await readQuote()).rows, []);
+    await db.exec("UPDATE organizations SET payment_processor = NULL; UPDATE company_settings SET cc_convenience_fee_enabled = true");
+    assert.equal((await readQuote()).rows[0].card_available, false);
+    await assert.rejects(confirm(), /Checkout quote changed/);
+    await db.exec("UPDATE company_settings SET cc_convenience_fee_enabled = false; DELETE FROM invoice_checkout_attempts");
+    assert.equal((await confirm()).rows[0].portal_checkout, true, 'new attempts use the portal return links');
+    await db.exec('SET ROLE service_role');
+    await assert.rejects(db.query('SELECT reserve_mjv_pay_invoice_checkout_internal($1,$2,$3,$4)', [org, invoice, contact, 'card']), /permission denied/);
+    await db.exec('SET ROLE authenticated');
+    await assert.rejects(readQuote(), /permission denied/);
+    await assert.rejects(confirm(), /permission denied/);
   } finally {
     await db.close();
   }
