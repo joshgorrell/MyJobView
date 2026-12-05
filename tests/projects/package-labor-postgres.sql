@@ -26,6 +26,10 @@ insert into public.product_package_items (
   '00000000-0000-0000-0000-000000000004', 0.33, 125, true
 );
 
+-- Replay the original GitHub migrations over an already-upgraded database.
+\ir ../../supabase/migrations/20261201174500_package_line_pricing_snapshots.sql
+\ir ../../supabase/migrations/20261204174500_package_labor_per_line.sql
+
 do $check$
 begin
   if not exists (
@@ -91,6 +95,7 @@ create policy package_item_tenant on public.product_package_items to authenticat
 grant select, insert, update on public.product_packages to authenticated;
 grant select, insert, delete on public.product_package_items to authenticated;
 
+\ir ../../supabase/migrations/20261205160000_atomic_product_package_save.sql
 \ir ../../supabase/migrations/20261205160000_atomic_product_package_save.sql
 
 set local role authenticated;
