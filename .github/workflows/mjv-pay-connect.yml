@@ -2,10 +2,10 @@ name: MJV Pay Connect regression
 on:
   pull_request:
     paths:
-      - 'supabase/functions/_shared/mjv-pay-connect.mjs'
-      - 'supabase/functions/mjv-pay-connect-status/**'
+      - 'supabase/functions/_shared/mjv-pay-*.mjs'
+      - 'supabase/functions/mjv-pay-connect-*/**'
       - 'supabase/migrations/*mjv_pay*'
-      - 'tests/billing/mjv-pay-connect.mjs'
+      - 'tests/billing/mjv-pay-*'
       - '.github/workflows/mjv-pay-connect.yml'
 permissions:
   contents: read
@@ -17,11 +17,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test tests/billing/mjv-pay-connect.mjs
+      - run: npm ci
+      - run: node --test tests/billing/mjv-pay-*.mjs
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check --node-modules-dir=none supabase/functions/mjv-pay-connect-status/index.ts
+      - run: deno check --node-modules-dir=none supabase/functions/mjv-pay-connect-status/index.ts supabase/functions/mjv-pay-connect-onboarding/index.ts
   database:
     runs-on: ubuntu-latest
     services:
@@ -41,7 +42,7 @@ jobs:
           CREATE ROLE authenticated;
           CREATE ROLE service_role BYPASSRLS;
           CREATE TABLE organizations(id uuid PRIMARY KEY);
-          INSERT INTO organizations VALUES ('00000000-0000-0000-0000-000000000001'), ('00000000-0000-0000-0000-000000000002');
+          INSERT INTO organizations VALUES ('00000000-0000-0000-0000-000000000001'), ('00000000-0000-0000-0000-000000000002'), ('00000000-0000-0000-0000-000000000003');
           SQL
           docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/20261204032500_mjv_pay_connect_sandbox.sql
           docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/20261204131000_mjv_pay_connect_provisioning.sql
@@ -74,3 +75,5 @@ jobs:
             END;
           END $$;
           SQL
+          docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/20261205220000_mjv_pay_connect_activation.sql
+          docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < tests/billing/mjv-pay-activation.sql

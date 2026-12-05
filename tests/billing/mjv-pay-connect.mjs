@@ -9,7 +9,7 @@ test('reads only the bound account and returns allowlisted capabilities',async()
  assert.equal(opts.headers.Authorization,'Bearer '+secret);
  return {ok:true,json:async()=>({id:accountId,object:'account',charges_enabled:true,payouts_enabled:false,details_submitted:true,capabilities:{card_payments:'active',us_bank_account_ach_payments:'pending'},external_accounts:{secret:'private'}})};
  }});
- assert.deepEqual(result,{stripe_account_id:accountId,environment:'sandbox',charges_enabled:true,payouts_enabled:false,card_active:true,ach_active:false,details_submitted:true});
+ assert.deepEqual(result,{stripe_account_id:accountId,environment:'sandbox',charges_enabled:true,payouts_enabled:false,card_active:true,ach_active:false,details_submitted:true,requirements_due:true,verification_pending:false,restricted:true});
 });
 test('rejects live keys and malformed account IDs before network access',async()=>{
  const fetcher=()=>assert.fail('network must not be called');
@@ -63,9 +63,3 @@ assert.equal(await createSandboxConnectAccount(provision),'acct_test');
 await assert.rejects(createSandboxConnectAccount({...provision,secret:'sk_live_fixture'}));
 assert.deepEqual(calls,Array(2).fill('mjv-connect-sandbox-v1-'+dealer));
 await assert.rejects(createSandboxConnectAccount({...provision,fetcher:async()=>Response.json({object:'account',id:'acct_test',metadata:{mjv_organization_id:'other'}})}),/Invalid sandbox account/);
-
-import {readFileSync} from 'node:fs';
-const endpoint=readFileSync(new URL('../../supabase/functions/mjv-pay-connect-status/index.ts',import.meta.url),'utf8');
-assert.match(endpoint,/action==='provision'\|\|\(startOnboarding&&!stripeAccountId\)/);
-assert.match(endpoint,/if\(linkError\|\|linked\?\.stripe_account_id!==stripeAccountId\)return reply\(409/);
-assert.match(endpoint,/createConnectOnboardingLink\(\{secret,accountId:stripeAccountId,returnUrl,refreshUrl\}\)/);

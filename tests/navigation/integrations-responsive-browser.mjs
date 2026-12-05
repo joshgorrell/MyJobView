@@ -6,9 +6,27 @@ import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 const directory=await mkdtemp(join(tmpdir(),'mjv-integrations-'));
-const fixture=`export const useAuth=()=>({profile:{organization_id:'org'}});export const supabase={from(table){const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>Promise.resolve({data:table==='company_settings'?{has_openai_api_key:true,from_email:'support@example.com',google_maps_api_key:'configured',has_twilio_auth_token:true,twilio_account_sid:'configured',twilio_phone_number:'configured'}:table==='organizations'?{id:'org',payment_processor:'quickbooks'}:{is_connected:true,payments_enabled:true},error:null}).then(a,b);return()=>q;}});return q;},functions:{invoke:async()=>({data:{connections:[{status:'connected'}]},error:null})},rpc:async()=>({data:{activeConnections:1},error:null})};`;
+const fixture=`export const useAuth=()=>({profile:{organization_id:'org',role:'admin',is_active:true}});export const supabase={from(table){const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>Promise.resolve({data:table==='company_settings'?{has_openai_api_key:true,from_email:'support@example.com',google_maps_api_key:'configured',has_twilio_auth_token:true,twilio_account_sid:'configured',twilio_phone_number:'configured'}:table==='organizations'?{id:'org',payment_processor:'quickbooks'}:{is_connected:true,payments_enabled:true},error:null}).then(a,b);return()=>q;}});return q;},functions:{invoke:async name=>{
+  if(!name.startsWith('mjv-pay-connect-status?'))return {data:{connections:[{status:'connected'}]},error:null};
+  const action=new URLSearchParams(name.split('?')[1]).get('action');
+  window.mjvPayActions??=[];
+  window.mjvPayActions.push(action);
+  if(action==='start_onboarding'||action==='refresh')return {data:{url:'https://connect.stripe.com/setup/'+action},error:null};
+  if(action==='activate')sessionStorage.setItem('fixture-activated','true');
+  if(action==='deactivate')sessionStorage.removeItem('fixture-activated');
+  const ready=sessionStorage.getItem('fixture-ready')==='true';
+  return {data:ready
+    ?{connected:true,ready:true,details_submitted:true,payouts_enabled:true,card_active:true,charges_enabled:true,activated:sessionStorage.getItem('fixture-activated')==='true'}
+    :{connected:false},error:null};
+}},rpc:async name=>({data:name==='get_assist_setup'?{windows_download_ready:true,enabled:false}:{activeConnections:1},error:null})};`;
 const source=`import React from 'react';import {createRoot} from 'react-dom/client';import {IntegrationsSettings} from './src/components/Admin/IntegrationsSettings';createRoot(document.getElementById('root')).render(<main className="theme-workspace p-3 sm:p-6"><IntegrationsSettings/></main>);`;
-const server=createServer(async(req,res)=>{const file=req.url.startsWith('/app.js')?'app.js':req.url.startsWith('/style.css')?'style.css':'index.html';res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,file)));});
+const server=createServer(async(req,res)=>{
+ if(req.url==='/mjv-pay-logo.webp'){
+  res.setHeader('Content-Type','image/webp');
+  res.end(await readFile('public/mjv-pay-logo.webp'));
+  return;
+ }
+ const file=req.url.startsWith('/app.js')?'app.js':req.url.startsWith('/style.css')?'style.css':'index.html';res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,file)));});
 let browser;
 try {
  await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(directory,'app.js'),plugins:[{name:'fixtures',setup(b){b.onResolve({filter:/lib\/supabase$|contexts\/AuthContext$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));b.onResolve({filter:/\/(QuickBooksSettings|RingCentralSettings|TechsafeSettings|AssistSettings|TextMessagingSettings|SmsTemplateDrafts)$/},args=>({path:args.path.split('/').at(-1),namespace:'empty'}));b.onLoad({filter:/.*/,namespace:'empty'},args=>({contents:`export const ${args.path}=()=>null;`}));}}]});
@@ -27,8 +45,32 @@ try {
   const selected=await nav.locator('[aria-current="page"]').boundingBox();const bounds=await nav.boundingBox();assert.ok(selected.x>=bounds.x-1&&selected.x+selected.width<=bounds.x+bounds.width+1,`${width}: deep-linked tab visible`);
   await nav.getByRole('button',{name:'Assist',exact:true}).click();assert.equal(await nav.getByRole('button',{name:'Assist',exact:true}).getAttribute('aria-current'),'page');
   await nav.getByRole('button',{name:/Payment Processor/}).click();await page.getByText('Use Stripe for payments').waitFor();
+  const mjvPay=page.getByRole('region',{name:'MJV Pay'});
+  await mjvPay.getByRole('button',{name:'Start Stripe setup'}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('img[alt="MJV Pay"]')?.naturalWidth>0);
+  assert.equal(await mjvPay.getByRole('button',{name:'Activate sandbox'}).count(),0);
   assert.equal(await page.evaluate(()=>document.querySelector('main').scrollWidth>document.querySelector('main').clientWidth),false,`${width}: payment cards overflow`);
   console.log(`${width}x${height}: contained integration panels, scrollable tabs and deep links pass`);
  }
+ await page.route('https://connect.stripe.com/setup/**',route=>route.abort());
+ const base='http://127.0.0.1:'+server.address().port+'/?integration=payment_processor';
+ const mjvPay=page.getByRole('region',{name:'MJV Pay'});
+ const startRequest=page.waitForRequest('https://connect.stripe.com/setup/start_onboarding');
+ await mjvPay.getByRole('button',{name:'Start Stripe setup'}).click();
+ await startRequest;
+ const refreshRequest=page.waitForRequest('https://connect.stripe.com/setup/refresh');
+ await page.goto(base+'&mjvPay=refresh');
+ await refreshRequest;
+ await page.goto(base);
+ await page.evaluate(()=>sessionStorage.setItem('fixture-ready','true'));
+ await page.goto(base+'&mjvPay=return');
+ await mjvPay.getByText('Stripe account status updated.').waitFor();
+ assert.equal(new URL(page.url()).searchParams.has('mjvPay'),false);
+ assert.deepEqual(await page.evaluate(()=>window.mjvPayActions),['status']);
+ await mjvPay.getByRole('button',{name:'Activate sandbox'}).click();
+ await mjvPay.getByText('Sandbox active',{exact:true}).waitFor();
+ await mjvPay.getByRole('button',{name:'Deactivate sandbox'}).click();
+ await mjvPay.getByText('Ready for sandbox activation').waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.mjvPayActions),['status','activate','deactivate']);
  assert.deepEqual(errors,[]);
 } finally {await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}
