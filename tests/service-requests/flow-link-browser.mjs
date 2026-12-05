@@ -109,13 +109,14 @@ try{
  const rows=page.locator('.flow-row-main');
  const older=page.getByRole('button',{name:'Load older activity',exact:true});
  await older.click();
+ await rows.nth(99).waitFor({state:'attached'});
  assert.equal(await rows.count(),100,'The second history page is retained');
  await page.evaluate(()=>window.failOlder=true);
  await older.click();
  await page.getByRole('alert').filter({hasText:'Older activity could not load'}).waitFor();
  assert.equal(await rows.count(),100,'A paging error leaves loaded activity in place');
  await page.getByRole('button',{name:'Retry loading older activity',exact:true}).click();
- await page.getByText('History event 1',{exact:true}).waitFor();
+ await rows.nth(124).waitFor({state:'attached'});
  assert.equal(await rows.count(),125,'Retry appends the final history page');
  assert.equal(await page.getByRole('alert').filter({hasText:'Older activity could not load'}).count(),0);
  assert.deepEqual(await page.evaluate(()=>window.historyCalls),[null,76,26,26]);
