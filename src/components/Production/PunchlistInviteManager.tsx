@@ -453,7 +453,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   const [declinedInvites, setDeclinedInvites] = useState<PendingInvite[]>([]);
   const [allCustomers, setAllCustomers] = useState<any[]>([]);
   const [accessTypeFilter, setAccessTypeFilter] = useState<'all' | 'vip_membership' | 'test_and_tune' | 'test_and_tune_no_portal' | 'vip_trial'>('all');
-  const [selectedTab, setSelectedTab] = useState<'all' | 'pending' | 'awaiting' | 'active' | 'expired' | 'declined'>('all');
+  const [selectedTab, setSelectedTab] = useState<'all' | 'pending' | 'awaiting' | 'active' | 'suspended' | 'expired' | 'declined'>('all');
   const [loading, setLoading] = useState(true);
   const [declineReason, setDeclineReason] = useState('');
   const [decliningId, setDecliningId] = useState<string | null>(null);
@@ -708,6 +708,20 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       if (revision === loadRevision.current) setLoading(false);
     }
   }
+
+  const matchesAccessType = (customer: { access_type?: string | null }) =>
+    accessTypeFilter === 'all' || customer.access_type === accessTypeFilter ||
+    (accessTypeFilter === 'vip_trial' && customer.access_type === 'promotional');
+  const visibleCustomers = allCustomers.filter(matchesAccessType);
+  const visiblePending = pendingAcceptance.filter(matchesAccessType);
+  const visibleActive = activeAccess.filter(grant => grant.status === 'active' && matchesAccessType(grant));
+  const visibleSuspended = activeAccess.filter(grant => grant.status === 'suspended' && matchesAccessType(grant));
+  const visibleExpired = expiredAccess.filter(matchesAccessType);
+  const visibleSubscriptions = visibleCustomers.filter(customer =>
+    !customer.grant_id && (customer.status === 'active' || customer.status === 'trial') &&
+    (customer.access_type === 'vip_membership' || customer.access_type === 'vip_trial'));
+  const visibleCustomerCards = selectedTab === 'active' ? visibleSubscriptions : visibleCustomers;
+  const visibleAccessGrants = selectedTab === 'suspended' ? visibleSuspended : visibleActive;
 
   function prepareToSendInvite(inviteId: string) {
     const invite = pendingInvites.find(i => i.id === inviteId);
@@ -1440,8 +1454,13 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             {/* Type dropdown */}
             <div className="relative">
               <select
+                aria-label="Customer access type"
                 value={accessTypeFilter}
-                onChange={e => { setAccessTypeFilter(e.target.value as typeof accessTypeFilter); setSelectedTab('all'); }}
+                onChange={e => {
+                  const type = e.target.value as typeof accessTypeFilter;
+                  setAccessTypeFilter(type);
+                  if (type !== 'all' && (selectedTab === 'pending' || selectedTab === 'declined')) setSelectedTab('all');
+                }}
                 className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
               >
                 <option value="all">All Types</option>
@@ -1455,16 +1474,18 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             {/* Status dropdown */}
             <div className="relative">
               <select
+                aria-label="Customer access status"
                 value={selectedTab}
                 onChange={e => setSelectedTab(e.target.value as typeof selectedTab)}
                 className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
               >
-                <option value="all">All Statuses ({allCustomers.length})</option>
-                <option value="pending">Pending Review ({pendingInvites.length})</option>
-                <option value="awaiting">Awaiting Accept ({pendingAcceptance.length})</option>
-                <option value="active">Active Access ({activeAccess.length})</option>
-                <option value="expired">Expired ({expiredAccess.length})</option>
-                <option value="declined">Rejected ({declinedInvites.length})</option>
+                <option value="all">All Statuses ({visibleCustomers.length})</option>
+                <option value="pending" disabled={accessTypeFilter !== 'all'}>Pending Review ({pendingInvites.length})</option>
+                <option value="awaiting">Awaiting Accept ({visiblePending.length})</option>
+                <option value="active">Active Access ({visibleActive.length + visibleSubscriptions.length})</option>
+                <option value="suspended">Suspended ({visibleSuspended.length})</option>
+                <option value="expired">Expired ({visibleExpired.length})</option>
+                <option value="declined" disabled={accessTypeFilter !== 'all'}>Rejected ({declinedInvites.length})</option>
               </select>
               <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-400 pointer-events-none" />
             </div>
@@ -1745,11 +1766,9 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
         </div>
       )}
 
-      {selectedTab === 'all' && (
+      {(selectedTab === 'all' || (selectedTab === 'active' && visibleSubscriptions.length > 0)) && (
         <div className="space-y-2">
-          {allCustomers
-            .filter(c => accessTypeFilter === 'all' || c.access_type === accessTypeFilter)
-            .map(customer => {
+          {visibleCustomerCards.map(customer => {
             // Determine access type icon and label
             let accessIcon: React.ReactNode, accessLabel: string, accessColor: string, daysRemaining: number | null;
 
@@ -1862,7 +1881,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             );
           })}
 
-          {allCustomers.filter(c => accessTypeFilter === 'all' || c.access_type === accessTypeFilter).length === 0 && (
+          {visibleCustomers.length === 0 && (
             <div className="text-center py-12 text-gray-400">
               <Users className="w-12 h-12 mx-auto mb-3 opacity-50" />
               {accessTypeFilter !== 'all' ? (
@@ -2009,7 +2028,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
       {selectedTab === 'awaiting' && (
         <div className="space-y-2">
-          {pendingAcceptance.map(access => (
+          {visiblePending.map(access => (
             <div
               key={access.id}
               className="bg-gray-800 border border-yellow-700 rounded-lg p-3"
@@ -2072,7 +2091,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             </div>
           ))}
 
-          {pendingAcceptance.length === 0 && (
+          {visiblePending.length === 0 && (
             <div className="text-center py-12 text-gray-400">
               <Mail className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>No invites awaiting customer acceptance</p>
@@ -2082,9 +2101,9 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
         </div>
       )}
 
-      {selectedTab === 'active' && (
+      {(selectedTab === 'active' || selectedTab === 'suspended') && (
         <div className="space-y-2">
-          {activeAccess.map(access => {
+          {visibleAccessGrants.map(access => {
             const isSuspended = access.status === 'suspended';
             return (
               <div
@@ -2241,10 +2260,10 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             );
           })}
 
-          {activeAccess.length === 0 && (
+          {visibleAccessGrants.length === 0 && (selectedTab === 'suspended' || visibleSubscriptions.length === 0) && (
             <div className="text-center py-12 text-gray-400">
               <CheckCircle2 className="w-12 h-12 mx-auto mb-3 opacity-50" />
-              <p>No active access grants</p>
+              <p>{selectedTab === 'suspended' ? 'No suspended access grants' : 'No active access grants'}</p>
             </div>
           )}
         </div>
@@ -2252,7 +2271,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
       {selectedTab === 'expired' && (
         <div className="space-y-2">
-          {expiredAccess.map(access => (
+          {visibleExpired.map(access => (
             <div
               key={access.id}
               className="bg-gray-800 border border-orange-700 rounded-lg p-3"
@@ -2289,7 +2308,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             </div>
           ))}
 
-          {expiredAccess.length === 0 && (
+          {visibleExpired.length === 0 && (
             <div className="text-center py-12 text-gray-400">
               <AlertCircle className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>No expired access grants</p>
