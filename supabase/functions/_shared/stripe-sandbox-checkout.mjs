@@ -19,9 +19,9 @@ export function verifySandboxSettlement(attempt,session,intent,charge) {
  return {paymentIntentId:intent.id,details:stripePaymentDetails(charge),sandbox:true};
 }
 
-export async function retrieveSandboxSettlement({attempt,secret,fetcher=fetch}) {
+export async function retrieveSandboxSettlement({attempt,secret,allowInactive=false,fetcher=fetch}) {
  if(attempt.state!=='open'||!/^cs_test_[A-Za-z0-9]+$/.test(attempt.session_id))throw new Error('Attempt unavailable');
- await verifyStripeMerchant({secret,environment:'sandbox',expectedMerchantAccountId:attempt.merchant_account_id,fetcher});
+ await verifyStripeMerchant({secret,environment:'sandbox',expectedMerchantAccountId:attempt.merchant_account_id,allowInactive,fetcher});
  async function get(path){const response=await fetcher('https://api.stripe.com/v1/'+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});if(!response.ok)throw new Error('Settlement unavailable');return response.json();}
  const session=await get('checkout/sessions/'+attempt.session_id);
  if(!/^pi_[A-Za-z0-9]+$/.test(session.payment_intent))throw new Error('Payment pending');

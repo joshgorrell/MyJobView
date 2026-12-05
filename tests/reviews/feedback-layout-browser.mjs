@@ -34,11 +34,11 @@ export const supabase={async rpc(name,args){
     return {data:[{run_date:'2026-12-05',projects_examined:1,test_tune_recorded:args.p_after?1:0,
       annual_check_in_recorded:0,next_after:args.p_after?null:'next-project'}],error:null};
   }
-  if(name!=='preview_feedback_timeline_summary')return {data:[],error:null};
+  if(name!=='list_feedback_schedule')return {data:[],error:null};
   if(window.failPreview){window.failPreview=false;return {data:null,error:{message:'Preview unavailable'}};}
   return {data:[
-    {timeline_key:'service_completion',suppression_reason:null,step_count:2},
-    {timeline_key:'service_completion',suppression_reason:'delivery_already_recorded',step_count:1},
+    {timeline_key:'service_completion',suppression_reason:null,event_id:'event-a',step_number:1,template_key:'feedback_service_completion',due_at:'2026-12-05T12:00:00Z'},
+    {timeline_key:'service_completion',suppression_reason:'recipient_opted_out',event_id:'event-b',step_number:2,template_key:'feedback_service_completion',due_at:'2026-12-06T12:00:00Z'},
   ],error:null};
 },auth:{getSession:async()=>({data:{session:{access_token:'test'}}})},from(table){const q=new Proxy({},{get(_,key){if(key==='then'){let data=table==='company_offices'?[{id:'a',office_name:'North',google_review_url:'https://g.page/r/north/review'},{id:'b',office_name:'South',google_review_url:'https://g.page/r/south/review'}]:table==='notifications'?records:table==='customer_satisfaction'?[survey]:table==='organizations'?{header_logo_url:'/logo.svg'}:table==='company_settings'?{}:table==='business_cards'?{}:table==='daily_clock_entries'?null:[];return(a,b)=>Promise.resolve({data,error:null}).then(a,b);}return()=>q;}});return q;},channel(){const q={on(){return q;},subscribe(){return q;},unsubscribe(){}};return q;},removeChannel(){}};
 `;
@@ -84,11 +84,11 @@ try {
       await schedule.getByRole('alert').waitFor();
       await timelinesTab.click();
       await scheduleTab.click();
-      await schedule.getByText('Passed initial checks · 2',{exact:true}).waitFor();
-      await schedule.getByText('Delivery already recorded · 1',{exact:true}).waitFor();
+      await schedule.getByText('Passed initial checks',{exact:true}).waitFor();
+      await schedule.getByText('Recipient opted out',{exact:true}).waitFor();
       assert.equal(await schedule.getByRole('alert').count(),0);
-      const previews=await page.evaluate(()=>window.actions.filter(action=>action.name==='preview_feedback_timeline_summary'));
-      assert.deepEqual(previews.map(action=>action.args),[{p_organization_id:'org'},{p_organization_id:'org'}]);
+      const previews=await page.evaluate(()=>window.actions.filter(action=>action.name==='list_feedback_schedule'));
+      assert.deepEqual(previews.map(action=>action.args),[{p_organization_id:'org',p_offset:0},{p_organization_id:'org',p_offset:0}]);
       await timelinesTab.click();
       const milestones=page.getByRole('region',{name:'Project milestones'});
       await milestones.getByRole('button',{name:'Record today’s milestones',exact:true}).click();

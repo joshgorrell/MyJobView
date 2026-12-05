@@ -57,7 +57,7 @@ export default function FeedbackSchedule({ organizationId }: { organizationId: s
         <ul aria-label="Schedule results" className="divide-y divide-gray-700 text-sm text-gray-200">
           {preview.rows.slice(0, 50).map(row => <li key={row.event_id + ':' + row.step_number} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2">
             <span>{programs.find(([key]) => key === row.timeline_key)?.[1] ?? 'Feedback timeline'}</span>
-            <span>{row.template_key.replace(/^feedback_/, '').replaceAll('_', ' ')}</span>
+            <span>{row.template_key.replace(/^feedback_/, '').replace(/_/g, ' ')}</span>
             <time dateTime={row.due_at}>{new Date(row.due_at).toLocaleString()}</time>
             <span>{row.suppression_reason ? (previewReasons[row.suppression_reason] ?? 'Blocked by a safety check') : 'Passed initial checks'}</span>
           </li>)}

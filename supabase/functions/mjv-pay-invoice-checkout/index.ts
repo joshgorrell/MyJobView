@@ -1,0 +1,69 @@
+import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
+import { connectAccountFetch, mjvPaySandboxConfigured, requireConnectPaymentCapability } from '../_shared/mjv-pay-direct.mjs';
+import { executeSandboxCheckout } from '../_shared/stripe-sandbox-checkout.mjs';
+
+Deno.serve(async (request: Request) => {
+  const env = (name: string) => Deno.env.get(name);
+  const url = env('SUPABASE_URL');
+  const secret = env('MJV_PAY_STRIPE_SANDBOX_SECRET');
+  const service = env('SUPABASE_SERVICE_ROLE_KEY');
+  const anon = env('SUPABASE_ANON_KEY');
+  const origin = env('INVOICE_SANDBOX_PORTAL_ORIGIN');
+  const headers = {
+    'access-control-allow-origin': origin ?? 'null',
+    'access-control-allow-headers': 'authorization, apikey, x-client-info, content-type',
+    'access-control-allow-methods': 'POST, OPTIONS',
+    'cache-control': 'no-store',
+  };
+  const reply = (status: number, body: unknown) => Response.json(body, { status, headers });
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+  if (request.method !== 'POST') return reply(405, { error: 'method_not_allowed' });
+  if (!url || !secret || !service || !anon || !origin || !mjvPaySandboxConfigured(env)
+      || env('MJV_PAY_SANDBOX_CHECKOUT_ENABLED') !== 'true'
+      || !env('MJV_PAY_CONNECT_WEBHOOK_SECRET')?.startsWith('whsec_')) {
+    return reply(503, { error: 'sandbox_disabled' });
+  }
+  const requestOrigin = request.headers.get('origin');
+  if (requestOrigin && requestOrigin !== origin) return reply(403, { error: 'origin_mismatch' });
+  const bearer = request.headers.get('authorization');
+  if (!bearer?.startsWith('Bearer ')) return reply(401, { error: 'unauthorized' });
+
+  try {
+    const auth = createClient(url, anon, { auth: { persistSession: false } });
+    const { data: { user }, error: authError } = await auth.auth.getUser(bearer.slice(7));
+    if (authError || !user) return reply(401, { error: 'unauthorized' });
+
+    const db = createClient(url, service, { auth: { persistSession: false } });
+    const { data: profile, error: profileError } = await db.from('profiles')
+      .select('organization_id,contact_id,is_active').eq('id', user.id).maybeSingle();
+    if (profileError || !profile?.organization_id || !profile.contact_id || profile.is_active !== true) {
+      return reply(403, { error: 'customer_required' });
+    }
+    const { invoiceId, method } = await request.json();
+    if (typeof invoiceId !== 'string' || !['card', 'ach'].includes(method)) {
+      return reply(400, { error: 'invalid_request' });
+    }
+
+    const org = profile.organization_id;
+    const { data: attempt, error: reserveError } = await db.rpc('reserve_mjv_pay_invoice_checkout', {
+      p_org: org, p_invoice: invoiceId, p_contact: profile.contact_id, p_method: method,
+    });
+    if (reserveError || !attempt?.connect_direct) return reply(409, { error: 'checkout_unavailable' });
+
+    await requireConnectPaymentCapability({ secret, accountId: attempt.merchant_account_id, method });
+    if (attempt.state === 'open' && attempt.checkout_url) {
+      return reply(200, { url: attempt.checkout_url, attemptId: attempt.id });
+    }
+    const result = await executeSandboxCheckout({
+      attempt, secret, returnOrigin: origin, successUrl: origin + '/portal', cancelUrl: origin + '/portal',
+      fetcher: connectAccountFetch(attempt.merchant_account_id),
+    });
+    const { error: bindError } = await db.rpc('bind_sandbox_checkout_session', {
+      p_org: org, p_attempt: attempt.id, p_session: result.sessionId, p_url: result.url,
+    });
+    if (bindError) return reply(409, { error: 'checkout_unavailable' });
+    return reply(200, { url: result.url, attemptId: attempt.id });
+  } catch {
+    return reply(409, { error: 'checkout_unavailable' });
+  }
+});

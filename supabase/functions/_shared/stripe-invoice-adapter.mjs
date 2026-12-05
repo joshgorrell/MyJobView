@@ -1,13 +1,13 @@
 // Read-only merchant verification and checkout request construction. No network charge path.
-export async function verifyStripeMerchant({secret,environment,expectedMerchantAccountId,fetcher=fetch}) {
+export async function verifyStripeMerchant({secret,environment,expectedMerchantAccountId,allowInactive=false,fetcher=fetch}) {
  const prefix=environment==='sandbox'?'sk_test_':environment==='production'?'sk_live_':null;
  if (!prefix || typeof secret!=='string' || !secret.startsWith(prefix)) throw new Error('Stripe credential environment mismatch');
  const response=await fetcher('https://api.stripe.com/v1/account',{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
  if (!response.ok) throw new Error('Stripe merchant verification failed');
  const account=await response.json();
- if (!account || typeof account.id !== 'string' || !/^acct_[A-Za-z0-9]+$/.test(account.id)||account.charges_enabled!==true) throw new Error('Stripe merchant not charge enabled');
+ if (!account || typeof account.id !== 'string' || !/^acct_[A-Za-z0-9]+$/.test(account.id)||(!allowInactive&&account.charges_enabled!==true)) throw new Error('Stripe merchant not charge enabled');
  if (expectedMerchantAccountId !== undefined && account.id !== expectedMerchantAccountId) throw new Error('Stripe merchant account mismatch');
- return {merchantAccountId:account.id,environment,chargesEnabled:true,payoutsEnabled:account.payouts_enabled===true,cardCapabilityActive:account.capabilities?.card_payments==='active'};
+ return {merchantAccountId:account.id,environment,chargesEnabled:account.charges_enabled===true,payoutsEnabled:account.payouts_enabled===true,cardCapabilityActive:account.capabilities?.card_payments==='active'};
 }
 export function buildStripeInvoiceCheckout({invoiceId,organizationId,amountCents,currency,attemptId,successUrl,cancelUrl,returnOrigin,method}) {
  if (![invoiceId,organizationId,attemptId].every(v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(v)) || !Number.isSafeInteger(amountCents)||amountCents<=0||currency!=='usd'||!['card','ach'].includes(method)) throw new Error('Invalid invoice checkout');

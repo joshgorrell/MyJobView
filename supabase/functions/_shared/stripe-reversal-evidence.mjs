@@ -1,8 +1,8 @@
 import {verifyStripeMerchant} from './stripe-invoice-adapter.mjs';
 // Read-only evidence for reconciliation; never initiates refunds or changes ledger balances.
-export async function retrieveStripeRefundEvidence({payment,refundId,secret,fetcher=fetch}){
+export async function retrieveStripeRefundEvidence({payment,refundId,secret,allowInactive=false,fetcher=fetch}){
  if(payment.provider_environment!=='sandbox'||payment.payment_processor!=='stripe'||!/^re_[A-Za-z0-9]+$/.test(refundId)||!/^pi_[A-Za-z0-9]+$/.test(payment.stripe_payment_intent_id))throw Error('Invalid refund reference');
- await verifyStripeMerchant({secret,environment:'sandbox',expectedMerchantAccountId:payment.provider_merchant_account_id,fetcher});
+ await verifyStripeMerchant({secret,environment:'sandbox',expectedMerchantAccountId:payment.provider_merchant_account_id,allowInactive,fetcher});
  const response=await fetcher('https://api.stripe.com/v1/refunds/'+refundId,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
  if(!response.ok)throw Error('Refund unavailable');
  const r=await response.json();
