@@ -138,5 +138,86 @@ for (const [width,height] of [[390,844],[1366,768]]) {
   importResponse={data:{manufacturer_model_number:'AI-100',sales_description:'Imported customer description',purchase_description:'Imported technical description',cost:400,list_price:699}};
 }
 await productContext.close();
+
+const packageContext = await browser.newContext();
+const packagePage = await packageContext.newPage();
+const packageUrl = 'http://127.0.0.1:5173/tests/catalog/product-dialog.html?edit-package';
+const wire = {id:'wire-fixture', manufacturer_model_number:'CAT6 fixture', our_price:0.38, cost:0.18};
+const laborPhase = {id:'labor-fixture', name:'Trim', default_price:125};
+const originalPackage = {id:'package-fixture', package_name:'Wire run fixture', package_price:63, is_active:true};
+const originalLine = {
+  product_id:wire.id, quantity:100, include_labor:true, product:wire,
+  package_unit_price:0.38, package_labor_phase_id:laborPhase.id,
+  package_labor_hours:0.2, package_labor_rate:125, package_labor_per_line:true,
+};
+let packageHeader;
+let packageLine;
+let saves;
+let directWrites;
+await packageContext.route('https://security-test.supabase.co/**', async route => {
+  const request = route.request();
+  const {pathname} = new URL(request.url());
+  if (pathname.endsWith('/rpc/save_product_package')) {
+    const args = request.postDataJSON();
+    saves.push(args);
+    if (saves.length === 1) {
+      return route.fulfill({status:409, json:{code:'23503', message:'Rejected package line'}});
+    }
+    packageHeader = {...packageHeader, ...args.p_package};
+    packageLine = {...packageLine, ...args.p_items[0]};
+    return route.fulfill({json:packageHeader.id});
+  }
+  if (pathname.endsWith('/product_packages') || pathname.endsWith('/product_package_items')) {
+    if (request.method() !== 'GET') {
+      directWrites.push(request.method());
+      return route.fulfill({status:405, json:{message:'Package writes must use the RPC'}});
+    }
+    return route.fulfill({json:pathname.endsWith('/product_packages') ? packageHeader : [packageLine]});
+  }
+  if (pathname.endsWith('/products')) return route.fulfill({json:[wire]});
+  if (pathname.endsWith('/labor_phases')) return route.fulfill({json:[laborPhase]});
+  return route.fulfill({json:[]});
+});
+
+for (const [width,height] of [[390,844],[1366,768]]) {
+  packageHeader = {...originalPackage};
+  packageLine = {...originalLine};
+  saves = [];
+  directWrites = [];
+  await packagePage.setViewportSize({width,height});
+  await packagePage.goto(packageUrl);
+
+  const hours = packagePage.getByRole('textbox',{name:'Labor Hours:'});
+  const save = packagePage.getByRole('button',{name:'Save Package',exact:true});
+  await hours.fill('.33');
+  assert.equal(await packagePage.getByRole('combobox',{name:'Apply labor'}).inputValue(),'line');
+  await packagePage.getByText('$79.25',{exact:true}).first().waitFor();
+  await save.click();
+  await packagePage.getByText('Failed to save package',{exact:true}).waitFor();
+  assert.equal(await hours.inputValue(),'0.33','Failed save keeps entered hours');
+  assert.equal(saves.length,1);
+  assert.equal(packageLine.package_labor_hours,0.2,'Rejected save leaves the stored fixture unchanged');
+
+  await save.click();
+  await packagePage.waitForFunction(() => document.title === 'Package saved');
+  assert.equal(saves.length,2,'Each save attempt issues one RPC');
+  assert.deepEqual(directWrites,[]);
+  const [attempt] = saves;
+  assert.deepEqual(saves[1],attempt,'Retry preserves the complete save request');
+  assert.equal(attempt.p_package_id,'package-fixture');
+  assert.equal(attempt.p_package.package_price,79.25);
+  assert.deepEqual(attempt.p_items,[{
+    product_id:wire.id, quantity:100, include_labor:true, package_unit_price:0.38,
+    package_labor_phase_id:laborPhase.id, package_labor_hours:0.33,
+    package_labor_per_line:true, package_labor_rate:125,
+  }]);
+
+  await packagePage.reload();
+  await hours.waitFor();
+  assert.equal(await hours.inputValue(),'0.33','Saved fractional hours reload from the package');
+  await packagePage.getByText('$79.25',{exact:true}).first().waitFor();
+}
+await packageContext.close();
+
 } finally { await browser.close(); server.kill(); }
 console.log('Product detail and form checks passed at phone, tablet and desktop widths.');
