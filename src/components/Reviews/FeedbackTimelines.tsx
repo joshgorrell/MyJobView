@@ -13,6 +13,13 @@ const programs = [
 ] as const;
 type Step = { delay_days: number; template_key: string };
 type Draft = { timeline_key: string; steps: Step[] };
+type MilestoneBatch = {
+  run_date: string;
+  projects_examined: number;
+  test_tune_recorded: number;
+  annual_check_in_recorded: number;
+  next_after: string | null;
+};
 type PreviewRow = { timeline_key: string; suppression_reason: string | null; step_count: number };
 type Preview = { status: 'loading' | 'error' } | { status: 'ready'; rows: PreviewRow[] };
 const previewReasons: Record<string, string> = {
@@ -38,6 +45,9 @@ const previewReasons: Record<string, string> = {
 
 export default function FeedbackTimelines({ organizationId }: { organizationId: string }) {
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [milestoneRun, setMilestoneRun] = useState<MilestoneBatch | null>(null);
+  const [checkingMilestones, setCheckingMilestones] = useState(false);
+  const [milestoneError, setMilestoneError] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<{id:string;source_id:string;recipient:string;subject:string;sent_at:string}[]>([]);
   const [historyState, setHistoryState] = useState<'loading'|'ready'|'error'>('loading');
@@ -65,6 +75,8 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
     let current = true;
     setReady(false);
     setPreview(null);
+    setMilestoneRun(null);
+    setMilestoneError('');
     setMessage('');
     setDrafts({});
     setTemplates([]);
@@ -91,7 +103,7 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
     setError('');
   };
   const save = async (key: string) => {
-    if (!ready || saving || preview?.status === 'loading') return;
+    if (!ready || saving || checkingMilestones || preview?.status === 'loading') return;
     const steps = drafts[key] || [];
     if (steps.length > 12 || steps.some((step, i) => !Number.isInteger(step.delay_days) || step.delay_days < 0 || step.delay_days > 365 || (i > 0 && step.delay_days <= steps[i - 1].delay_days) || (!templates.includes(step.template_key) || step.template_key !== 'feedback_' + key))) {
       setError('Use increasing whole-number days from 0 to 365 and an available active email template for every step.');
@@ -111,7 +123,7 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
     finally { setSaving(false); }
   };
   const runPreview = async () => {
-    if (saving || preview?.status === 'loading') return;
+    if (saving || checkingMilestones || preview?.status === 'loading') return;
     setPreview({ status: 'loading' });
     try {
       const result = await supabase.rpc('preview_feedback_timeline_summary', { p_organization_id: organizationId });
@@ -122,12 +134,44 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
     }
   };
 
+  const recordMilestones = async () => {
+    if (!ready || saving || checkingMilestones || preview?.status === 'loading') return;
+    const previous = milestoneRun?.next_after ? milestoneRun : null;
+    setCheckingMilestones(true);
+    setMilestoneError('');
+    try {
+      const result = await supabase.rpc('record_today_feedback_project_milestones', {
+        p_organization_id: organizationId,
+        p_after: previous?.next_after ?? null,
+        p_run_date: previous?.run_date ?? null,
+      });
+      if (result.error?.code === '22023') {
+        setMilestoneRun(null);
+        setMilestoneError('The date changed. Start a new milestone check.');
+        return;
+      }
+      const batch = result.data?.[0] as MilestoneBatch | undefined;
+      if (result.error || !batch) throw result.error ?? new Error('Missing milestone result');
+      setMilestoneRun({
+        ...batch,
+        projects_examined: (previous?.projects_examined ?? 0) + batch.projects_examined,
+        test_tune_recorded: (previous?.test_tune_recorded ?? 0) + batch.test_tune_recorded,
+        annual_check_in_recorded: (previous?.annual_check_in_recorded ?? 0) + batch.annual_check_in_recorded,
+      });
+      if (batch.test_tune_recorded || batch.annual_check_in_recorded) setPreview(null);
+    } catch {
+      setMilestoneError('Unable to record this batch. Try again.');
+    } finally {
+      setCheckingMilestones(false);
+    }
+  };
+
   return <section aria-label="Feedback timelines" className="space-y-4">
     <div><h2 className="text-lg font-semibold text-white">Timelines</h2><p className="text-sm text-gray-300">Draft configuration only. Saving does not change existing automations, enroll customers or send emails. Select the dedicated active feedback template. If none is available, leave the draft empty until the template is configured.</p></div>
     <section aria-label="Timeline dry run" className="space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-white">Timeline dry run</h3>
-        <button type="button" onClick={() => void runPreview()} disabled={!ready || saving || preview?.status === 'loading'}
+        <button type="button" onClick={() => void runPreview()} disabled={!ready || saving || checkingMilestones || preview?.status === 'loading'}
           className="min-h-11 rounded border border-gray-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
           {preview?.status === 'loading' ? 'Running preview…' : 'Run preview'}
         </button>
@@ -143,6 +187,19 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
           </li>)}
         </ul>
       )}
+      <div className="space-y-2 border-t border-gray-700 pt-3">
+        <p className="text-sm text-gray-300">Record Test &amp; Tune and Annual Check-In milestones due today (UTC) for this preview.</p>
+        <button type="button" onClick={() => void recordMilestones()}
+          disabled={!ready || saving || checkingMilestones || preview?.status === 'loading'}
+          className="min-h-11 rounded border border-gray-600 px-3 text-sm font-semibold text-white disabled:opacity-50">
+          {checkingMilestones ? 'Checking projects…' : milestoneRun?.next_after ? 'Continue checking projects' : 'Record today’s milestones'}
+        </button>
+        {milestoneError && <p role="alert" className="text-amber-300">{milestoneError}</p>}
+        {milestoneRun && <p role="status" className="text-sm text-gray-200">
+          {milestoneRun.projects_examined} projects checked · {milestoneRun.test_tune_recorded} Test &amp; Tune · {milestoneRun.annual_check_in_recorded} Annual Check-In
+          {milestoneRun.next_after ? ' · More projects to check' : ' · Complete'}
+        </p>}
+      </div>
     </section>
     <div className="rounded-xl border border-gray-700 bg-gray-800 p-4">
       <button type="button" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(v=>!v)} className="min-h-11 font-semibold text-white">{historyOpen?'Hide':'Show'} sent email history</button>
@@ -156,7 +213,7 @@ export default function FeedbackTimelines({ organizationId }: { organizationId: 
       const steps = drafts[key] || [];
       const compatibleTemplates = templates.filter(template => template === 'feedback_' + key);
       const defaultTemplate = compatibleTemplates[0];
-      return <fieldset key={key} disabled={saving || preview?.status === 'loading'} className="min-w-0 space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
+      return <fieldset key={key} disabled={saving || checkingMilestones || preview?.status === 'loading'} className="min-w-0 space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
         <legend className="px-1 font-semibold text-white">{label}</legend>
         {!defaultTemplate && <p className="text-sm text-gray-400">Activate this timeline’s dedicated template before adding steps.</p>}
         {!steps.length && defaultTemplate && <p className="text-sm text-gray-400">No draft steps configured.</p>}
