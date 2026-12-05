@@ -945,3 +945,73 @@ console.log(
  assert.equal(await previewLedgerCount(),beforeInspection+1,'Manual recording never creates deliveries');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
+
+const repairedDraftDb = new PGlite();
+try {
+  await repairedDraftDb.exec(`
+    CREATE ROLE anon; CREATE ROLE authenticated;
+    CREATE SCHEMA auth;
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$
+      SELECT nullif(current_setting('test.uid', true), '')::uuid
+    $$;
+    GRANT USAGE ON SCHEMA auth TO authenticated;
+    CREATE TABLE public.profiles(id uuid PRIMARY KEY, organization_id uuid, role text);
+    GRANT SELECT ON public.profiles TO authenticated;
+    CREATE TABLE public.email_templates(organization_id uuid, template_type text, is_active boolean);
+    CREATE TABLE public.feedback_timeline_events(timeline_key text);
+    INSERT INTO public.profiles VALUES
+      ('${id(10)}','${id(1)}','admin'), ('${id(11)}','${id(1)}','sales'), ('${id(20)}','${id(2)}','admin');
+    INSERT INTO public.email_templates VALUES
+      ('${id(1)}','feedback_service_completion',true), ('${id(1)}','legacy_security',true),
+      ('${id(2)}','feedback_service_completion',true);
+  `);
+  const paths = [
+    '20261127180000_feedback_timeline_draft_settings.sql',
+    '20261128013000_feedback_timeline_validate_draft_steps.sql',
+    '20261128134500_feedback_draft_template_scope.sql',
+    '20261128144000_feedback_remove_security_onboarding.sql',
+    '20261128154000_feedback_template_contract.sql',
+  ];
+  const scripts = await Promise.all(paths.map(path=>readFile(new URL('../../supabase/migrations/'+path, import.meta.url),'utf8')));
+  for (const sql of scripts.slice(0,3)) await repairedDraftDb.exec(sql);
+  await repairedDraftDb.exec(`
+    INSERT INTO public.feedback_timeline_drafts(organization_id,timeline_key,steps) VALUES
+      ('${id(1)}','service_completion','[{"delay_days":2,"template_key":"feedback_service_completion"}]'),
+      ('${id(1)}','security_onboarding','[{"delay_days":1,"template_key":"legacy_security"}]'),
+      ('${id(2)}','service_completion','[{"delay_days":3,"template_key":"feedback_service_completion"}]');
+  `);
+  for (const sql of scripts.slice(3)) await repairedDraftDb.exec(sql);
+
+  // The production draft repair used a singular constraint name.
+  await repairedDraftDb.exec(`
+    ALTER TABLE public.feedback_timeline_drafts
+    RENAME CONSTRAINT feedback_drafts_no_security_onboarding TO feedback_draft_no_security_onboarding;
+  `);
+  const rows = () => repairedDraftDb.query(
+    'SELECT * FROM public.feedback_timeline_drafts ORDER BY organization_id,timeline_key',
+  );
+  const before = (await rows()).rows;
+  for (const sql of scripts) await repairedDraftDb.exec(sql);
+  assert.deepEqual((await rows()).rows,before,'Replay preserves existing and retired drafts');
+  const [constraint] = (await repairedDraftDb.query(`
+    SELECT count(*)::integer AS count FROM pg_constraint
+    WHERE conrelid='public.feedback_timeline_drafts'::regclass
+      AND conname IN ('feedback_draft_no_security_onboarding','feedback_drafts_no_security_onboarding')
+  `)).rows;
+  assert.equal(constraint.count,1,'Replay does not duplicate the existing security-onboarding restriction');
+
+  await repairedDraftDb.exec(`SET test.uid='${id(10)}'; SET ROLE authenticated`);
+  assert.deepEqual((await rows()).rows.map(row=>row.organization_id),[id(1),id(1)]);
+  await assert.rejects(repairedDraftDb.query(`
+    UPDATE public.feedback_timeline_drafts
+    SET steps='[{"delay_days":2,"template_key":"legacy_security"}]' WHERE timeline_key='service_completion'
+  `), /Choose a dedicated template/);
+  await assert.rejects(repairedDraftDb.query(`
+    UPDATE public.feedback_timeline_drafts SET steps='[]' WHERE timeline_key='security_onboarding'
+  `));
+  await repairedDraftDb.exec(`RESET ROLE; SET test.uid='${id(11)}'; SET ROLE authenticated`);
+  assert.deepEqual((await rows()).rows,[],'Staff cannot read dealer timeline drafts');
+  console.log('Feedback draft migration replay preserves data and validation.');
+} finally {
+  await repairedDraftDb.close();
+}
