@@ -43,7 +43,13 @@ export const supabase={from(table){
    }
    return Promise.resolve({data,error:null}).then(resolve,reject);
   }};return q;
-},rpc:async(name,args)=>{if(name==='get_all_punchlist_customers')return {data:[{contact_id:'vip1',contact_name:'VIP Fixture Customer',contact_email:'vip@example.test',access_type:'vip_membership',status:'active',grant_id:null},
+},rpc:async(name,args)=>{if(name==='set_punchlist_access_suspension'){
+ window.calls.push([name,args]);
+ const expected=args.p_status==='active'?'suspended':'active';
+ if(window.grantStatus!==expected)return {data:null,error:{code:'P0001',message:'Access could not be updated'}};
+ window.grantStatus=args.p_status;
+ return {data:args.p_status,error:null};
+ }if(name==='get_all_punchlist_customers')return {data:[{contact_id:'vip1',contact_name:'VIP Fixture Customer',contact_email:'vip@example.test',access_type:'vip_membership',status:'active',grant_id:null},
  ...(!window.removeGrant?[{contact_id:'c1',contact_name:'Active Fixture Customer',access_type:'test_and_tune',status:'expired',grant_id:'grant1',days_remaining:0}]:[])],error:null};if(name==='get_test_tune_workspace')return {data:JSON.parse(JSON.stringify(projects)),error:null};window.calls.push([name,args]);if(name==='request_project_punchlist_visit'){for(const p of projects)for(const t of p.tasks)if(args.p_task_ids.includes(t.id))t.request_id='req1';localStorage.setItem('test-projects',JSON.stringify(projects));return {data:'req1',error:null};}return {data:null,error:null};},channel:()=>({on(){return this;},subscribe(){return this;}}),removeChannel(){}};`;
 const source=`import React from 'react';import{createRoot}from'react-dom/client';import{PunchlistAdminDashboard}from'./src/components/Production/PunchlistAdminDashboard';import{PunchlistInviteManager as Customers}from'./src/components/Production/PunchlistInviteManager.tsx';createRoot(document.getElementById('root')).render(<main className="p-2">{location.pathname==='/customers'?<Customers/>:<PunchlistAdminDashboard/>}</main>);`;
 let browser;
@@ -178,6 +184,26 @@ assert.deepEqual(await page.evaluate(()=>window.deleteCalls),[
   {table:'punchlist_access_grants',filters:{organization_id:'org',id:'grant1'}},
   {table:'punchlist_access_grants',filters:{organization_id:'org',id:'grant1'}},
 ],'Only the confirmed dealer grant was targeted; no task deletion was attempted');
+await page.clock.setFixedTime(new Date('2027-01-01T23:59:00Z'));
+await page.goto('http://127.0.0.1:'+server.address().port+'/customers');
+await summaryCard.click();
+await details.getByRole('button',{name:'Suspend Access'}).click();
+const suspend=page.getByRole('dialog',{name:'Suspend Access',exact:true});
+await page.evaluate(()=>{window.grantStatus='suspended';});
+await suspend.getByRole('button',{name:'Suspend Access',exact:true}).click();
+await suspend.waitFor({state:'hidden'});
+await page.waitForFunction(()=>window.toastErrors.some(message=>message.includes('could not be updated')));
+assert.equal(await page.evaluate(()=>window.grantStatus),'suspended','A stale suspend cannot restore access');
+await summaryCard.click();
+await details.getByRole('button',{name:'Resume Access'}).click();
+const restore=page.getByRole('dialog',{name:'Restore Access',exact:true});
+await restore.getByRole('button',{name:'Restore Access',exact:true}).click();
+await restore.waitFor({state:'hidden'});
+assert.equal(await page.evaluate(()=>window.grantStatus),'active');
+assert.deepEqual(await page.evaluate(()=>window.calls.filter(([name])=>name==='set_punchlist_access_suspension')),[
+ ['set_punchlist_access_suspension',{p_access_grant_id:'grant1',p_status:'suspended'}],
+ ['set_punchlist_access_suspension',{p_access_grant_id:'grant1',p_status:'active'}],
+]);
 assert.deepEqual(errors,[]);
 console.log('PASS: phone/desktop layout, exact grouped handoff, expired/project guards, persisted reload, history, missing context and browser back.');
 }finally{await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}
