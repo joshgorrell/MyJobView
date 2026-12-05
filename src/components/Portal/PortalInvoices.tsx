@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { ArrowLeft, CreditCard, CheckCircle, AlertCircle, Clock, RefreshCw, Calendar, Info, XCircle, Phone, Mail, FileText, History, RotateCcw, Printer } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
+import { MjvPayCheckout } from './MjvPayCheckout';
 import { InvoiceDetailModal } from '../Invoices/InvoiceDetailModal';
 import { buildPortalInvoicePrintHTML, openInvoicePrint, type PrintableCompanyInfo } from '../../lib/portalInvoicePrint';
 
@@ -57,6 +58,9 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
   const [viewMode, setViewMode] = useState<ViewMode>('outstanding');
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [selectedSubscription, setSelectedSubscription] = useState<RecurringSubscription | null>(null);
+  const mjvPaySandbox = import.meta.env.VITE_MJV_PAY_PORTAL_SANDBOX === 'true';
+  const [mjvPayInvoiceId, setMjvPayInvoiceId] = useState<string | null>(null);
+  const [checkoutReturned] = useState(() => mjvPaySandbox && new URLSearchParams(window.location.search).get('mjvPayCheckout') === 'returned');
   const [paymentUnavailableInvoice, setPaymentUnavailableInvoice] = useState<Invoice | null>(null);
   const [companyContact, setCompanyContact] = useState<{ phone?: string; email?: string } | null>(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -215,6 +219,10 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
 
   async function handlePayment(invoice: Invoice) {
     if (invoice.security_billing_cycle_id || invoice.amount_due <= 0 || ['paid','void','draft'].includes(invoice.status)) return;
+    if (mjvPaySandbox && !invoice.qbo_payment_url?.trim()) {
+      setMjvPayInvoiceId(invoice.id);
+      return;
+    }
     try {
       if (!invoice.qbo_invoice_id) {
         setPaymentUnavailableInvoice(invoice);
@@ -428,6 +436,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
 
   const mainContent = (
     <>
+      {checkoutReturned && <p role="status" className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">Your invoice balance will update after Stripe confirms the sandbox payment.</p>}
         <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Invoice balance summary">
           {[
             { label: 'Outstanding balance', cents: outstandingCents, color: 'text-gray-900' },
@@ -1054,6 +1063,8 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
       )}
 
       {/* Payment Unavailable Modal */}
+      {mjvPayInvoiceId && <MjvPayCheckout key={mjvPayInvoiceId} invoiceId={mjvPayInvoiceId} onClose={() => setMjvPayInvoiceId(null)} />}
+
       {paymentUnavailableInvoice && (
         <div className="fixed inset-0 bg-black/75 flex items-end sm:items-center justify-center sm:p-4 z-50">
           <div className="bg-white rounded-t-2xl sm:rounded-xl shadow-2xl w-full sm:max-w-sm p-5 sm:p-6">

@@ -22,13 +22,13 @@ export function mjvPaySandboxConfigured(env) {
     && /^sk_test_[A-Za-z0-9_]+$/.test(env('MJV_PAY_STRIPE_SANDBOX_SECRET')));
 }
 
-export async function requireConnectPaymentCapability({ secret, accountId, method, fetcher = fetch }) {
+export async function readConnectPaymentMethods({ secret, accountId, fetcher = fetch }) {
   const state = await readConnectAccount({ secret, accountId, fetcher });
   if (!state.details_submitted || !state.charges_enabled || !state.payouts_enabled || !state.card_active
-      || state.requirements_due || state.verification_pending || state.restricted
-      || !['card', 'ach'].includes(method) || (method === 'ach' && !state.ach_active)) {
+      || state.requirements_due || state.verification_pending || state.restricted) {
     throw Error('Connect payment capability unavailable');
   }
+  return state.ach_active ? ['card', 'ach'] : ['card'];
 }
 
 export async function authenticateConnectEvent(request, secret, now = Date.now()) {
