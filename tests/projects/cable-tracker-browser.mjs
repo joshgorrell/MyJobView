@@ -38,7 +38,12 @@ try{
  assert.equal(await techNote.inputValue(),'Touchscreen');
  await techNote.fill('Field verified');await techNote.press('Enter');
  await page.waitForFunction(()=>window.saved.some(s=>s.p_note==='Field verified'));
+ const technicianSave=await page.evaluate(()=>window.saved.find(s=>s.p_note==='Field verified'));
+ assert.equal(technicianSave.p_proposal_id,'p1','Technician updates the source proposal');
+ assert.equal(technicianSave.p_source_key,'l1');
+ assert.equal(technicianSave.p_ordinal,1);
  await page.waitForFunction(()=>!document.querySelector('input[aria-label="Note for DATA-001"]').disabled);
+ assert.equal(await page.getByRole('textbox',{name:'Note for DATA-002'}).inputValue(),'','Neighboring cable note is unchanged');
  await page.evaluate(()=>{window.printed='';window.open=()=>({opener:null,document:{open(){},write(html){window.printed=html},close(){}},focus(){},print(){}})});
  await page.getByRole('button',{name:'Print Pre-Wire Sheet'}).click();
  assert.ok((await page.evaluate(()=>window.printed)).includes('Field verified'),'Printed sheet includes technician note');
