@@ -7,20 +7,32 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const directory=await mkdtemp(join(tmpdir(),'punchlist-dashboard-'));
 const fixture=`import React from 'react';
-window.calls=[];
+window.calls=[];window.deleteCalls=[];window.toastErrors=[];window.blockGrantRemoval=false;
 window.grantStatus='active';window.grantChecks=0;window.fullGrantLoads=0;window.removeGrant=false;
 const initial=[{id:'p1',contact_id:'c1',customer:'Alpha',name:'Living room',number:'P1',can_submit:true,end_date:'2026-12-01',tasks:['a','b','c','d','e'].map(id=>({id,title:id,customer_description:'Adjustment '+id,visibility:'customer_visible',status:'open',request_id:null}))},{id:'p2',contact_id:'c1',customer:'Alpha',name:'Other project',can_submit:true,tasks:[{id:'other',title:'Other project',visibility:'internal',status:'open',request_id:null}]},{id:'p3',contact_id:'c2',customer:'Expired',name:'Old project',can_submit:false,tasks:[{id:'expired',title:'Expired adjustment',status:'open',request_id:null}]}];
 const projects=JSON.parse(localStorage.getItem('test-projects')||JSON.stringify(initial));
 export const useAuth=()=>({profile:{id:'admin',organization_id:'org'}});
-export const useToast=()=>({error(){}});
+export const useToast=()=>({error(message){window.toastErrors.push(message)}});
 export const useDepartments=()=>({hasModuleAccess:()=>true});
 export const markPunchlistSeen=()=>{};
 export const PunchlistInviteManager=()=>null;\nexport const SupportPhotos=()=>null;
 export const supabase={from(table){
  let selection='';
+ let deleting=false;
  const filters={};
  const q={select(columns){selection=columns;return q},eq(key,value){filters[key]=value;return q},order(){return q},
+  delete(){deleting=true;return q},
+  maybeSingle(){
+   if(!deleting)return Promise.resolve({data:{contact_id:'c1'},error:null});
+   window.deleteCalls.push({table,filters:{...filters}});
+   if(table!=='punchlist_access_grants'||window.blockGrantRemoval||filters.id!=='grant1'||filters.organization_id!=='org'){
+    return Promise.resolve({data:null,error:null});
+   }
+   window.removeGrant=true;
+   return Promise.resolve({data:{id:'grant1'},error:null});
+  },
   then(resolve,reject){
+   if(deleting)window.deleteCalls.push({table,filters:{...filters}});
    let data=[];
    if(table==='punchlist_access_grants'){
     if(selection.startsWith('id,status'))window.grantChecks++;
@@ -147,6 +159,25 @@ await page.evaluate(()=>{
 });
 await details.waitFor({state:'hidden'});
 assert.equal(await summaryCard.count(),0,'A removed grant cannot leave a stale detail panel open');
+await page.goto('http://127.0.0.1:'+server.address().port+'/customers');
+await accessType.selectOption('test_and_tune');
+await summaryCard.click();
+await details.getByRole('button',{name:'Remove Access',exact:true}).click();
+const removeDialog=page.getByRole('dialog',{name:'Remove Access Grant'});
+await removeDialog.getByText('Punchlist tasks and project history will be kept.',{exact:true}).waitFor();
+await page.evaluate(()=>window.blockGrantRemoval=true);
+await removeDialog.getByRole('button',{name:'Remove Access',exact:true}).click();
+await page.waitForFunction(()=>window.toastErrors.some(message=>message.includes('could not be removed')));
+assert.equal(await removeDialog.isVisible(),true,'A blocked deletion can be retried');
+assert.equal(await summaryCard.count(),1,'A blocked deletion does not clear the customer');
+await page.evaluate(()=>window.blockGrantRemoval=false);
+await removeDialog.getByRole('button',{name:'Remove Access',exact:true}).click();
+await removeDialog.waitFor({state:'hidden'});
+await summaryCard.waitFor({state:'hidden'});
+assert.deepEqual(await page.evaluate(()=>window.deleteCalls),[
+  {table:'punchlist_access_grants',filters:{organization_id:'org',id:'grant1'}},
+  {table:'punchlist_access_grants',filters:{organization_id:'org',id:'grant1'}},
+],'Only the confirmed dealer grant was targeted; no task deletion was attempted');
 assert.deepEqual(errors,[]);
 console.log('PASS: phone/desktop layout, exact grouped handoff, expired/project guards, persisted reload, history, missing context and browser back.');
 }finally{await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}
