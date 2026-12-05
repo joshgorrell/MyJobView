@@ -95,4 +95,45 @@ await db.exec(`RESET ROLE; UPDATE service_requests SET status='cancelled' WHERE 
 rows=await query(`SELECT status,requested_at FROM punchlist_tasks WHERE id='${id(109)}'`);
 assert.equal(rows[0].status,'draft'); assert.equal(rows[0].requested_at,null,'Whole-request cancellation clears timestamp');
 console.log('Punchlist: selection, retry, ownership, grouped cancellation/deletion/completion, reopen, notifications and work-order preservation passed.');
+
+await db.exec(`
+ RESET ROLE;
+ CREATE TABLE punchlist_access_grants(
+   id uuid PRIMARY KEY, organization_id uuid NOT NULL, status text NOT NULL,
+   expiration_date date, suspended_at timestamptz, suspended_by uuid, updated_at timestamptz
+ );
+ INSERT INTO punchlist_access_grants VALUES
+ ('${id(200)}','${id(1)}','active',CURRENT_DATE,NULL,NULL,NULL),
+ ('${id(201)}','${id(1)}','suspended',CURRENT_DATE-1,NULL,NULL,NULL),
+ ('${id(202)}','${id(1)}','pending',NULL,NULL,NULL,NULL),
+ ('${id(203)}','${id(2)}','active',NULL,NULL,NULL,NULL);
+ ALTER TABLE punchlist_access_grants ENABLE ROW LEVEL SECURITY;
+ GRANT SELECT, UPDATE ON punchlist_access_grants TO authenticated;
+ CREATE POLICY grant_test_read ON punchlist_access_grants FOR SELECT TO authenticated USING (true);
+ CREATE POLICY grant_test_manage ON punchlist_access_grants FOR UPDATE TO authenticated
+ USING ((auth.uid() = '${id(10)}' AND organization_id = '${id(1)}') OR
+        (auth.uid() = '${id(20)}' AND organization_id = '${id(2)}'));
+ `);
+await db.exec(await readFile(new URL('../../supabase/migrations/20261205191500_punchlist_explicit_access_suspension.sql',import.meta.url),'utf8'));
+const setGrantStatus=async (grant,status)=>(await db.query('SELECT public.set_punchlist_access_suspension($1,$2) AS status',[id(grant),status])).rows[0].status;
+const toggleGrant=async grant=>(await db.query('SELECT public.toggle_punchlist_access_suspension($1) AS status',[id(grant)])).rows[0].status;
+await as(null,{},'anon');
+await assert.rejects(setGrantStatus(200,'suspended'),/permission denied/);
+await assert.rejects(toggleGrant(200),/permission denied/);
+await as(11);
+await assert.rejects(setGrantStatus(200,'suspended'),/Access could not be updated/);
+await assert.rejects(toggleGrant(200),/Access could not be updated/);
+await as(10);
+await assert.rejects(setGrantStatus(203,'suspended'),/Access could not be updated/);
+await assert.rejects(toggleGrant(203),/Access could not be updated/);
+await assert.rejects(setGrantStatus(201,'active'),/Access could not be updated/);
+await assert.rejects(toggleGrant(201),/Access could not be updated/);
+await assert.rejects(setGrantStatus(202,'suspended'),/Access could not be updated/);
+await assert.rejects(setGrantStatus(200,'expired'),/Choose active or suspended access/);
+assert.equal(await setGrantStatus(200,'suspended'),'suspended','Access remains eligible to update through its expiration date');
+await assert.rejects(setGrantStatus(200,'suspended'),/Access could not be updated/);
+assert.equal((await query(`SELECT suspended_by FROM punchlist_access_grants WHERE id='${id(200)}'`))[0].suspended_by,id(10));
+assert.equal(await setGrantStatus(200,'active'),'active');
+assert.equal((await query(`SELECT suspended_by FROM punchlist_access_grants WHERE id='${id(200)}'`))[0].suspended_by,null);
+assert.equal(await toggleGrant(200),'suspended','Published clients retain an authorized transition');
 await db.close();

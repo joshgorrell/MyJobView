@@ -1040,15 +1040,20 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   }
 
   async function handleSuspendToggle() {
-    if (!suspendConfirm) return;
+    if (!suspendConfirm || actionInProgress) return;
     setActionInProgress(true);
     try {
-      const { error } = await supabase.rpc('toggle_punchlist_access_suspension', {
-        p_access_grant_id: suspendConfirm.grantId
+      const { error } = await supabase.rpc('set_punchlist_access_suspension', {
+        p_access_grant_id: suspendConfirm.grantId,
+        p_status: suspendConfirm.currentStatus === 'suspended' ? 'active' : 'suspended',
       });
+      if (error?.code === 'P0001') {
+        setSuspendConfirm(null);
+        void loadInvites();
+      }
       if (error) throw error;
       setSuspendConfirm(null);
-      loadInvites();
+      void loadInvites();
     } catch (error: any) {
       console.error('Error toggling suspension:', error);
       toast.error(error.message, 'Failed to update access');
@@ -2930,7 +2935,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       {/* Suspend Confirmation Modal */}
       {suspendConfirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl max-w-sm w-full p-6">
+          <div role="dialog" aria-modal="true" aria-labelledby="suspend-access-title"
+            className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl max-w-sm w-full p-6">
             <div className="flex items-start gap-3 mb-4">
               <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
                 suspendConfirm.currentStatus === 'suspended'
@@ -2943,13 +2949,13 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 }
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">
+                <h3 id="suspend-access-title" className="text-base font-semibold text-white">
                   {suspendConfirm.currentStatus === 'suspended' ? 'Restore Access' : 'Suspend Access'}
                 </h3>
                 <p className="text-sm text-gray-400 mt-1">
                   {suspendConfirm.currentStatus === 'suspended'
-                    ? `Restore portal access for ${suspendConfirm.contactName}? They will be able to log in immediately.`
-                    : `Suspend portal access for ${suspendConfirm.contactName}? They will be blocked from logging in immediately. No notification will be sent.`
+                    ? `Restore this access grant for ${suspendConfirm.contactName}?`
+                    : `Suspend this access grant for ${suspendConfirm.contactName}? No notification will be sent.`
                   }
                 </p>
               </div>
