@@ -11,6 +11,8 @@ import { deliverFailureNotification } from '../_shared/mjv-pay-failure-delivery.
 
 import { deliverCardUpdateNotification } from '../_shared/mjv-pay-card-update-delivery.mjs';
 
+import { drainNotificationQueue } from '../_shared/mjv-pay-notification-utils.mjs';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
@@ -58,11 +60,11 @@ Deno.serve(async (req: Request) => {
     if (mjvPaySandboxConfigured(env) && env('MJV_PAY_SANDBOX_FAILURE_NOTIFICATIONS_ENABLED') === 'true') {
       try {
         const queued = await supabase.rpc('queue_mjv_pay_failure_notifications',{p_limit:20});
-        failureNotifications = queued.error ? {status:'review_required'} : {status:'queued',count:queued.data,delivery:await deliverFailureNotification({db:supabase,env,sendEmail:sendSystemEmail})};
+        failureNotifications = queued.error ? {status:'review_required'} : {status:'queued',count:queued.data,delivery:await drainNotificationQueue(deliverFailureNotification,{db:supabase,env,sendEmail:sendSystemEmail})};
       } catch { failureNotifications = {status:'review_required'}; }
     }
     let cardUpdateDelivery: unknown;
-    try { cardUpdateDelivery=await deliverCardUpdateNotification({db:supabase,env,sendEmail:sendSystemEmail}); }
+    try { cardUpdateDelivery=await drainNotificationQueue(deliverCardUpdateNotification,{db:supabase,env,sendEmail:sendSystemEmail}); }
     catch { cardUpdateDelivery={status:'review_required'}; }
     console.log('Recurring billing scheduler completed:', result, paymentDispatch, paymentReconciliation);
 
