@@ -1,3 +1,4 @@
+import { verifyAdvanceReversal } from '../_shared/stripe-credit-reversal.mjs';
 import { settleStripeAdvanceEvent } from '../_shared/stripe-credit-checkout.mjs';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import { authenticateConnectEvent, connectAccountFetch, mjvPaySandboxConfigured } from '../_shared/mjv-pay-direct.mjs';
@@ -29,13 +30,29 @@ Deno.serve(async (request: Request) => {
     && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event.data.object.metadata?.attempt_id ?? '')
     && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event.data.object.metadata?.authorization_id ?? '');
   const advanceSuccess = event.type === 'payment_intent.succeeded' && Boolean(event.data?.object?.metadata?.credit_checkout_attempt_id);
-  if (!normalized && !recurringSuccess && !advanceSuccess) return reply(204);
+  const advanceReversal = ['refund.created','refund.updated','charge.dispute.closed'].includes(event.type) && Boolean(event.data?.object?.payment_intent);
+  if (!normalized && !recurringSuccess && !advanceSuccess && !advanceReversal) return reply(204);
 
   const db = createClient(url, service, { auth: { persistSession: false } });
   const { data: binding, error } = await db.from('mjv_pay_connect_accounts').select('organization_id')
     .eq('stripe_account_id', event.account).eq('environment', 'sandbox').maybeSingle();
   if (error) return reply(503);
   if (!binding) return reply(204);
+  if (advanceReversal && env('MJV_PAY_SANDBOX_CREDIT_ADVANCE_ENABLED') === 'true') {
+    const obj=event.data.object;
+    const {data:receipt,error}=await db.from('customer_credit_electronic_receipts').select('*').eq('organization_id',binding.organization_id).eq('processor','stripe').eq('environment','sandbox').eq('account_ref',event.account).eq('payment_ref',obj.payment_intent).maybeSingle();
+    if(error)return reply(503);
+    if(receipt){
+      const kind=event.type==='charge.dispute.closed'?'ach_return':'refund';
+      if(obj.status!==(kind==='refund'?'succeeded':'lost'))return reply(204);
+      try{
+        const args=await verifyAdvanceReversal({receipt,kind,reference:obj.id,secret,fetcher:connectAccountFetch(event.account)});
+        const {error}=await db.rpc('reconcile_sandbox_credit_reversal',args);
+        if(error)throw error;
+        return reply(204);
+      }catch{return reply(503);}
+    }
+  }
   if (advanceSuccess) {
     if (env('MJV_PAY_SANDBOX_CREDIT_ADVANCE_ENABLED') !== 'true') return reply(503);
     try {
