@@ -80,7 +80,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       CREATE TABLE company_settings(organization_id uuid, cc_convenience_fee_enabled boolean DEFAULT false, portal_invoices_enabled boolean DEFAULT true);
       CREATE TABLE contacts(id uuid PRIMARY KEY, organization_id uuid);
       CREATE TABLE invoices(id uuid PRIMARY KEY, organization_id uuid, contact_id uuid, status text, amount_due numeric,
-        portal_visible boolean DEFAULT true, security_billing_cycle_id uuid, qbo_payment_url text, source_type text, invoice_type text);
+        portal_visible boolean DEFAULT true, security_billing_cycle_id uuid, qbo_payment_url text, source_type text, invoice_type text, due_date date DEFAULT CURRENT_DATE);
       CREATE SCHEMA vault;
       CREATE TABLE vault.secrets(id uuid PRIMARY KEY);
       CREATE VIEW vault.decrypted_secrets AS SELECT id, 'sk_test_example'::text AS decrypted_secret FROM vault.secrets;
@@ -98,7 +98,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       '20261204002000_record_stripe_recurring_authorization.sql', '20261204003000_stripe_recurring_execution_claim.sql',
       '20261204032500_mjv_pay_connect_sandbox.sql', '20261204131000_mjv_pay_connect_provisioning.sql',
       '20261205220000_mjv_pay_connect_activation.sql', '20261205221500_mjv_pay_checkout_attempts.sql',
-      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql',
+      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql',
     ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
 
     const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
@@ -119,7 +119,16 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     await db.exec("UPDATE invoices SET amount_due=12, source_type='service'");
     await assert.rejects(claim(id), /outside authorization/);
     await db.exec("UPDATE invoices SET source_type='recurring'");
+    const due = async () => (await db.query('SELECT * FROM list_mjv_pay_due_recurring(10)')).rows;
+    assert.equal((await due()).length, 1);
+    assert.equal((await due())[0].authorization_id, id);
+    await db.exec("UPDATE invoices SET due_date=CURRENT_DATE+1");
+    assert.equal((await due()).length, 0);
+    await db.exec("UPDATE invoices SET due_date=CURRENT_DATE, amount_due=21");
+    assert.equal((await due()).length, 0);
+    await db.exec("UPDATE invoices SET amount_due=12");
     const attempt = await claim(id);
+    assert.equal((await due()).length, 0);
     assert.equal(typeof attempt, 'string');
     assert.equal(await claim(id), null);
     await assert.rejects(db.query('SELECT reserve_mjv_pay_invoice_checkout($1,$2,$3,$4,$5)', [org, invoice, contact, 'card', 1200]), /Recurring charge already reserved/);
@@ -128,6 +137,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     assert.equal(await scalar('SELECT read_mjv_pay_recurring_context($1,$2)', [org, attempt]), null);
     await db.exec('SET ROLE authenticated');
     await assert.rejects(claim(id), /permission denied/);
+    await assert.rejects(due(), /permission denied/);
   } finally {
     await db.close();
   }
