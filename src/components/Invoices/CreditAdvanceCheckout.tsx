@@ -19,7 +19,7 @@ export function CreditAdvanceCheckout({memoId,revision,method,onClose,onComplete
  setStarted(true);
  }catch{setError('Unable to open payment form. Use Recover payment before trying again.');setStarted(true);}finally{running.current=false;setBusy(false);}
  }
- async function confirm(){
+ async function submitPayment(){
  if(running.current||!stripeRef.current||!elementsRef.current||!ready)return;
  running.current=true;setBusy(true);setError('');
  try{
@@ -29,5 +29,5 @@ export function CreditAdvanceCheckout({memoId,revision,method,onClose,onComplete
  onComplete();
  }catch{setError('Payment confirmation uncertain. Recover the payment before retrying.');}finally{running.current=false;setBusy(false);}
  }
- return <div className="border border-subtle rounded-lg p-4 space-y-3"><h4 className="font-semibold">Receive {method==='card'?'card':'ACH'} advance</h4><p className="text-sm text-muted">Sandbox only. Credit is posted after verified settlement. ACH may take several days.</p>{error&&<p role="alert" className="text-red-600">{error}</p>}<div ref={mount}/><div className="flex flex-wrap gap-2"><button disabled={busy} className="border rounded px-3 py-2" onClick={onClose}>Close</button>{!started?<button disabled={busy} className="bg-blue-600 text-white rounded px-3 py-2" onClick={()=>void start()}>Open secure payment form</button>:<button disabled={!ready||busy} className="bg-blue-600 text-white rounded px-3 py-2 disabled:opacity-50" onClick={()=>void confirm()}>Confirm payment</button>}</div></div>;
+ return <div className="border border-subtle rounded-lg p-4 space-y-3"><h4 className="font-semibold">Receive {method==='card'?'card':'ACH'} advance</h4><p className="text-sm text-muted">Sandbox only. Credit is posted after verified settlement. ACH may take several days.</p>{error&&<p role="alert" className="text-red-600">{error}</p>}<div ref={mount}/><div className="flex flex-wrap gap-2"><button disabled={busy} className="border rounded px-3 py-2" onClick={onClose}>Close</button>{!started?<button disabled={busy} className="bg-blue-600 text-white rounded px-3 py-2" onClick={()=>void start()}>Open secure payment form</button>:<button disabled={!ready||busy} className="bg-blue-600 text-white rounded px-3 py-2 disabled:opacity-50" onClick={()=>void submitPayment()}>Confirm payment</button>}</div></div>;
 }
