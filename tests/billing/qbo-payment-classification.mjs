@@ -153,3 +153,10 @@ assert.match(referenceWebhook,/Existing Stripe receipt linked/);
 assert.doesNotMatch(referenceWebhook,/pending_payments|\.insert\(/);
 assert.match(syncSource,/Referenced Stripe receipt unavailable/);
 assert.equal(await bindReferencedMjvPayReceipt({...bindingInput,db:{from:()=>{const missing={select:()=>missing,eq:()=>missing,maybeSingle:async()=>({data:null})};return missing;},rpc:async()=>{throw Error('Must not bind missing receipt');}}}),false);
+
+import {buildMjvPayQboExport} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const exportInput={paymentId:'00000000-0000-4000-8000-000000000001',intent:'pi_test',environment:'sandbox',processor:'stripe',amount:'103.00',fee:'3.00',date:'2026-12-06',customerId:'12',invoiceId:'34',reversed:false};
+const exported=buildMjvPayQboExport(exportInput);
+assert.deepEqual(exported,{requestId:'mjv-'+exportInput.paymentId,body:{CustomerRef:{value:'12'},TxnDate:'2026-12-06',PaymentRefNum:'pi_test',TotalAmt:100,Line:[{Amount:100,LinkedTxn:[{TxnId:'34',TxnType:'Invoice'}]}]}});
+assert.deepEqual(buildMjvPayQboExport(exportInput),exported);
+for(const change of [{environment:'production'},{processor:'quickbooks'},{reversed:true},{existingQboId:'123'},{fee:104},{amount:'1.001'},{customerId:''},{invoiceId:'bad'},{intent:'ch_test'},{date:'2026-02-30'}])assert.throws(()=>buildMjvPayQboExport({...exportInput,...change}),/accounting review/);
