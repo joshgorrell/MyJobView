@@ -20,3 +20,15 @@ for(const methodPatch of [{customer:null},{customer:'cus_other'},{type:'us_bank_
  await assert.rejects(run({}, {}, 200, methodPatch),/Payment method authorization mismatch/);
 }
 assert.equal(keys.length,chargeCount);
+
+const declined=(patch={},type='card_error')=>run({fetcher:async(url)=>{
+ if(url.endsWith('/account'))return Response.json({id:'acct_test',charges_enabled:true});
+ if(url.endsWith('/payment_methods/pm_test'))return Response.json({id:'pm_test',livemode:false,customer:'cus_test',type:'card'});
+ return Response.json({error:{type,payment_intent:{...intent,status:'requires_payment_method',...patch}}},{status:402});
+}});
+assert.deepEqual(await declined(),{paymentIntentId:'pi_test',status:'requires_payment_method'});
+assert.deepEqual(await declined({status:'requires_action'}),{paymentIntentId:'pi_test',status:'requires_action'});
+for(const patch of [{livemode:true},{amount:1},{customer:'cus_other'},{metadata:{...intent.metadata,organization_id:'org_other'}},{status:'succeeded'}]){
+ await assert.rejects(declined(patch));
+}
+await assert.rejects(declined({},'api_error'),/reconciliation/);

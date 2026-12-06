@@ -10,8 +10,12 @@ export async function executeSandboxRecurringCharge({attempt,authorization,secre
  await verifySandboxRecurringCard({secret,customerId:c.stripe_customer_id,paymentMethodId:c.payment_method_id,fetcher});
  const body=new URLSearchParams({amount:String(amount),currency:'usd',customer:c.stripe_customer_id,payment_method:c.payment_method_id,off_session:'true',confirm:'true','metadata[attempt_id]':a.id,'metadata[organization_id]':a.organization_id,'metadata[invoice_id]':a.invoice_id,'metadata[authorization_id]':c.id});
  const response=await fetcher('https://api.stripe.com/v1/payment_intents',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+secret,'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':'mjv-recurring-'+a.id},body});
- if(!response.ok)throw Error('Recurring charge requires reconciliation');
- const p=await response.json();
+ // Stripe can return a bound PaymentIntent in a card_error response.
+ // Never treat transport failures or an unbound error as a definitive decline.
+ if(!response.ok && response.status!==402)throw Error('Recurring charge requires reconciliation');
+ const payload=await response.json();
+ const p=response.ok?payload:payload?.error?.payment_intent;
+ if(!response.ok && (payload?.error?.type!=='card_error'||!p||!['requires_action','requires_payment_method','canceled'].includes(p.status)))throw Error('Recurring charge requires reconciliation');
  if(!/^pi_[A-Za-z0-9]+$/.test(p.id)||p.livemode!==false||p.amount!==amount||p.currency!=='usd'||p.customer!==c.stripe_customer_id||p.payment_method!==c.payment_method_id||p.metadata?.attempt_id!==a.id||p.metadata?.organization_id!==a.organization_id||p.metadata?.invoice_id!==a.invoice_id||p.metadata?.authorization_id!==c.id)throw Error('Recurring response mismatch');
  return {paymentIntentId:p.id,status:['succeeded','processing','requires_action','requires_payment_method','canceled'].includes(p.status)?p.status:'review'};
 }
