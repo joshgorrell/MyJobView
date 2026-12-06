@@ -2,6 +2,10 @@ import { getSupabaseAdmin,qboRequest,getConnection } from './qbo-client.ts';
 import { classifyInvoiceOnlyQboPayment, executeMjvPayQboExport } from './qbo-invoice-payment-classification.ts';
 export async function exportMjvPayReceipt(supabase:ReturnType<typeof getSupabaseAdmin>,connection:any,organizationId:string,paymentId:unknown){
  if(typeof paymentId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(paymentId))throw Error('Invalid receipt identity');
+ if(connection.environment!=='sandbox'||connection.organization_id!==organizationId)throw Error('Accounting connection mismatch');
+ const {data:claimed,error:claimError}=await supabase.rpc('claim_sandbox_mjv_pay_qbo_export_check',{p_org:organizationId,p_payment:paymentId});
+ if(claimError)throw claimError;
+ if(!claimed)return {status:'already_reserved'};
  const {data:p,error}=await supabase.from('payments').select('id,invoice_id,amount,convenience_fee_amount,payment_date,payment_processor,provider_environment,provider_merchant_account_id,stripe_payment_intent_id,qbo_payment_id').eq('id',paymentId).eq('organization_id',organizationId).maybeSingle();
  if(error||!p)throw Error('Receipt unavailable');
  const {data:invoice,error:invoiceError}=await supabase.from('invoices').select('id,contact_id,qbo_invoice_id').eq('id',p.invoice_id).eq('organization_id',organizationId).maybeSingle();
@@ -37,7 +41,7 @@ export async function runScheduledQboExports(db:ReturnType<typeof getSupabaseAdm
 }
 
 export async function recoverMjvPayQboExport(db:ReturnType<typeof getSupabaseAdmin>,connection:any,org:string,paymentId:unknown,qboId:unknown){
- if(connection.environment!=='sandbox'||typeof paymentId!=='string'||!/^[0-9a-f-]{36}$/i.test(paymentId)||typeof qboId!=='string'||!/^\d+$/.test(qboId))throw Error('Invalid recovery identity');
+ if(connection.environment!=='sandbox'||connection.organization_id!==org||typeof paymentId!=='string'||!/^[0-9a-f-]{36}$/i.test(paymentId)||typeof qboId!=='string'||!/^\d+$/.test(qboId))throw Error('Invalid recovery identity');
  const {data:e,error}=await db.from('mjv_pay_qbo_exports').select('state').eq('organization_id',org).eq('payment_id',paymentId).maybeSingle();
  if(error||!e||e.state==='confirmed')throw Error('Export unavailable for review');
  const {data:p,error:pe}=await db.from('payments').select('invoice_id,amount,convenience_fee_amount,stripe_payment_intent_id,provider_merchant_account_id,payment_processor,provider_environment').eq('organization_id',org).eq('id',paymentId).maybeSingle();
