@@ -28,5 +28,12 @@ BEGIN
  IF NEW.tax_review_required AND NEW.original_invoice_id IS NOT NULL AND v_all_linked AND v_invoice.total=v_invoice.subtotal+v_invoice.tax_amount AND v_invoice.tax_amount>=0 AND NEW.subtotal<=v_invoice.subtotal AND v_invoice.tax_amount=0 THEN
  NEW.tax_amount:=0; NEW.tax_review_required:=false;
  END IF;
+ IF NEW.tax_review_required AND NEW.original_invoice_id IS NOT NULL AND v_all_linked AND v_invoice.tax_snapshot_id IS NOT NULL AND v_invoice.tax_override IS NOT TRUE AND v_invoice.tax_amount>0 AND v_invoice.total=v_invoice.subtotal+v_invoice.tax_amount AND NEW.subtotal<=v_invoice.subtotal THEN
+ SELECT * INTO v_snapshot FROM public.tax_snapshots WHERE id=v_invoice.tax_snapshot_id AND transaction_type='invoice' AND transaction_id=v_invoice.id;
+ IF FOUND AND v_snapshot.taxjar_verified_at IS NOT NULL AND v_snapshot.sales_tax=v_invoice.tax_amount AND v_snapshot.taxable_subtotal=v_invoice.subtotal AND v_invoice.subtotal>0 AND NOT EXISTS(SELECT 1 FROM public.invoice_line_items WHERE invoice_id=v_invoice.id AND (is_taxable IS NOT TRUE OR quantity<=0 OR unit_price<0)) AND (SELECT sum(round(quantity*unit_price,2)) FROM public.invoice_line_items WHERE invoice_id=v_invoice.id)=v_invoice.subtotal THEN
+ NEW.tax_amount:=round(NEW.subtotal*v_snapshot.sales_tax/v_snapshot.taxable_subtotal,2);
+ NEW.tax_review_required:=false;
+ END IF;
+ END IF;
  RETURN NEW;
-END $;
+END $$;
