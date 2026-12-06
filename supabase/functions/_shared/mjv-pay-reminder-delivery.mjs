@@ -20,7 +20,12 @@ export async function deliverExpirationReminder({db,env,authorization,sendEmail,
    if(reserved.error) return 'review_required';
    if(reserved.data!==true) return 'already_reserved';
    // A reservation is never released automatically after an ambiguous provider outcome.
+   let status='review_required';
+   try {
    const response=await sendEmail({method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{'Idempotency-Key':reminder.key},body:JSON.stringify({from:sender,to:[recipient],subject:'[SANDBOX] '+reminder.subject,text:reminder.message})});
-   return response.ok?'accepted':'review_required';
+   status=response.ok?'accepted':'review_required';
+   } catch { /* ambiguous transport result */ }
+   const recorded=await db.rpc('record_mjv_pay_reminder_outcome',{...args,p_status:status});
+   return recorded.error || recorded.data!==true ? 'review_required' : status;
  } catch {return 'review_required';}
 }
