@@ -27,7 +27,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -91,5 +91,23 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  assert.equal((await db.query('SELECT * FROM credit_memos')).rows.length,0);
  await assert.rejects(save(),/Customer unavailable/);
  await user(5);await assert.rejects(save(),/Finance access required/);
+ await user(3);
+ const full=await save();
+ await assert.rejects(db.query('SELECT issue_credit_memo_internal($1,$2,1,$3)',[id(1),full,id(3)]),/permission denied/);
+ await db.exec('RESET ROLE');
+ const issue=(memo,rev=1)=>db.query('SELECT issue_credit_memo_internal($1,$2,$3,$4) AS id',[id(1),memo,rev,id(3)]);
+ await assert.rejects(issue(override),/Verified original tax/);
+ await assert.rejects(issue(advance),/not eligible/);
+ await assert.rejects(issue(full,2),/not eligible/);
+ const issued=(await issue(full)).rows[0].id;
+ assert.equal((await issue(full)).rows[0].id,issued);
+ assert.equal(Number((await db.query('SELECT amount_cents FROM customer_credit_entries WHERE id=$1',[issued])).rows[0].amount_cents),10900);
+ await assert.rejects(db.query("UPDATE credit_memos SET notes='changed' WHERE id=$1",[full]),/immutable/);
+ await user(3);
+ const duplicate=await save();
+ await db.exec('RESET ROLE');
+ await assert.rejects(issue(duplicate),/credit cap exceeded/);
+ assert.equal((await db.query('SELECT status FROM credit_memos WHERE id=$1',[duplicate])).rows[0].status,'draft');
+
  }finally{await db.close()}
 });
