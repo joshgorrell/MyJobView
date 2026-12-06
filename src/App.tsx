@@ -104,6 +104,7 @@ const SalesServiceRequestsView = lazy(() => import('./components/Sales/SalesServ
 const IndividualDashboard = lazy(() => import('./components/Dashboard/IndividualDashboard').then(m => ({ default: m.IndividualDashboard })));
 
 const ProjectsView = lazy(() => import('./components/Projects/ProjectsView'));
+const CreditMemosView = lazy(() => import('./components/Invoices/CreditMemosView').then(m => ({ default: m.CreditMemosView })));
 const InvoicesView = lazy(() => import('./components/Invoices/InvoicesView').then(m => ({ default: m.InvoicesView })));
 const CommissionsPage = lazy(() => import('./components/Commissions/CommissionsPage').then(m => ({ default: m.CommissionsPage })));
 const PunchlistAdminDashboard = lazy(() => import('./components/Production/PunchlistAdminDashboard').then(m => ({ default: m.PunchlistAdminDashboard })));
@@ -1015,6 +1016,7 @@ function AppContent() {
             ...(checkModuleAccess('payroll') ? [{ key: 'payroll', label: 'Payroll', content: <FinanceTimeWorkspace /> }] : []),
           ]} />}
           {activeTab === 'finance_dashboard' && checkModuleAccess('finance_dashboard') && <FinanceDashboard key={activeTab} />}
+          {activeTab === 'credit_memos' && checkModuleAccess('credit_memos') && profile.organization_id && <CreditMemosView key={profile.organization_id} organizationId={profile.organization_id} />}
           {activeTab === 'invoices' && checkModuleAccess('invoices') && (
             <InvoicesView
               key={activeTab}
