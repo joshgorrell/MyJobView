@@ -5,6 +5,8 @@ export async function createStripeAdvanceIntent({attempt,secret,fetcher=fetch,bi
  if(attempt?.processor!=='stripe'||!/^acct_[A-Za-z0-9]+$/.test(attempt.account_ref)||!/^sk_test_/.test(secret||'')||!attempt.id||!attempt.organization_id||typeof bind!=='function')throw new Error('Invalid advance checkout');
  const principal=Number(attempt.principal_cents),fee=Number(attempt.fee_cents);
  if(!Number.isSafeInteger(principal)||principal<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(principal+fee)||principal+fee>99999999)throw new Error('Invalid advance checkout amount');
+ if(attempt.payment_method&&attempt.payment_method!==method)throw new Error('Advance payment method mismatch');
+ if(!attempt.payment_ref&&attempt.created_at&&(!Number.isFinite(Date.parse(attempt.created_at))||Date.now()-Date.parse(attempt.created_at)>20*60*60*1000))throw new Error('Advance checkout requires recovery');
  if(!['card','ach'].includes(method))throw new Error('Invalid advance payment method');
  const body=new URLSearchParams({amount:String(principal+fee),currency:'usd','payment_method_types[0]':method==='ach'?'us_bank_account':'card','metadata[credit_checkout_attempt_id]':attempt.id,'metadata[organization_id]':attempt.organization_id});
  const headers={Authorization:'Bearer '+secret,'Stripe-Account':attempt.account_ref,'Idempotency-Key':'mjv-credit-'+attempt.id,'Content-Type':'application/x-www-form-urlencoded'};
