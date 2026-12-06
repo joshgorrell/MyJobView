@@ -38,7 +38,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const paymentDispatch = await dispatchRecurringSandboxAfterGeneration((key: string) => Deno.env.get(key));
-    console.log('Recurring billing scheduler completed:', result, paymentDispatch);
+    const paymentReconciliation = await dispatchRecurringSandboxAfterGeneration((key: string) => Deno.env.get(key), fetch, 'reconcile_due');
+    console.log('Recurring billing scheduler completed:', result, paymentDispatch, paymentReconciliation);
 
     return new Response(
       JSON.stringify({
@@ -46,6 +47,7 @@ Deno.serve(async (req: Request) => {
         message: 'Recurring billing scheduler executed successfully',
         result,
         paymentDispatch,
+        paymentReconciliation,
       }),
       {
         status: 200,
