@@ -1,6 +1,6 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {mjvPaySandboxConfigured,readConnectPaymentMethods,connectAccountFetch} from '../_shared/mjv-pay-direct.mjs';
-import {createStripeAdvanceIntent,cancelStripeAdvance} from '../_shared/stripe-credit-checkout.mjs';
+import {createStripeAdvanceIntent,cancelStripeAdvance,recoverStripeAdvance} from '../_shared/stripe-credit-checkout.mjs';
 Deno.serve(async req=>{
  const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers});
@@ -19,6 +19,13 @@ Deno.serve(async req=>{
  if(!/^[0-9a-f-]{36}$/i.test(body.memoId??'')||!Number.isSafeInteger(body.revision)||body.revision<1)return reply(400,{error:'Invalid advance draft'});
  const {data:merchant,error:merchantError}=await db.from('mjv_pay_connect_accounts').select('stripe_account_id').eq('organization_id',profile.organization_id).eq('environment','sandbox').single();
  if(merchantError||!merchant)return reply(409,{error:'Sandbox merchant unavailable'});
+ if(body.action==='recover'){
+ const {data:attempt,error}=await db.from('customer_credit_checkout_attempts').select('*').eq('organization_id',profile.organization_id).eq('credit_memo_id',body.memoId).eq('account_ref',merchant.stripe_account_id).is('cancelled_at',null).single();
+ if(error||!attempt)return reply(409,{error:'No active checkout'});
+ const rpc=async(name:string,args:Record<string,unknown>)=>{const {data,error}=await db.rpc(name,args);if(error)throw error;return data;};
+ const result=await recoverStripeAdvance({attempt,secret:env('MJV_PAY_STRIPE_SANDBOX_SECRET'),fetcher:connectAccountFetch(merchant.stripe_account_id),bind:(args:Record<string,unknown>)=>rpc('bind_sandbox_credit_checkout',args),settle:(args:Record<string,unknown>)=>rpc('settle_sandbox_credit_checkout',args),release:(args:Record<string,unknown>)=>rpc('cancel_sandbox_credit_checkout',args)});
+ return reply(200,result);
+ }
  if(body.action==='cancel'){
  const {data:attempt,error}=await db.from('customer_credit_checkout_attempts').select('*').eq('organization_id',profile.organization_id).eq('credit_memo_id',body.memoId).eq('account_ref',merchant.stripe_account_id).is('cancelled_at',null).single();
  if(error||!attempt)return reply(409,{error:'No active checkout'});
