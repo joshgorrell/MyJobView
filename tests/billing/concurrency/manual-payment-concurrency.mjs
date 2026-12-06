@@ -368,3 +368,9 @@ assert.deepEqual((await Promise.all([claimExportCheck(),claimExportCheck()])).so
 assert.equal(await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select count(*) from list_sandbox_mjv_pay_qbo_export_candidates('${org}') where list_sandbox_mjv_pay_qbo_export_candidates='${checkReceipt}';`),'0');
 await sql("update mjv_pay_qbo_export_checks set checked_at=now()-interval '6 minutes'");
 assert.equal(await claimExportCheck(),'t');
+
+const finishCheck=(tenant=org)=>sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select finish_sandbox_mjv_pay_qbo_export_check('${tenant}','${checkReceipt}','review_required');`);
+assert.equal(await finishCheck(id(97)),'f');
+assert.equal(await finishCheck(),'t');
+assert.equal(JSON.parse(await exportStatus()).preflight_review,1);
+assert.equal(JSON.parse(await exportStatus(id(97))).preflight_review,0);
