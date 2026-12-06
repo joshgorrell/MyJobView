@@ -177,3 +177,14 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
 
  }finally{await db.close()}
 });
+
+test('Stripe advance verification rejects unbound, unpaid, reversed and live evidence',async()=>{
+ const {verifyStripeAdvance}=await import('../../supabase/functions/_shared/stripe-credit-advance.mjs');
+ const attempt={id:id(30),organization_id:id(1),processor:'stripe',account_ref:'acct_Test',payment_ref:'pi_Test',principal_cents:20000,fee_cents:300};
+ const charge={payment_intent:'pi_Test',livemode:false,currency:'usd',amount:20300,amount_captured:20300,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,created:1767225600};
+ const intent={id:'pi_Test',livemode:false,status:'succeeded',currency:'usd',amount:20300,amount_received:20300,metadata:{credit_checkout_attempt_id:attempt.id,organization_id:attempt.organization_id},latest_charge:charge};
+ const verify=(payload=intent,secret='sk_test_fixture')=>verifyStripeAdvance({attempt,secret,fetcher:async(url,options)=>{assert.match(url,/payment_intents\/pi_Test/);assert.equal(options.headers['Stripe-Account'],'acct_Test');return {ok:true,json:async()=>payload}}});
+ assert.equal((await verify()).p_gross,20300);
+ for(const payload of [{...intent,livemode:true},{...intent,status:'processing'},{...intent,amount_received:20000},{...intent,metadata:{}},{...intent,latest_charge:{...charge,amount_refunded:1}},{...intent,latest_charge:{...charge,disputed:true}}])await assert.rejects(verify(payload),/evidence mismatch/);
+ await assert.rejects(verify(intent,'sk_live_fixture'),/Invalid sandbox/);
+});
