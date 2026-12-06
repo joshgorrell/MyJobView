@@ -44,6 +44,20 @@ The sandbox enrollment API `mjv-pay-recurring-enrollment` provides `status`, `pr
 
 Send explicit recurring-card consent, the maximum amount per eligible invoice in integer cents, and a stable UUID for a setup request. The confirmation client must use the Stripe sandbox publishable key with the returned `connectedAccountId` to confirm the SetupIntent. Call `enroll` with the same request and amount, plus the returned SetupIntent and customer IDs, after Stripe confirms the card. Raw card details go to Stripe. The authorization is limited to eligible portal-visible recurring invoices for that customer. Configure `MJV_PAY_STRIPE_SANDBOX_PUBLISHABLE_KEY` with the platform test publishable key. The isolated portal build exposes the recurring card section to eligible customers under Invoices. It uses Stripe Elements for card entry, lets customers review and revoke existing authorizations, and confirms the SetupIntent without making a charge.
 
-Only the service-role worker `mjv-pay-recurring-worker` can execute an explicit sandbox request specifying an organization, invoice, and authorization. It reserves and claims a single attempt for the invoice. If Stripe's result is ambiguous, reconcile that attempt before any new charge. Use the signed Connect `payment_intent.succeeded` event or the worker's `settle` action to verify settlement and post to the isolated ledger. There is no recurring scheduler enabled by this change.
+Only the service-role worker `mjv-pay-recurring-worker` can execute an explicit sandbox request specifying an organization, invoice, and authorization. It reserves and claims a single attempt for the invoice. If Stripe's result is ambiguous, reconcile that attempt before any new charge. Use the signed Connect `payment_intent.succeeded` event or the worker's `settle` action to verify settlement and post to the isolated ledger. The scheduler remains unconfigured until an isolated sandbox explicitly opts in.
 
 - [Stripe saving and reusing payment methods](https://docs.stripe.com/payments/save-and-reuse)
+
+## Schedule recurring sandbox execution
+
+The recurring worker supports a read-only `preview_due` action and a bounded `dispatch_due` action. Both use the existing service-role authentication and the isolated project and ledger guards. Configure these values only in the isolated sandbox project.
+
+| Setting | Purpose |
+| --- | --- |
+| `MJV_PAY_SANDBOX_DISPATCH_ORGANIZATION_ID` | UUID of the sandbox dealer this schedule can process. |
+| `MJV_PAY_SANDBOX_DISPATCH_START_DATE` | First eligible invoice creation and due date in UTC, in `YYYY-MM-DD` format. |
+| `MJV_PAY_SANDBOX_DISPATCH_ENABLED` | Set to `true` only for sandbox dispatch. Preview is available with this flag off. |
+
+Use a `POST` to `/functions/v1/mjv-pay-recurring-worker` on the isolated project, with the service-role bearer supplied by the scheduler's secret store and a JSON body containing the configured `organizationId` and `action`. Run `preview_due` first. It returns the eligible count for the next batch without reserving attempts or calling Stripe. To install a sandbox schedule, configure the isolated project's scheduler to send the same request with `action` set to `dispatch_due`. Existing sandbox recurring execution and signed webhook settings must also be enabled. No schedule is installed by the migration.
+
+The worker processes up to two due invoices per call and starts no new work after 30 seconds. It uses the latest connected-account consent, requires consent to predate the invoice, and skips older invoices, partial payments, existing payment attempts, and invoices without a recurring billing record. A revoked or lower-limit current authorization blocks fallback to an older one. Provider attempts that require review stay reserved for reconciliation and are excluded from future dispatches.

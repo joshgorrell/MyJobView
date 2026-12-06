@@ -29,6 +29,7 @@ on:
       - 'supabase/functions/mjv-pay-connect-webhook/**'
       - 'supabase/functions/mjv-pay-recurring-*/**'
       - 'supabase/functions/_shared/mjv-pay-recurring-settlement.mjs'
+      - 'supabase/functions/_shared/mjv-pay-recurring-dispatch.mjs'
       - 'supabase/functions/invoice-stripe-webhook/**'
       - 'supabase/functions/invoice-sandbox-checkout/**'
       - 'supabase/migrations/*mjv_pay*'

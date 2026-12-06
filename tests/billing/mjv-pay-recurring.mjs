@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { connectAccountFetch } from '../../supabase/functions/_shared/mjv-pay-direct.mjs';
 import { createRecurringSetup } from '../../supabase/functions/_shared/stripe-recurring-setup.mjs';
 import { executeSandboxRecurringCharge } from '../../supabase/functions/_shared/stripe-recurring-execution.mjs';
+import { dispatchDueRecurring } from '../../supabase/functions/_shared/mjv-pay-recurring-dispatch.mjs';
 import { settleMjvPayRecurring } from '../../supabase/functions/_shared/mjv-pay-recurring-settlement.mjs';
 
 const org = '00000000-0000-0000-0000-000000000001';
@@ -80,7 +81,9 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       CREATE TABLE company_settings(organization_id uuid, cc_convenience_fee_enabled boolean DEFAULT false, portal_invoices_enabled boolean DEFAULT true);
       CREATE TABLE contacts(id uuid PRIMARY KEY, organization_id uuid);
       CREATE TABLE invoices(id uuid PRIMARY KEY, organization_id uuid, contact_id uuid, status text, amount_due numeric,
-        portal_visible boolean DEFAULT true, security_billing_cycle_id uuid, qbo_payment_url text, source_type text, invoice_type text);
+        portal_visible boolean DEFAULT true, security_billing_cycle_id uuid, qbo_payment_url text, source_type text, invoice_type text,
+        created_at timestamptz DEFAULT now(), due_date date, amount_paid numeric DEFAULT 0);
+      CREATE TABLE recurring_invoices(invoice_id uuid, status text);
       CREATE SCHEMA vault;
       CREATE TABLE vault.secrets(id uuid PRIMARY KEY);
       CREATE VIEW vault.decrypted_secrets AS SELECT id, 'sk_test_example'::text AS decrypted_secret FROM vault.secrets;
@@ -99,6 +102,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       '20261204032500_mjv_pay_connect_sandbox.sql', '20261204131000_mjv_pay_connect_provisioning.sql',
       '20261205220000_mjv_pay_connect_activation.sql', '20261205221500_mjv_pay_checkout_attempts.sql',
       '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql',
+      '20261205230000_mjv_pay_recurring_dispatch.sql',
     ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
 
     const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
@@ -119,9 +123,39 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     await db.exec("UPDATE invoices SET amount_due=12, source_type='service'");
     await assert.rejects(claim(id), /outside authorization/);
     await db.exec("UPDATE invoices SET source_type='recurring'");
-    const attempt = await claim(id);
+    const due = async (orgId = org, start = '2000-01-01', attemptId = null) => (await db.query(
+      'SELECT * FROM find_mjv_pay_due_recurring($1,$2,2,NULL,$3)', [orgId, start, attemptId])).rows;
+    const scheduledClaim = () => scalar("SELECT claim_mjv_pay_due_recurring($1,$2,$3,'2000-01-01')", [org, invoice, id]);
+    await db.exec("UPDATE invoices SET due_date=(now() AT TIME ZONE 'UTC')::date, created_at=now()");
+    assert.deepEqual(await due(), [], 'invoices must originate from recurring billing');
+    await db.query("INSERT INTO recurring_invoices VALUES ($1,'generated')", [invoice]);
+
+    assert.deepEqual(await due(other), []);
+    assert.deepEqual(await due(org, '2999-01-01'), []);
+    await db.exec("UPDATE invoices SET created_at=now()-interval '7 days'");
+    assert.deepEqual(await due(), [], 'consent precedes the invoice');
+    await db.exec("UPDATE invoices SET created_at=now(), due_date=(now() AT TIME ZONE 'UTC')::date+1");
+    assert.deepEqual(await due(), [], 'future due dates are excluded');
+    await db.exec("UPDATE invoices SET due_date=(now() AT TIME ZONE 'UTC')::date, amount_paid=1");
+    assert.deepEqual(await due(), [], 'partially paid invoices need review');
+    await db.exec("UPDATE invoices SET amount_paid=0");
+    assert.deepEqual(await due(), [{ invoice_id: invoice, authorization_id: id, amount_cents: 1200 }]);
+
+    const newer = await scalar('SELECT record_mjv_pay_recurring_authorization($1,$2,$3,$4,$5,$6,$7,$8)',
+      [org, contact, account, 'cus_newer', 'seti_newer', 'pm_newer', 'newer-reference', 500]);
+    await db.query("UPDATE stripe_recurring_authorizations SET authorized_at=now()+interval '1 second' WHERE id=$1" , [newer]);
+    assert.deepEqual(await due(), [], 'never fall back to an older authorization');
+    assert.equal(await scheduledClaim(), null);
+    await db.query('UPDATE stripe_recurring_authorizations SET revoked_at=now() WHERE id=$1', [newer]);
+    assert.deepEqual(await due(), [], 'revoking the latest consent still blocks older consent');
+    await db.query("UPDATE stripe_recurring_authorizations SET authorized_at=now()-interval '2 days' WHERE id=$1", [newer]);
+
+    const attempt = await scheduledClaim();
     assert.equal(typeof attempt, 'string');
+    assert.equal(await scheduledClaim(), null);
     assert.equal(await claim(id), null);
+    assert.deepEqual(await due(), [], 'the claimed invoice is excluded from later dispatch scans');
+    assert.equal((await due(org, '2000-01-01', attempt)).length, 1, 'the worker can recheck its own claim');
     await assert.rejects(db.query('SELECT reserve_mjv_pay_invoice_checkout($1,$2,$3,$4,$5)', [org, invoice, contact, 'card', 1200]), /Recurring charge already reserved/);
     assert.equal(await scalar('SELECT revoke_sandbox_stripe_recurring_authorization($1,$2,$3)', [org, contact, id]), false);
     assert.equal(await scalar('SELECT revoke_mjv_pay_recurring_authorization($1,$2,$3)', [org, contact, id]), true);
@@ -131,4 +165,51 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
   } finally {
     await db.close();
   }
+});
+
+
+test('preview never claims or charges, and dispatch skips raced invoices and keeps failures for review', async () => {
+  const invoices = [
+    { invoice_id: 'invoice-a', authorization_id: 'auth-a', amount_cents: 100 },
+    { invoice_id: 'invoice-b', authorization_id: 'auth-b', amount_cents: 200 },
+  ];
+  const calls = [];
+  const rpc = async (action, args) => {
+    calls.push([action, args]);
+    if (action === 'find_mjv_pay_due_recurring') {
+      if (!args.p_invoice) return invoices;
+      return [invoices[1]];
+    }
+    return args.p_invoice === 'invoice-a' ? null : 'attempt-b';
+  };
+  let executions = 0;
+  const options = { rpc, organizationId: org, startDate: '2026-12-06', execute: async (id, stillDue, cents) => {
+    executions++;
+    assert.equal(id, 'attempt-b');
+    assert.equal(cents, 200);
+    assert.equal(await stillDue(), true);
+    throw Error('Ambiguous response');
+  }};
+  assert.deepEqual(await dispatchDueRecurring({ ...options, preview: true }), { preview: true, eligibleInBatch: 2 });
+  assert.equal(calls.length, 1);
+  assert.equal(executions, 0);
+  assert.deepEqual(await dispatchDueRecurring({ ...options, preview: false }),
+    { preview: false, eligibleInBatch: 2, submitted: 0, skipped: 1, review: 1, deferred: 0 });
+  assert.equal(executions, 1);
+  assert.equal(calls.at(-1)[1].p_attempt, 'attempt-b');
+});
+
+test('dispatcher stops taking new work after its request time budget', async () => {
+  let time = 0;
+  let claims = 0;
+  const result = await dispatchDueRecurring({
+    organizationId: org, startDate: '2026-12-06', preview: false, now: () => time,
+    rpc: async action => action === 'find_mjv_pay_due_recurring'
+      ? [{ invoice_id: 'a' }, { invoice_id: 'b' }]
+      : (claims++, 'attempt'),
+    execute: async () => { time = 30000; return 'processing'; },
+  });
+  assert.equal(claims, 1);
+  assert.equal(result.submitted, 1);
+  assert.equal(result.deferred, 1);
 });
