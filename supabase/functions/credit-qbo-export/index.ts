@@ -39,7 +39,7 @@ Deno.serve(async req=>{
  if(!sources?.length)return reply(200,{status:'review_required'});
  sources.sort((left,right)=>left.source_entry_id.localeCompare(right.source_entry_id));
  const {data:exportRows,error:exportsError}=await db.from('customer_credit_qbo_exports')
-   .select('entry_id,object_ref,customer_ref').eq('organization_id',org).eq('realm_id',realm)
+   .select('entry_id,object_ref,customer_ref,object_type').eq('organization_id',org).eq('realm_id',realm)
    .in('entry_id',sources.map(source=>source.source_entry_id)).eq('state','confirmed');
  if(exportsError)throw exportsError;
  const exports:CreditAccountingMapping[]|null=exportRows;
