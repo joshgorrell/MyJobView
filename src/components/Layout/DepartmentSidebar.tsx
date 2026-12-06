@@ -65,7 +65,7 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
     const allDepts = [...mainDepartments, ...footerDepartments];
     allDepts.forEach(dept => {
       const modules = getUserModules(dept.id);
-      if (modules.some(m => (m.module_key === activeModule || m.module_key === workspaceMenuKey(activeModule)))) {
+      if ((dept.name==='finance' && activeModule==='credit_memos' && hasModuleAccess('credit_memos')) || modules.some(m => (m.module_key === activeModule || m.module_key === workspaceMenuKey(activeModule)))) {
         setExpandedDepartments(prev => new Set(prev).add(dept.id));
       }
     });
@@ -166,9 +166,16 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
   };
 
   const allDepartments = [...mainDepartments, ...footerDepartments];
+  const menuModules = (dept: typeof allDepartments[number]) => {
+    const items = getUserModules(dept.id);
+    if (dept.name !== 'finance' || !hasModuleAccess('credit_memos')) return items;
+    const entry = {id:'credit-memos-workspace',department_id:dept.id,module_key:'credit_memos',display_name:'Credit Memos',description:'Customer credits and returns',icon:'FileText',sort_order:0,is_active:true,parent_module_id:null,is_quick_access:false};
+    const index=items.findIndex(m=>m.module_key==='invoices');
+    return [...items.slice(0,index<0?items.length:index+1),entry,...items.slice(index<0?items.length:index+1)];
+  };
   const filteredDepartments = allDepartments.map(dept => ({
     ...dept,
-    modules: dept.display_name.toLowerCase().includes(searchQuery.trim().toLowerCase()) ? getUserModules(dept.id) : filterModules(getUserModules(dept.id))
+    modules: dept.display_name.toLowerCase().includes(searchQuery.trim().toLowerCase()) ? menuModules(dept) : filterModules(menuModules(dept))
   })).filter(dept => dept.modules.length > 0 || !searchQuery.trim());
 
   const allExpanded = filteredDepartments.length > 0 && filteredDepartments.every(d => expandedDepartments.has(d.id));
@@ -346,7 +353,7 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
                                 </span>
                               )}
                             </button>
-                            <button
+                            {module.module_key !== 'credit_memos' && <button
                               onClick={(e) => handleStarToggle(e, module.id)}
                               className={`px-2 py-2 transition-colors flex-shrink-0 ${
                                 starred
@@ -356,7 +363,7 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
                               title={starred ? 'Remove from Quick Access' : 'Add to Quick Access'}
                             >
                               <Star className={`w-3.5 h-3.5 ${starred ? 'fill-current' : ''}`} />
-                            </button>
+                            </button>}
                           </div>
                         );
                       })}
