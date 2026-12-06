@@ -19,13 +19,14 @@ Deno.serve(async (req: Request) => {
   let claimedId: string | undefined;
   try {
     const { organizationId, action, attemptId, invoiceId, authorizationId } = await req.json();
-    if (action === 'dispatch_due') {
+    if (action === 'dispatch_due' || action === 'reconcile_due') {
       if (env('MJV_PAY_SANDBOX_SCHEDULER_ENABLED') !== 'true' ||
           env('MJV_PAY_SANDBOX_RECURRING_ENABLED') !== 'true' ||
           !env('MJV_PAY_CONNECT_WEBHOOK_SECRET')?.startsWith('whsec_')) {
         return reply(503, { error: 'sandbox_disabled' });
       }
-      const { data: candidates, error } = await db.rpc('list_mjv_pay_due_recurring', { p_limit: 10 });
+      const reconcile = action === 'reconcile_due';
+      const { data: candidates, error } = await db.rpc(reconcile ? 'list_mjv_pay_recurring_settlements' : 'list_mjv_pay_due_recurring', { p_limit: 10 });
       if (error || !Array.isArray(candidates)) return reply(409, { error: 'discovery_failed' });
       const results = [];
       const deadline = Date.now() + 20000;
@@ -35,12 +36,12 @@ Deno.serve(async (req: Request) => {
           const response = await fetch(url + '/functions/v1/mjv-pay-recurring-worker', {
             method: 'POST', redirect: 'error', signal: AbortSignal.timeout(Math.max(1, Math.min(10000, deadline - Date.now()))),
             headers: { authorization: 'Bearer ' + service, 'content-type': 'application/json' },
-            body: JSON.stringify({ action: 'execute', organizationId: candidate.organization_id,
+            body: JSON.stringify(reconcile ? { action: 'settle', organizationId: candidate.organization_id, attemptId: candidate.attempt_id } : { action: 'execute', organizationId: candidate.organization_id,
               invoiceId: candidate.invoice_id, authorizationId: candidate.authorization_id }),
           });
-          results.push({ invoiceId: candidate.invoice_id, status: response.status });
+          results.push({ invoiceId: candidate.invoice_id, attemptId: candidate.attempt_id, status: response.status });
         } catch {
-          results.push({ invoiceId: candidate.invoice_id, status: 'unknown' });
+          results.push({ invoiceId: candidate.invoice_id, attemptId: candidate.attempt_id, status: 'unknown' });
         }
       }
       return reply(200, { results, remaining: candidates.length - results.length });
