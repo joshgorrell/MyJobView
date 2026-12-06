@@ -28,7 +28,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql','20261206217000_credit_finance_actions.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql','20261206217000_credit_finance_actions.sql','20261206218000_credit_qbo_export.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -262,4 +262,18 @@ test('advance reversal verifies original receipt and rejects fee ambiguity and n
  await assert.rejects(run({...receipt,fee_cents:300}),/fee review/);
  await assert.rejects(run(receipt,{...refund,amount:20001}),/evidence mismatch/);
  await assert.rejects(run(receipt,{...refund,id:'dp_Test',status:'lost',amount:20000},{...charge,disputed:true,payment_method_details:{type:'card'}},'ach_return'),/charge mismatch/);
+});
+
+test('native accounting exports preserve advance and credit memo distinction',async()=>{
+ const {buildCreditAccountingExport,verifyCreditAccountingExport}=await import('../../supabase/functions/_shared/qbo-credit-accounting.mjs');
+ const entry={id:id(90),entry_kind:'advance',amount_cents:20000};
+ const memo={status:'issued',tax_review_required:false,memo_date:'2026-12-06',subtotal:200,tax_amount:0,lines:[{description:'Product',quantity:2,unit_price:100}]};
+ const d=buildCreditAccountingExport({entry,memo,customerId:'42'});
+ assert.equal(d.entity,'Payment');assert.equal(d.payload.TotalAmt,200);assert.equal(d.payload.Line,undefined);
+ assert.equal(verifyCreditAccountingExport({remote:{...d.payload,Id:'55',UnappliedAmt:200},document:d,entry,customerId:'42'}),'55');
+ assert.throws(()=>verifyCreditAccountingExport({remote:{...d.payload,Id:'55',UnappliedAmt:0},document:d,entry,customerId:'42'}));
+ const adjustment={...entry,entry_kind:'adjustment'};
+ const c=buildCreditAccountingExport({entry:adjustment,memo,customerId:'42',items:['7']});
+ assert.equal(c.entity,'CreditMemo');assert.equal(c.payload.Line[0].Amount,200);
+ assert.throws(()=>buildCreditAccountingExport({entry:adjustment,memo:{...memo,tax_amount:10},customerId:'42',items:['7']}));
 });
