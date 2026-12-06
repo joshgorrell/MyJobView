@@ -151,3 +151,23 @@ export function requireUnambiguousQboImport(rows: readonly {qbo_payment_id?: unk
  if(rows.some(row=>String(row.qbo_payment_id??'')!==providerId))
   throw new Error('Stripe payment requires explicit QuickBooks reconciliation before import');
 }
+
+/** Only explicit accounting references are eligible; never match by amount alone. */
+export function mjvPayAccountingReference(payment: Payment & {PaymentRefNum?:unknown}): string|null {
+ const ref=payment.PaymentRefNum;
+ return typeof ref==='string' && /^pi_[A-Za-z0-9]+$/.test(ref) ? ref : null;
+}
+export async function bindReferencedMjvPayReceipt(input:{payment:Payment & {PaymentRefNum?:unknown;Id?:unknown}; invoiceId:string; amount:number; organizationId:string; db:any; sandbox:boolean}):Promise<boolean>{
+ const intent=mjvPayAccountingReference(input.payment);
+ if(!input.sandbox||!intent)return false;
+ const classified=classifyInvoiceOnlyQboPayment(input.payment);
+ if(!classified.ok||classified.allocations.length!==1)return false;
+ const {data,error}=await input.db.from('payments').select('id,provider_merchant_account_id')
+ .eq('organization_id',input.organizationId).eq('invoice_id',input.invoiceId).eq('payment_processor','stripe')
+ .eq('provider_environment','sandbox').eq('stripe_payment_intent_id',intent).maybeSingle();
+ if(error)throw error;
+ if(!data)return false;
+ const result=await input.db.rpc('bind_sandbox_mjv_pay_qbo_payment',{p_org:input.organizationId,p_payment:data.id,p_merchant:data.provider_merchant_account_id,p_intent:intent,p_qbo_id:String(input.payment.Id),p_invoice:input.invoiceId,p_cents:classified.allocations[0].principalCents});
+ if(result.error||result.data!==data.id)throw Error('Stripe accounting binding requires reconciliation review');
+ return true;
+}

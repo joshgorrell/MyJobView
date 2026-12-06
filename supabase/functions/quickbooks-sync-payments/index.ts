@@ -1,4 +1,4 @@
-import { requireUnambiguousQboImport } from '../_shared/qbo-invoice-payment-classification.ts';
+import { requireUnambiguousQboImport, bindReferencedMjvPayReceipt } from '../_shared/qbo-invoice-payment-classification.ts';
 import { readQboPaymentQuery, validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
@@ -156,6 +156,11 @@ async function syncPaymentData(
 
     let linked = 0;
     for (const { invoiceId, qboInvoiceId, amount } of mappedAllocations) {
+        if(await bindReferencedMjvPayReceipt({payment,invoiceId,amount,organizationId,db:supabase,sandbox:connection.environment==='sandbox' && Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')===Deno.env.get('SUPABASE_URL') && !!Deno.env.get('SUPABASE_URL')})){
+          await reconcileInvoiceBalance(supabase,connection,organizationId,invoiceId,qboInvoiceId);
+          linked++;
+          continue;
+        }
         const recorded = await ensureQboInvoiceAllocation(amount, async () => {
           const { data, error } = await supabase.from('payments').select('id, amount, convenience_fee_amount')
             .eq('organization_id', organizationId).eq('invoice_id', invoiceId).eq('qbo_payment_id', qboPaymentId).maybeSingle();

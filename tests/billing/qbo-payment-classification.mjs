@@ -133,3 +133,13 @@ assert.doesNotThrow(()=>requireUnambiguousQboImport([{qbo_payment_id:'123'}],'12
 for(const rows of [[{qbo_payment_id:null}],[{qbo_payment_id:'456'}],[{qbo_payment_id:'123'},{qbo_payment_id:null}]])
  assert.throws(()=>requireUnambiguousQboImport(rows,'123'),/explicit QuickBooks reconciliation/);
 for(const source of [webhook,syncSource])assert.match(source,/requireUnambiguousQboImport\(stripeRows\?\?\[\],/);
+
+import {bindReferencedMjvPayReceipt} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const filters={};let bindings=0;
+const query={select:()=>query,eq:(k,v)=>{filters[k]=v;return query;},maybeSingle:async()=>({data:{id:'receipt',provider_merchant_account_id:'acct_test'}})};
+const bindingInput={payment:{...payment(30,[line(30,'1')]),Id:'123',PaymentRefNum:'pi_test'},invoiceId:'invoice',amount:30,organizationId:'dealer',sandbox:true,db:{from:()=>query,rpc:async(name,args)=>{bindings++;assert.equal(name,'bind_sandbox_mjv_pay_qbo_payment');assert.equal(args.p_cents,3000);assert.equal(args.p_intent,'pi_test');return {data:'receipt'};}}};
+assert.equal(await bindReferencedMjvPayReceipt(bindingInput),true);
+assert.deepEqual(filters,{organization_id:'dealer',invoice_id:'invoice',payment_processor:'stripe',provider_environment:'sandbox',stripe_payment_intent_id:'pi_test'});
+assert.equal(await bindReferencedMjvPayReceipt({...bindingInput,sandbox:false}),false);
+assert.equal(await bindReferencedMjvPayReceipt({...bindingInput,payment:{...bindingInput.payment,PaymentRefNum:'check123'}}),false);
+assert.equal(bindings,1);
