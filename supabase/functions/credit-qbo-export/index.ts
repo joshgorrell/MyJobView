@@ -16,15 +16,23 @@ Deno.serve(async req=>{
  const {data:p}=await db.from('profiles').select('organization_id,role,is_active').eq('id',user.id).single();
  if(!p?.is_active||!['admin','finance'].includes(p.role))return reply(403,{error:'Finance access required'});
  const org=p.organization_id;
- const {memoId,applicationId,sourceEntryId}=await req.json();
+ const {memoId,applicationId}=await req.json();
  if(!applicationId&&!/^[0-9a-f-]{36}$/i.test(memoId??''))return reply(400,{error:'Invalid credit memo'});
  const connection=await getConnection(db,org);
  if(!connection||connection.environment!=='sandbox')return reply(409,{error:'Sandbox QuickBooks connection unavailable'});
  if(applicationId){
- if(!/^[0-9a-f-]{36}$/i.test(applicationId)||!/^[0-9a-f-]{36}$/i.test(sourceEntryId??''))return reply(400,{error:'Invalid application identity'});
+ if(!/^[0-9a-f-]{36}$/i.test(applicationId))return reply(400,{error:'Invalid application identity'});
  const realm=String(connection.realm_id);
  const {data:a}=await db.from('customer_credit_entries').select('id,contact_id,amount_cents').eq('organization_id',org).eq('id',applicationId).eq('entry_kind','application').single();
  const {data:link}=await db.from('customer_credit_applications').select('invoice_id').eq('entry_id',applicationId).single();
+ const {data:existing,error:existingError}=await db.from('customer_credit_qbo_applications').select('state').eq('organization_id',org).eq('realm_id',realm).eq('application_id',applicationId).maybeSingle();
+ if(existingError)throw existingError;
+ if(existing)return reply(200,{status:existing.state==='confirmed'?'confirmed':'review_required'});
+ if(!a||!link)throw Error('Application unavailable');
+ const {data:sources,error:sourceError}=await db.from('customer_credit_application_sources').select('source_entry_id,amount_cents').eq('application_id',applicationId);
+ if(sourceError)throw sourceError;
+ if(sources?.length!==1||Number(sources[0].amount_cents)!==-Number(a.amount_cents))return reply(200,{status:'review_required'});
+ const sourceEntryId=sources[0].source_entry_id;
  const {data:source}=await db.from('customer_credit_qbo_exports').select('object_ref,customer_ref').eq('organization_id',org).eq('realm_id',realm).eq('entry_id',sourceEntryId).eq('state','confirmed').eq('object_type','credit_memo').single();
  if(!a||!link||!source)throw Error('Application unavailable');
  const {data:i}=await db.from('invoices').select('qbo_invoice_id').eq('organization_id',org).eq('contact_id',a.contact_id).eq('id',link.invoice_id).single();
@@ -69,6 +77,9 @@ Deno.serve(async req=>{
  originalInvoice=remote.data?.Invoice;
  if(!remote.ok||String(originalInvoice?.Id)!==String(original.qbo_invoice_id)||Math.round(Number(originalInvoice?.TxnTaxDetail?.TotalTax)*100)!==Math.round(Number(original.tax_amount)*100))throw Error('Historical invoice tax mismatch');
  }
+ const {data:priorExport,error:priorError}=await db.from('customer_credit_qbo_exports').select('state').eq('organization_id',org).eq('realm_id',String(connection.realm_id)).eq('entry_id',entry.id).maybeSingle();
+ if(priorError)throw priorError;
+ if(priorExport)return reply(200,{status:priorExport.state==='confirmed'?'confirmed':'review_required'});
  const document=buildCreditAccountingExport({entry,memo,customerId,items,originalInvoice});
  const realm=String(connection.realm_id);
  const {data:reserved,error:reserveError}=await db.rpc('reserve_credit_qbo_export',{p_org:org,p_entry:entry.id,p_realm:realm,p_customer:customerId,p_type:document.type});

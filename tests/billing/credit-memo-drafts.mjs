@@ -15,7 +15,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  CREATE TABLE profiles(id uuid PRIMARY KEY,organization_id uuid,role text,is_active boolean);
  CREATE TABLE contacts(id uuid PRIMARY KEY,organization_id uuid);
  CREATE TABLE products(id uuid PRIMARY KEY,organization_id uuid);
- CREATE TABLE invoices(id uuid PRIMARY KEY,organization_id uuid,contact_id uuid,status text,subtotal numeric,tax_amount numeric,total numeric);
+ CREATE TABLE invoices(id uuid PRIMARY KEY,qbo_invoice_id text,invoice_number text,organization_id uuid,contact_id uuid,status text,subtotal numeric,tax_amount numeric,total numeric);
  ALTER TABLE invoices ADD COLUMN tax_snapshot_id uuid, ADD COLUMN tax_override boolean, ADD COLUMN amount_due numeric, ADD COLUMN amount_paid numeric DEFAULT 0;
  CREATE TABLE tax_snapshots(id uuid PRIMARY KEY,transaction_type text,transaction_id uuid,taxjar_verified_at timestamptz,sales_tax numeric,taxable_subtotal numeric);
  CREATE TABLE invoice_line_items(id uuid PRIMARY KEY,invoice_id uuid,product_id uuid,quantity numeric,unit_price numeric,is_taxable boolean);
@@ -28,7 +28,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql','20261206217000_credit_finance_actions.sql','20261206218000_credit_qbo_export.sql','20261206219000_credit_qbo_applications.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql','20261206217000_credit_finance_actions.sql','20261206218000_credit_qbo_export.sql','20261206219000_credit_qbo_applications.sql','20261206220000_credit_application_sources.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -176,6 +176,39 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
 
 
 
+ // An application can consume both an adjustment and an advance while the
+ // invoice records only one credit event and retains cash paid independently.
+ await db.exec("UPDATE invoices SET total=1000, amount_due=961, tax_amount=9, amount_paid=39");
+ const earlierCredit=(await db.query("SELECT sum(amount_cents) AS cents FROM customer_credit_entries WHERE entry_kind='adjustment'")).rows[0].cents;
+ const mixed=(await allocate(Number(earlierCredit)+1000,23)).rows[0].id;
+ const sources=(await db.query(`SELECT e.entry_kind,sum(s.amount_cents) AS cents
+   FROM customer_credit_application_sources s JOIN customer_credit_entries e ON e.id=s.source_entry_id
+   WHERE s.application_id=$1 GROUP BY e.entry_kind ORDER BY e.entry_kind`,[mixed])).rows;
+ assert.deepEqual(sources.map(row=>[row.entry_kind,Number(row.cents)]),[['adjustment',Number(earlierCredit)],['advance',1000]]);
+ assert.equal((await allocate(Number(earlierCredit)+1000,23)).rows[0].id,mixed);
+ assert.equal(Number((await db.query(`SELECT sum(amount_cents) AS cents FROM customer_credit_application_sources
+   WHERE application_id=$1`,[mixed])).rows[0].cents),Number(earlierCredit)+1000);
+ await reverse(mixed);
+ const reapplied=(await allocate(Number(earlierCredit)+1000,24)).rows[0].id;
+ assert.deepEqual((await db.query(`SELECT source_entry_id,amount_cents FROM customer_credit_application_sources
+   WHERE application_id=$1 ORDER BY source_entry_id`,[mixed])).rows,
+   (await db.query(`SELECT source_entry_id,amount_cents FROM customer_credit_application_sources
+   WHERE application_id=$1 ORDER BY source_entry_id`,[reapplied])).rows);
+ await reverse(reapplied);
+ // Refund evidence can only be posted against the original receipt's
+ // unused principal, even when another source still covers the customer.
+ await db.query("INSERT INTO mjv_pay_connect_accounts VALUES ($1,'acct_test','sandbox')",[id(1)]);
+ const spent=(await allocate(Number(earlierCredit)+39000,25)).rows[0].id;
+ const refund=(cents)=>db.query("SELECT reconcile_sandbox_credit_reversal($1,'acct_test','pi_advance','refund-1','refund',$2) AS id",[id(1),cents]);
+ const refundId=(await refund(5000)).rows[0].id;
+ assert.equal((await db.query('SELECT ledger_entry_id FROM customer_credit_provider_reversals WHERE id=$1',[refundId])).rows[0].ledger_entry_id,null);
+ await reverse(spent);
+ assert.equal((await refund(5000)).rows[0].id,refundId);
+ const posted=(await db.query('SELECT ledger_entry_id FROM customer_credit_provider_reversals WHERE id=$1',[refundId])).rows[0].ledger_entry_id;
+ assert.ok(posted);
+ await refund(5000);
+ await assert.rejects(refund(5001),/replay mismatch/);
+ assert.equal((await db.query('SELECT count(*)::int AS count FROM customer_credit_entries WHERE id=$1',[posted])).rows[0].count,1);
  await user(3);
  await assert.rejects(allocate(1,22),/permission denied/);
  await assert.rejects(db.query("SELECT sandbox_credit_finance_action($1,$2,'issue',$3)",[id(1),id(3),advance]),/permission denied/);
