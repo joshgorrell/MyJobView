@@ -1,4 +1,4 @@
-import { requireUnambiguousQboImport } from '../_shared/qbo-invoice-payment-classification.ts';
+import { requireUnambiguousQboImport, bindReferencedMjvPayReceipt, mjvPayAccountingReference } from '../_shared/qbo-invoice-payment-classification.ts';
 import { validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoicePayment, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createHmac } from 'node:crypto';
 import {
@@ -180,6 +180,22 @@ async function processPaymentEvent(
   const classified = classifyInvoiceOnlyQboPayment(payment);
   if (!classified.ok) {
     await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', `Payment requires allocation review: ${classified.reason}`);
+    return;
+  }
+
+  // Explicit accounting references must never activate unrelated pending subscriptions.
+  if (connection.environment==='sandbox' && !!Deno.env.get('SUPABASE_URL') &&
+      Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')===Deno.env.get('SUPABASE_URL') &&
+      mjvPayAccountingReference(payment)) {
+    if(classified.allocations.length!==1)throw Error('Stripe accounting allocation requires reconciliation review');
+    const allocation=classified.allocations[0];
+    const {data:invoice,error}=await supabase.from('invoices').select('id')
+      .eq('organization_id',connection.organization_id).eq('contact_id',contact.id)
+      .eq('qbo_invoice_id',allocation.invoiceId).maybeSingle();
+    if(error||!invoice)throw Error('Stripe accounting invoice unavailable');
+    if(!await bindReferencedMjvPayReceipt({payment,invoiceId:invoice.id,amount:allocation.principalCents/100,organizationId:connection.organization_id,db:supabase,sandbox:true}))
+      throw Error('Referenced Stripe receipt unavailable');
+    await markEventProcessed(supabase,connection.organization_id,eventRowId,'processed','Existing Stripe receipt linked');
     return;
   }
 

@@ -143,3 +143,13 @@ assert.deepEqual(filters,{organization_id:'dealer',invoice_id:'invoice',payment_
 assert.equal(await bindReferencedMjvPayReceipt({...bindingInput,sandbox:false}),false);
 assert.equal(await bindReferencedMjvPayReceipt({...bindingInput,payment:{...bindingInput.payment,PaymentRefNum:'check123'}}),false);
 assert.equal(bindings,1);
+
+const referenceWebhook=webhook.slice(webhook.indexOf('// Explicit accounting references'),webhook.indexOf('const existingPaymentId ='));
+assert.match(referenceWebhook,/classified.allocations.length!==1/);
+assert.match(referenceWebhook,/\.eq\('organization_id',connection.organization_id\)\.eq\('contact_id',contact.id\)/);
+assert.match(referenceWebhook,/bindReferencedMjvPayReceipt/);
+assert.match(referenceWebhook,/Referenced Stripe receipt unavailable/);
+assert.match(referenceWebhook,/Existing Stripe receipt linked/);
+assert.doesNotMatch(referenceWebhook,/pending_payments|\.insert\(/);
+assert.match(syncSource,/Referenced Stripe receipt unavailable/);
+assert.equal(await bindReferencedMjvPayReceipt({...bindingInput,db:{from:()=>{const missing={select:()=>missing,eq:()=>missing,maybeSingle:async()=>({data:null})};return missing;},rpc:async()=>{throw Error('Must not bind missing receipt');}}}),false);
