@@ -2,6 +2,9 @@ import {buildQboAdvanceApplication,verifyQboAdvanceApplication} from '../_shared
 import {getSupabaseAdmin,getConnection,qboRequest,getQboIdByLocalId} from '../_shared/qbo-client.ts';
 import {buildCreditAccountingExport,verifyCreditAccountingExport} from '../_shared/qbo-credit-accounting.mjs';
 import {buildQboCreditApplication,verifyQboCreditApplication} from '../_shared/qbo-credit-application.mjs';
+type CreditApplicationSource = {source_entry_id:string;amount_cents:number|string};
+type CreditAccountingMapping = {entry_id:string;object_ref:string;customer_ref:string;object_type:'payment'|'credit_memo'};
+
 Deno.serve(async req=>{
  const headers={'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS'};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers});
@@ -30,14 +33,16 @@ Deno.serve(async req=>{
  if(existingError)throw existingError;
  if(existing)return reply(200,{status:existing.state==='confirmed'?'confirmed':'review_required'});
  if(!a||!link)throw Error('Application unavailable');
- const {data:sources,error:sourceError}=await db.from('customer_credit_application_sources').select('source_entry_id,amount_cents').eq('application_id',applicationId);
+ const {data:sourceRows,error:sourceError}=await db.from('customer_credit_application_sources').select('source_entry_id,amount_cents').eq('application_id',applicationId);
  if(sourceError)throw sourceError;
+ const sources:CreditApplicationSource[]|null=sourceRows;
  if(!sources?.length)return reply(200,{status:'review_required'});
  sources.sort((left,right)=>left.source_entry_id.localeCompare(right.source_entry_id));
- const {data:exports,error:exportsError}=await db.from('customer_credit_qbo_exports')
+ const {data:exportRows,error:exportsError}=await db.from('customer_credit_qbo_exports')
    .select('entry_id,object_ref,customer_ref').eq('organization_id',org).eq('realm_id',realm)
    .in('entry_id',sources.map(source=>source.source_entry_id)).eq('state','confirmed');
  if(exportsError)throw exportsError;
+ const exports:CreditAccountingMapping[]|null=exportRows;
  if(exports?.length!==sources.length)return reply(200,{status:'review_required'});
  const {data:i}=await db.from('invoices').select('qbo_invoice_id').eq('organization_id',org).eq('contact_id',a.contact_id).eq('id',link.invoice_id).single();
  const {data:c}=await db.from('contacts').select('qbo_customer_id').eq('organization_id',org).eq('id',a.contact_id).single();
