@@ -311,3 +311,15 @@ const connectRefunds=await Promise.all([connectRefund(),connectRefund()]);
 assert.equal(connectRefunds[0],connectRefunds[1]);
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(83)}'`)),25);
 assert.equal(await sql("select count(*) from stripe_payment_refund_evidence where refund_id='re_connect83'"),'1');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261206185500_mjv_pay_qbo_binding.sql',import.meta.url),'utf8'));
+const bindAccounting=(qbo='123',cents=10000,tenant=org,role='service_role')=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role ${role}; select bind_sandbox_mjv_pay_qbo_payment('${tenant}','${connectPayments[0]}','acct_connect','pi_connect83','${qbo}','${id(83)}',${cents});`);
+await assert.rejects(bindAccounting('123',9999),/Accounting principal mismatch/);
+await assert.rejects(bindAccounting('123',10000,id(97)),/Invoice unavailable/);
+await assert.rejects(bindAccounting('123',10000,org,'authenticated'),/permission denied/);
+const bindings=await Promise.all([bindAccounting(),bindAccounting()]);
+assert.equal(bindings[0],bindings[1]);
+await assert.rejects(bindAccounting('456'),/Accounting identity already bound/);
+assert.equal(await sql("select qbo_payment_id from payments where stripe_payment_intent_id='pi_connect83'"),'123');
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(83)}'`)),25);
+assert.equal(await sql("select count(*) from payments where stripe_payment_intent_id='pi_connect83'"),'1');
