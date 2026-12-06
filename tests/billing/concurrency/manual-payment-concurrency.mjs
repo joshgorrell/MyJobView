@@ -323,3 +323,18 @@ await assert.rejects(bindAccounting('456'),/Accounting identity already bound/);
 assert.equal(await sql("select qbo_payment_id from payments where stripe_payment_intent_id='pi_connect83'"),'123');
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(83)}'`)),25);
 assert.equal(await sql("select count(*) from payments where stripe_payment_intent_id='pi_connect83'"),'1');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261206190000_mjv_pay_qbo_export_reservation.sql',import.meta.url),'utf8'));
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${id(85)}','${org}','${contact}',50,50,'sent');
+insert into invoice_checkout_attempts(id,organization_id,invoice_id,merchant_account_id,vault_secret_id,amount_cents,method,session_id,state,connect_direct) values ('${id(86)}','${org}','${id(85)}','acct_connect',null,5000,'card','cs_test_connect85','open',true);`);
+const exportReceipt=await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_invoice_settlement('${org}','${id(86)}','pi_connect85','{}');`);
+const reserveExport=(receipt=exportReceipt,tenant=org,role='service_role',isolated='on')=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='${isolated}'; set role ${role}; select reserve_sandbox_mjv_pay_qbo_export('${tenant}','${receipt}');`);
+await assert.rejects(reserveExport(exportReceipt,id(97)),/no rows/);
+await assert.rejects(reserveExport(exportReceipt,org,'authenticated'),/permission denied/);
+await assert.rejects(reserveExport(exportReceipt,org,'service_role','off'),/Sandbox ledger disabled/);
+await assert.rejects(reserveExport(connectPayments[0]),/Receipt requires accounting review/);
+const exportReservations=await Promise.all([reserveExport(),reserveExport()]);
+assert.deepEqual(exportReservations.sort(),['','mjv-'+exportReceipt]);
+assert.equal(await reserveExport(),'');
+assert.equal(await sql('select count(*) from mjv_pay_qbo_exports'),'1');
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(85)}'`)),0);
