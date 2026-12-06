@@ -171,3 +171,14 @@ export async function bindReferencedMjvPayReceipt(input:{payment:Payment & {Paym
  if(result.error||result.data!==data.id)throw Error('Stripe accounting binding requires reconciliation review');
  return true;
 }
+
+/** Build a bookkeeping Payment, never a QuickBooks Payments charge. Only verified sandbox receipts. */
+export function buildMjvPayQboExport(input:{paymentId:string;intent:string;environment:string;processor:string;amount:unknown;fee:unknown;date:string;customerId:string;invoiceId:string;existingQboId?:unknown;reversed:boolean}){
+ const gross=cents(input.amount),fee=cents(input.fee);
+ if(input.environment!=='sandbox'||input.processor!=='stripe'||input.reversed!==false||input.existingQboId!=null||
+ !/^[0-9a-f-]{36}$/i.test(input.paymentId)||!/^pi_[A-Za-z0-9]+$/.test(input.intent)||
+ !/^\d+$/.test(input.customerId)||!/^\d+$/.test(input.invoiceId)||!validQboPaymentIdentity(input.paymentId,input.date)||
+ gross===null||fee===null||gross<=fee||gross-fee>MAX_INVOICE_PAYMENT_CENTS)throw Error('Receipt requires accounting review');
+ const principal=(gross-fee)/100;
+ return {requestId:'mjv-'+input.paymentId,body:{CustomerRef:{value:input.customerId},TxnDate:input.date,PaymentRefNum:input.intent,TotalAmt:principal,Line:[{Amount:principal,LinkedTxn:[{TxnId:input.invoiceId,TxnType:'Invoice'}]}]}};
+}
