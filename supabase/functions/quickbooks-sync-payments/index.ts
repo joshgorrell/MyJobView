@@ -41,9 +41,26 @@ Deno.serve(async (req: Request) => {
     if (!connection) return jsonResponse({ error: 'QuickBooks not connected' }, 400);
 
     const body = await req.json().catch(() => ({}));
-    if(body.action==='export_mjv_pay'){
+    if(['export_mjv_pay','export_mjv_pay_batch','mjv_pay_export_status'].includes(body.action)){
       if(profile.role!=='admin'||profile.is_active!==true)return jsonResponse({error:'Administrator required'},403);
       if(connection.environment!=='sandbox'||Deno.env.get('MJV_PAY_SANDBOX_QBO_EXPORT_ENABLED')!=='true'||!Deno.env.get('SUPABASE_URL')||Deno.env.get('SUPABASE_URL')!==Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL'))return jsonResponse({error:'Sandbox export disabled'},409);
+      if(body.action==='mjv_pay_export_status'){
+        const {data,error}=await supabase.rpc('read_sandbox_mjv_pay_qbo_export_status',{p_org:profile.organization_id});
+        if(error)throw error;
+        return jsonResponse({status:data});
+      }
+      if(body.action==='export_mjv_pay_batch'){
+        const {data,error}=await supabase.rpc('list_sandbox_mjv_pay_qbo_export_candidates',{p_org:profile.organization_id});
+        if(error)throw error;
+        const outcomes=[];
+        const started=Date.now();
+        for(const id of data??[]){
+          if(Date.now()-started>15000)break;
+          try{outcomes.push({paymentId:id,...await exportMjvPayReceipt(supabase,connection,profile.organization_id,id)});}
+          catch{outcomes.push({paymentId:id,status:'review_required'});}
+        }
+        return jsonResponse({outcomes,remaining:(data??[]).length-outcomes.length});
+      }
       const result=await exportMjvPayReceipt(supabase,connection,profile.organization_id,body.localPaymentId);
       return jsonResponse(result,result.status==='confirmed'?200:409);
     }
