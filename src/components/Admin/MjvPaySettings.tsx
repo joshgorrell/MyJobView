@@ -3,6 +3,8 @@ import { supabase } from '../../lib/supabase';
 
 import { MjvPayHealth } from './MjvPayHealth';
 
+import { MjvPayPricing } from './MjvPayPricing';
+
 type Action = 'status' | 'start_onboarding' | 'refresh' | 'activate' | 'deactivate';
 
 interface ConnectStatus {
@@ -171,6 +173,7 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
         </div>
       )}
       {(busy || message) && <p role="status" className="text-sm text-gray-600">{busy ? 'Checking MJV Pay…' : message}</p>}
+      {organizationId && state?.connected && <MjvPayPricing key={organizationId} organizationId={organizationId} />}
       {organizationId && state?.connected && <MjvPayHealth key={organizationId} organizationId={organizationId} />}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </section>
