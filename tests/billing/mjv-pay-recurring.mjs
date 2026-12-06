@@ -101,6 +101,10 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql', '20261206161500_mjv_pay_recurring_customer_issues.sql', '20261206164500_mjv_pay_expiration_reminder_ledger.sql', '20261206170000_mjv_pay_reminder_outcomes.sql', '20261206171500_mjv_pay_reminder_scan_cursor.sql', '20261206173000_mjv_pay_failure_notifications.sql', '20261206174500_mjv_pay_failure_delivery.sql', '20261206163000_mjv_pay_replace_recurring_card.sql', '20261206180000_mjv_pay_card_update_notifications.sql', '20261206181500_mjv_pay_notification_health.sql', '20261206183000_mjv_pay_platform_pricing.sql',
     ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
 
+    // Isolate receipt lookup for the sweep test; the actual ledger settlement has its own regression suite.
+    await db.exec("CREATE FUNCTION public.read_sandbox_recurring_settlement_receipt(uuid,uuid) RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'");
+    for(const migration of ['20261206160000_mjv_pay_recurring_settlement_sweep.sql','20261206184500_mjv_pay_settlement_fairness.sql'])
+      await db.exec(await readFile(new URL('../../supabase/migrations/'+migration,import.meta.url),'utf8'));
     const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
     const enroll = (tenant = org, amount = 2000) => scalar('SELECT record_mjv_pay_recurring_authorization($1,$2,$3,$4,$5,$6,$7,$8)',
       [tenant, contact, account, 'cus_dealer', 'seti_dealer', 'pm_dealer', 'connect-reference', amount]);
@@ -170,6 +174,14 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     assert.equal(await scalar('SELECT read_mjv_pay_recurring_context($1,$2)', [org, attempt]), null);
     const issues = async (tenant = org, customer = contact) => (await db.query('SELECT * FROM list_mjv_pay_customer_recurring_issues($1,$2)', [tenant, customer])).rows;
     assert.equal((await issues()).length, 0);
+    await db.query("UPDATE stripe_recurring_attempts SET execution_state='submitted',payment_intent_id='pi_fixture',provider_status='processing' WHERE id=$1",[attempt]);
+    assert.equal((await db.query('SELECT * FROM list_mjv_pay_recurring_settlements(10)')).rows.length,1);
+    assert.equal(await scalar('SELECT claim_mjv_pay_settlement_check($1,$2)',[other,attempt]),false);
+    assert.equal(await scalar('SELECT claim_mjv_pay_settlement_check($1,$2)',[org,attempt]),true);
+    assert.equal(await scalar('SELECT claim_mjv_pay_settlement_check($1,$2)',[org,attempt]),false);
+    assert.equal((await db.query('SELECT * FROM list_mjv_pay_recurring_settlements(10)')).rows.length,0);
+    await db.query("UPDATE stripe_recurring_attempts SET mjv_settlement_checked_at=now()-interval '2 minutes' WHERE id=$1",[attempt]);
+    assert.equal((await db.query('SELECT * FROM list_mjv_pay_recurring_settlements(10)')).rows.length,1);
     await db.query("UPDATE stripe_recurring_attempts SET execution_state='review',provider_status='requires_payment_method' WHERE id=$1", [attempt]);
     assert.equal((await issues())[0].issue, 'card_declined');
     assert.equal(await scalar('SELECT queue_mjv_pay_failure_notifications(20)',[]),1);
