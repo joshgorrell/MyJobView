@@ -145,3 +145,29 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     await db.close();
   }
 });
+
+test('scheduler dispatch is opt-in, isolated, authenticated and failure-safe', async () => {
+  const { dispatchRecurringSandboxAfterGeneration: dispatch } = await import('../../supabase/functions/_shared/mjv-pay-recurring-scheduler.mjs');
+  const config = {
+    SUPABASE_URL: 'https://sandbox.example.test',
+    MJV_PAY_CONNECT_SANDBOX_PROJECT_URL: 'https://sandbox.example.test',
+    MJV_PAY_STRIPE_SANDBOX_SECRET: 'sk_test_fixture',
+    MJV_PAY_SANDBOX_SCHEDULER_ENABLED: 'true',
+    MJV_PAY_SANDBOX_RECURRING_ENABLED: 'true',
+    MJV_PAY_CONNECT_WEBHOOK_SECRET: 'whsec_fixture',
+    SUPABASE_SERVICE_ROLE_KEY: 'fixture-service',
+  };
+  for (const key of Object.keys(config)) {
+    assert.deepEqual(await dispatch(k => k === key ? undefined : config[k], () => assert.fail('Disabled dispatch made a request')), { status: 'disabled' });
+  }
+  assert.deepEqual(await dispatch(k => k === 'SUPABASE_URL' ? 'https://production.example.test' : config[k], () => assert.fail('Wrong project')), { status: 'disabled' });
+  assert.deepEqual(await dispatch(k => config[k], async (url, init) => {
+    assert.equal(url, config.SUPABASE_URL + '/functions/v1/mjv-pay-recurring-worker');
+    assert.equal(init.headers.authorization, 'Bearer fixture-service');
+    assert.equal(init.redirect, 'error');
+    assert.deepEqual(JSON.parse(init.body), { action: 'dispatch_due' });
+    return new Response('{}', { status: 200 });
+  }), { status: 'dispatched', httpStatus: 200 });
+  assert.deepEqual(await dispatch(k => config[k], async () => new Response('', { status: 503 })), { status: 'review_required', httpStatus: 503 });
+  assert.deepEqual(await dispatch(k => config[k], async () => { throw Error('network'); }), { status: 'review_required' });
+});
