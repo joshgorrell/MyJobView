@@ -355,3 +355,16 @@ assert.deepEqual(JSON.parse(await exportStatus()),{confirmed:1,review_required:0
 assert.deepEqual(JSON.parse(await exportStatus(id(97))),{confirmed:0,review_required:0,reserved:0});
 await assert.rejects(exportStatus(org,'authenticated'),/permission denied/);
 assert.equal(await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select count(*) from list_sandbox_mjv_pay_qbo_export_candidates('${id(97)}');`),'0');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261206193000_mjv_pay_qbo_export_fairness.sql',import.meta.url),'utf8'));
+await sql(`insert into mjv_pay_connect_accounts(organization_id,stripe_account_id) values ('${org}','acct_connect') on conflict(organization_id) do update set stripe_account_id=excluded.stripe_account_id;
+insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${id(87)}','${org}','${contact}',60,60,'sent');
+insert into invoice_checkout_attempts(id,organization_id,invoice_id,merchant_account_id,vault_secret_id,amount_cents,method,session_id,state,connect_direct) values ('${id(88)}','${org}','${id(87)}','acct_connect',null,6000,'card','cs_test_connect87','open',true);`);
+const checkReceipt=await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_invoice_settlement('${org}','${id(88)}','pi_connect87','{}');`);
+const claimExportCheck=(tenant=org,role='service_role')=>sql(`set mjv.isolated_payment_test_database='on'; set role ${role}; select claim_sandbox_mjv_pay_qbo_export_check('${tenant}','${checkReceipt}');`);
+assert.equal(await claimExportCheck(id(97)),'f');
+await assert.rejects(claimExportCheck(org,'authenticated'),/permission denied/);
+assert.deepEqual((await Promise.all([claimExportCheck(),claimExportCheck()])).sort(),['f','t']);
+assert.equal(await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select count(*) from list_sandbox_mjv_pay_qbo_export_candidates('${org}') where list_sandbox_mjv_pay_qbo_export_candidates='${checkReceipt}';`),'0');
+await sql("update mjv_pay_qbo_export_checks set checked_at=now()-interval '6 minutes'");
+assert.equal(await claimExportCheck(),'t');
