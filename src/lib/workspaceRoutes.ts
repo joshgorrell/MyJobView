@@ -32,6 +32,7 @@ const pages = [
   "individual_dashboard",
   "inventory",
   "invoices",
+  "credit_memos",
   "job_acceptance",
   "job_photos",
   "job_status",
