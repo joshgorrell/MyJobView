@@ -273,3 +273,12 @@ test('sandbox reminder delivery uses only configured test recipient and reserves
  assert.equal(await deliverExpirationReminder(opts),'already_reserved');
  assert.equal(sends,1);
 });
+
+test('card update confirmation uses sandbox inbox and persists outcome',async()=>{
+ const {deliverCardUpdateNotification}=await import('../../supabase/functions/_shared/mjv-pay-card-update-delivery.mjs');
+ const cfg={SUPABASE_URL:'https://sandbox.example.test',MJV_PAY_CONNECT_SANDBOX_PROJECT_URL:'https://sandbox.example.test',MJV_PAY_STRIPE_SANDBOX_SECRET:'sk_test_fixture',MJV_PAY_SANDBOX_REMINDER_DELIVERY_ENABLED:'true',MJV_PAY_SANDBOX_REMINDER_TEST_EMAIL:'test@example.test',MJV_PAY_SANDBOX_REMINDER_FROM_EMAIL:'sender@example.test'};
+ let finished=false;
+ const db={rpc:async(name,args)=>{if(name==='claim_mjv_pay_card_update_notification')return {data:{organization_id:'org',authorization_id:'auth'}};assert.equal(name,'finish_mjv_pay_card_update_notification');assert.equal(args.p_status,'accepted');finished=true;return {data:true};}};
+ const result=await deliverCardUpdateNotification({db,env:k=>cfg[k],sendEmail:async init=>{assert.deepEqual(JSON.parse(init.body).to,['test@example.test']);assert.equal(init.headers['Idempotency-Key'],'mjv-pay-card-update:org:auth');return new Response('{}');}});
+ assert.equal(result,'accepted');assert.equal(finished,true);
+});
