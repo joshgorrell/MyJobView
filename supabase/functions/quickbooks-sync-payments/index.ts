@@ -1,3 +1,4 @@
+import { requireUnambiguousQboImport } from '../_shared/qbo-invoice-payment-classification.ts';
 import { readQboPaymentQuery, validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
@@ -161,7 +162,11 @@ async function syncPaymentData(
           if (error) throw error;
           return data;
         }, async () => {
-          const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
+    const {data:stripeRows,error:stripeError}=await supabase.from('payments').select('qbo_payment_id')
+      .eq('organization_id',organizationId).eq('invoice_id',invoiceId).eq('payment_processor','stripe');
+    if(stripeError)throw stripeError;
+    requireUnambiguousQboImport(stripeRows??[],qboPaymentId);
+    const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
             organizationId, invoiceId: invoiceId, qboPaymentId, amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
           })).select('id').maybeSingle();
           if (error && error.code !== '23505') throw error;
