@@ -98,7 +98,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       '20261204002000_record_stripe_recurring_authorization.sql', '20261204003000_stripe_recurring_execution_claim.sql',
       '20261204032500_mjv_pay_connect_sandbox.sql', '20261204131000_mjv_pay_connect_provisioning.sql',
       '20261205220000_mjv_pay_connect_activation.sql', '20261205221500_mjv_pay_checkout_attempts.sql',
-      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql', '20261206161500_mjv_pay_recurring_customer_issues.sql', '20261206164500_mjv_pay_expiration_reminder_ledger.sql', '20261206170000_mjv_pay_reminder_outcomes.sql', '20261206171500_mjv_pay_reminder_scan_cursor.sql',
+      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql', '20261206161500_mjv_pay_recurring_customer_issues.sql', '20261206164500_mjv_pay_expiration_reminder_ledger.sql', '20261206170000_mjv_pay_reminder_outcomes.sql', '20261206171500_mjv_pay_reminder_scan_cursor.sql', '20261206173000_mjv_pay_failure_notifications.sql',
     ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
 
     const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
@@ -158,12 +158,17 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     assert.equal((await issues()).length, 0);
     await db.query("UPDATE stripe_recurring_attempts SET execution_state='review',provider_status='requires_payment_method' WHERE id=$1", [attempt]);
     assert.equal((await issues())[0].issue, 'card_declined');
+    assert.equal(await scalar('SELECT queue_mjv_pay_failure_notifications(20)',[]),1);
+    assert.equal(await scalar('SELECT queue_mjv_pay_failure_notifications(20)',[]),0);
+    const queued=(await db.query('SELECT organization_id,contact_id,issue FROM mjv_pay_failure_notifications')).rows;
+    assert.deepEqual(queued,[{organization_id:org,contact_id:contact,issue:'card_declined'}]);
     assert.equal((await issues(other)).length, 0);
     assert.equal((await issues(org, other)).length, 0);
     await db.exec("UPDATE invoices SET amount_due=0");
     assert.equal((await issues()).length, 0);
     await db.exec('SET ROLE authenticated');
     await assert.rejects(issues(), /permission denied/);
+    await assert.rejects(scalar('SELECT queue_mjv_pay_failure_notifications(20)',[]), /permission denied/);
     await assert.rejects(reserveReminder(), /permission denied/);
     await assert.rejects(claim(id), /permission denied/);
     await assert.rejects(due(), /permission denied/);
