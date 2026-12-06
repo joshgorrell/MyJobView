@@ -13,6 +13,11 @@ on:
       - 'supabase/functions/send-payment-receipt/**'
       - 'supabase/functions/quickbooks-sync-payments/**'
       - 'supabase/functions/quickbooks-payment-webhook/**'
+      - 'supabase/functions/quickbooks-webhook/**'
+      - 'supabase/functions/quickbooks-sync-invoices/**'
+      - 'supabase/functions/credit-qbo-export/**'
+      - 'supabase/functions/_shared/qbo-credit-*.mjs'
+      - 'supabase/migrations/*credit_qbo*'
       - 'supabase/migrations/20261129100000_qbo_invoice_allocation_unique.sql'
       - 'supabase/migrations/20261129180000_manual_payment_batch_identity.sql'
       - 'supabase/migrations/20261129200000_manual_payment_batch_writer.sql'
@@ -59,7 +64,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check --node-modules-dir=none supabase/functions/invoice-stripe-recurring-worker/index.ts supabase/functions/invoice-stripe-webhook/index.ts supabase/functions/invoice-sandbox-checkout/index.ts supabase/functions/mjv-pay-connect-webhook/index.ts supabase/functions/mjv-pay-invoice-checkout/index.ts supabase/functions/mjv-pay-recurring-enrollment/index.ts supabase/functions/mjv-pay-recurring-worker/index.ts supabase/functions/recurring-billing-scheduler/index.ts
+      - run: deno check --node-modules-dir=none supabase/functions/invoice-stripe-recurring-worker/index.ts supabase/functions/invoice-stripe-webhook/index.ts supabase/functions/invoice-sandbox-checkout/index.ts supabase/functions/mjv-pay-connect-webhook/index.ts supabase/functions/mjv-pay-invoice-checkout/index.ts supabase/functions/mjv-pay-recurring-enrollment/index.ts supabase/functions/mjv-pay-recurring-worker/index.ts supabase/functions/recurring-billing-scheduler/index.ts supabase/functions/credit-qbo-export/index.ts supabase/functions/quickbooks-sync-invoices/index.ts supabase/functions/quickbooks-sync-payments/index.ts supabase/functions/quickbooks-payment-webhook/index.ts supabase/functions/quickbooks-webhook/index.ts
 
   concurrency:
     runs-on: ubuntu-latest

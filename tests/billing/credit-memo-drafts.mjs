@@ -28,7 +28,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql','20261206217000_credit_finance_actions.sql','20261206218000_credit_qbo_export.sql','20261206219000_credit_qbo_applications.sql','20261206220000_credit_application_sources.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql','20261206217000_credit_finance_actions.sql','20261206218000_credit_qbo_export.sql','20261206219000_credit_qbo_applications.sql','20261206220000_credit_application_sources.sql','20261206221000_credit_qbo_advance_application.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -229,6 +229,23 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  assert.equal((await qboReserve()).rows[0].reserved,true);
  assert.equal((await qboReserve()).rows[0].reserved,false);
  await assert.rejects(reverse(memoApplication),/requires accounting review/);
+ assert.equal((await db.query("SELECT finish_credit_qbo_application($1,$2,'700','705') AS ok",[id(1),memoApplication])).rows[0].ok,true);
+ const mixedApplication=(await allocate(Number(earlierCredit)-5000,27)).rows[0].id;
+ const reserveApplication=(application,source)=>db.query("SELECT reserve_credit_qbo_application($1,$2,$3,'700','701') AS ok",[id(1),application,source]);
+ await assert.rejects(reserveApplication(mixedApplication,received),/Application mapping unavailable/);
+ await db.query("SELECT reserve_credit_qbo_export($1,$2,'700','702','payment')",[id(1),received]);
+ await db.query("SELECT finish_credit_qbo_export($1,$2,'700','706')",[id(1),received]);
+ assert.equal((await reserveApplication(mixedApplication,received)).rows[0].ok,true);
+ const confirmAdvance=(application)=>db.query("SELECT confirm_credit_qbo_advance_application($1,$2,'700') AS ok",[id(1),application]);
+ assert.equal((await confirmAdvance(mixedApplication)).rows[0].ok,false);
+ const advanceOnly=(await allocate(1000,28)).rows[0].id;
+ await assert.rejects(reserveApplication(advanceOnly,received),/Previous QuickBooks application requires review/);
+ await db.query("SELECT finish_credit_qbo_application($1,$2,'700','707')",[id(1),mixedApplication]);
+ assert.equal((await reserveApplication(advanceOnly,received)).rows[0].ok,true);
+ assert.equal((await confirmAdvance(advanceOnly)).rows[0].ok,true);
+ assert.equal((await reserveApplication(advanceOnly,received)).rows[0].ok,false);
+ assert.equal((await db.query('SELECT payment_ref FROM customer_credit_qbo_applications WHERE application_id=$1',[advanceOnly])).rows[0].payment_ref,null);
+
 
 
 
@@ -352,4 +369,40 @@ test('QBO credit application is zero cash and verifies both linked transactions'
  assert.throws(()=>buildQboCreditApplication({...args,customerId:'43'}));
  assert.throws(()=>buildQboCreditApplication({...args,credits:[args.credits[0],args.credits[0]]}));
  assert.throws(()=>buildQboCreditApplication({...args,credits:[args.credits[0],{...args.credits[1],credit:{...args.credits[1].credit,Balance:12}}]}));
+});
+
+test('QuickBooks advances apply existing receipt principal without creating new cash', async () => {
+ const {buildQboAdvanceApplication,verifyQboAdvanceApplication} = await import('../../supabase/functions/_shared/qbo-credit-advance-application.mjs');
+ const mapping = {paymentId:'90',customerId:'10',entryId:id(9),receiptCents:10000};
+ const line = (amount,invoiceId) => ({Amount:amount,LinkedTxn:[{TxnId:invoiceId,TxnType:'Invoice'}]});
+ const payment = {Id:'90',SyncToken:'3',CustomerRef:{value:'10'},PrivateNote:'MJV credit '+id(9),
+   TotalAmt:100,UnappliedAmt:50,Line:[line(35,'11'),line(15,'12')]};
+ const invoice = {Id:'12',CustomerRef:{value:'10'}};
+ const update = buildQboAdvanceApplication({payment,mapping,invoice,amountCents:2500});
+ assert.deepEqual(update.payload,{Id:'90',SyncToken:'3',sparse:true,Line:[line(35,'11'),line(40,'12')]});
+ const result = {...payment,SyncToken:'4',UnappliedAmt:25,Line:update.payload.Line};
+ verifyQboAdvanceApplication(result,update);
+ assert.throws(()=>verifyQboAdvanceApplication({...result,SyncToken:'3'},update),/evidence mismatch/);
+ assert.throws(()=>verifyQboAdvanceApplication({...result,Line:[line(75,'12')]},update),/invoice links mismatch/);
+ assert.throws(()=>buildQboAdvanceApplication({payment,mapping,invoice,amountCents:5001}),/balance mismatch/);
+ assert.throws(()=>buildQboAdvanceApplication({payment:{...payment,TotalAmt:101},mapping,invoice,amountCents:100}),/balance mismatch/);
+});
+
+test('QuickBooks payment imports recognize advance receipts by tenant and realm mapping', async () => {
+ const {isExportedQboCreditAdvance} = await import('../../supabase/functions/_shared/qbo-credit-advance-application.mjs');
+ const filters = {};
+ let row = {entry_id:id(9),customer_ref:'10'};
+ const query = {
+   select(){return this}, eq(key,value){filters[key]=value;return this},
+   maybeSingle:async()=>({data:row,error:null}),
+ };
+ const connection = {realm_id:'123',environment:'sandbox'};
+ const args = {db:{from(table){assert.equal(table,'customer_credit_qbo_exports');return query}},
+   connection,organizationId:id(1),payment:{Id:'90',PrivateNote:'MJV credit '+id(9),CustomerRef:{value:'10'}}};
+ assert.equal(await isExportedQboCreditAdvance(args),true);
+ assert.deepEqual(filters,{organization_id:id(1),realm_id:'123',object_type:'payment',state:'confirmed',object_ref:'90'});
+ await assert.rejects(isExportedQboCreditAdvance({...args,payment:{...args.payment,PrivateNote:'unrelated'}}),/requires accounting review/);
+ row=null;
+ await assert.rejects(isExportedQboCreditAdvance(args),/requires accounting review/);
+ assert.equal(await isExportedQboCreditAdvance({...args,payment:{Id:'99'}}),false);
 });

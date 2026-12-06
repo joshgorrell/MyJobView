@@ -1,3 +1,4 @@
+import { isExportedQboCreditAdvance } from '../_shared/qbo-credit-advance-application.mjs';
 import { requireUnambiguousQboImport, bindReferencedMjvPayReceipt, mjvPayAccountingReference } from '../_shared/qbo-invoice-payment-classification.ts';
 import { validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoicePayment, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createHmac } from 'node:crypto';
@@ -156,6 +157,10 @@ async function processPaymentEvent(
   }
   if (String(payment.Id) !== paymentId) {
     await markEventProcessed(supabase, connection.organization_id, eventRowId, 'failed', 'Provider payment ID does not match webhook');
+    return;
+  }
+  if (await isExportedQboCreditAdvance({db:supabase,organizationId:connection.organization_id,connection,payment})) {
+    await markEventProcessed(supabase, connection.organization_id, eventRowId, 'processed', 'Existing customer advance receipt');
     return;
   }
   const customerId = payment.CustomerRef?.value;
@@ -347,7 +352,7 @@ async function processInvoiceEvent(
   }
   const { data: localInvoice, error: localError } = await supabase
     .from('invoices')
-    .select('id, total, amount_paid, amount_due, status')
+    .select('id, total, amount_paid, amount_due, status, credit_applied_amount')
     .eq('qbo_invoice_id', invoice.Id)
     .eq('organization_id', connection.organization_id)
     .maybeSingle();

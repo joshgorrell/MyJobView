@@ -1,3 +1,4 @@
+import { isExportedQboCreditAdvance } from '../_shared/qbo-credit-advance-application.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
   corsHeaders,
@@ -188,6 +189,14 @@ async function processPayment(
   if (!result.ok || !result.data?.Payment) return { success: false, error: 'Payment fetch failed' };
 
   const payment = result.data.Payment;
+  if (String(payment.Id)!==qboPaymentId) return { success: false, error: 'Provider payment identity mismatch' };
+  if (await isExportedQboCreditAdvance({db:supabase,organizationId:connection.organization_id,connection,payment})) {
+    return { success: true };
+  }
+  if (/^MJV application [\da-f-]{36}$/i.test(payment.PrivateNote ?? '')) {
+    // Memo applications use a zero-cash Payment only to link accounting entries.
+    return Number(payment.TotalAmt)===0 ? { success: true } : { success: false, error: 'Credit application requires review' };
+  }
   const customerId = payment.CustomerRef?.value;
   const { data: contact } = await supabase
     .from('contacts')
@@ -256,6 +265,7 @@ async function updateInvoiceBalance(
   await supabase
     .from('invoices')
     .update({ total, amount_paid: amountPaid, amount_due: amountDue, status })
+    .eq('credit_applied_amount', 0)
     .eq('id', invoiceId)
     .eq('organization_id', connection.organization_id);
 }
