@@ -227,3 +227,15 @@ test('expiration reminder stages are stable and exclude revoked or updated cards
  assert.equal(at('2026-12-26T00:00:00Z', authorization, { ...card, id: 'other' }), null);
  assert.equal(at('2026-12-26T00:00:00Z', authorization, null), null);
 });
+
+test('reminder preview verifies account scope and never reserves or sends mail', async () => {
+ const { previewExpirationReminders } = await import('../../supabase/functions/_shared/mjv-pay-reminder-preview.mjs');
+ const config = { SUPABASE_URL:'https://sandbox.example.test', MJV_PAY_CONNECT_SANDBOX_PROJECT_URL:'https://sandbox.example.test', MJV_PAY_STRIPE_SANDBOX_SECRET:secret, MJV_PAY_SANDBOX_REMINDER_PREVIEW_ENABLED:'true' };
+ const a = { id:'auth1',organization_id:org,contact_id:contact,merchant_account_id:account,stripe_customer_id:'cus_dealer',payment_method_id:'pm_dealer',connect_direct:true,revoked_at:null };
+ const query = { select:()=>query,eq:()=>query,is:()=>query,order:()=>query,limit:()=>query,gt:()=>query,then:resolve=>resolve({data:[a]}) };
+ const db = { from:name=>{assert.equal(name,'stripe_recurring_authorizations');return query;},rpc:async(name)=>{assert.equal(name,'read_mjv_pay_recurring_account');return {data:account};} };
+ const opts = {db,env:k=>config[k],now:new Date('2026-12-06T00:00:00Z'),fetcher:async(url)=>{assert.equal(new URL(url).hostname,'api.stripe.com');return Response.json({id:'pm_dealer',customer:'cus_dealer',livemode:false,type:'card',card:{brand:'visa',last4:'4242',exp_month:12,exp_year:2026}});}};
+ assert.deepEqual(await previewExpirationReminders(opts),{status:'preview',eligible:1,current:0,review:0,next:null});
+ assert.deepEqual(await previewExpirationReminders({...opts,env:()=>undefined,fetcher:()=>assert.fail('disabled')}),{status:'disabled'});
+ assert.deepEqual(await previewExpirationReminders({...opts,db:{...db,rpc:async()=>({data:'acct_other'})},fetcher:()=>assert.fail('wrong account')}),{status:'preview',eligible:0,current:0,review:1,next:null});
+});
