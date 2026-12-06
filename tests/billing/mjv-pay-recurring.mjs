@@ -184,3 +184,22 @@ test('scheduler dispatch is opt-in, isolated, authenticated and failure-safe', a
   assert.deepEqual(await dispatch(k => config[k], async () => new Response('', { status: 503 })), { status: 'review_required', httpStatus: 503 });
   assert.deepEqual(await dispatch(k => config[k], async () => { throw Error('network'); }), { status: 'review_required' });
 });
+
+test('card expiry uses end of expiration month and current account-scoped Stripe data', async () => {
+  const { cardExpiryStatus, readRecurringCardSummary } = await import('../../supabase/functions/_shared/mjv-pay-recurring-card-summary.mjs');
+  const now = new Date('2026-12-06T00:00:00Z');
+  assert.equal(cardExpiryStatus(11, 2026, now), 'expired');
+  assert.equal(cardExpiryStatus(12, 2026, now), 'expires_30_days');
+  assert.equal(cardExpiryStatus(12, 2026, new Date('2026-12-26T00:00:00Z')), 'expires_7_days');
+  assert.equal(cardExpiryStatus(1, 2027, now), 'current');
+  assert.equal(cardExpiryStatus(13, 2026, now), 'unknown');
+  const authorization = { id: 'auth1', merchant_account_id: 'acct_dealer', stripe_customer_id: 'cus_dealer', payment_method_id: 'pm_dealer' };
+  const method = { id: 'pm_dealer', customer: 'cus_dealer', livemode: false, type: 'card', card: { brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2026 } };
+  const read = patch => readRecurringCardSummary({ authorization, secret: 'sk_test_fixture', now, fetcher: async (_url, init) => {
+    assert.equal(new Headers(init.headers).get('Stripe-Account'), 'acct_dealer');
+    return Response.json({ ...method, ...patch });
+  }});
+  assert.deepEqual(await read({}), { id: 'auth1', brand: 'visa', last4: '4242', expMonth: 12, expYear: 2026, status: 'expires_30_days' });
+  await assert.rejects(read({ customer: 'cus_other' }));
+  await assert.rejects(read({ livemode: true }));
+});
