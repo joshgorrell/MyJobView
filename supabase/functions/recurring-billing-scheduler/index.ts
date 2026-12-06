@@ -37,8 +37,9 @@ Deno.serve(async (req: Request) => {
       throw new Error(`Failed to generate recurring invoices: ${rpcError.message}`);
     }
 
-    const paymentDispatch = await dispatchRecurringSandboxAfterGeneration(key => Deno.env.get(key));
-    console.log('Recurring billing scheduler completed:', result, paymentDispatch);
+    const paymentDispatch = await dispatchRecurringSandboxAfterGeneration((key: string) => Deno.env.get(key));
+    const paymentReconciliation = await dispatchRecurringSandboxAfterGeneration((key: string) => Deno.env.get(key), fetch, 'reconcile_due');
+    console.log('Recurring billing scheduler completed:', result, paymentDispatch, paymentReconciliation);
 
     return new Response(
       JSON.stringify({
@@ -46,6 +47,7 @@ Deno.serve(async (req: Request) => {
         message: 'Recurring billing scheduler executed successfully',
         result,
         paymentDispatch,
+        paymentReconciliation,
       }),
       {
         status: 200,
@@ -57,7 +59,7 @@ Deno.serve(async (req: Request) => {
     return new Response(
       JSON.stringify({
         success: false,
-        error: error.message || 'Unknown error',
+        error: error instanceof Error ? error.message : 'Unknown error',
       }),
       {
         status: 500,
