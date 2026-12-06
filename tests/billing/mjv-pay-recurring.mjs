@@ -98,7 +98,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       '20261204002000_record_stripe_recurring_authorization.sql', '20261204003000_stripe_recurring_execution_claim.sql',
       '20261204032500_mjv_pay_connect_sandbox.sql', '20261204131000_mjv_pay_connect_provisioning.sql',
       '20261205220000_mjv_pay_connect_activation.sql', '20261205221500_mjv_pay_checkout_attempts.sql',
-      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql',
+      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql',
     ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
 
     const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
@@ -124,6 +124,9 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     assert.equal((await due())[0].authorization_id, id);
     await db.exec("UPDATE invoices SET due_date=CURRENT_DATE+1");
     assert.equal((await due()).length, 0);
+    await assert.rejects(claim(id), /outside authorization/);
+    await db.exec("UPDATE invoices SET due_date=NULL");
+    await assert.rejects(claim(id), /outside authorization/);
     await db.exec("UPDATE invoices SET due_date=CURRENT_DATE, amount_due=21");
     assert.equal((await due()).length, 0);
     await db.exec("UPDATE invoices SET amount_due=12");

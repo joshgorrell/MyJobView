@@ -28,10 +28,12 @@ Deno.serve(async (req: Request) => {
       const { data: candidates, error } = await db.rpc('list_mjv_pay_due_recurring', { p_limit: 10 });
       if (error || !Array.isArray(candidates)) return reply(409, { error: 'discovery_failed' });
       const results = [];
+      const deadline = Date.now() + 20000;
       for (const candidate of candidates) {
+        if (Date.now() >= deadline) break;
         try {
           const response = await fetch(url + '/functions/v1/mjv-pay-recurring-worker', {
-            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(Math.max(1, Math.min(10000, deadline - Date.now()))),
             headers: { authorization: 'Bearer ' + service, 'content-type': 'application/json' },
             body: JSON.stringify({ action: 'execute', organizationId: candidate.organization_id,
               invoiceId: candidate.invoice_id, authorizationId: candidate.authorization_id }),
@@ -41,7 +43,7 @@ Deno.serve(async (req: Request) => {
           results.push({ invoiceId: candidate.invoice_id, status: 'unknown' });
         }
       }
-      return reply(200, { results });
+      return reply(200, { results, remaining: candidates.length - results.length });
     }
     if (typeof organizationId !== 'string' || !uuid.test(organizationId)) return reply(400, { error: 'invalid_request' });
     if (action === 'settle' && typeof attemptId === 'string' && uuid.test(attemptId)) {
