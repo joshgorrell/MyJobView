@@ -27,3 +27,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.reserve_sandbox_mjv_pay_qbo_export(uuid,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reserve_sandbox_mjv_pay_qbo_export(uuid,uuid) TO service_role;
+
+CREATE FUNCTION public.finish_sandbox_mjv_pay_qbo_export(p_org uuid,p_payment uuid,p_qbo_id text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE p public.payments%ROWTYPE; v_invoice uuid; e public.mjv_pay_qbo_exports%ROWTYPE;
+BEGIN
+ IF current_setting('mjv.isolated_payment_test_database',true) IS DISTINCT FROM 'on' THEN RAISE EXCEPTION 'Sandbox ledger disabled'; END IF;
+ SELECT invoice_id INTO STRICT v_invoice FROM public.payments WHERE id=p_payment AND organization_id=p_org;
+ PERFORM 1 FROM public.invoices WHERE id=v_invoice AND organization_id=p_org FOR UPDATE;
+ SELECT * INTO STRICT p FROM public.payments WHERE id=p_payment AND organization_id=p_org FOR UPDATE;
+ SELECT * INTO STRICT e FROM public.mjv_pay_qbo_exports WHERE payment_id=p_payment AND organization_id=p_org FOR UPDATE;
+ IF e.state='confirmed' THEN RETURN e.qbo_payment_id IS NOT DISTINCT FROM p_qbo_id; END IF;
+ IF p_qbo_id IS NULL THEN
+ UPDATE public.mjv_pay_qbo_exports SET state='review_required' WHERE payment_id=p_payment;
+ RETURN false;
+ END IF;
+ PERFORM public.bind_sandbox_mjv_pay_qbo_payment(p_org,p_payment,p.provider_merchant_account_id,p.stripe_payment_intent_id,p_qbo_id,v_invoice,round((p.amount-coalesce(p.convenience_fee_amount,0))*100)::bigint);
+ UPDATE public.mjv_pay_qbo_exports SET state='confirmed',qbo_payment_id=p_qbo_id WHERE payment_id=p_payment;
+ RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION public.finish_sandbox_mjv_pay_qbo_export(uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.finish_sandbox_mjv_pay_qbo_export(uuid,uuid,text) TO service_role;
