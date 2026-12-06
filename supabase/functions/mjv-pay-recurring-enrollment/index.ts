@@ -54,7 +54,9 @@ Deno.serve(async (req: Request) => {
         const { data: account, error: accountError } = await db.rpc('read_mjv_pay_recurring_account', scope);
         canEnroll = !accountError && Boolean(account);
       }
-      return reply(200, { canEnroll, authorizations: data });
+      const { data: issues, error: issuesError } = await db.rpc('list_mjv_pay_customer_recurring_issues', scope);
+      if (issuesError) return reply(409, { error: 'authorization_unavailable' });
+      return reply(200, { canEnroll, authorizations: data, issues });
     }
     if (action === 'revoke') {
       if (typeof authorizationId !== 'string' || !uuid.test(authorizationId)) return reply(400, { error: 'invalid_request' });

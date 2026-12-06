@@ -9,6 +9,12 @@ interface Authorization {
   authorized_at: string;
 }
 
+interface RecurringIssue {
+  invoice_id: string;
+  amount_cents: number;
+  issue: string;
+}
+
 interface Setup {
   clientSecret: string;
   setupIntentId: string;
@@ -21,6 +27,7 @@ const endpoint = 'mjv-pay-recurring-enrollment';
 
 export function MjvPayRecurring() {
   const [authorizations, setAuthorizations] = useState<Authorization[]>([]);
+  const [issues, setIssues] = useState<RecurringIssue[]>([]);
   const [canEnroll, setCanEnroll] = useState(false);
   const [amount, setAmount] = useState('');
   const [accepted, setAccepted] = useState(false);
@@ -40,6 +47,7 @@ export function MjvPayRecurring() {
       .then(({ data, error }) => {
         if (!mounted.current || error) return;
         setCanEnroll(data?.canEnroll === true);
+        if (Array.isArray(data?.issues)) setIssues(data.issues);
         if (Array.isArray(data?.authorizations)) setAuthorizations(data.authorizations);
       }).catch(() => {});
     return () => { mounted.current = false; };
@@ -140,11 +148,20 @@ export function MjvPayRecurring() {
     });
   }
 
-  if (!canEnroll && !authorizations.length && !notice) return null;
+  if (!canEnroll && !authorizations.length && !issues.length && !notice) return null;
 
   return (
     <section aria-labelledby="mjv-recurring-title" className="mb-6 space-y-4 rounded-xl border border-gray-200 bg-white p-4">
       <h2 id="mjv-recurring-title" className="font-semibold text-gray-900">MJV Pay recurring cards (sandbox)</h2>
+      {issues.length > 0 && (
+        <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+          <p className="font-semibold">Recurring payments need attention</p>
+          {issues.map(item => (
+            <p key={item.invoice_id}>{formatCurrency(item.amount_cents / 100)} — {item.issue === 'card_declined' ? 'Card declined' : item.issue === 'authentication_required' ? 'Additional authentication required' : item.issue === 'canceled' ? 'Payment canceled' : 'Payment under review'}</p>
+          ))}
+          <p>Contact your dealer to resolve these invoices. Do not submit another payment until the previous attempt has been reviewed.</p>
+        </div>
+      )}
       {authorizations.map(item => (
         <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 text-sm">
           <span>{formatCurrency(item.max_amount_cents / 100)} per invoice · Authorized {new Date(item.authorized_at).toLocaleDateString()}</span>
