@@ -28,7 +28,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql','20261206217000_credit_finance_actions.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -178,6 +178,9 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
 
  await user(3);
  await assert.rejects(allocate(1,22),/permission denied/);
+ await assert.rejects(db.query("SELECT sandbox_credit_finance_action($1,$2,'issue',$3)",[id(1),id(3),advance]),/permission denied/);
+ const history=(await db.query('SELECT * FROM read_customer_credit_applications($1)',[id(6)])).rows;
+ assert.ok(history.length>=2);assert.ok(history.every(a=>a.reversed));
  const activity=(await db.query('SELECT read_credit_memo_activity($1) AS activity',[advance])).rows[0].activity;
  assert.equal(activity.status,'issued');assert.equal(activity.checkout,null);
  await user(4);await assert.rejects(db.query('SELECT read_credit_memo_activity($1)',[advance]),/no rows/);
