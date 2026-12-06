@@ -2,9 +2,10 @@ import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {mjvPaySandboxConfigured,readConnectPaymentMethods,connectAccountFetch} from '../_shared/mjv-pay-direct.mjs';
 import {createStripeAdvanceIntent,cancelStripeAdvance,recoverStripeAdvance} from '../_shared/stripe-credit-checkout.mjs';
 Deno.serve(async req=>{
- const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
+ const headers={'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS'};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers});
  const env=(name:string)=>Deno.env.get(name);
+ if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
  if(req.method!=='POST')return reply(405,{error:'Method not allowed'});
  if(!mjvPaySandboxConfigured(env)||env('MJV_PAY_SANDBOX_CREDIT_ADVANCE_ENABLED')!=='true')return reply(503,{error:'Advance checkout unavailable'});
  const token=req.headers.get('Authorization')?.match(/^Bearer (.+)$/i)?.[1];
@@ -32,6 +33,9 @@ Deno.serve(async req=>{
  const result=await cancelStripeAdvance({attempt,secret:env('MJV_PAY_STRIPE_SANDBOX_SECRET'),fetcher:connectAccountFetch(merchant.stripe_account_id),release:async(args:Record<string,unknown>)=>{const {error}=await db.rpc('cancel_sandbox_credit_checkout',args);if(error)throw error;}});
  return reply(200,result);
  }
+ if(body.action&&body.action!=='start')return reply(400,{error:'Invalid action'});
+ const publishableKey=env('MJV_PAY_STRIPE_SANDBOX_PUBLISHABLE_KEY');
+ if(!publishableKey?.startsWith('pk_test_'))return reply(503,{error:'Sandbox payment interface unavailable'});
  const method=body.method??'card';
  if(!['card','ach'].includes(method))return reply(400,{error:'Invalid payment method'});
  const methods=await readConnectPaymentMethods({secret:env('MJV_PAY_STRIPE_SANDBOX_SECRET'),accountId:merchant.stripe_account_id});
@@ -41,6 +45,6 @@ Deno.serve(async req=>{
  const {data:attempt,error:attemptError}=await db.from('customer_credit_checkout_attempts').select('*').eq('id',id).eq('organization_id',profile.organization_id).single();
  if(attemptError)throw attemptError;
  const result=await createStripeAdvanceIntent({attempt,method,fetcher:connectAccountFetch(merchant.stripe_account_id),secret:env('MJV_PAY_STRIPE_SANDBOX_SECRET'),bind:async(args:Record<string,unknown>)=>{const {error}=await db.rpc('bind_sandbox_credit_checkout',args);if(error)throw error;}});
- return reply(200,result);
+ return reply(200,{...result,publishableKey,accountId:merchant.stripe_account_id});
  }catch{return reply(409,{error:'Advance checkout requires review'});}
 });
