@@ -338,3 +338,13 @@ assert.deepEqual(exportReservations.sort(),['','mjv-'+exportReceipt]);
 assert.equal(await reserveExport(),'');
 assert.equal(await sql('select count(*) from mjv_pay_qbo_exports'),'1');
 assert.equal(Number(await sql(`select amount_due from invoices where id='${id(85)}'`)),0);
+
+const finishExport=(qbo='456',tenant=org,role='service_role')=>sql(`set mjv.isolated_payment_test_database='on'; set role ${role}; select finish_sandbox_mjv_pay_qbo_export('${tenant}','${exportReceipt}',${qbo===null?'null':"'"+qbo+"'"});`);
+await assert.rejects(finishExport('456',id(97)),/no rows/);
+await assert.rejects(finishExport('456',org,'authenticated'),/permission denied/);
+assert.equal(await finishExport(null),'f');
+assert.equal(await sql("select state from mjv_pay_qbo_exports"),'review_required');
+assert.deepEqual(await Promise.all([finishExport(),finishExport()]),['t','t']);
+assert.equal(await finishExport('789'),'f');
+assert.equal(await sql("select state from mjv_pay_qbo_exports"),'confirmed');
+assert.equal(await sql("select qbo_payment_id from payments where stripe_payment_intent_id='pi_connect85'"),'456');
