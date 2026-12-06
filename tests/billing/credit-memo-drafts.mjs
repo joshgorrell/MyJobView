@@ -7,7 +7,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  const db=new PGlite();
  try{
  await db.exec(`
- CREATE ROLE anon; CREATE ROLE authenticated;
+ CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
  CREATE SCHEMA auth;
  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('test.uid',true),'')::uuid $$;
  CREATE TABLE organizations(id uuid PRIMARY KEY);
@@ -27,7 +27,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -63,7 +63,32 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  await db.exec('RESET ROLE; UPDATE invoices SET tax_override=true');await user(3);
  const override=await save({...doc,lines:[{...line,quantity:1}]});
  row=(await db.query('SELECT * FROM credit_memos WHERE id=$1',[override])).rows[0];assert.equal(row.tax_review_required,true);
- await user(4);assert.equal((await db.query('SELECT * FROM credit_memos')).rows.length,0);
+ await db.exec(`RESET ROLE; INSERT INTO customer_credit_entries(organization_id,contact_id,credit_memo_id,entry_kind,amount_cents,source_key) VALUES ('${id(1)}','${id(6)}','${key}','adjustment',5000,'fixture-credit')`);
+ await user(3);
+ assert.equal(Number((await db.query('SELECT read_customer_credit_balance($1) AS balance',[id(6)])).rows[0].balance),5000);
+ await assert.rejects(db.query('SELECT * FROM customer_credit_entries'),/permission denied/);
+ await db.exec('RESET ROLE');
+ const debit=(amount,key)=>db.query("INSERT INTO customer_credit_entries(organization_id,contact_id,entry_kind,amount_cents,source_key) VALUES ($1,$2,'application',$3,$4)",[id(1),id(6),amount,key]);
+ await assert.rejects(debit(-5001,'overdraw'),/Insufficient customer credit/);
+ await debit(-2000,'apply-1');
+ await assert.rejects(debit(-2000,'apply-1'),/duplicate key/);
+ await assert.rejects(db.exec('DELETE FROM customer_credit_entries'),/append only/);
+ await user(3);
+ assert.equal(Number((await db.query('SELECT read_customer_credit_balance($1) AS balance',[id(6)])).rows[0].balance),3000);
+ await db.exec('RESET ROLE');
+ const entry=(await db.query("SELECT id FROM customer_credit_entries WHERE source_key='fixture-credit'")).rows[0].id;
+ const link=(org,system,account,type,ref)=>db.query("INSERT INTO customer_credit_external_refs(entry_id,organization_id,system,environment,account_ref,object_type,object_ref) VALUES ($1,$2,$3,'sandbox',$4,$5,$6)",[entry,org,system,account,type,ref]);
+ await link(id(1),'stripe','acct_fixture','payment','pi_fixture');
+ await link(id(1),'quickbooks_accounting','realm_fixture','credit_memo','123');
+ await assert.rejects(link(id(2),'quickbooks_accounting','realm_other','credit_memo','123'),/Credit entry unavailable/);
+ await assert.rejects(link(id(1),'stripe','acct_fixture','payment','pi_other'),/duplicate key/);
+ await assert.rejects(db.exec('DELETE FROM customer_credit_external_refs'),/immutable/);
+ await user(3);
+ assert.equal(Number((await db.query('SELECT read_customer_credit_balance($1) AS balance',[id(6)])).rows[0].balance),3000);
+ await assert.rejects(db.query('SELECT * FROM customer_credit_external_refs'),/permission denied/);
+ await user(4);
+ await assert.rejects(db.query('SELECT read_customer_credit_balance($1)',[id(6)]),/Customer unavailable/);
+ assert.equal((await db.query('SELECT * FROM credit_memos')).rows.length,0);
  await assert.rejects(save(),/Customer unavailable/);
  await user(5);await assert.rejects(save(),/Finance access required/);
  }finally{await db.close()}
