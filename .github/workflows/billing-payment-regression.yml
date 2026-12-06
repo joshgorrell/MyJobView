@@ -27,6 +27,8 @@ on:
       - 'supabase/functions/_shared/mjv-pay-direct.mjs'
       - 'supabase/functions/mjv-pay-invoice-checkout/**'
       - 'supabase/functions/mjv-pay-connect-webhook/**'
+      - 'supabase/functions/mjv-pay-recurring-*/**'
+      - 'supabase/functions/_shared/mjv-pay-recurring-settlement.mjs'
       - 'supabase/functions/invoice-stripe-webhook/**'
       - 'supabase/functions/invoice-sandbox-checkout/**'
       - 'supabase/migrations/*mjv_pay*'
@@ -49,12 +51,12 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs tests/billing/stripe-invoice-adapter.mjs tests/billing/stripe-sandbox-checkout.mjs tests/billing/stripe-invoice-events.mjs tests/billing/stripe-reversal-evidence.mjs tests/billing/stripe-ach-return-evidence.mjs tests/billing/stripe-recurring-authorization.mjs tests/billing/stripe-recurring-execution.mjs tests/billing/stripe-recurring-settlement.mjs tests/billing/stripe-recurring-setup.mjs tests/billing/mjv-pay-direct.mjs
+      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs tests/billing/stripe-invoice-adapter.mjs tests/billing/stripe-sandbox-checkout.mjs tests/billing/stripe-invoice-events.mjs tests/billing/stripe-reversal-evidence.mjs tests/billing/stripe-ach-return-evidence.mjs tests/billing/stripe-recurring-authorization.mjs tests/billing/stripe-recurring-execution.mjs tests/billing/stripe-recurring-settlement.mjs tests/billing/stripe-recurring-setup.mjs tests/billing/mjv-pay-direct.mjs tests/billing/mjv-pay-recurring.mjs
 
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check --node-modules-dir=none supabase/functions/invoice-stripe-recurring-worker/index.ts supabase/functions/invoice-stripe-webhook/index.ts supabase/functions/invoice-sandbox-checkout/index.ts supabase/functions/mjv-pay-connect-webhook/index.ts supabase/functions/mjv-pay-invoice-checkout/index.ts
+      - run: deno check --node-modules-dir=none supabase/functions/invoice-stripe-recurring-worker/index.ts supabase/functions/invoice-stripe-webhook/index.ts supabase/functions/invoice-sandbox-checkout/index.ts supabase/functions/mjv-pay-connect-webhook/index.ts supabase/functions/mjv-pay-invoice-checkout/index.ts supabase/functions/mjv-pay-recurring-enrollment/index.ts supabase/functions/mjv-pay-recurring-worker/index.ts
 
   concurrency:
     runs-on: ubuntu-latest

@@ -1,0 +1,83 @@
+import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
+import { connectAccountFetch, mjvPaySandboxConfigured, readConnectPaymentMethods } from '../_shared/mjv-pay-direct.mjs';
+import { createRecurringSetup, recurringSetupRetryReference } from '../_shared/stripe-recurring-setup.mjs';
+import { verifyStripeRecurringAuthorization } from '../_shared/stripe-recurring-authorization.mjs';
+
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+Deno.serve(async (req: Request) => {
+  const env = (key: string) => Deno.env.get(key);
+  const url = env('SUPABASE_URL');
+  const anon = env('SUPABASE_ANON_KEY');
+  const service = env('SUPABASE_SERVICE_ROLE_KEY');
+  const secret = env('MJV_PAY_STRIPE_SANDBOX_SECRET');
+  const origin = env('INVOICE_SANDBOX_PORTAL_ORIGIN');
+  const headers = {
+    'access-control-allow-origin': origin ?? 'null',
+    'access-control-allow-headers': 'authorization, apikey, x-client-info, content-type',
+    'access-control-allow-methods': 'POST, OPTIONS',
+    'cache-control': 'no-store',
+  };
+  const reply = (status: number, data: unknown) => Response.json(data, { status, headers });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+  if (req.method !== 'POST') return reply(405, { error: 'method_not_allowed' });
+  if (!url || !anon || !service || !secret || !origin || !mjvPaySandboxConfigured(env)) {
+    return reply(503, { error: 'sandbox_disabled' });
+  }
+  if (req.headers.get('origin') && req.headers.get('origin') !== origin) return reply(403, { error: 'origin_mismatch' });
+  const token = req.headers.get('authorization');
+  if (!token?.startsWith('Bearer ')) return reply(401, { error: 'unauthorized' });
+
+  try {
+    const auth = createClient(url, anon, { auth: { persistSession: false } });
+    const { data: { user }, error: authError } = await auth.auth.getUser(token.slice(7));
+    if (authError || !user) return reply(401, { error: 'unauthorized' });
+    const db = createClient(url, service, { auth: { persistSession: false } });
+    const { data: profile, error: profileError } = await db.from('profiles')
+      .select('organization_id,contact_id,is_active').eq('id', user.id).maybeSingle();
+    if (profileError || !profile?.organization_id || !profile.contact_id || profile.is_active !== true) {
+      return reply(403, { error: 'customer_required' });
+    }
+    const { action, authorizationId, requestId, accepted, maxAmountCents, setupIntentId, customerId } = await req.json();
+    const organizationId = profile.organization_id;
+    const contactId = profile.contact_id;
+    const scope = { p_org: organizationId, p_contact: contactId };
+    if (action === 'revoke') {
+      if (typeof authorizationId !== 'string' || !uuid.test(authorizationId)) return reply(400, { error: 'invalid_request' });
+      const { data, error } = await db.rpc('revoke_mjv_pay_recurring_authorization', { ...scope, p_id: authorizationId });
+      return error || data !== true ? reply(404, { error: 'authorization_unavailable' }) : reply(200, { revoked: true });
+    }
+
+    if (env('MJV_PAY_SANDBOX_RECURRING_ENABLED') !== 'true') return reply(503, { error: 'sandbox_disabled' });
+    if (!['prepare', 'enroll'].includes(action) || accepted !== true || typeof requestId !== 'string'
+        || !uuid.test(requestId) || !Number.isSafeInteger(maxAmountCents) || maxAmountCents < 1 || maxAmountCents > 9999999999) {
+      return reply(400, { error: 'explicit_consent_required' });
+    }
+    const { data: merchantAccountId, error: merchantError } = await db.rpc('read_mjv_pay_recurring_account', scope);
+    if (merchantError || !merchantAccountId) return reply(409, { error: 'merchant_unavailable' });
+    const fetcher = connectAccountFetch(merchantAccountId);
+    await readConnectPaymentMethods({ secret, accountId: merchantAccountId });
+    const { data: reserved, error: reservationError } = await db.rpc('reserve_sandbox_stripe_setup_retry', {
+      ...scope, p_request: requestId, p_merchant: merchantAccountId, p_max: maxAmountCents,
+    });
+    if (reservationError || reserved !== true) return reply(409, { error: 'setup_retry_requires_review' });
+    const reference = await recurringSetupRetryReference({ organizationId, contactId, merchantAccountId, requestId });
+    const consentReference = 'connect-' + reference;
+    const options = { secret, merchantAccountId, organizationId, contactId, consentReference, maxAmountCents, fetcher };
+
+    if (action === 'prepare') {
+      const { clientSecret, setupIntentId, customerId } = await createRecurringSetup(options);
+      return reply(200, { clientSecret, setupIntentId, customerId, connectedAccountId: merchantAccountId });
+    }
+
+    const verified = await verifyStripeRecurringAuthorization({ ...options, setupIntentId, customerId });
+    const { data, error } = await db.rpc('record_mjv_pay_recurring_authorization', {
+      ...scope, p_merchant: verified.merchantAccountId, p_customer: verified.customerId,
+      p_setup: verified.setupIntentId, p_method: verified.paymentMethodId, p_consent: verified.consentReference,
+      p_max: verified.maxAmountCents,
+    });
+    return error || !data ? reply(409, { error: 'authorization_unavailable' }) : reply(200, { authorizationId: data });
+  } catch {
+    return reply(409, { error: 'authorization_unavailable' });
+  }
+});

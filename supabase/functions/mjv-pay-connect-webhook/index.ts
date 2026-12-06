@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import { authenticateConnectEvent, connectAccountFetch, mjvPaySandboxConfigured } from '../_shared/mjv-pay-direct.mjs';
+import { settleMjvPayRecurring } from '../_shared/mjv-pay-recurring-settlement.mjs';
 import { classifyStripeInvoiceEvent } from '../_shared/stripe-invoice-events.mjs';
 import { processStripeInvoiceEvent } from '../_shared/stripe-invoice-webhook-processing.mjs';
 
@@ -21,13 +22,40 @@ Deno.serve(async (request: Request) => {
   } catch {
     return reply(400);
   }
-  if (!normalized) return reply(204);
+  const recurringSuccess = event.type === 'payment_intent.succeeded'
+    && event.data?.object?.object === 'payment_intent'
+    && /^pi_[A-Za-z0-9]+$/.test(event.data.object.id)
+    && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event.data.object.metadata?.attempt_id ?? '')
+    && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event.data.object.metadata?.authorization_id ?? '');
+  if (!normalized && !recurringSuccess) return reply(204);
 
   const db = createClient(url, service, { auth: { persistSession: false } });
   const { data: binding, error } = await db.from('mjv_pay_connect_accounts').select('organization_id')
     .eq('stripe_account_id', event.account).eq('environment', 'sandbox').maybeSingle();
   if (error) return reply(503);
   if (!binding) return reply(204);
+  if (recurringSuccess) {
+    const intent = event.data.object;
+    const attemptId = intent.metadata.attempt_id;
+    const { data: attempt, error: lookupError } = await db.from('stripe_recurring_attempts')
+      .select('id,execution_state').eq('organization_id', binding.organization_id)
+      .eq('id', attemptId).eq('merchant_account_id', event.account)
+      .eq('authorization_id', intent.metadata.authorization_id).eq('connect_direct', true).maybeSingle();
+    if (lookupError) return reply(503);
+    if (!attempt) return reply(204);
+    // Stripe can deliver success before the execution worker binds the PaymentIntent.
+    if (attempt.execution_state !== 'submitted') return reply(503);
+    try {
+      await settleMjvPayRecurring({
+        db, secret, organizationId: binding.organization_id, attemptId,
+        expectedIntentId: intent.id, expectedAccountId: event.account,
+      });
+      return reply(204);
+    } catch {
+      return reply(503);
+    }
+  }
+  if (!normalized) return reply(204);
   if (normalized.kind === 'settlement' && (
     event.data.object.metadata?.organization_id !== binding.organization_id
     || !/^[0-9a-f-]{36}$/i.test(event.data.object.metadata?.attempt_id ?? '')
@@ -44,7 +72,12 @@ Deno.serve(async (request: Request) => {
       const { data, error } = await db.from('invoice_checkout_attempts').select('id')
         .eq('organization_id', binding.organization_id).eq('merchant_account_id', event.account)
         .eq('connect_direct', true).eq('state', 'verified').eq('payment_intent_id', intentId).maybeSingle();
-      return error || !data ? null : secret;
+      if (error) return null;
+      if (data) return secret;
+      const { data: recurring, error: recurringError } = await db.from('stripe_recurring_attempts').select('id')
+        .eq('organization_id', binding.organization_id).eq('merchant_account_id', event.account)
+        .eq('connect_direct', true).not('settled_payment_id', 'is', null).eq('payment_intent_id', intentId).maybeSingle();
+      return recurringError || !recurring ? null : secret;
     },
   });
 });

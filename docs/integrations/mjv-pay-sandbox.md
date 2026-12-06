@@ -33,7 +33,17 @@ The sandbox checkout endpoint `mjv-pay-invoice-checkout` supports a read-only qu
 
 Direct checkout requires `MJV_PAY_SANDBOX_CHECKOUT_ENABLED=true`, an HTTPS `INVOICE_SANDBOX_PORTAL_ORIGIN`, and the isolated ledger setting `mjv.isolated_payment_test_database=on`. Configure `MJV_PAY_CONNECT_WEBHOOK_SECRET` for the sandbox Stripe Connect endpoint `mjv-pay-connect-webhook`. Configure destination events for connected accounts. The signed Stripe account ID determines the dealer mapping. The webhook retrieves payment and reversal evidence in that account and uses the existing ledger and event inbox. Reversal posting retains the existing sandbox-only opt-in, `INVOICE_SANDBOX_REFUND_POSTING_ENABLED`.
 
-Set `VITE_MJV_PAY_PORTAL_SANDBOX=true` in the isolated portal build to enable the MJV Pay checkout dialog. The existing portal processor selection remains in place. The sandbox route excludes security billing, invoices with a QuickBooks payment link, and dealers already configured for another processor. Card checkout is unavailable when a card convenience fee is configured. The return page shows the current invoice balance while Stripe confirms settlement. Connected-account recurring enrollment, saved-payment authorization, and recurring execution are pending.
+Set `VITE_MJV_PAY_PORTAL_SANDBOX=true` in the isolated portal build to enable the MJV Pay checkout dialog. The existing portal processor selection remains in place. The sandbox route excludes security billing, invoices with a QuickBooks payment link, and dealers already configured for another processor. Card checkout is unavailable when a card convenience fee is configured. The return page shows the current invoice balance while Stripe confirms settlement.
 
 - [Stripe authentication for connected accounts](https://docs.stripe.com/connect/authentication)
 - [Stripe Connect webhooks](https://docs.stripe.com/connect/webhooks)
+
+## Batch 2 recurring card authorizations
+
+The sandbox enrollment API `mjv-pay-recurring-enrollment` provides `prepare`, `enroll`, and `revoke` actions scoped to the signed-in customer's dealer and contact. Set `MJV_PAY_SANDBOX_RECURRING_ENABLED=true` to allow new enrollment and execution. The isolated database and the active Connect mapping are still required. Revocation remains available when the recurring flag is off.
+
+Send explicit recurring-card consent, the maximum amount per eligible invoice in integer cents, and a stable UUID for a setup request. The confirmation client must use the Stripe sandbox publishable key with the returned `connectedAccountId` to confirm the SetupIntent. Call `enroll` with the same request and amount, plus the returned SetupIntent and customer IDs, after Stripe confirms the card. Raw card details go to Stripe. The authorization is limited to eligible portal-visible recurring invoices for that customer. The current portal checkout dialog does not expose recurring enrollment.
+
+Only the service-role worker `mjv-pay-recurring-worker` can execute an explicit sandbox request specifying an organization, invoice, and authorization. It reserves and claims a single attempt for the invoice. If Stripe's result is ambiguous, reconcile that attempt before any new charge. Use the signed Connect `payment_intent.succeeded` event or the worker's `settle` action to verify settlement and post to the isolated ledger. There is no recurring scheduler enabled by this change.
+
+- [Stripe saving and reusing payment methods](https://docs.stripe.com/payments/save-and-reuse)
