@@ -25,7 +25,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -46,6 +46,14 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  const advance=await save({...doc,kind:'advance',original_invoice_id:'',lines:[{description:'Deposit',quantity:1,unit_price:200,item_type:'advance',is_taxable:false}]});
  row=(await db.query('SELECT * FROM credit_memos WHERE id=$1',[advance])).rows[0];assert.equal(Number(row.tax_amount),0);
  await assert.rejects(save({...doc,kind:'advance',lines:[{description:'Deposit',quantity:1,unit_price:200,item_type:'advance',is_taxable:false}]}),/Advance payment cannot carry invoice tax/);
+ await db.exec('RESET ROLE; UPDATE invoices SET tax_amount=0,total=100');
+ await user(3);
+ const zero=await save({...doc,lines:[{...line,quantity:1}]});
+ row=(await db.query('SELECT * FROM credit_memos WHERE id=$1',[zero])).rows[0];assert.equal(Number(row.tax_amount),0);assert.equal(row.tax_review_required,false);
+ await db.exec('RESET ROLE; UPDATE invoices SET tax_amount=9,total=109; UPDATE invoice_line_items SET is_taxable=false');
+ await user(3);
+ const exempt=await save({...doc,lines:[{...line,quantity:1,is_taxable:false}]});
+ row=(await db.query('SELECT * FROM credit_memos WHERE id=$1',[exempt])).rows[0];assert.equal(Number(row.tax_amount),0);assert.equal(row.tax_review_required,false);
  await user(4);assert.equal((await db.query('SELECT * FROM credit_memos')).rows.length,0);
  await assert.rejects(save(),/Customer unavailable/);
  await user(5);await assert.rejects(save(),/Finance access required/);
