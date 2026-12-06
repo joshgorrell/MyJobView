@@ -126,3 +126,10 @@ const invalidPaymentQuery = syncSource.slice(syncSource.indexOf('if (payments ==
 assert.match(invalidPaymentQuery, /payment_sync_status: 'error', sync_health: 'degraded'/);
 assert.doesNotMatch(invalidPaymentQuery, /last_(?:payment_)?sync/);
 assert.match(syncSource, /success: failed === 0, total: payments.length, synced, failed/);
+
+import {requireUnambiguousQboImport} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.doesNotThrow(()=>requireUnambiguousQboImport([],'123'));
+assert.doesNotThrow(()=>requireUnambiguousQboImport([{qbo_payment_id:'123'}],'123'));
+for(const rows of [[{qbo_payment_id:null}],[{qbo_payment_id:'456'}],[{qbo_payment_id:'123'},{qbo_payment_id:null}]])
+ assert.throws(()=>requireUnambiguousQboImport(rows,'123'),/explicit QuickBooks reconciliation/);
+for(const source of [webhook,syncSource])assert.match(source,/requireUnambiguousQboImport\(stripeRows\?\?\[\],/);
