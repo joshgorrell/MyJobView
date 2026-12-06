@@ -1,6 +1,6 @@
 CREATE OR REPLACE FUNCTION public.validate_credit_memo_original_lines()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE v_line jsonb; v_source public.invoice_line_items%ROWTYPE; v_invoice public.invoices%ROWTYPE; v_count integer; v_complete boolean:=true; v_all_linked boolean:=true; v_taxable_credit boolean:=false;
+DECLARE v_line jsonb; v_source public.invoice_line_items%ROWTYPE; v_invoice public.invoices%ROWTYPE; v_count integer; v_complete boolean:=true; v_all_linked boolean:=true; v_taxable_credit boolean:=false; v_snapshot public.tax_snapshots%ROWTYPE;
 BEGIN
  NEW.tax_amount:=NULL; NEW.tax_review_required:=true;
  IF NEW.kind='advance' THEN
@@ -25,7 +25,7 @@ BEGIN
  NEW.tax_amount:=v_invoice.tax_amount; NEW.tax_review_required:=false;
  END IF;
  END IF;
- IF NEW.tax_review_required AND NEW.original_invoice_id IS NOT NULL AND v_all_linked AND v_invoice.total=v_invoice.subtotal+v_invoice.tax_amount AND v_invoice.tax_amount>=0 AND NEW.subtotal<=v_invoice.subtotal AND (v_invoice.tax_amount=0 OR NOT v_taxable_credit) THEN
+ IF NEW.tax_review_required AND NEW.original_invoice_id IS NOT NULL AND v_all_linked AND v_invoice.total=v_invoice.subtotal+v_invoice.tax_amount AND v_invoice.tax_amount>=0 AND NEW.subtotal<=v_invoice.subtotal AND v_invoice.tax_amount=0 THEN
  NEW.tax_amount:=0; NEW.tax_review_required:=false;
  END IF;
  RETURN NEW;
