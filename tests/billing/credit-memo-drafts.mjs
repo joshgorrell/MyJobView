@@ -217,6 +217,19 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  const activity=(await db.query('SELECT read_credit_memo_activity($1) AS activity',[advance])).rows[0].activity;
  assert.equal(activity.status,'issued');assert.equal(activity.checkout,null);
  await user(4);await assert.rejects(db.query('SELECT read_credit_memo_activity($1)',[advance]),/no rows/);
+ await db.exec("RESET ROLE; UPDATE invoices SET qbo_invoice_id='701'");
+ const memoApplication=(await allocate(6000,26)).rows[0].id;
+ const qboReserve=()=>db.query("SELECT reserve_credit_qbo_application($1,$2,$3,'700','701') AS reserved",[id(1),memoApplication,entry]);
+ const mapExport=(entryId,remote)=>db.query(`INSERT INTO customer_credit_qbo_exports
+   (entry_id,organization_id,realm_id,customer_ref,object_type,request_id,state,object_ref)
+   VALUES ($1,$2,'700','702','credit_memo',$1::uuid::text,'confirmed',$3)`,[entryId,id(1),remote]);
+ await mapExport(entry,'703');
+ await assert.rejects(qboReserve(),/does not match allocated sources/);
+ await mapExport(issued,'704');
+ assert.equal((await qboReserve()).rows[0].reserved,true);
+ assert.equal((await qboReserve()).rows[0].reserved,false);
+ await assert.rejects(reverse(memoApplication),/requires accounting review/);
+
 
 
  }finally{await db.close()}
@@ -328,12 +341,15 @@ test('taxable accounting credit requires original verified tax and exact provide
 
 test('QBO credit application is zero cash and verifies both linked transactions',async()=>{
  const {buildQboCreditApplication,verifyQboCreditApplication}=await import('../../supabase/functions/_shared/qbo-credit-application.mjs');
- const args={applicationId:id(92),amountCents:2500,customerId:'42',invoice:{Id:'7',CustomerRef:{value:'42'},Balance:50},credit:{Id:'8',CustomerRef:{value:'42'},Balance:30}};
+ const args={applicationId:id(92),amountCents:2500,customerId:'42',invoice:{Id:'7',CustomerRef:{value:'42'},Balance:50},credits:[{amountCents:1200,credit:{Id:'8',CustomerRef:{value:'42'},Balance:30}},{amountCents:1300,credit:{Id:'10',CustomerRef:{value:'42'},Balance:13}}]};
  const p=buildQboCreditApplication(args);
  assert.equal(p.TotalAmt,0);
+ assert.deepEqual(p.Line.map(line=>line.Amount),[25,12,13]);
  assert.equal(verifyQboCreditApplication({...p,Id:'9'},p),'9');
  assert.throws(()=>verifyQboCreditApplication({...p,Id:'9',TotalAmt:25},p));
- assert.throws(()=>verifyQboCreditApplication({...p,Id:'9',Line:[p.Line[0],p.Line[0]]},p));
+ assert.throws(()=>verifyQboCreditApplication({...p,Id:'9',Line:[p.Line[0],p.Line[1],p.Line[1]]},p));
  assert.throws(()=>buildQboCreditApplication({...args,amountCents:3100}));
- assert.throws(()=>buildQboCreditApplication({...args,credit:{...args.credit,CustomerRef:{value:'43'}}}));
+ assert.throws(()=>buildQboCreditApplication({...args,customerId:'43'}));
+ assert.throws(()=>buildQboCreditApplication({...args,credits:[args.credits[0],args.credits[0]]}));
+ assert.throws(()=>buildQboCreditApplication({...args,credits:[args.credits[0],{...args.credits[1],credit:{...args.credits[1].credit,Balance:12}}]}));
 });

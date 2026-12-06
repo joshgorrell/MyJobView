@@ -139,8 +139,14 @@ BEGIN
  IF EXISTS(SELECT 1 FROM public.customer_credit_qbo_applications WHERE application_id=a.id) THEN RETURN false; END IF;
  IF NOT EXISTS (
    SELECT 1 FROM public.customer_credit_application_sources
-   WHERE application_id=a.id AND source_entry_id=s.id AND amount_cents=-a.amount_cents
- ) THEN RAISE EXCEPTION 'QuickBooks application does not match allocated source'; END IF;
+   WHERE application_id=a.id AND source_entry_id=s.id
+ ) OR (SELECT sum(amount_cents) FROM public.customer_credit_application_sources WHERE application_id=a.id)
+      IS DISTINCT FROM -a.amount_cents::numeric OR EXISTS (
+   SELECT 1 FROM public.customer_credit_application_sources src
+   LEFT JOIN public.customer_credit_qbo_exports q ON q.entry_id=src.source_entry_id
+     AND q.organization_id=p_org AND q.realm_id=p_realm AND q.state='confirmed' AND q.object_type='credit_memo'
+   WHERE src.application_id=a.id AND q.entry_id IS NULL
+ ) THEN RAISE EXCEPTION 'QuickBooks application does not match allocated sources'; END IF;
  INSERT INTO public.customer_credit_qbo_applications(application_id,source_entry_id,organization_id,realm_id,invoice_ref) VALUES(a.id,s.id,p_org,p_realm,p_invoice);
  RETURN true;
 END $$;

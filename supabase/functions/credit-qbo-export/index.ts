@@ -31,18 +31,29 @@ Deno.serve(async req=>{
  if(!a||!link)throw Error('Application unavailable');
  const {data:sources,error:sourceError}=await db.from('customer_credit_application_sources').select('source_entry_id,amount_cents').eq('application_id',applicationId);
  if(sourceError)throw sourceError;
- if(sources?.length!==1||Number(sources[0].amount_cents)!==-Number(a.amount_cents))return reply(200,{status:'review_required'});
- const sourceEntryId=sources[0].source_entry_id;
- const {data:source}=await db.from('customer_credit_qbo_exports').select('object_ref,customer_ref').eq('organization_id',org).eq('realm_id',realm).eq('entry_id',sourceEntryId).eq('state','confirmed').eq('object_type','credit_memo').single();
- if(!a||!link||!source)throw Error('Application unavailable');
+ if(!sources?.length)return reply(200,{status:'review_required'});
+ sources.sort((left,right)=>left.source_entry_id.localeCompare(right.source_entry_id));
+ const {data:exports,error:exportsError}=await db.from('customer_credit_qbo_exports')
+   .select('entry_id,object_ref,customer_ref').eq('organization_id',org).eq('realm_id',realm)
+   .in('entry_id',sources.map(source=>source.source_entry_id)).eq('state','confirmed').eq('object_type','credit_memo');
+ if(exportsError)throw exportsError;
+ if(exports?.length!==sources.length)return reply(200,{status:'review_required'});
  const {data:i}=await db.from('invoices').select('qbo_invoice_id').eq('organization_id',org).eq('contact_id',a.contact_id).eq('id',link.invoice_id).single();
  const {data:c}=await db.from('contacts').select('qbo_customer_id').eq('organization_id',org).eq('id',a.contact_id).single();
- if(!i?.qbo_invoice_id||String(c?.qbo_customer_id)!==source.customer_ref)throw Error('Application mapping unavailable');
+ const customerId=String(c?.qbo_customer_id??'');
+ if(!i?.qbo_invoice_id||exports.some(source=>source.customer_ref!==customerId))throw Error('Application mapping unavailable');
  const invoice=await qboRequest(db,connection,'GET','invoice/'+encodeURIComponent(String(i.qbo_invoice_id)));
- const credit=await qboRequest(db,connection,'GET','creditmemo/'+encodeURIComponent(source.object_ref));
- if(!invoice.ok||!credit.ok||String(invoice.data?.Invoice?.Id)!==String(i.qbo_invoice_id)||String(credit.data?.CreditMemo?.Id)!==source.object_ref)throw Error('Provider mapping mismatch');
- const payload=buildQboCreditApplication({applicationId,amountCents:-Number(a.amount_cents),customerId:source.customer_ref,invoice:invoice.data.Invoice,credit:credit.data.CreditMemo});
- const reservation=await db.rpc('reserve_credit_qbo_application',{p_org:org,p_application:applicationId,p_source:sourceEntryId,p_realm:realm,p_invoice:String(i.qbo_invoice_id)});
+ if(!invoice.ok||String(invoice.data?.Invoice?.Id)!==String(i.qbo_invoice_id))throw Error('Provider invoice mapping mismatch');
+ const credits=[];
+ for(const source of sources){
+   const mapping=exports.find(item=>item.entry_id===source.source_entry_id);
+   if(!mapping)throw Error('Provider credit mapping unavailable');
+   const result=await qboRequest(db,connection,'GET','creditmemo/'+encodeURIComponent(mapping.object_ref));
+   if(!result.ok||String(result.data?.CreditMemo?.Id)!==mapping.object_ref)throw Error('Provider credit mapping mismatch');
+   credits.push({amountCents:Number(source.amount_cents),credit:result.data.CreditMemo});
+ }
+ const payload=buildQboCreditApplication({applicationId,amountCents:-Number(a.amount_cents),customerId,invoice:invoice.data.Invoice,credits});
+ const reservation=await db.rpc('reserve_credit_qbo_application',{p_org:org,p_application:applicationId,p_source:sources[0].source_entry_id,p_realm:realm,p_invoice:String(i.qbo_invoice_id)});
  if(reservation.error)throw reservation.error;
  if(!reservation.data)return reply(200,{status:'already_reserved'});
  let paymentRef=null;
