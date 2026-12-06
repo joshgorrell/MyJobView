@@ -98,7 +98,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       '20261204002000_record_stripe_recurring_authorization.sql', '20261204003000_stripe_recurring_execution_claim.sql',
       '20261204032500_mjv_pay_connect_sandbox.sql', '20261204131000_mjv_pay_connect_provisioning.sql',
       '20261205220000_mjv_pay_connect_activation.sql', '20261205221500_mjv_pay_checkout_attempts.sql',
-      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql', '20261206161500_mjv_pay_recurring_customer_issues.sql', '20261206164500_mjv_pay_expiration_reminder_ledger.sql', '20261206170000_mjv_pay_reminder_outcomes.sql',
+      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql', '20261206161500_mjv_pay_recurring_customer_issues.sql', '20261206164500_mjv_pay_expiration_reminder_ledger.sql', '20261206170000_mjv_pay_reminder_outcomes.sql', '20261206171500_mjv_pay_reminder_scan_cursor.sql',
     ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
 
     const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
@@ -110,6 +110,14 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     await assert.rejects(enroll(), /authorization unavailable/);
     await db.exec("SET mjv.isolated_payment_test_database = 'on'");
     await assert.rejects(enroll(other), /authorization unavailable/);
+    const lease=await scalar('SELECT claim_mjv_pay_reminder_scan()',[]);
+    assert.ok(lease.token);
+    assert.equal(await scalar('SELECT claim_mjv_pay_reminder_scan()',[]),null);
+    assert.equal(await scalar('SELECT finish_mjv_pay_reminder_scan($1,$2,$3)',[other,contact,true]),false);
+    assert.equal(await scalar('SELECT finish_mjv_pay_reminder_scan($1,$2,$3)',[lease.token,contact,true]),true);
+    const resumed=await scalar('SELECT claim_mjv_pay_reminder_scan()',[]);
+    assert.equal(resumed.cursor,contact);
+    assert.equal(await scalar('SELECT finish_mjv_pay_reminder_scan($1,$2,$3)',[resumed.token,null,true]),true);
     const id = await enroll();
     assert.equal(await enroll(), id);
     const reserveReminder = (tenant = org, stage = 'expired') => scalar("SELECT reserve_mjv_pay_expiration_reminder($1,$2,(date_trunc('month',now() AT TIME ZONE 'UTC')-interval '2 months')::date,$3)", [tenant,id,stage]);
