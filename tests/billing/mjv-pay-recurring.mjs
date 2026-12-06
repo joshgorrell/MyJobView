@@ -105,6 +105,8 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     await db.exec("CREATE FUNCTION public.read_sandbox_recurring_settlement_receipt(uuid,uuid) RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'");
     for(const migration of ['20261206160000_mjv_pay_recurring_settlement_sweep.sql','20261206184500_mjv_pay_settlement_fairness.sql'])
       await db.exec(await readFile(new URL('../../supabase/migrations/'+migration,import.meta.url),'utf8'));
+    for(const migration of ['20261203174000_stripe_invoice_event_inbox.sql','20261206185000_mjv_pay_dispute_visibility.sql'])
+      await db.exec(await readFile(new URL('../../supabase/migrations/'+migration,import.meta.url),'utf8'));
     const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
     const enroll = (tenant = org, amount = 2000) => scalar('SELECT record_mjv_pay_recurring_authorization($1,$2,$3,$4,$5,$6,$7,$8)',
       [tenant, contact, account, 'cus_dealer', 'seti_dealer', 'pm_dealer', 'connect-reference', amount]);
@@ -184,6 +186,10 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     assert.equal((await db.query('SELECT * FROM list_mjv_pay_recurring_settlements(10)')).rows.length,1);
     await db.query("UPDATE stripe_recurring_attempts SET execution_state='review',provider_status='requires_payment_method' WHERE id=$1", [attempt]);
     assert.equal((await issues())[0].issue, 'card_declined');
+    await db.query("UPDATE stripe_recurring_attempts SET payment_intent_id='pi_dispute' WHERE id=$1",[attempt]);
+    await db.query("INSERT INTO stripe_invoice_event_inbox(organization_id,merchant_account_id,event_id,kind,payment_intent_id) VALUES ($1,$2,'evt_one','dispute_review','pi_dispute'),($1,$2,'evt_two','dispute_review','pi_dispute'),($1,$2,'evt_three','dispute_review','pi_unrelated')",[org,account]);
+    assert.equal((await scalar('SELECT read_mjv_pay_dispute_activity($1)',[org])).affected_payments,1);
+    assert.equal((await scalar('SELECT read_mjv_pay_dispute_activity($1)',[other])).affected_payments,0);
     assert.equal(await scalar('SELECT queue_mjv_pay_failure_notifications(20)',[]),1);
     assert.equal(await scalar('SELECT queue_mjv_pay_failure_notifications(20)',[]),0);
     const queued=(await db.query('SELECT organization_id,contact_id,issue FROM mjv_pay_failure_notifications')).rows;
@@ -212,6 +218,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     await assert.rejects(db.query('SELECT * FROM list_mjv_pay_platform_dealers(NULL,50)'), /permission denied/);
     await assert.rejects(scalar('SELECT read_mjv_pay_notification_health($1)',[org]), /permission denied/);
     await assert.rejects(issues(), /permission denied/);
+    await assert.rejects(scalar('SELECT read_mjv_pay_dispute_activity($1)',[org]), /permission denied/);
     await assert.rejects(scalar('SELECT queue_mjv_pay_failure_notifications(20)',[]), /permission denied/);
     await assert.rejects(reserveReminder(), /permission denied/);
     await assert.rejects(claim(id), /permission denied/);
