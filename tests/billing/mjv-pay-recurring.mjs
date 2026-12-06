@@ -203,3 +203,21 @@ test('card expiry uses end of expiration month and current account-scoped Stripe
   await assert.rejects(read({ customer: 'cus_other' }));
   await assert.rejects(read({ livemode: true }));
 });
+
+test('expiration reminder stages are stable and exclude revoked or updated cards', async () => {
+ const { expirationReminder } = await import('../../supabase/functions/_shared/mjv-pay-expiration-reminder.mjs');
+ const authorization = { id: 'auth1', organization_id: org, contact_id: contact, connect_direct: true, revoked_at: null };
+ const card = { id: 'auth1', last4: '4242', expMonth: 12, expYear: 2026 };
+ const at = (date, a = authorization, c = card) => expirationReminder({ authorization: a, card: c, now: new Date(date) });
+ const first = at('2026-12-06T00:00:00Z');
+ assert.equal(first.stage, 'expires_30_days');
+ assert.equal(first.key, at('2026-12-07T00:00:00Z').key);
+ assert.equal(at('2026-12-26T00:00:00Z').stage, 'expires_7_days');
+ assert.notEqual(first.key, at('2026-12-26T00:00:00Z').key);
+ assert.equal(at('2027-01-01T00:00:00Z').stage, 'expired');
+ assert.equal(at('2026-12-26T00:00:00Z', authorization, { ...card, expYear: 2028 }), null);
+ assert.equal(at('2026-12-26T00:00:00Z', { ...authorization, revoked_at: '2026-12-20' }), null);
+ assert.equal(at('2026-12-26T00:00:00Z', { ...authorization, connect_direct: false }), null);
+ assert.equal(at('2026-12-26T00:00:00Z', authorization, { ...card, id: 'other' }), null);
+ assert.equal(at('2026-12-26T00:00:00Z', authorization, null), null);
+});
