@@ -32,3 +32,22 @@ RETURNS SETOF uuid LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
  AND NOT EXISTS(SELECT 1 FROM public.stripe_payment_ach_return_evidence e WHERE e.payment_id=p.id)
  ORDER BY c.checked_at NULLS FIRST,p.id LIMIT 5;
 $$;
+
+ALTER TABLE public.mjv_pay_qbo_export_checks ADD COLUMN outcome text NOT NULL DEFAULT 'checking' CHECK(outcome IN ('checking','review_required','completed'));
+CREATE FUNCTION public.finish_sandbox_mjv_pay_qbo_export_check(p_org uuid,p_payment uuid,p_outcome text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+ IF current_setting('mjv.isolated_payment_test_database',true) IS DISTINCT FROM 'on' OR p_outcome NOT IN ('review_required','completed') THEN RETURN false; END IF;
+ UPDATE public.mjv_pay_qbo_export_checks c SET outcome=p_outcome
+ FROM public.payments p WHERE p.id=c.payment_id AND p.id=p_payment AND p.organization_id=p_org;
+ RETURN FOUND;
+END $$;
+REVOKE ALL ON FUNCTION public.finish_sandbox_mjv_pay_qbo_export_check(uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.finish_sandbox_mjv_pay_qbo_export_check(uuid,uuid,text) TO service_role;
+CREATE OR REPLACE FUNCTION public.read_sandbox_mjv_pay_qbo_export_status(p_org uuid)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
+ SELECT CASE WHEN current_setting('mjv.isolated_payment_test_database',true)='on' THEN
+ jsonb_build_object('confirmed',count(*) FILTER(WHERE state='confirmed'),'review_required',count(*) FILTER(WHERE state='review_required' OR (state='reserved' AND created_at<now()-interval '5 minutes')),'reserved',count(*) FILTER(WHERE state='reserved' AND created_at>=now()-interval '5 minutes'),
+ 'preflight_review',(SELECT count(*) FROM public.mjv_pay_qbo_export_checks c JOIN public.payments p ON p.id=c.payment_id WHERE p.organization_id=p_org AND p.qbo_payment_id IS NULL AND (c.outcome='review_required' OR (c.outcome='checking' AND c.checked_at<now()-interval '5 minutes')) AND NOT EXISTS(SELECT 1 FROM public.mjv_pay_qbo_exports e WHERE e.payment_id=p.id))) ELSE NULL END
+ FROM public.mjv_pay_qbo_exports WHERE organization_id=p_org;
+$$;
