@@ -168,6 +168,10 @@ test('scheduler dispatch is opt-in, isolated, authenticated and failure-safe', a
     assert.deepEqual(JSON.parse(init.body), { action: 'dispatch_due' });
     return new Response('{}', { status: 200 });
   }), { status: 'dispatched', httpStatus: 200 });
+  assert.deepEqual(await dispatch(k => config[k], async (_url, init) => {
+    assert.deepEqual(JSON.parse(init.body), { action: 'reconcile_due' });
+    return new Response('{}', { status: 200 });
+  }, 'reconcile_due'), { status: 'dispatched', httpStatus: 200 });
   assert.deepEqual(await dispatch(k => config[k], async () => new Response('', { status: 503 })), { status: 'review_required', httpStatus: 503 });
   assert.deepEqual(await dispatch(k => config[k], async () => { throw Error('network'); }), { status: 'review_required' });
 });
