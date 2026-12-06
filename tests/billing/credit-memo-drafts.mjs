@@ -277,3 +277,18 @@ test('native accounting exports preserve advance and credit memo distinction',as
  assert.equal(c.entity,'CreditMemo');assert.equal(c.payload.Line[0].Amount,200);
  assert.throws(()=>buildCreditAccountingExport({entry:adjustment,memo:{...memo,tax_amount:10},customerId:'42',items:['7']}));
 });
+
+test('taxable accounting credit requires original verified tax and exact provider result',async()=>{
+ const {buildCreditAccountingExport,verifyCreditAccountingExport}=await import('../../supabase/functions/_shared/qbo-credit-accounting.mjs');
+ const entry={id:id(91),entry_kind:'adjustment',amount_cents:10900};
+ const memo={status:'issued',tax_review_required:false,memo_date:'2026-12-06',subtotal:100,tax_amount:9,lines:[{description:'Labor',quantity:1,unit_price:100,is_taxable:true,source_line_id:id(10)}]};
+ const originalInvoice={CustomerRef:{value:'42'},TxnTaxDetail:{TxnTaxCodeRef:{value:'5'},TotalTax:9}};
+ const args={entry,memo,customerId:'42',items:['7'],originalInvoice};
+ const document=buildCreditAccountingExport(args);
+ assert.equal(document.payload.TxnTaxDetail.TotalTax,9);
+ const remote={...document.payload,Id:'88',TotalAmt:109,Balance:109};
+ assert.equal(verifyCreditAccountingExport({remote,document,entry,customerId:'42'}),'88');
+ assert.throws(()=>verifyCreditAccountingExport({remote:{...remote,TxnTaxDetail:{TotalTax:8}},document,entry,customerId:'42'}));
+ assert.throws(()=>buildCreditAccountingExport({...args,originalInvoice:null}));
+ assert.throws(()=>buildCreditAccountingExport({...args,memo:{...memo,tax_review_required:true}}));
+});
