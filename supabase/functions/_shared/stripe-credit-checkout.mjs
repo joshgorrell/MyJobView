@@ -36,3 +36,38 @@ export async function cancelStripeAdvance({attempt,secret,fetcher=fetch,release}
  await release({p_org:attempt.organization_id,p_attempt:attempt.id,p_account:attempt.account_ref,p_payment:p.id});
  return {cancelled:true};
 }
+
+ // Recovery never creates an intent. An unbound intent must be located by
+ // trusted account-scoped metadata and uniquely identified before binding.
+ export async function recoverStripeAdvance({attempt,secret,fetcher=fetch,bind,settle,release}) {
+ if(attempt?.processor!=='stripe'||!/^acct_[A-Za-z0-9]+$/.test(attempt.account_ref)||!/^sk_test_/.test(secret||'')||!/^[0-9a-f-]{36}$/i.test(attempt.id)||!/^[0-9a-f-]{36}$/i.test(attempt.organization_id))throw Error('Invalid advance recovery');
+ if(attempt.cancelled_at)return {state:'cancelled'};
+ const headers={Authorization:'Bearer '+secret,'Stripe-Account':attempt.account_ref};
+ let payment=attempt.payment_ref;
+ if(!payment){
+ const query="metadata['credit_checkout_attempt_id']:'"+attempt.id+"' AND metadata['organization_id']:'"+attempt.organization_id+"'";
+ const response=await fetcher('https://api.stripe.com/v1/payment_intents/search?'+new URLSearchParams({query,limit:'2'}),{headers});
+ if(!response.ok)throw Error('Advance recovery unavailable');
+ const result=await response.json();
+ if(!Array.isArray(result.data)||result.has_more!==false||result.data.length!==1)return {state:'review_required'};
+ payment=result.data[0].id;
+ }
+ if(!/^pi_[A-Za-z0-9]+$/.test(payment))throw Error('Invalid recovery payment');
+ const response=await fetcher('https://api.stripe.com/v1/payment_intents/'+payment,{headers});
+ if(!response.ok)throw Error('Advance recovery unavailable');
+ const p=await response.json();
+ const gross=Number(attempt.principal_cents)+Number(attempt.fee_cents);
+ if(!Number.isSafeInteger(gross)||gross<=0||p.id!==payment||p.livemode!==false||p.currency!=='usd'||p.amount!==gross||p.metadata?.credit_checkout_attempt_id!==attempt.id||p.metadata?.organization_id!==attempt.organization_id||!Array.isArray(p.payment_method_types)||p.payment_method_types.length!==1||p.payment_method_types[0]!== (attempt.payment_method==='ach'?'us_bank_account':'card'))throw Error('Advance recovery evidence mismatch');
+ if(!attempt.payment_ref)await bind({p_org:attempt.organization_id,p_attempt:attempt.id,p_payment:payment});
+ const bound={...attempt,payment_ref:payment};
+ if(p.status==='succeeded'){
+ const args=await verifyStripeAdvance({attempt:bound,secret,fetcher});
+ return {state:'settled',entryId:await settle(args)};
+ }
+ if(p.status==='canceled'&&p.amount_received===0){
+ await release({p_org:attempt.organization_id,p_attempt:attempt.id,p_account:attempt.account_ref,p_payment:payment});
+ return {state:'cancelled'};
+ }
+ if(['processing','requires_payment_method','requires_confirmation','requires_action'].includes(p.status))return {state:p.status};
+ return {state:'review_required'};
+ }
