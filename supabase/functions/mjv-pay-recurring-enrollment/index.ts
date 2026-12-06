@@ -82,6 +82,13 @@ Deno.serve(async (req: Request) => {
     }
     const { data: merchantAccountId, error: merchantError } = await db.rpc('read_mjv_pay_recurring_account', scope);
     if (merchantError || !merchantAccountId) return reply(409, { error: 'merchant_unavailable' });
+    if (replaceAuthorizationId != null) {
+      if (typeof replaceAuthorizationId !== 'string' || !uuid.test(replaceAuthorizationId)) return reply(400, { error: 'invalid_replacement' });
+      const {data:previous,error:previousError}=await db.from('stripe_recurring_authorizations')
+        .select('max_amount_cents').eq('id',replaceAuthorizationId).eq('organization_id',organizationId)
+        .eq('contact_id',contactId).eq('merchant_account_id',merchantAccountId).eq('connect_direct',true).maybeSingle();
+      if(previousError||!previous||Number(previous.max_amount_cents)!==maxAmountCents)return reply(409,{error:'authorization_unavailable'});
+    }
     const fetcher = connectAccountFetch(merchantAccountId);
     await readConnectPaymentMethods({ secret, accountId: merchantAccountId });
     const { data: reserved, error: reservationError } = await db.rpc('reserve_sandbox_stripe_setup_retry', {
@@ -89,7 +96,6 @@ Deno.serve(async (req: Request) => {
     });
     if (reservationError || reserved !== true) return reply(409, { error: 'setup_retry_requires_review' });
     const reference = await recurringSetupRetryReference({ organizationId, contactId, merchantAccountId, requestId });
-    if (replaceAuthorizationId != null && (typeof replaceAuthorizationId !== 'string' || !uuid.test(replaceAuthorizationId))) return reply(400, { error: 'invalid_replacement' });
     const consentReference = 'connect-' + reference + (replaceAuthorizationId ? '-replace-' + replaceAuthorizationId : '');
     const options = { secret, merchantAccountId, organizationId, contactId, consentReference, maxAmountCents, fetcher };
 
