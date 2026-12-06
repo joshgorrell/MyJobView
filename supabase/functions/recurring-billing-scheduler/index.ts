@@ -5,6 +5,8 @@ import { dispatchRecurringSandboxAfterGeneration } from '../_shared/mjv-pay-recu
 import { runScheduledExpirationReminders } from '../_shared/mjv-pay-reminder-batch.mjs';
 import { sendSystemEmail } from '../_shared/system-email.ts';
 
+import { mjvPaySandboxConfigured } from '../_shared/mjv-pay-direct.mjs';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
@@ -47,6 +49,14 @@ Deno.serve(async (req: Request) => {
     try {
       reminderDelivery = await runScheduledExpirationReminders({db:supabase,env:(key:string)=>Deno.env.get(key),sendEmail:sendSystemEmail});
     } catch { reminderDelivery = {status:'review_required'}; }
+    let failureNotifications: unknown = {status:'disabled'};
+    const env = (key:string) => Deno.env.get(key);
+    if (mjvPaySandboxConfigured(env) && env('MJV_PAY_SANDBOX_FAILURE_NOTIFICATIONS_ENABLED') === 'true') {
+      try {
+        const queued = await supabase.rpc('queue_mjv_pay_failure_notifications',{p_limit:20});
+        failureNotifications = queued.error ? {status:'review_required'} : {status:'queued',count:queued.data};
+      } catch { failureNotifications = {status:'review_required'}; }
+    }
     console.log('Recurring billing scheduler completed:', result, paymentDispatch, paymentReconciliation);
 
     return new Response(
@@ -57,6 +67,7 @@ Deno.serve(async (req: Request) => {
         paymentDispatch,
         paymentReconciliation,
         reminderDelivery,
+        failureNotifications,
       }),
       {
         status: 200,
