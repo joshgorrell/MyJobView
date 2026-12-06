@@ -6,6 +6,6 @@ export async function retrieveStripeRefundEvidence({payment,refundId,secret,allo
  const response=await fetcher('https://api.stripe.com/v1/refunds/'+refundId,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
  if(!response.ok)throw Error('Refund unavailable');
  const r=await response.json();
- if(r.id!==refundId||r.payment_intent!==payment.stripe_payment_intent_id||r.currency!=='usd'||r.status!=='succeeded'||!Number.isSafeInteger(r.amount)||r.amount<=0||r.amount>Math.round(Number(payment.amount)*100))throw Error('Refund requires review');
+ if((allowInactive && r.livemode!==false)||r.id!==refundId||r.payment_intent!==payment.stripe_payment_intent_id||r.currency!=='usd'||r.status!=='succeeded'||!Number.isSafeInteger(r.amount)||r.amount<=0||r.amount>Math.round(Number(payment.amount)*100))throw Error('Refund requires review');
  return {refundId:r.id,paymentIntentId:r.payment_intent,amountCents:r.amount,currency:r.currency};
 }
