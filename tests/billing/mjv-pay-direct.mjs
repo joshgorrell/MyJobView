@@ -184,3 +184,38 @@ test('database reserves only activated tenant invoices and shares duplicate prot
     await db.close();
   }
 });
+
+test('Connect refunds and ACH returns verify account-scoped evidence before posting',async()=>{
+ const binding={organization_id:org,merchant_account_id:account};
+ const payment={amount:12,payment_method:'ach',payment_processor:'stripe',provider_environment:'sandbox',provider_merchant_account_id:account,stripe_payment_intent_id:'pi_fixture'};
+ let refund={id:'re_fixture',livemode:false,payment_intent:'pi_fixture',currency:'usd',status:'succeeded',amount:400};
+ let dispute={id:'dp_fixture',status:'lost',currency:'usd',payment_intent:'pi_fixture',charge:'ch_fixture',amount:1200};
+ const charge={id:'ch_fixture',payment_intent:'pi_fixture',livemode:false,currency:'usd',payment_method_details:{type:'us_bank_account'},disputed:true,amount:1200};
+ let calls=[],bound=true,found=true;
+ const db={from(table){
+  if(table==='stripe_invoice_event_inbox')return {upsert:async row=>{assert.equal(row.organization_id,org);assert.equal(row.merchant_account_id,account);return {};}};
+  assert.equal(table,'payments');
+  const filters={},q={select:()=>q,eq:(k,v)=>{filters[k]=v;return q;},maybeSingle:async()=>{assert.deepEqual(filters,{organization_id:org,provider_merchant_account_id:account,provider_environment:'sandbox',payment_processor:'stripe',stripe_payment_intent_id:'pi_fixture'});return {data:found?payment:null};}};return q;
+ },rpc:async(name,args)=>{calls.push([name,args]);return {};}};
+ const options={db,binding,connectDirect:true,refundSecret:async()=>bound?secret:null,fetcher:connectAccountFetch(account,async(url,init)=>{
+  assert.equal(init.headers.get('Stripe-Account'),account);
+  assert.equal(init.method,'GET');
+  return Response.json({'/v1/account':{id:account,charges_enabled:false},'/v1/refunds/re_fixture':refund,'/v1/disputes/dp_fixture':dispute,'/v1/charges/ch_fixture':charge}[new URL(url).pathname]);
+ })};
+ const runRefund=postReversals=>processStripeInvoiceEvent({...options,postReversals,event:{type:'refund.updated',data:{object:{object:'refund',id:'re_fixture',status:'succeeded'}}},normalized:{eventId:'evt_refund',kind:'refund_review',intentId:'pi_fixture',sessionId:null}});
+ const runReturn=postReversals=>processStripeInvoiceEvent({...options,postReversals,event:{type:'charge.dispute.closed',data:{object:{id:'dp_fixture',status:'lost'}}},normalized:{eventId:'evt_return',kind:'dispute_review',intentId:'pi_fixture',sessionId:null}});
+ assert.equal((await runRefund(false)).status,204);
+ assert.equal(calls[0][0],'record_sandbox_stripe_refund_evidence');
+ assert.equal((await runRefund(true)).status,204);
+ assert.deepEqual(calls[1],['reconcile_sandbox_stripe_refund',{p_org:org,p_merchant:account,p_intent:'pi_fixture',p_refund:'re_fixture',p_cents:400}]);
+ assert.equal((await runReturn(false)).status,204);
+ assert.equal(calls[2][0],'record_sandbox_stripe_ach_return');
+ assert.equal((await runReturn(true)).status,204);
+ assert.deepEqual(calls[3],['reconcile_sandbox_stripe_ach_return',{p_org:org,p_merchant:account,p_intent:'pi_fixture',p_dispute:'dp_fixture',p_charge:'ch_fixture',p_cents:1200}]);
+ refund={...refund,livemode:true};assert.equal((await runRefund(true)).status,503);
+ refund={...refund,livemode:false,payment_intent:'pi_other'};assert.equal((await runRefund(true)).status,503);
+ dispute={...dispute,status:'needs_response'};assert.equal((await runReturn(true)).status,503);
+ bound=false;assert.equal((await runRefund(true)).status,503);
+ found=false;assert.equal((await runReturn(true)).status,503);
+ assert.equal(calls.length,4);
+});
