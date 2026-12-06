@@ -231,3 +231,17 @@ test('advance cancellation releases only verified zero-receipt canceled intents'
  await assert.rejects(run({...payload,amount_received:100}),/evidence mismatch/);
  assert.equal(released,0);assert.equal((await run()).cancelled,true);assert.equal(released,1);
 });
+
+test('advance recovery never creates a charge and binds only unique verified evidence',async()=>{
+ const {recoverStripeAdvance}=await import('../../supabase/functions/_shared/stripe-credit-checkout.mjs');
+ const attempt={id:id(70),organization_id:id(1),processor:'stripe',account_ref:'acct_Test',principal_cents:20000,fee_cents:0,payment_method:'card'};
+ const intent={id:'pi_Recovery',livemode:false,currency:'usd',amount:20000,amount_received:20000,payment_method_types:['card'],status:'succeeded',metadata:{credit_checkout_attempt_id:attempt.id,organization_id:attempt.organization_id},latest_charge:{payment_intent:'pi_Recovery',livemode:false,currency:'usd',amount:20000,amount_captured:20000,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,created:1767225600}};
+ let binds=0,settles=0;
+ const run=(matches=[intent],p=intent)=>recoverStripeAdvance({attempt,secret:'sk_test_fixture',fetcher:async(url,options)=>{assert.notEqual(options.method,'POST');return {ok:true,json:async()=>url.includes('/search?')?{data:matches,has_more:false}:p}},bind:async()=>{binds++},settle:async()=>{settles++;return 'entry'},release:async()=>{}});
+ assert.equal((await run([])).state,'review_required');
+ assert.equal((await run([intent,intent])).state,'review_required');
+ await assert.rejects(run([intent],{...intent,amount:1}),/evidence mismatch/);
+ assert.equal(binds,0);assert.equal(settles,0);
+ assert.equal((await run()).entryId,'entry');assert.equal(binds,1);assert.equal(settles,1);
+ assert.equal((await run([intent],{...intent,status:'processing'})).state,'processing');assert.equal(settles,1);
+});
