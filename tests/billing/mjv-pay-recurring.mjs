@@ -98,7 +98,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       '20261204002000_record_stripe_recurring_authorization.sql', '20261204003000_stripe_recurring_execution_claim.sql',
       '20261204032500_mjv_pay_connect_sandbox.sql', '20261204131000_mjv_pay_connect_provisioning.sql',
       '20261205220000_mjv_pay_connect_activation.sql', '20261205221500_mjv_pay_checkout_attempts.sql',
-      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql', '20261206161500_mjv_pay_recurring_customer_issues.sql', '20261206164500_mjv_pay_expiration_reminder_ledger.sql', '20261206170000_mjv_pay_reminder_outcomes.sql', '20261206171500_mjv_pay_reminder_scan_cursor.sql', '20261206173000_mjv_pay_failure_notifications.sql', '20261206174500_mjv_pay_failure_delivery.sql', '20261206163000_mjv_pay_replace_recurring_card.sql', '20261206180000_mjv_pay_card_update_notifications.sql', '20261206181500_mjv_pay_notification_health.sql',
+      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql', '20261206161500_mjv_pay_recurring_customer_issues.sql', '20261206164500_mjv_pay_expiration_reminder_ledger.sql', '20261206170000_mjv_pay_reminder_outcomes.sql', '20261206171500_mjv_pay_reminder_scan_cursor.sql', '20261206173000_mjv_pay_failure_notifications.sql', '20261206174500_mjv_pay_failure_delivery.sql', '20261206163000_mjv_pay_replace_recurring_card.sql', '20261206180000_mjv_pay_card_update_notifications.sql', '20261206181500_mjv_pay_notification_health.sql', '20261206183000_mjv_pay_platform_pricing.sql',
     ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
 
     const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
@@ -175,7 +175,15 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     assert.equal(health.failures.accepted,1);
     assert.equal(health.expiration.accepted,1);
     assert.deepEqual((await scalar('SELECT read_mjv_pay_notification_health($1)',[other])).failures,{});
+    const price=await scalar("SELECT schedule_mjv_pay_dealer_pricing($1,now()+interval '1 day',290,30,80,0,500)",[org]);
+    assert.ok(price);
+    assert.equal(await scalar('SELECT read_mjv_pay_dealer_pricing($1,now())',[org]),null);
+    assert.equal((await scalar("SELECT read_mjv_pay_dealer_pricing($1,now()+interval '2 days')",[org])).card_basis_points,290);
+    assert.equal(await scalar("SELECT read_mjv_pay_dealer_pricing($1,now()+interval '2 days')",[other]),null);
+    assert.equal((await db.query('SELECT * FROM list_mjv_pay_platform_dealers(NULL,1)')).rows.length,1);
+    await assert.rejects(scalar("SELECT schedule_mjv_pay_dealer_pricing($1,now()-interval '1 day',290,30,80,0,500)",[org]));
     await db.exec('SET ROLE authenticated');
+    await assert.rejects(db.query('SELECT * FROM list_mjv_pay_platform_dealers(NULL,50)'), /permission denied/);
     await assert.rejects(scalar('SELECT read_mjv_pay_notification_health($1)',[org]), /permission denied/);
     await assert.rejects(issues(), /permission denied/);
     await assert.rejects(scalar('SELECT queue_mjv_pay_failure_notifications(20)',[]), /permission denied/);
