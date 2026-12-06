@@ -17,3 +17,16 @@ export async function runExpirationReminderBatch({db,env,sendEmail,fetcher=fetch
  }
  return {status:'processed',counts,next:processed<(data?.length??0)||processed===5?next:null};
 }
+
+export async function runScheduledExpirationReminders(options) {
+ const {db,env}=options;
+ if(!mjvPaySandboxConfigured(env)||env('MJV_PAY_SANDBOX_REMINDER_DELIVERY_ENABLED')!=='true') return {status:'disabled'};
+ const claim=await db.rpc('claim_mjv_pay_reminder_scan');
+ if(claim.error) return {status:'review_required'};
+ if(!claim.data?.token) return {status:'busy_or_unavailable'};
+ let result={status:'review_required'};
+ try { result=await runExpirationReminderBatch({...options,after:claim.data.cursor}); }
+ catch { /* preserve cursor on failed batch */ }
+ const finish=await db.rpc('finish_mjv_pay_reminder_scan',{p_token:claim.data.token,p_cursor:result.next??null,p_advance:result.status==='processed'});
+ return finish.error||finish.data!==true?{status:'review_required'}:result;
+}
