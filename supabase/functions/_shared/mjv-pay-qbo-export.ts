@@ -6,6 +6,7 @@ export async function exportMjvPayReceipt(supabase:ReturnType<typeof getSupabase
  const {data:claimed,error:claimError}=await supabase.rpc('claim_sandbox_mjv_pay_qbo_export_check',{p_org:organizationId,p_payment:paymentId});
  if(claimError)throw claimError;
  if(!claimed)return {status:'already_reserved'};
+ try{
  const {data:p,error}=await supabase.from('payments').select('id,invoice_id,amount,convenience_fee_amount,payment_date,payment_processor,provider_environment,provider_merchant_account_id,stripe_payment_intent_id,qbo_payment_id').eq('id',paymentId).eq('organization_id',organizationId).maybeSingle();
  if(error||!p)throw Error('Receipt unavailable');
  const {data:invoice,error:invoiceError}=await supabase.from('invoices').select('id,contact_id,qbo_invoice_id').eq('id',p.invoice_id).eq('organization_id',organizationId).maybeSingle();
@@ -17,7 +18,10 @@ export async function exportMjvPayReceipt(supabase:ReturnType<typeof getSupabase
  const remote=await qboRequest(supabase,connection,'GET','invoice/'+encodeURIComponent(String(invoice.qbo_invoice_id)));
  if(!remote.ok||String(remote.data?.Invoice?.Id)!==String(invoice.qbo_invoice_id)||String(remote.data?.Invoice?.CustomerRef?.value)!==String(contact.qbo_customer_id))throw Error('Provider invoice mapping mismatch');
  const status=await executeMjvPayQboExport({organizationId,db:supabase,sandbox:true,receipt:{paymentId:p.id,intent:p.stripe_payment_intent_id,environment:p.provider_environment,processor:p.payment_processor,amount:p.amount,fee:p.convenience_fee_amount??0,date:p.payment_date,customerId:String(contact.qbo_customer_id),invoiceId:String(invoice.qbo_invoice_id),existingQboId:p.qbo_payment_id,reversed:false},request:(path,body)=>qboRequest(supabase,connection,'POST',path,body)});
+ const finished=await supabase.rpc('finish_sandbox_mjv_pay_qbo_export_check',{p_org:organizationId,p_payment:paymentId,p_outcome:status==='review_required'?'review_required':'completed'});
+ if(finished.error||finished.data!==true)throw Error('Accounting check outcome unavailable');
  return {status};
+ }catch(error){await supabase.rpc('finish_sandbox_mjv_pay_qbo_export_check',{p_org:organizationId,p_payment:paymentId,p_outcome:'review_required'});throw error;}
 }
 
 export async function runScheduledQboExports(db:ReturnType<typeof getSupabaseAdmin>,env:(key:string)=>string|undefined){
