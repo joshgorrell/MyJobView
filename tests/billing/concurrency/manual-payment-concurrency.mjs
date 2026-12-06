@@ -348,3 +348,10 @@ assert.deepEqual(await Promise.all([finishExport(),finishExport()]),['t','t']);
 assert.equal(await finishExport('789'),'f');
 assert.equal(await sql("select state from mjv_pay_qbo_exports"),'confirmed');
 assert.equal(await sql("select qbo_payment_id from payments where stripe_payment_intent_id='pi_connect85'"),'456');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261206191000_mjv_pay_qbo_export_batch.sql',import.meta.url),'utf8'));
+const exportStatus=(tenant=org,role='service_role')=>sql(`set mjv.isolated_payment_test_database='on'; set role ${role}; select read_sandbox_mjv_pay_qbo_export_status('${tenant}');`);
+assert.deepEqual(JSON.parse(await exportStatus()),{confirmed:1,review_required:0,reserved:0});
+assert.deepEqual(JSON.parse(await exportStatus(id(97))),{confirmed:0,review_required:0,reserved:0});
+await assert.rejects(exportStatus(org,'authenticated'),/permission denied/);
+assert.equal(await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select count(*) from list_sandbox_mjv_pay_qbo_export_candidates('${id(97)}');`),'0');

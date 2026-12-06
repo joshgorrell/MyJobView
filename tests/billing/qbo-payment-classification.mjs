@@ -172,3 +172,19 @@ assert.equal(await executeMjvPayQboExport({...executionInput,request:async()=>({
 assert.equal(await executeMjvPayQboExport({...executionInput,db:{rpc:async()=>({data:null})}}),'already_reserved');
 assert.equal(exportCalls,1);
 await assert.rejects(executeMjvPayQboExport({...executionInput,sandbox:false}),/Sandbox export disabled/);
+
+const exportRoute=syncSource.slice(syncSource.indexOf("if(['export_mjv_pay','export_mjv_pay_batch','mjv_pay_export_status']"),syncSource.indexOf('const runId = await createSyncRun'));
+assert.match(exportRoute,/profile.role!=='admin'/);
+assert.match(exportRoute,/profile.is_active!==true/);
+assert.match(exportRoute,/MJV_PAY_SANDBOX_QBO_EXPORT_ENABLED/);
+assert.match(exportRoute,/MJV_PAY_CONNECT_SANDBOX_PROJECT_URL/);
+const exportWorkflow=syncSource.slice(syncSource.indexOf('async function exportMjvPayReceipt'));
+assert.match(exportWorkflow,/\.eq\('id',paymentId\)\.eq\('organization_id',organizationId\)/);
+assert.match(exportWorkflow,/account.stripe_account_id!==p.provider_merchant_account_id/);
+assert.match(exportWorkflow,/Provider invoice mapping mismatch/);
+assert.match(exportWorkflow,/executeMjvPayQboExport/);
+assert.match(exportWorkflow,/qboRequest\(supabase,connection,'POST',path,body\)/);
+
+assert.match(exportRoute,/list_sandbox_mjv_pay_qbo_export_candidates/);
+assert.match(exportRoute,/read_sandbox_mjv_pay_qbo_export_status/);
+assert.match(exportRoute,/Date.now\(\)-started>15000/);
