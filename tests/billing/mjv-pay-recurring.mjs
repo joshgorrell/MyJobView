@@ -297,3 +297,15 @@ test('notification links are token-free and draining is bounded',async()=>{
  assert.equal(calls,3);
  assert.deepEqual(await drainNotificationQueue(async()=> 'empty',{}),{empty:1});
 });
+
+test('dealer health handler derives tenant from active admin profile, never request body',async()=>{
+ const {createMjvPayHandler}=await import('../../supabase/functions/_shared/mjv-pay-handler.mjs');
+ const cfg={SUPABASE_URL:'https://sandbox.example.test',MJV_PAY_CONNECT_SANDBOX_PROJECT_URL:'https://sandbox.example.test',SUPABASE_ANON_KEY:'anon',SUPABASE_SERVICE_ROLE_KEY:'service',MJV_PAY_STRIPE_SANDBOX_SECRET:'sk_test_fixture'};
+ let role='admin',active=true,calls=0;
+ const handler=createMjvPayHandler({env:k=>cfg[k],fetcher:()=>assert.fail('Health must not call Stripe'),createClient:(_url,key)=>key==='anon'?{auth:{getUser:async()=>({data:{user:{id:'user'}}})}}:{from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{organization_id:org,role,is_active:active}})})})}),rpc:async(name,args)=>{calls++;assert.equal(name,'read_mjv_pay_notification_health');assert.deepEqual(args,{p_org:org});return {data:{active_authorizations:1}};}}});
+ const request=()=>new Request('https://sandbox.example.test/status?action=health',{method:'POST',headers:{authorization:'Bearer fixture'},body:JSON.stringify({organizationId:other})});
+ assert.equal((await handler(request())).status,200);
+ role='customer';assert.equal((await handler(request())).status,403);
+ role='admin';active=false;assert.equal((await handler(request())).status,403);
+ assert.equal(calls,1);
+});

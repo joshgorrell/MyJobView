@@ -6,7 +6,7 @@ import {
 } from './mjv-pay-connect.mjs';
 import { validateOnboardingCallbacks } from './mjv-pay-onboarding.mjs';
 
-const actions = ['status', 'provision', 'start_onboarding', 'onboard', 'refresh', 'activate', 'deactivate'];
+const actions = ['status', 'provision', 'start_onboarding', 'onboard', 'refresh', 'activate', 'deactivate', 'health'];
 
 function publicStatus(row) {
   const ready = row.details_submitted && row.charges_enabled && row.payouts_enabled && row.card_active
@@ -80,6 +80,11 @@ export function createMjvPayHandler({ createClient, env, fetcher = fetch, defaul
         return reply(403, { error: 'admin_required' });
       }
       const organizationId = profile.organization_id;
+      if (action === 'health') {
+        const {data,error}=await db.rpc('read_mjv_pay_notification_health',{p_org:organizationId});
+        if(error||!data)return reply(503,{error:'sandbox_health_unavailable'});
+        return reply(200,data);
+      }
       const accounts = () => db.from('mjv_pay_connect_accounts');
       const binding = async () => {
         const { data, error } = await accounts().select('stripe_account_id,activated_at,revision')
