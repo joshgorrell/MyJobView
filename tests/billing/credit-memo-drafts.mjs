@@ -1,0 +1,53 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {PGlite} from '@electric-sql/pglite';
+import {readFile} from 'node:fs/promises';
+const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
+test('credit drafts enforce tenant ownership, revision, source pricing and tax evidence',async()=>{
+ const db=new PGlite();
+ try{
+ await db.exec(`
+ CREATE ROLE anon; CREATE ROLE authenticated;
+ CREATE SCHEMA auth;
+ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('test.uid',true),'')::uuid $$;
+ CREATE TABLE organizations(id uuid PRIMARY KEY);
+ CREATE TABLE profiles(id uuid PRIMARY KEY,organization_id uuid,role text,is_active boolean);
+ CREATE TABLE contacts(id uuid PRIMARY KEY,organization_id uuid);
+ CREATE TABLE products(id uuid PRIMARY KEY,organization_id uuid);
+ CREATE TABLE invoices(id uuid PRIMARY KEY,organization_id uuid,contact_id uuid,status text,subtotal numeric,tax_amount numeric,total numeric);
+ CREATE TABLE invoice_line_items(id uuid PRIMARY KEY,invoice_id uuid,product_id uuid,quantity numeric,unit_price numeric,is_taxable boolean);
+ INSERT INTO organizations VALUES ('${id(1)}'),('${id(2)}');
+ INSERT INTO profiles VALUES ('${id(3)}','${id(1)}','admin',true),('${id(4)}','${id(2)}','admin',true),('${id(5)}','${id(1)}','tech',true);
+ INSERT INTO contacts VALUES ('${id(6)}','${id(1)}'),('${id(7)}','${id(2)}');
+ INSERT INTO products VALUES ('${id(8)}','${id(1)}');
+ INSERT INTO invoices VALUES ('${id(9)}','${id(1)}','${id(6)}','sent',100,9,109);
+ INSERT INTO invoice_line_items VALUES ('${id(10)}','${id(9)}','${id(8)}',2,50,true);
+ GRANT USAGE ON SCHEMA auth TO authenticated;
+ GRANT SELECT ON profiles TO authenticated;
+ `);
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
+ const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
+ const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
+ const save=async(d=doc,key=null,revision=null)=>(await db.query('SELECT public.save_credit_memo_draft($1,$2,$3::jsonb) AS id',[key,revision,JSON.stringify(d)])).rows[0].id;
+ await user(3);
+ const key=await save();
+ let row=(await db.query('SELECT * FROM credit_memos WHERE id=$1',[key])).rows[0];
+ assert.equal(Number(row.tax_amount),9);assert.equal(row.tax_review_required,false);
+ await assert.rejects(save({...doc,lines:[{...line,quantity:3}]}),/Original invoice line mismatch/);
+ await assert.rejects(save({...doc,lines:[{...line,unit_price:49}]}),/Original invoice line mismatch/);
+ await assert.rejects(save({...doc,lines:[line,line]}),/Duplicate original invoice line/);
+ await assert.rejects(save({...doc,contact_id:id(7)}),/Customer unavailable/);
+ await assert.rejects(db.query("UPDATE credit_memos SET subtotal=1"),/permission denied/);
+ await save({...doc,lines:[{...line,quantity:1}]},key,1);
+ row=(await db.query('SELECT * FROM credit_memos WHERE id=$1',[key])).rows[0];
+ assert.equal(Number(row.subtotal),50);assert.equal(row.tax_review_required,true);assert.equal(row.tax_amount,null);
+ await assert.rejects(save(doc,key,1),/Draft changed/);
+ const advance=await save({...doc,kind:'advance',original_invoice_id:'',lines:[{description:'Deposit',quantity:1,unit_price:200,item_type:'advance',is_taxable:false}]});
+ row=(await db.query('SELECT * FROM credit_memos WHERE id=$1',[advance])).rows[0];assert.equal(Number(row.tax_amount),0);
+ await assert.rejects(save({...doc,kind:'advance',lines:[{description:'Deposit',quantity:1,unit_price:200,item_type:'advance',is_taxable:false}]}),/Advance payment cannot carry invoice tax/);
+ await user(4);assert.equal((await db.query('SELECT * FROM credit_memos')).rows.length,0);
+ await assert.rejects(save(),/Customer unavailable/);
+ await user(5);await assert.rejects(save(),/Finance access required/);
+ }finally{await db.close()}
+});
