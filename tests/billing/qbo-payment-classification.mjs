@@ -178,7 +178,7 @@ assert.match(exportRoute,/profile.role!=='admin'/);
 assert.match(exportRoute,/profile.is_active!==true/);
 assert.match(exportRoute,/MJV_PAY_SANDBOX_QBO_EXPORT_ENABLED/);
 assert.match(exportRoute,/MJV_PAY_CONNECT_SANDBOX_PROJECT_URL/);
-const exportWorkflow=syncSource.slice(syncSource.indexOf('async function exportMjvPayReceipt'));
+const exportWorkflow=readFileSync(new URL('../../supabase/functions/_shared/mjv-pay-qbo-export.ts',import.meta.url),'utf8');
 assert.match(exportWorkflow,/\.eq\('id',paymentId\)\.eq\('organization_id',organizationId\)/);
 assert.match(exportWorkflow,/account.stripe_account_id!==p.provider_merchant_account_id/);
 assert.match(exportWorkflow,/Provider invoice mapping mismatch/);
@@ -188,3 +188,7 @@ assert.match(exportWorkflow,/qboRequest\(supabase,connection,'POST',path,body\)/
 assert.match(exportRoute,/list_sandbox_mjv_pay_qbo_export_candidates/);
 assert.match(exportRoute,/read_sandbox_mjv_pay_qbo_export_status/);
 assert.match(exportRoute,/Date.now\(\)-started>15000/);
+
+assert.match(exportWorkflow,/MJV_PAY_SANDBOX_QBO_SCHEDULER_ENABLED/);
+assert.match(exportWorkflow,/connection.environment!=='sandbox'/);
+assert.match(exportWorkflow,/list_sandbox_mjv_pay_qbo_scheduled_candidates/);

@@ -13,6 +13,8 @@ import { deliverCardUpdateNotification } from '../_shared/mjv-pay-card-update-de
 
 import { drainNotificationQueue } from '../_shared/mjv-pay-notification-utils.mjs';
 
+import { runScheduledQboExports } from '../_shared/mjv-pay-qbo-export.ts';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
@@ -66,6 +68,9 @@ Deno.serve(async (req: Request) => {
     let cardUpdateDelivery: unknown;
     try { cardUpdateDelivery=await drainNotificationQueue(deliverCardUpdateNotification,{db:supabase,env,sendEmail:sendSystemEmail}); }
     catch { cardUpdateDelivery={status:'review_required'}; }
+    let accountingExports:unknown;
+    try{accountingExports=await runScheduledQboExports(supabase,env);}
+    catch{accountingExports={status:'review_required'};}
     console.log('Recurring billing scheduler completed:', result, paymentDispatch, paymentReconciliation);
 
     return new Response(
@@ -78,6 +83,7 @@ Deno.serve(async (req: Request) => {
         reminderDelivery,
         failureNotifications,
         cardUpdateDelivery,
+        accountingExports,
       }),
       {
         status: 200,
