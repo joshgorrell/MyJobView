@@ -1,3 +1,4 @@
+import { settleStripeAdvanceEvent } from '../_shared/stripe-credit-checkout.mjs';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import { authenticateConnectEvent, connectAccountFetch, mjvPaySandboxConfigured } from '../_shared/mjv-pay-direct.mjs';
 import { settleMjvPayRecurring } from '../_shared/mjv-pay-recurring-settlement.mjs';
@@ -27,13 +28,34 @@ Deno.serve(async (request: Request) => {
     && /^pi_[A-Za-z0-9]+$/.test(event.data.object.id)
     && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event.data.object.metadata?.attempt_id ?? '')
     && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event.data.object.metadata?.authorization_id ?? '');
-  if (!normalized && !recurringSuccess) return reply(204);
+  const advanceSuccess = event.type === 'payment_intent.succeeded' && Boolean(event.data?.object?.metadata?.credit_checkout_attempt_id);
+  if (!normalized && !recurringSuccess && !advanceSuccess) return reply(204);
 
   const db = createClient(url, service, { auth: { persistSession: false } });
   const { data: binding, error } = await db.from('mjv_pay_connect_accounts').select('organization_id')
     .eq('stripe_account_id', event.account).eq('environment', 'sandbox').maybeSingle();
   if (error) return reply(503);
   if (!binding) return reply(204);
+  if (advanceSuccess) {
+    if (env('MJV_PAY_SANDBOX_CREDIT_ADVANCE_ENABLED') !== 'true') return reply(503);
+    try {
+      await settleStripeAdvanceEvent({
+        event,
+        loadAttempt: async (id: string, account: string, payment: string) => {
+          const {data,error}=await db.from('customer_credit_checkout_attempts').select('*').eq('id',id).eq('organization_id',binding.organization_id).eq('account_ref',account).eq('payment_ref',payment).maybeSingle();
+          if(error) throw error;
+          return data;
+        },
+        resolveSecret: async () => secret,
+        settle: async (args: Record<string, unknown>) => {
+          const {data,error}=await db.rpc('settle_sandbox_credit_checkout',args);
+          if(error) throw error;
+          return data;
+        },
+      });
+      return reply(204);
+    } catch { return reply(503); }
+  }
   if (recurringSuccess) {
     const intent = event.data.object;
     const attemptId = intent.metadata.attempt_id;

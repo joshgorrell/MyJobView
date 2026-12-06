@@ -1,0 +1,29 @@
+import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
+import {mjvPaySandboxConfigured} from '../_shared/mjv-pay-direct.mjs';
+import {createStripeAdvanceIntent} from '../_shared/stripe-credit-checkout.mjs';
+Deno.serve(async req=>{
+ const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
+ const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers});
+ const env=(name:string)=>Deno.env.get(name);
+ if(req.method!=='POST')return reply(405,{error:'Method not allowed'});
+ if(!mjvPaySandboxConfigured(env)||env('MJV_PAY_SANDBOX_CREDIT_ADVANCE_ENABLED')!=='true')return reply(503,{error:'Advance checkout unavailable'});
+ const token=req.headers.get('Authorization')?.match(/^Bearer (.+)$/i)?.[1];
+ if(!token)return reply(401,{error:'Authentication required'});
+ const db=createClient(env('SUPABASE_URL')!,env('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false}});
+ try{
+ const {data:{user},error:authError}=await db.auth.getUser(token);
+ if(authError||!user)return reply(401,{error:'Authentication required'});
+ const {data:profile,error:profileError}=await db.from('profiles').select('id,organization_id,role,is_active').eq('id',user.id).single();
+ if(profileError||!profile?.is_active||!['admin','finance'].includes(profile.role))return reply(403,{error:'Finance access required'});
+ const body=await req.json();
+ if(!/^[0-9a-f-]{36}$/i.test(body.memoId??'')||!Number.isSafeInteger(body.revision)||body.revision<1)return reply(400,{error:'Invalid advance draft'});
+ const {data:merchant,error:merchantError}=await db.from('mjv_pay_connect_accounts').select('stripe_account_id').eq('organization_id',profile.organization_id).eq('environment','sandbox').single();
+ if(merchantError||!merchant)return reply(409,{error:'Sandbox merchant unavailable'});
+ const {data:id,error:reserveError}=await db.rpc('reserve_sandbox_credit_checkout',{p_org:profile.organization_id,p_memo:body.memoId,p_revision:body.revision,p_actor:profile.id,p_account:merchant.stripe_account_id});
+ if(reserveError)throw reserveError;
+ const {data:attempt,error:attemptError}=await db.from('customer_credit_checkout_attempts').select('*').eq('id',id).eq('organization_id',profile.organization_id).single();
+ if(attemptError)throw attemptError;
+ const result=await createStripeAdvanceIntent({attempt,secret:env('MJV_PAY_STRIPE_SANDBOX_SECRET'),bind:async(args:Record<string,unknown>)=>{const {error}=await db.rpc('bind_sandbox_credit_checkout',args);if(error)throw error;}});
+ return reply(200,result);
+ }catch{return reply(409,{error:'Advance checkout requires review'});}
+});
