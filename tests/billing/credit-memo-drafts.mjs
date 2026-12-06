@@ -11,6 +11,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  CREATE SCHEMA auth;
  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('test.uid',true),'')::uuid $$;
  CREATE TABLE organizations(id uuid PRIMARY KEY);
+ CREATE TABLE mjv_pay_connect_accounts(organization_id uuid,stripe_account_id text,environment text);
  CREATE TABLE profiles(id uuid PRIMARY KEY,organization_id uuid,role text,is_active boolean);
  CREATE TABLE contacts(id uuid PRIMARY KEY,organization_id uuid);
  CREATE TABLE products(id uuid PRIMARY KEY,organization_id uuid);
@@ -27,7 +28,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -159,6 +160,10 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  const reserve=()=>db.query("SELECT reserve_credit_checkout_internal($1,$2,1,$3,'stripe','acct_bound',300) AS id",[id(1),duplicateElectronic,id(3)]);
  const attempt=(await reserve()).rows[0].id;
  assert.equal((await reserve()).rows[0].id,attempt);
+ await assert.rejects(db.query('SELECT receive_manual_customer_advance_internal($1,$2,1,$3,\'cash\',current_date,\'\')',[id(1),duplicateElectronic,id(3)]),/checkout reserved/);
+ await assert.rejects(db.query("UPDATE credit_memos SET notes='changed' WHERE id=$1",[duplicateElectronic]),/checkout reserved/);
+ await assert.rejects(db.query("UPDATE customer_credit_checkout_attempts SET payment_method='ach' WHERE id=$1",[attempt]),/history immutable/);
+
  const bound=(account='acct_bound',gross=20300)=>db.query("SELECT settle_bound_credit_checkout_internal($1,$2,'stripe',$3,'pi_bound',$4,'2026-01-01T00:00:00Z') AS id",[id(1),attempt,account,gross]);
  await assert.rejects(bound(),/settlement mismatch/);
  await db.query("SELECT bind_credit_checkout_internal($1,$2,'pi_bound')",[id(1),attempt]);
@@ -193,7 +198,7 @@ test('advance checkout binds before exposing client secret and verifies signed-e
  const {createStripeAdvanceIntent,settleStripeAdvanceEvent}=await import('../../supabase/functions/_shared/stripe-credit-checkout.mjs');
  const attempt={id:id(40),organization_id:id(1),processor:'stripe',account_ref:'acct_Test',principal_cents:20000,fee_cents:300};
  const metadata={credit_checkout_attempt_id:attempt.id,organization_id:attempt.organization_id};
- const intent={id:'pi_Test',livemode:false,amount:20300,currency:'usd',metadata,status:'requires_payment_method',client_secret:'pi_Test_secret_fixture'};
+ const intent={id:'pi_Test',livemode:false,amount:20300,currency:'usd',metadata,status:'requires_payment_method',payment_method_types:['card'],client_secret:'pi_Test_secret_fixture'};
  let bound=false;
  const fetcher=async(url,options)=>{assert.equal(options.headers['Idempotency-Key'],'mjv-credit-'+attempt.id);assert.equal(options.body.get('amount'),'20300');return {ok:true,json:async()=>intent}};
  const args={attempt,secret:'sk_test_fixture',fetcher,bind:async p=>{assert.equal(p.p_payment,'pi_Test');bound=true}};
@@ -205,4 +210,13 @@ test('advance checkout binds before exposing client secret and verifies signed-e
  assert.equal((await settleStripeAdvanceEvent(eventArgs)).entryId,'entry');
  await assert.rejects(settleStripeAdvanceEvent({...eventArgs,event:{...event,account:'acct_Other'}}),/binding mismatch/);
  assert.equal((await settleStripeAdvanceEvent({...eventArgs,event:{...event,livemode:true}})).ignored,true);
+});
+
+test('ACH advance checkout requests only bank account and rejects card substitution',async()=>{
+ const {createStripeAdvanceIntent}=await import('../../supabase/functions/_shared/stripe-credit-checkout.mjs');
+ const attempt={id:id(50),organization_id:id(1),processor:'stripe',account_ref:'acct_Test',principal_cents:20000,fee_cents:0};
+ const payload={id:'pi_Ach',livemode:false,amount:20000,currency:'usd',metadata:{credit_checkout_attempt_id:attempt.id,organization_id:attempt.organization_id},status:'requires_payment_method',client_secret:'pi_Ach_secret_fixture',payment_method_types:['us_bank_account']};
+ const run=(p=payload)=>createStripeAdvanceIntent({attempt,method:'ach',secret:'sk_test_fixture',bind:async()=>{},fetcher:async(url,options)=>{assert.equal(options.body.get('payment_method_types[0]'),'us_bank_account');return {ok:true,json:async()=>p}}});
+ assert.equal((await run()).paymentIntentId,'pi_Ach');
+ await assert.rejects(run({...payload,payment_method_types:['card']}),/evidence mismatch/);
 });
