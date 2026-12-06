@@ -11,6 +11,7 @@ Deno.serve(async (req: Request) => {
   const anon = env('SUPABASE_ANON_KEY');
   const service = env('SUPABASE_SERVICE_ROLE_KEY');
   const secret = env('MJV_PAY_STRIPE_SANDBOX_SECRET');
+  const publishableKey = env('MJV_PAY_STRIPE_SANDBOX_PUBLISHABLE_KEY');
   const origin = env('INVOICE_SANDBOX_PORTAL_ORIGIN');
   const headers = {
     'access-control-allow-origin': origin ?? 'null',
@@ -42,6 +43,19 @@ Deno.serve(async (req: Request) => {
     const organizationId = profile.organization_id;
     const contactId = profile.contact_id;
     const scope = { p_org: organizationId, p_contact: contactId };
+    if (action === 'status') {
+      const { data, error } = await db.from('stripe_recurring_authorizations')
+        .select('id,max_amount_cents,authorized_at').eq('organization_id', organizationId)
+        .eq('contact_id', contactId).eq('connect_direct', true).is('revoked_at', null)
+        .order('authorized_at', { ascending: false });
+      if (error) return reply(409, { error: 'authorization_unavailable' });
+      let canEnroll = false;
+      if (env('MJV_PAY_SANDBOX_RECURRING_ENABLED') === 'true' && /^pk_test_[A-Za-z0-9_]+$/.test(publishableKey ?? '')) {
+        const { data: account, error: accountError } = await db.rpc('read_mjv_pay_recurring_account', scope);
+        canEnroll = !accountError && Boolean(account);
+      }
+      return reply(200, { canEnroll, authorizations: data });
+    }
     if (action === 'revoke') {
       if (typeof authorizationId !== 'string' || !uuid.test(authorizationId)) return reply(400, { error: 'invalid_request' });
       const { data, error } = await db.rpc('revoke_mjv_pay_recurring_authorization', { ...scope, p_id: authorizationId });
@@ -66,8 +80,9 @@ Deno.serve(async (req: Request) => {
     const options = { secret, merchantAccountId, organizationId, contactId, consentReference, maxAmountCents, fetcher };
 
     if (action === 'prepare') {
+      if (!/^pk_test_[A-Za-z0-9_]+$/.test(publishableKey ?? '')) return reply(503, { error: 'sandbox_disabled' });
       const { clientSecret, setupIntentId, customerId } = await createRecurringSetup(options);
-      return reply(200, { clientSecret, setupIntentId, customerId, connectedAccountId: merchantAccountId });
+      return reply(200, { clientSecret, setupIntentId, customerId, connectedAccountId: merchantAccountId, publishableKey });
     }
 
     const verified = await verifyStripeRecurringAuthorization({ ...options, setupIntentId, customerId });

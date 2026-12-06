@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { ArrowLeft, CreditCard, CheckCircle, AlertCircle, Clock, RefreshCw, Calendar, Info, XCircle, Phone, Mail, FileText, History, RotateCcw, Printer } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
+import { MjvPayRecurring } from './MjvPayRecurring';
 import { MjvPayCheckout } from './MjvPayCheckout';
 import { InvoiceDetailModal } from '../Invoices/InvoiceDetailModal';
 import { buildPortalInvoicePrintHTML, openInvoicePrint, type PrintableCompanyInfo } from '../../lib/portalInvoicePrint';
@@ -436,6 +437,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
 
   const mainContent = (
     <>
+      {mjvPaySandbox && <MjvPayRecurring />}
       {checkoutReturned && <p role="status" className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">Your invoice balance will update after Stripe confirms the sandbox payment.</p>}
         <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Invoice balance summary">
           {[
