@@ -173,7 +173,7 @@ assert.equal(await executeMjvPayQboExport({...executionInput,db:{rpc:async()=>({
 assert.equal(exportCalls,1);
 await assert.rejects(executeMjvPayQboExport({...executionInput,sandbox:false}),/Sandbox export disabled/);
 
-const exportRoute=syncSource.slice(syncSource.indexOf("if(['export_mjv_pay','export_mjv_pay_batch','mjv_pay_export_status']"),syncSource.indexOf('const runId = await createSyncRun'));
+const exportRoute=syncSource.slice(syncSource.indexOf("if(['export_mjv_pay','export_mjv_pay_batch','mjv_pay_export_status',"),syncSource.indexOf('const runId = await createSyncRun'));
 assert.match(exportRoute,/profile.role!=='admin'/);
 assert.match(exportRoute,/profile.is_active!==true/);
 assert.match(exportRoute,/MJV_PAY_SANDBOX_QBO_EXPORT_ENABLED/);
@@ -192,3 +192,10 @@ assert.match(exportRoute,/Date.now\(\)-started>15000/);
 assert.match(exportWorkflow,/MJV_PAY_SANDBOX_QBO_SCHEDULER_ENABLED/);
 assert.match(exportWorkflow,/connection.environment!=='sandbox'/);
 assert.match(exportWorkflow,/list_sandbox_mjv_pay_qbo_scheduled_candidates/);
+
+const recovery=exportWorkflow.slice(exportWorkflow.indexOf('export async function recoverMjvPayQboExport'));
+assert.match(recovery,/Provider payment identity mismatch/);
+assert.match(recovery,/Provider allocation mismatch/);
+assert.match(recovery,/finish_sandbox_mjv_pay_qbo_export/);
+assert.doesNotMatch(recovery,/'POST'/);
+assert.match(exportRoute,/mjv_pay_export_recover/);
