@@ -1,3 +1,4 @@
+import { appendPortalLink } from './mjv-pay-notification-utils.mjs';
 import { mjvPaySandboxConfigured } from './mjv-pay-direct.mjs';
 import { readRecurringCardSummary } from './mjv-pay-recurring-card-summary.mjs';
 import { expirationReminder } from './mjv-pay-expiration-reminder.mjs';
@@ -22,7 +23,7 @@ export async function deliverExpirationReminder({db,env,authorization,sendEmail,
    // A reservation is never released automatically after an ambiguous provider outcome.
    let status='review_required';
    try {
-   const response=await sendEmail({method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{'Idempotency-Key':reminder.key},body:JSON.stringify({from:sender,to:[recipient],subject:'[SANDBOX] '+reminder.subject,text:reminder.message})});
+   const response=await sendEmail({method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),headers:{'Idempotency-Key':reminder.key},body:JSON.stringify({from:sender,to:[recipient],subject:'[SANDBOX] '+reminder.subject,text:appendPortalLink(reminder.message,env)})});
    status=response.ok?'accepted':'review_required';
    } catch { /* ambiguous transport result */ }
    const recorded=await db.rpc('record_mjv_pay_reminder_outcome',{...args,p_status:status});
