@@ -7,6 +7,8 @@ import { sendSystemEmail } from '../_shared/system-email.ts';
 
 import { mjvPaySandboxConfigured } from '../_shared/mjv-pay-direct.mjs';
 
+import { deliverFailureNotification } from '../_shared/mjv-pay-failure-delivery.mjs';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
@@ -54,7 +56,7 @@ Deno.serve(async (req: Request) => {
     if (mjvPaySandboxConfigured(env) && env('MJV_PAY_SANDBOX_FAILURE_NOTIFICATIONS_ENABLED') === 'true') {
       try {
         const queued = await supabase.rpc('queue_mjv_pay_failure_notifications',{p_limit:20});
-        failureNotifications = queued.error ? {status:'review_required'} : {status:'queued',count:queued.data};
+        failureNotifications = queued.error ? {status:'review_required'} : {status:'queued',count:queued.data,delivery:await deliverFailureNotification({db:supabase,env,sendEmail:sendSystemEmail})};
       } catch { failureNotifications = {status:'review_required'}; }
     }
     console.log('Recurring billing scheduler completed:', result, paymentDispatch, paymentReconciliation);
