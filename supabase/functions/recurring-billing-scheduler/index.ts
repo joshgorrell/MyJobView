@@ -9,6 +9,8 @@ import { mjvPaySandboxConfigured } from '../_shared/mjv-pay-direct.mjs';
 
 import { deliverFailureNotification } from '../_shared/mjv-pay-failure-delivery.mjs';
 
+import { deliverCardUpdateNotification } from '../_shared/mjv-pay-card-update-delivery.mjs';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
@@ -59,6 +61,9 @@ Deno.serve(async (req: Request) => {
         failureNotifications = queued.error ? {status:'review_required'} : {status:'queued',count:queued.data,delivery:await deliverFailureNotification({db:supabase,env,sendEmail:sendSystemEmail})};
       } catch { failureNotifications = {status:'review_required'}; }
     }
+    let cardUpdateDelivery: unknown;
+    try { cardUpdateDelivery=await deliverCardUpdateNotification({db:supabase,env,sendEmail:sendSystemEmail}); }
+    catch { cardUpdateDelivery={status:'review_required'}; }
     console.log('Recurring billing scheduler completed:', result, paymentDispatch, paymentReconciliation);
 
     return new Response(
@@ -70,6 +75,7 @@ Deno.serve(async (req: Request) => {
         paymentReconciliation,
         reminderDelivery,
         failureNotifications,
+        cardUpdateDelivery,
       }),
       {
         status: 200,
