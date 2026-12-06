@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 
 import { dispatchRecurringSandboxAfterGeneration } from '../_shared/mjv-pay-recurring-scheduler.mjs';
 
-import { runExpirationReminderBatch } from '../_shared/mjv-pay-reminder-batch.mjs';
+import { runScheduledExpirationReminders } from '../_shared/mjv-pay-reminder-batch.mjs';
 import { sendSystemEmail } from '../_shared/system-email.ts';
 
 const corsHeaders = {
@@ -45,7 +45,7 @@ Deno.serve(async (req: Request) => {
     // Opt-in isolated sandbox only. Do not fail invoice generation on reminder errors.
     let reminderDelivery: unknown;
     try {
-      reminderDelivery = await runExpirationReminderBatch({db:supabase,env:(key:string)=>Deno.env.get(key),sendEmail:sendSystemEmail});
+      reminderDelivery = await runScheduledExpirationReminders({db:supabase,env:(key:string)=>Deno.env.get(key),sendEmail:sendSystemEmail});
     } catch { reminderDelivery = {status:'review_required'}; }
     console.log('Recurring billing scheduler completed:', result, paymentDispatch, paymentReconciliation);
 
