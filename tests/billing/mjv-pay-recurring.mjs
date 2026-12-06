@@ -98,7 +98,7 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
       '20261204002000_record_stripe_recurring_authorization.sql', '20261204003000_stripe_recurring_execution_claim.sql',
       '20261204032500_mjv_pay_connect_sandbox.sql', '20261204131000_mjv_pay_connect_provisioning.sql',
       '20261205220000_mjv_pay_connect_activation.sql', '20261205221500_mjv_pay_checkout_attempts.sql',
-      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql', '20261206161500_mjv_pay_recurring_customer_issues.sql', '20261206164500_mjv_pay_expiration_reminder_ledger.sql',
+      '20261205223000_mjv_pay_portal_checkout_quote.sql', '20261205224500_mjv_pay_recurring.sql', '20261206153000_mjv_pay_due_recurring.sql', '20261206154500_mjv_pay_due_claim_guard.sql', '20261206161500_mjv_pay_recurring_customer_issues.sql', '20261206164500_mjv_pay_expiration_reminder_ledger.sql', '20261206170000_mjv_pay_reminder_outcomes.sql',
     ]) await db.exec(await readFile(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8'));
 
     const scalar = async (sql, params) => (await db.query(sql + ' AS result', params)).rows[0].result;
@@ -117,6 +117,9 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     assert.equal(await reserveReminder(org,'expires_7_days'), false);
     assert.equal(await reserveReminder(), true);
     assert.equal(await reserveReminder(), false);
+    const outcome = status => scalar("SELECT record_mjv_pay_reminder_outcome($1,$2,(date_trunc('month',now() AT TIME ZONE 'UTC')-interval '2 months')::date,'expired',$3)",[org,id,status]);
+    assert.equal(await outcome('accepted'),true);
+    assert.equal(await outcome('review_required'),false);
     await assert.rejects(enroll(org, 5000), /replay mismatch/);
     await assert.rejects(claim(id, other));
     await db.exec("UPDATE invoices SET amount_due=21");
@@ -245,7 +248,7 @@ test('sandbox reminder delivery uses only configured test recipient and reserves
  const config={SUPABASE_URL:'https://sandbox.example.test',MJV_PAY_CONNECT_SANDBOX_PROJECT_URL:'https://sandbox.example.test',MJV_PAY_STRIPE_SANDBOX_SECRET:secret,MJV_PAY_SANDBOX_REMINDER_DELIVERY_ENABLED:'true',MJV_PAY_SANDBOX_REMINDER_TEST_EMAIL:'test@example.test',MJV_PAY_SANDBOX_REMINDER_FROM_EMAIL:'sender@example.test'};
  const authorization={id:'auth1',organization_id:org,contact_id:contact,merchant_account_id:account,stripe_customer_id:'cus_dealer',payment_method_id:'pm_dealer',connect_direct:true,revoked_at:null};
  let reserved=false,sends=0;
- const db={rpc:async(name,args)=>{if(name==='read_mjv_pay_recurring_account')return {data:account};assert.equal(name,'reserve_mjv_pay_expiration_reminder');assert.equal(args.p_org,org);assert.equal(args.p_stage,'expires_30_days');if(reserved)return {data:false};reserved=true;return {data:true};}};
+ const db={rpc:async(name,args)=>{if(name==='read_mjv_pay_recurring_account')return {data:account};if(name==='record_mjv_pay_reminder_outcome'){assert.equal(args.p_status,'accepted');return {data:true};}assert.equal(name,'reserve_mjv_pay_expiration_reminder');assert.equal(args.p_org,org);assert.equal(args.p_stage,'expires_30_days');if(reserved)return {data:false};reserved=true;return {data:true};}};
  const opts={db,authorization,env:k=>config[k],now:new Date('2026-12-06T00:00:00Z'),fetcher:async()=>Response.json({id:'pm_dealer',customer:'cus_dealer',livemode:false,type:'card',card:{brand:'visa',last4:'4242',exp_month:12,exp_year:2026}}),sendEmail:async(init)=>{assert.equal(reserved,true);assert.deepEqual(JSON.parse(init.body).to,['test@example.test']);assert.ok(init.headers['Idempotency-Key']);sends++;return new Response('{}');}};
  assert.equal(await deliverExpirationReminder({...opts,env:()=>undefined}),'disabled');
  assert.equal(await deliverExpirationReminder(opts),'accepted');
