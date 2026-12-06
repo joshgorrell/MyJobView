@@ -182,3 +182,25 @@ export function buildMjvPayQboExport(input:{paymentId:string;intent:string;envir
  const principal=(gross-fee)/100;
  return {requestId:'mjv-'+input.paymentId,body:{CustomerRef:{value:input.customerId},TxnDate:input.date,PaymentRefNum:input.intent,TotalAmt:principal,Line:[{Amount:principal,LinkedTxn:[{TxnId:input.invoiceId,TxnType:'Invoice'}]}]}};
 }
+
+export async function executeMjvPayQboExport(input:{organizationId:string;receipt:Parameters<typeof buildMjvPayQboExport>[0];db:any;request:(path:string,body:unknown)=>Promise<{ok:boolean;data?:any}>;sandbox:boolean}):Promise<'confirmed'|'review_required'|'already_reserved'>{
+ if(!input.sandbox)throw Error('Sandbox export disabled');
+ const payload=buildMjvPayQboExport(input.receipt);
+ const args={p_org:input.organizationId,p_payment:input.receipt.paymentId};
+ const reservation=await input.db.rpc('reserve_sandbox_mjv_pay_qbo_export',args);
+ if(reservation.error)throw reservation.error;
+ if(reservation.data==null)return 'already_reserved';
+ if(reservation.data!==payload.requestId)throw Error('Unexpected export reservation');
+ let qboId:string|null=null;
+ try{
+ const response=await input.request('payment?requestid='+encodeURIComponent(payload.requestId),payload.body);
+ const payment=response.data?.Payment;
+ if(response.ok&&payment&&typeof payment.Id==='string'&&/^\d+$/.test(payment.Id)&&payment.PaymentRefNum===input.receipt.intent&&payment.CustomerRef?.value===input.receipt.customerId){
+ const classified=classifyInvoiceOnlyQboPayment(payment);
+ if(classified.ok&&classified.allocations.length===1&&classified.allocations[0].invoiceId===input.receipt.invoiceId&&classified.allocations[0].principalCents===Math.round(payload.body.TotalAmt*100))qboId=payment.Id;
+ }
+ }catch{ /* uncertain external outcome must never be blindly resent */ }
+ const finish=await input.db.rpc('finish_sandbox_mjv_pay_qbo_export',{...args,p_qbo_id:qboId});
+ if(finish.error)throw finish.error;
+ return qboId&&finish.data===true?'confirmed':'review_required';
+}
