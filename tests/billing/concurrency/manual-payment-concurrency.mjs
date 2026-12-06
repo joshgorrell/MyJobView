@@ -294,3 +294,20 @@ assert.equal(await recurringReceipt(),await sql("select id from payments where s
 assert.equal(await recurringReceipt(id(97)),'none');
 assert.equal(await recurringReceipt(org,'off'),'none');
 await assert.rejects(recurringReceipt(org,'on','authenticated'),/permission denied/);
+
+ // Exercise the shared ledger using actual Connect-bound checkout attempts (no merchant vault).
+for(const migration of ['20261204032500_mjv_pay_connect_sandbox','20261204131000_mjv_pay_connect_provisioning','20261205220000_mjv_pay_connect_activation','20261205221500_mjv_pay_checkout_attempts'])
+ await sql(readFileSync(new URL('../../../supabase/migrations/'+migration+'.sql',import.meta.url),'utf8'));
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${id(83)}','${org}','${contact}',100,100,'sent');
+insert into invoice_checkout_attempts(id,organization_id,invoice_id,merchant_account_id,vault_secret_id,amount_cents,method,session_id,state,connect_direct) values ('${id(84)}','${org}','${id(83)}','acct_connect',null,10000,'card','cs_test_connect83','open',true);`);
+const connectSettle=()=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_invoice_settlement('${org}','${id(84)}','pi_connect83','{}');`);
+const connectPayments=await Promise.all([connectSettle(),connectSettle()]);
+assert.equal(connectPayments[0],connectPayments[1]);
+assert.equal(await sql("select count(*) from payments where stripe_payment_intent_id='pi_connect83'"),'1');
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(83)}'`)),0);
+const connectRefund=(merchant='acct_connect')=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role service_role; select reconcile_sandbox_stripe_refund('${org}','${merchant}','pi_connect83','re_connect83',2500);`);
+await assert.rejects(connectRefund('acct_other'),/no rows/);
+const connectRefunds=await Promise.all([connectRefund(),connectRefund()]);
+assert.equal(connectRefunds[0],connectRefunds[1]);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(83)}'`)),25);
+assert.equal(await sql("select count(*) from stripe_payment_refund_evidence where refund_id='re_connect83'"),'1');
