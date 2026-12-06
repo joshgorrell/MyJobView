@@ -33,6 +33,13 @@ Deno.serve(async (req: Request) => {
       for (const candidate of candidates) {
         if (Date.now() >= deadline) break;
         try {
+          if (reconcile) {
+            const {data:reserved,error:reserveError}=await db.rpc('claim_mjv_pay_settlement_check',{p_org:candidate.organization_id,p_attempt:candidate.attempt_id});
+            if(reserveError||reserved!==true){
+              results.push({attemptId:candidate.attempt_id,status:reserveError?'review_required':'skipped'});
+              continue;
+            }
+          }
           const response = await fetch(url + '/functions/v1/mjv-pay-recurring-worker', {
             method: 'POST', redirect: 'error', signal: AbortSignal.timeout(Math.max(1, Math.min(10000, deadline - Date.now()))),
             headers: { authorization: 'Bearer ' + service, 'content-type': 'application/json' },
