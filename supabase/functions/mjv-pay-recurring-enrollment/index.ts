@@ -41,7 +41,7 @@ Deno.serve(async (req: Request) => {
     if (profileError || !profile?.organization_id || !profile.contact_id || profile.is_active !== true) {
       return reply(403, { error: 'customer_required' });
     }
-    const { action, authorizationId, requestId, accepted, maxAmountCents, setupIntentId, customerId } = await req.json();
+    const { action, authorizationId, requestId, accepted, maxAmountCents, setupIntentId, customerId, replaceAuthorizationId } = await req.json();
     const organizationId = profile.organization_id;
     const contactId = profile.contact_id;
     const scope = { p_org: organizationId, p_contact: contactId };
@@ -89,7 +89,8 @@ Deno.serve(async (req: Request) => {
     });
     if (reservationError || reserved !== true) return reply(409, { error: 'setup_retry_requires_review' });
     const reference = await recurringSetupRetryReference({ organizationId, contactId, merchantAccountId, requestId });
-    const consentReference = 'connect-' + reference;
+    if (replaceAuthorizationId != null && (typeof replaceAuthorizationId !== 'string' || !uuid.test(replaceAuthorizationId))) return reply(400, { error: 'invalid_replacement' });
+    const consentReference = 'connect-' + reference + (replaceAuthorizationId ? '-replace-' + replaceAuthorizationId : '');
     const options = { secret, merchantAccountId, organizationId, contactId, consentReference, maxAmountCents, fetcher };
 
     if (action === 'prepare') {
@@ -99,7 +100,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const verified = await verifyStripeRecurringAuthorization({ ...options, setupIntentId, customerId });
-    const { data, error } = await db.rpc('record_mjv_pay_recurring_authorization', {
+    const { data, error } = await db.rpc(replaceAuthorizationId ? 'replace_mjv_pay_recurring_authorization' : 'record_mjv_pay_recurring_authorization', {
+      ...(replaceAuthorizationId ? { p_old: replaceAuthorizationId } : {}),
       ...scope, p_merchant: verified.merchantAccountId, p_customer: verified.customerId,
       p_setup: verified.setupIntentId, p_method: verified.paymentMethodId, p_consent: verified.consentReference,
       p_max: verified.maxAmountCents,
