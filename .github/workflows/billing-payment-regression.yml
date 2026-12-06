@@ -53,7 +53,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: node --test tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs tests/billing/stripe-invoice-adapter.mjs tests/billing/stripe-sandbox-checkout.mjs tests/billing/stripe-invoice-events.mjs tests/billing/stripe-reversal-evidence.mjs tests/billing/stripe-ach-return-evidence.mjs tests/billing/stripe-recurring-authorization.mjs tests/billing/stripe-recurring-execution.mjs tests/billing/stripe-recurring-settlement.mjs tests/billing/stripe-recurring-setup.mjs tests/billing/mjv-pay-direct.mjs tests/billing/mjv-pay-recurring.mjs
+      - run: node --test tests/billing/credit-memo-document.mjs tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs tests/billing/stripe-invoice-adapter.mjs tests/billing/stripe-sandbox-checkout.mjs tests/billing/stripe-invoice-events.mjs tests/billing/stripe-reversal-evidence.mjs tests/billing/stripe-ach-return-evidence.mjs tests/billing/stripe-recurring-authorization.mjs tests/billing/stripe-recurring-execution.mjs tests/billing/stripe-recurring-settlement.mjs tests/billing/stripe-recurring-setup.mjs tests/billing/mjv-pay-direct.mjs tests/billing/mjv-pay-recurring.mjs
 
       - uses: denoland/setup-deno@v2
         with:
