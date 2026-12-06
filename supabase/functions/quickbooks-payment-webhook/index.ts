@@ -1,3 +1,4 @@
+import { requireUnambiguousQboImport } from '../_shared/qbo-invoice-payment-classification.ts';
 import { validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoicePayment, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createHmac } from 'node:crypto';
 import {
@@ -297,6 +298,10 @@ async function recordInvoicePayment(
     if (error) throw error;
     return data;
   }, async () => {
+    const {data:stripeRows,error:stripeError}=await supabase.from('payments').select('qbo_payment_id')
+      .eq('organization_id',orgId).eq('invoice_id',invoiceId).eq('payment_processor','stripe');
+    if(stripeError)throw stripeError;
+    requireUnambiguousQboImport(stripeRows??[],String(payment.Id));
     const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
       organizationId: orgId, invoiceId, qboPaymentId: String(payment.Id), amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
     })).select('id').maybeSingle();
