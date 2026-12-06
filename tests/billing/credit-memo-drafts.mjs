@@ -188,3 +188,21 @@ test('Stripe advance verification rejects unbound, unpaid, reversed and live evi
  for(const payload of [{...intent,livemode:true},{...intent,status:'processing'},{...intent,amount_received:20000},{...intent,metadata:{}},{...intent,latest_charge:{...charge,amount_refunded:1}},{...intent,latest_charge:{...charge,disputed:true}}])await assert.rejects(verify(payload),/evidence mismatch/);
  await assert.rejects(verify(intent,'sk_live_fixture'),/Invalid sandbox/);
 });
+
+test('advance checkout binds before exposing client secret and verifies signed-event routing evidence',async()=>{
+ const {createStripeAdvanceIntent,settleStripeAdvanceEvent}=await import('../../supabase/functions/_shared/stripe-credit-checkout.mjs');
+ const attempt={id:id(40),organization_id:id(1),processor:'stripe',account_ref:'acct_Test',principal_cents:20000,fee_cents:300};
+ const metadata={credit_checkout_attempt_id:attempt.id,organization_id:attempt.organization_id};
+ const intent={id:'pi_Test',livemode:false,amount:20300,currency:'usd',metadata,status:'requires_payment_method',client_secret:'pi_Test_secret_fixture'};
+ let bound=false;
+ const fetcher=async(url,options)=>{assert.equal(options.headers['Idempotency-Key'],'mjv-credit-'+attempt.id);assert.equal(options.body.get('amount'),'20300');return {ok:true,json:async()=>intent}};
+ const args={attempt,secret:'sk_test_fixture',fetcher,bind:async p=>{assert.equal(p.p_payment,'pi_Test');bound=true}};
+ assert.equal((await createStripeAdvanceIntent(args)).clientSecret,intent.client_secret);assert.equal(bound,true);
+ await assert.rejects(createStripeAdvanceIntent({...args,bind:async()=>{throw Error('binding failed')}}),/binding failed/);
+ const event={livemode:false,type:'payment_intent.succeeded',account:'acct_Test',data:{object:{id:'pi_Test',metadata}}};
+ const settled={...intent,status:'succeeded',amount_received:20300,latest_charge:{payment_intent:'pi_Test',livemode:false,currency:'usd',amount:20300,amount_captured:20300,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,created:1767225600}};
+ const eventArgs={event,loadAttempt:async()=>({...attempt,payment_ref:'pi_Test'}),resolveSecret:async()=> 'sk_test_fixture',fetcher:async()=>({ok:true,json:async()=>settled}),settle:async p=>{assert.equal(p.p_gross,20300);return 'entry'}};
+ assert.equal((await settleStripeAdvanceEvent(eventArgs)).entryId,'entry');
+ await assert.rejects(settleStripeAdvanceEvent({...eventArgs,event:{...event,account:'acct_Other'}}),/binding mismatch/);
+ assert.equal((await settleStripeAdvanceEvent({...eventArgs,event:{...event,livemode:true}})).ignored,true);
+});
