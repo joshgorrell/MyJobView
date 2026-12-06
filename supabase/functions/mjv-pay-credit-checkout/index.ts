@@ -1,5 +1,5 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
-import {mjvPaySandboxConfigured} from '../_shared/mjv-pay-direct.mjs';
+import {mjvPaySandboxConfigured,readConnectPaymentMethods,connectAccountFetch} from '../_shared/mjv-pay-direct.mjs';
 import {createStripeAdvanceIntent} from '../_shared/stripe-credit-checkout.mjs';
 Deno.serve(async req=>{
  const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
@@ -19,11 +19,15 @@ Deno.serve(async req=>{
  if(!/^[0-9a-f-]{36}$/i.test(body.memoId??'')||!Number.isSafeInteger(body.revision)||body.revision<1)return reply(400,{error:'Invalid advance draft'});
  const {data:merchant,error:merchantError}=await db.from('mjv_pay_connect_accounts').select('stripe_account_id').eq('organization_id',profile.organization_id).eq('environment','sandbox').single();
  if(merchantError||!merchant)return reply(409,{error:'Sandbox merchant unavailable'});
- const {data:id,error:reserveError}=await db.rpc('reserve_sandbox_credit_checkout',{p_org:profile.organization_id,p_memo:body.memoId,p_revision:body.revision,p_actor:profile.id,p_account:merchant.stripe_account_id});
+ const method=body.method??'card';
+ if(!['card','ach'].includes(method))return reply(400,{error:'Invalid payment method'});
+ const methods=await readConnectPaymentMethods({secret:env('MJV_PAY_STRIPE_SANDBOX_SECRET'),accountId:merchant.stripe_account_id});
+ if(!methods.includes(method))return reply(409,{error:'Payment method unavailable'});
+ const {data:id,error:reserveError}=await db.rpc('reserve_sandbox_credit_checkout',{p_org:profile.organization_id,p_memo:body.memoId,p_revision:body.revision,p_actor:profile.id,p_account:merchant.stripe_account_id,p_method:method});
  if(reserveError)throw reserveError;
  const {data:attempt,error:attemptError}=await db.from('customer_credit_checkout_attempts').select('*').eq('id',id).eq('organization_id',profile.organization_id).single();
  if(attemptError)throw attemptError;
- const result=await createStripeAdvanceIntent({attempt,secret:env('MJV_PAY_STRIPE_SANDBOX_SECRET'),bind:async(args:Record<string,unknown>)=>{const {error}=await db.rpc('bind_sandbox_credit_checkout',args);if(error)throw error;}});
+ const result=await createStripeAdvanceIntent({attempt,method,fetcher:connectAccountFetch(merchant.stripe_account_id),secret:env('MJV_PAY_STRIPE_SANDBOX_SECRET'),bind:async(args:Record<string,unknown>)=>{const {error}=await db.rpc('bind_sandbox_credit_checkout',args);if(error)throw error;}});
  return reply(200,result);
  }catch{return reply(409,{error:'Advance checkout requires review'});}
 });
