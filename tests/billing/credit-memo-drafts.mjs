@@ -27,7 +27,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -133,6 +133,17 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  assert.equal(Number((await db.query('SELECT amount_due FROM invoices')).rows[0].amount_due),70);
  assert.equal(Number((await db.query('SELECT credit_applied_amount FROM invoices')).rows[0].credit_applied_amount),0);
  await assert.rejects(db.exec('DELETE FROM customer_credit_application_reversals'),/immutable/);
+ const receive=(method='check',ref='CHECK-123',revision=1)=>db.query('SELECT receive_manual_customer_advance_internal($1,$2,$3,$4,$5,current_date,$6) AS id',[id(1),advance,revision,id(3),method,ref]);
+ await assert.rejects(receive('check',''),/Invalid advance receipt/);
+ await assert.rejects(receive('card','123'),/Invalid advance receipt/);
+ await assert.rejects(receive('check','CHECK-123',2),/draft changed/);
+ const received=(await receive()).rows[0].id;
+ assert.equal((await receive()).rows[0].id,received);
+ await assert.rejects(receive('cash',''),/replay mismatch/);
+ assert.equal(Number((await db.query('SELECT amount_cents FROM customer_credit_entries WHERE id=$1',[received])).rows[0].amount_cents),20000);
+ assert.equal((await db.query('SELECT status FROM credit_memos WHERE id=$1',[advance])).rows[0].status,'issued');
+ await assert.rejects(db.exec('DELETE FROM customer_credit_advance_receipts'),/immutable/);
+
 
  await user(3);
  await assert.rejects(allocate(1,22),/permission denied/);
