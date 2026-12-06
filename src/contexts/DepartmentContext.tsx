@@ -310,6 +310,7 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
     const key = typeof moduleKey === 'string' ? moduleKey : moduleKey.module_key;
     if (key === 'rewards_dashboard' && !['admin', 'owner', 'super_admin'].includes(profile.role) && !employeeRewardsVisible) return false;
     if (key === 'my_time_off') return (profile as any).employment_classification === 'employee';
+    if (key === 'credit_memos') return ['admin','finance'].includes(profile.role) && effectiveModuleAccess('invoices', modules, moduleRoleAccess, moduleUserOverrides, profile.role);
     return effectiveModuleAccess(key, modules, moduleRoleAccess, moduleUserOverrides, profile.role);
   }
 
