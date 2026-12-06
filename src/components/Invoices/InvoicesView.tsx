@@ -9,6 +9,7 @@ import { RecordPaymentModal } from './RecordPaymentModal';
 import { InvoiceDetailModal } from './InvoiceDetailModal';
 import { SelectCustomerModal } from './SelectCustomerModal';
 import { ApplyBulkPaymentModal } from './ApplyBulkPaymentModal';
+import { CreditMemosView } from './CreditMemosView';
 import { InvoiceStats } from './InvoiceStats';
 import { ContactQuickViewModal } from '../Shared/ContactQuickViewModal';
 
@@ -35,7 +36,7 @@ interface InvoiceOpenStats {
   last_opened_at: string | null;
 }
 
-type ActiveTab = 'invoices' | 'stats';
+type ActiveTab = 'invoices' | 'stats' | 'credits';
 
 interface InvoicesViewProps {
   onNavigateToContact?: (contactId: string) => void;
@@ -268,9 +269,12 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
           <BarChart2 className="w-4 h-4" />
           Stats
         </button>
+        {['admin','finance'].includes(profile?.role??'')&&<button onClick={()=>setActiveTab('credits')} className={`px-4 py-2.5 text-sm font-medium border-b-2 ${activeTab==='credits'?'border-blue-500 text-brand':'border-transparent text-muted'}`}>Credit Memos</button>}
       </div>
 
-      {activeTab === 'stats' ? (
+      {activeTab === 'credits' && profile?.organization_id && ['admin','finance'].includes(profile.role) ? (
+        <CreditMemosView key={profile.organization_id} organizationId={profile.organization_id} contactId={contactIdFilter}/>
+      ) : activeTab === 'stats' ? (
         <InvoiceStats />
       ) : (
         <>
