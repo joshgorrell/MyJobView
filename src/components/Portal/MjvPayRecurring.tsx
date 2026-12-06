@@ -7,6 +7,7 @@ interface Authorization {
   id: string;
   max_amount_cents: number;
   authorized_at: string;
+  card?: { brand: string; last4: string; expMonth: number; expYear: number; status: string } | null;
 }
 
 interface Setup {
@@ -147,7 +148,13 @@ export function MjvPayRecurring() {
       <h2 id="mjv-recurring-title" className="font-semibold text-gray-900">MJV Pay recurring cards (sandbox)</h2>
       {authorizations.map(item => (
         <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 text-sm">
-          <span>{formatCurrency(item.max_amount_cents / 100)} per invoice · Authorized {new Date(item.authorized_at).toLocaleDateString()}</span>
+          <div className="space-y-1">
+            <p>{formatCurrency(item.max_amount_cents / 100)} per invoice · Authorized {new Date(item.authorized_at).toLocaleDateString()}</p>
+            {item.card ? <>
+              <p className="capitalize">{item.card.brand} •••• {item.card.last4} · Expires {String(item.card.expMonth).padStart(2, '0')}/{item.card.expYear}</p>
+              {item.card.status !== 'current' && <p role="alert" className="text-amber-800">{item.card.status === 'expired' ? 'Card expired.' : 'Card expiring soon.'} Add a new test card below, then revoke the old authorization.</p>}
+            </> : <p className="text-gray-500">Current card details unavailable.</p>}
+          </div>
           <button type="button" disabled={busy || setup !== null} onClick={() => void revoke(item.id)} className="min-h-11 rounded-lg border px-3">Revoke authorization</button>
         </div>
       ))}
