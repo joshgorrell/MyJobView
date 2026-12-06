@@ -26,3 +26,13 @@ export async function settleStripeAdvanceEvent({event,loadAttempt,resolveSecret,
  const args=await verifyStripeAdvance({attempt,secret,fetcher});
  return {entryId:await settle(args)};
 }
+
+export async function cancelStripeAdvance({attempt,secret,fetcher=fetch,release}) {
+ if(attempt?.processor!=='stripe'||!/^acct_[A-Za-z0-9]+$/.test(attempt.account_ref)||!/^pi_[A-Za-z0-9]+$/.test(attempt.payment_ref)||!/^sk_test_/.test(secret||''))throw Error('Invalid advance cancellation');
+ const response=await fetcher('https://api.stripe.com/v1/payment_intents/'+encodeURIComponent(attempt.payment_ref)+'/cancel',{method:'POST',headers:{Authorization:'Bearer '+secret,'Stripe-Account':attempt.account_ref,'Idempotency-Key':'mjv-credit-cancel-'+attempt.id}});
+ if(!response.ok)throw Error('Advance cancellation requires review');
+ const p=await response.json();
+ if(p.id!==attempt.payment_ref||p.livemode!==false||p.status!=='canceled'||p.amount_received!==0||p.metadata?.credit_checkout_attempt_id!==attempt.id||p.metadata?.organization_id!==attempt.organization_id)throw Error('Advance cancellation evidence mismatch');
+ await release({p_org:attempt.organization_id,p_attempt:attempt.id,p_account:attempt.account_ref,p_payment:p.id});
+ return {cancelled:true};
+}
