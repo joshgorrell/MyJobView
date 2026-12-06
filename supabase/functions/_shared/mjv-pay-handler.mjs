@@ -3,10 +3,11 @@ import {
   createSandboxConnectAccount,
   readConnectAccount,
   readSandboxPlatformId,
+  readStripeManagedAccountModel,
 } from './mjv-pay-connect.mjs';
 import { validateOnboardingCallbacks } from './mjv-pay-onboarding.mjs';
 
-const actions = ['status', 'provision', 'start_onboarding', 'onboard', 'refresh', 'activate', 'deactivate', 'health'];
+const actions = ['status', 'provision', 'start_onboarding', 'onboard', 'refresh', 'activate', 'deactivate', 'health', 'account_model'];
 
 function publicStatus(row) {
   const ready = row.details_submitted && row.charges_enabled && row.payouts_enabled && row.card_active
@@ -131,6 +132,7 @@ export function createMjvPayHandler({ createClient, env, fetcher = fetch, defaul
         return reply(409, { error: 'account_not_provisioned' });
       }
       const accountId = account.stripe_account_id;
+      if(action==='account_model')return reply(200,{model:await readStripeManagedAccountModel({secret,accountId,fetcher}),revenue_share:'not_verified'});
       const scopedUpdate = values => accounts().update({ ...values, revision: account.revision + 1 })
         .eq('organization_id', organizationId).eq('stripe_account_id', accountId)
         .eq('revision', account.revision).select().maybeSingle();

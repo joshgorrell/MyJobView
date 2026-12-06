@@ -343,3 +343,18 @@ test('dealer health handler derives tenant from active admin profile, never requ
  role='admin';active=false;assert.equal((await handler(request())).status,403);
  assert.equal(calls,1);
 });
+
+test('Stripe-managed account model is verified independently of commercial revenue sharing',async()=>{
+ const {readStripeManagedAccountModel:read,stripeManagedAccountModel:model}=await import('../../supabase/functions/_shared/mjv-pay-connect.mjs');
+ const controller={fees:{payer:'account'},losses:{payments:'stripe'},stripe_dashboard:{type:'full'},requirement_collection:'stripe'};
+ assert.equal(model({controller}),'stripe_managed');
+ assert.equal(model({}),'unverified');
+ assert.equal(model({controller:{...controller,fees:{payer:'application'}}}),'different');
+ assert.equal(await read({secret,accountId:account,fetcher:async(url,init)=>{
+ assert.equal(url,'https://api.stripe.com/v1/accounts/'+account);
+ assert.equal(init.method,'GET');
+ return Response.json({object:'account',id:account,controller});
+ }}),'stripe_managed');
+ await assert.rejects(read({secret,accountId:account,fetcher:async()=>Response.json({object:'account',id:'acct_other',controller})}));
+ await assert.rejects(read({secret:'sk_live_fixture',accountId:account,fetcher:()=>assert.fail('live request')}));
+});
