@@ -3,6 +3,8 @@ import { connectAccountFetch, mjvPaySandboxConfigured, readConnectPaymentMethods
 import { createRecurringSetup, recurringSetupRetryReference } from '../_shared/stripe-recurring-setup.mjs';
 import { verifyStripeRecurringAuthorization } from '../_shared/stripe-recurring-authorization.mjs';
 
+import { readRecurringCardSummary } from '../_shared/mjv-pay-recurring-card-summary.mjs';
+
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 Deno.serve(async (req: Request) => {
@@ -45,7 +47,7 @@ Deno.serve(async (req: Request) => {
     const scope = { p_org: organizationId, p_contact: contactId };
     if (action === 'status') {
       const { data, error } = await db.from('stripe_recurring_authorizations')
-        .select('id,max_amount_cents,authorized_at').eq('organization_id', organizationId)
+        .select('id,max_amount_cents,authorized_at,merchant_account_id,stripe_customer_id,payment_method_id').eq('organization_id', organizationId)
         .eq('contact_id', contactId).eq('connect_direct', true).is('revoked_at', null)
         .order('authorized_at', { ascending: false });
       if (error) return reply(409, { error: 'authorization_unavailable' });
@@ -56,7 +58,16 @@ Deno.serve(async (req: Request) => {
       }
       const { data: issues, error: issuesError } = await db.rpc('list_mjv_pay_customer_recurring_issues', scope);
       if (issuesError) return reply(409, { error: 'authorization_unavailable' });
-      return reply(200, { canEnroll, authorizations: data, issues });
+      const authorizations = await Promise.all((data ?? []).map(async item => {
+        const { id, max_amount_cents, authorized_at } = item;
+        try {
+          const card = await readRecurringCardSummary({ authorization: item, secret });
+          return { id, max_amount_cents, authorized_at, card };
+        } catch {
+          return { id, max_amount_cents, authorized_at, card: null };
+        }
+      }));
+      return reply(200, { canEnroll, authorizations, issues });
     }
     if (action === 'revoke') {
       if (typeof authorizationId !== 'string' || !uuid.test(authorizationId)) return reply(400, { error: 'invalid_request' });
