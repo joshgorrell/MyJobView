@@ -27,7 +27,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -116,7 +116,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  assert.equal((await allocate(2500,20)).rows[0].id,allocation);
  await assert.rejects(allocate(2501,20),/replay mismatch/);
  await assert.rejects(allocate(3501,21),/exceeds invoice balance/);
- await allocate(3500,21);
+ const second=(await allocate(3500,21)).rows[0].id;
  assert.equal(Number((await db.query('SELECT sum(amount_cents) AS cents FROM customer_credit_applications')).rows[0].cents),6000);
  assert.equal(Number((await db.query('SELECT amount_due FROM invoices')).rows[0].amount_due),0);
  assert.equal(Number((await db.query('SELECT amount_paid FROM invoices')).rows[0].amount_paid),49);
@@ -124,6 +124,16 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  assert.equal(Number((await db.query('SELECT amount_due FROM invoices')).rows[0].amount_due),10);
  await assert.rejects(db.exec('UPDATE invoices SET amount_paid=50'),/requires review/);
  await assert.rejects(db.exec('DELETE FROM customer_credit_applications'),/immutable/);
+ const reverse=(entry,reason='Wrong invoice')=>db.query('SELECT reverse_customer_credit_application_internal($1,$2,$3,$4) AS id',[id(1),entry,id(3),reason]);
+ const reversal=(await reverse(allocation)).rows[0].id;
+ assert.equal((await reverse(allocation)).rows[0].id,reversal);
+ await assert.rejects(reverse(allocation,'Different reason'),/replay mismatch/);
+ assert.equal(Number((await db.query('SELECT amount_due FROM invoices')).rows[0].amount_due),35);
+ await reverse(second);
+ assert.equal(Number((await db.query('SELECT amount_due FROM invoices')).rows[0].amount_due),70);
+ assert.equal(Number((await db.query('SELECT credit_applied_amount FROM invoices')).rows[0].credit_applied_amount),0);
+ await assert.rejects(db.exec('DELETE FROM customer_credit_application_reversals'),/immutable/);
+
  await user(3);
  await assert.rejects(allocate(1,22),/permission denied/);
 
