@@ -30,6 +30,7 @@ export function MjvPayRecurring() {
   const [authorizations, setAuthorizations] = useState<Authorization[]>([]);
   const [issues, setIssues] = useState<RecurringIssue[]>([]);
   const [canEnroll, setCanEnroll] = useState(false);
+  const [replacement, setReplacement] = useState<string | null>(null);
   const [amount, setAmount] = useState('');
   const [accepted, setAccepted] = useState(false);
   const [setup, setSetup] = useState<Setup | null>(null);
@@ -94,7 +95,7 @@ export function MjvPayRecurring() {
     request.current = current;
     await run(async () => {
       const { data, error } = await supabase.functions.invoke(endpoint, {
-        body: { action: 'prepare', accepted: true, requestId: current.id, maxAmountCents: current.amountCents },
+        body: { action: 'prepare', accepted: true, requestId: current.id, maxAmountCents: current.amountCents, replaceAuthorizationId: replacement },
       });
       if (error || !/^pk_test_[A-Za-z0-9_]+$/.test(data?.publishableKey)
           || !/^acct_[A-Za-z0-9]+$/.test(data?.connectedAccountId)
@@ -126,16 +127,17 @@ export function MjvPayRecurring() {
       }
       const { data, error } = await supabase.functions.invoke(endpoint, {
         body: { action: 'enroll', accepted: true, requestId: current.id, maxAmountCents: current.amountCents,
-          setupIntentId: setup.setupIntentId, customerId: setup.customerId },
+          setupIntentId: setup.setupIntentId, customerId: setup.customerId, replaceAuthorizationId: replacement },
       });
       if (!mounted.current) return;
       if (error || typeof data?.authorizationId !== 'string') throw new Error();
       const id = data.authorizationId;
-      setAuthorizations(previous => previous.some(item => item.id === id) ? previous
-        : [{ id, max_amount_cents: current.amountCents, authorized_at: new Date().toISOString() }, ...previous]);
+      setAuthorizations(previous => previous.some(item => item.id === id) ? previous.filter(item => item.id !== replacement)
+        : [{ id, max_amount_cents: current.amountCents, authorized_at: new Date().toISOString() }, ...previous.filter(item => item.id !== replacement)]);
       setSetup(null);
       changeAmount('');
-      setNotice('Sandbox recurring card authorization saved.');
+      setNotice(replacement ? 'Payment method updated.' : 'Sandbox recurring card authorization saved.');
+      setReplacement(null);
     });
   }
 
@@ -169,10 +171,11 @@ export function MjvPayRecurring() {
             <p>{formatCurrency(item.max_amount_cents / 100)} per invoice · Authorized {new Date(item.authorized_at).toLocaleDateString()}</p>
             {item.card ? <>
               <p className="capitalize">{item.card.brand} •••• {item.card.last4} · Expires {String(item.card.expMonth).padStart(2, '0')}/{item.card.expYear}</p>
-              {item.card.status !== 'current' && <p role="alert" className="text-amber-800">{item.card.status === 'expired' ? 'Card expired.' : 'Card expiring soon.'} Add a new test card below, then revoke the old authorization.</p>}
+              {item.card.status !== 'current' && <p role="alert" className="text-amber-800">{item.card.status === 'expired' ? 'Card expired.' : 'Card expiring soon.'} Update your payment method to avoid interruption.</p>}
             </> : <p className="text-gray-500">Current card details unavailable.</p>}
           </div>
-          <button type="button" disabled={busy || setup !== null} onClick={() => void revoke(item.id)} className="min-h-11 rounded-lg border px-3">Revoke authorization</button>
+          {canEnroll && <button type="button" disabled={busy || setup !== null} onClick={() => { setReplacement(item.id); changeAmount((item.max_amount_cents / 100).toFixed(2)); }} className="min-h-11 rounded-lg border px-3">Update Payment Method</button>}
+          <button type="button" disabled={busy || setup !== null || replacement !== null} onClick={() => void revoke(item.id)} className="min-h-11 rounded-lg border px-3">Revoke authorization</button>
         </div>
       ))}
       {canEnroll && (setup ? (
@@ -181,14 +184,15 @@ export function MjvPayRecurring() {
           <div ref={cardHost} aria-label="Stripe test card details" className="rounded-lg border p-3" />
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={() => void save()} className="min-h-11 rounded-lg bg-blue-600 px-4 text-white disabled:opacity-50">Save recurring authorization</button>
-            <button type="button" disabled={busy} onClick={() => { setSetup(null); changeAmount(''); setError(''); }} className="min-h-11 rounded-lg border px-4">Cancel</button>
+            <button type="button" disabled={busy} onClick={() => { setSetup(null); setReplacement(null); changeAmount(''); setError(''); }} className="min-h-11 rounded-lg border px-4">Cancel</button>
           </div>
         </div>
       ) : (
         <div className="space-y-3">
+          {replacement && <p className="text-sm">Replacing your existing card. Your current payment authorization stays active until the new card is verified. <button type="button" disabled={busy} onClick={() => { setReplacement(null); changeAmount(''); }} className="underline">Cancel update</button></p>}
           <label className="block text-sm font-medium">
             Maximum per recurring invoice (USD)
-            <input type="text" inputMode="decimal" value={amount} maxLength={11} disabled={busy} onChange={event => changeAmount(event.target.value)} className="mt-1 block min-h-11 rounded-lg border px-3" />
+            <input type="text" inputMode="decimal" value={amount} maxLength={11} disabled={busy || replacement !== null} onChange={event => changeAmount(event.target.value)} className="mt-1 block min-h-11 rounded-lg border px-3" />
           </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={accepted} disabled={busy} onChange={event => setAccepted(event.target.checked)} className="mt-1" />
