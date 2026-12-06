@@ -160,3 +160,15 @@ const exported=buildMjvPayQboExport(exportInput);
 assert.deepEqual(exported,{requestId:'mjv-'+exportInput.paymentId,body:{CustomerRef:{value:'12'},TxnDate:'2026-12-06',PaymentRefNum:'pi_test',TotalAmt:100,Line:[{Amount:100,LinkedTxn:[{TxnId:'34',TxnType:'Invoice'}]}]}});
 assert.deepEqual(buildMjvPayQboExport(exportInput),exported);
 for(const change of [{environment:'production'},{processor:'quickbooks'},{reversed:true},{existingQboId:'123'},{fee:104},{amount:'1.001'},{customerId:''},{invoiceId:'bad'},{intent:'ch_test'},{date:'2026-02-30'}])assert.throws(()=>buildMjvPayQboExport({...exportInput,...change}),/accounting review/);
+
+import {executeMjvPayQboExport} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+let exportCalls=0;let finishedId;
+const executionInput={organizationId:'dealer',receipt:exportInput,sandbox:true,db:{rpc:async(name,args)=>{if(name.startsWith('reserve'))return {data:exported.requestId};finishedId=args.p_qbo_id;return {data:!!finishedId};}},request:async(path,body)=>{exportCalls++;assert.equal(path,'payment?requestid='+exported.requestId);return {ok:true,data:{Payment:{...body,Id:'123',UnappliedAmt:0}}};}};
+assert.equal(await executeMjvPayQboExport(executionInput),'confirmed');
+assert.equal(finishedId,'123');
+assert.equal(await executeMjvPayQboExport({...executionInput,request:async()=>{throw Error('timeout');}}),'review_required');
+assert.equal(finishedId,null);
+assert.equal(await executeMjvPayQboExport({...executionInput,request:async()=>({ok:true,data:{Payment:{...exported.body,Id:'123',UnappliedAmt:0,CustomerRef:{value:'wrong'}}}})}),'review_required');
+assert.equal(await executeMjvPayQboExport({...executionInput,db:{rpc:async()=>({data:null})}}),'already_reserved');
+assert.equal(exportCalls,1);
+await assert.rejects(executeMjvPayQboExport({...executionInput,sandbox:false}),/Sandbox export disabled/);
