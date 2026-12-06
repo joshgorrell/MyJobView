@@ -66,3 +66,20 @@ export async function createSandboxConnectAccount({secret,organizationId,fetcher
     ||account.metadata?.mjv_organization_id!==organizationId)throw new Error('Invalid sandbox account');
  return account.id;
 }
+
+ // Verify the account model separately from payment capability. Never infer commercial revenue share.
+export function stripeManagedAccountModel(account) {
+ const controller=account?.controller;
+ if(!controller)return 'unverified';
+ return controller.fees?.payer==='account' && controller.losses?.payments==='stripe'
+  && controller.stripe_dashboard?.type==='full' && controller.requirement_collection==='stripe'
+  ? 'stripe_managed' : 'different';
+}
+export async function readStripeManagedAccountModel({secret,accountId,fetcher=fetch}){
+ if(!/^sk_test_[A-Za-z0-9_]+$/.test(secret)||!/^acct_[A-Za-z0-9]+$/.test(accountId))throw Error('Invalid sandbox account');
+ const response=await fetcher('https://api.stripe.com/v1/accounts/'+accountId,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
+ if(!response.ok)throw Error('Account model unavailable');
+ const account=await response.json();
+ if(account.object!=='account'||account.id!==accountId)throw Error('Account mismatch');
+ return stripeManagedAccountModel(account);
+}
