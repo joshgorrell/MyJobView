@@ -27,7 +27,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -156,6 +156,18 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  assert.equal((await db.query('SELECT status FROM credit_memos WHERE id=$1',[duplicateElectronic])).rows[0].status,'draft');
  assert.equal(Number((await db.query('SELECT amount_cents FROM customer_credit_entries WHERE id=$1',[electronicEntry])).rows[0].amount_cents),20000);
  await assert.rejects(db.exec('DELETE FROM customer_credit_electronic_receipts'),/immutable/);
+ const reserve=()=>db.query("SELECT reserve_credit_checkout_internal($1,$2,1,$3,'stripe','acct_bound',300) AS id",[id(1),duplicateElectronic,id(3)]);
+ const attempt=(await reserve()).rows[0].id;
+ assert.equal((await reserve()).rows[0].id,attempt);
+ const bound=(account='acct_bound',gross=20300)=>db.query("SELECT settle_bound_credit_checkout_internal($1,$2,'stripe',$3,'pi_bound',$4,'2026-01-01T00:00:00Z') AS id",[id(1),attempt,account,gross]);
+ await assert.rejects(bound(),/settlement mismatch/);
+ await db.query("SELECT bind_credit_checkout_internal($1,$2,'pi_bound')",[id(1),attempt]);
+ await assert.rejects(db.query("SELECT bind_credit_checkout_internal($1,$2,'pi_other')",[id(1),attempt]),/binding mismatch/);
+ await assert.rejects(bound('acct_other'),/settlement mismatch/);
+ await assert.rejects(bound('acct_bound',20000),/settlement mismatch/);
+ const boundEntry=(await bound()).rows[0].id;
+ assert.equal((await bound()).rows[0].id,boundEntry);
+
 
 
 
