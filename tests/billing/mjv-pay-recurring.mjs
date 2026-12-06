@@ -317,3 +317,14 @@ test('dealer health handler derives tenant from active admin profile, never requ
  role='admin';active=false;assert.equal((await handler(request())).status,403);
  assert.equal(calls,1);
 });
+
+test('informational processing estimates use integer cents and ACH caps',async()=>{
+ const {estimateDealerProcessingFee:fee}=await import('../../src/lib/mjvPayFeeEstimate.mjs');
+ const p={card_basis_points:290,card_fixed_cents:30,ach_basis_points:80,ach_fixed_cents:0,ach_cap_cents:500};
+ assert.equal(fee(10000,'card',p),320);
+ assert.equal(fee(10000,'ach',p),80);
+ assert.equal(fee(1000000,'ach',p),500);
+ assert.equal(fee(1,'card',p),30);
+ assert.throws(()=>fee(-1,'card',p));
+ assert.throws(()=>fee(100,'card',{...p,card_basis_points:-1}));
+});
