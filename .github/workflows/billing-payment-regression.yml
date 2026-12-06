@@ -28,6 +28,8 @@ on:
       - 'supabase/functions/mjv-pay-invoice-checkout/**'
       - 'supabase/functions/mjv-pay-connect-webhook/**'
       - 'supabase/functions/mjv-pay-recurring-*/**'
+      - 'supabase/functions/recurring-billing-scheduler/**'
+      - 'supabase/functions/_shared/mjv-pay-recurring-scheduler.mjs'
       - 'supabase/functions/_shared/mjv-pay-recurring-settlement.mjs'
       - 'supabase/functions/invoice-stripe-webhook/**'
       - 'supabase/functions/invoice-sandbox-checkout/**'
@@ -56,7 +58,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check --node-modules-dir=none supabase/functions/invoice-stripe-recurring-worker/index.ts supabase/functions/invoice-stripe-webhook/index.ts supabase/functions/invoice-sandbox-checkout/index.ts supabase/functions/mjv-pay-connect-webhook/index.ts supabase/functions/mjv-pay-invoice-checkout/index.ts supabase/functions/mjv-pay-recurring-enrollment/index.ts supabase/functions/mjv-pay-recurring-worker/index.ts
+      - run: deno check --node-modules-dir=none supabase/functions/invoice-stripe-recurring-worker/index.ts supabase/functions/invoice-stripe-webhook/index.ts supabase/functions/invoice-sandbox-checkout/index.ts supabase/functions/mjv-pay-connect-webhook/index.ts supabase/functions/mjv-pay-invoice-checkout/index.ts supabase/functions/mjv-pay-recurring-enrollment/index.ts supabase/functions/mjv-pay-recurring-worker/index.ts supabase/functions/recurring-billing-scheduler/index.ts
 
   concurrency:
     runs-on: ubuntu-latest
