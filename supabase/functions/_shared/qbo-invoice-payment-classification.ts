@@ -145,3 +145,9 @@ export function readQboPaymentQuery(data: unknown): Record<string, unknown>[] | 
   if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) return null;
   return rows;
 }
+
+/** Unmapped Stripe receipts require explicit accounting reconciliation, never amount-based matching. */
+export function requireUnambiguousQboImport(rows: readonly {qbo_payment_id?: unknown}[], providerId: string): void {
+ if(rows.some(row=>String(row.qbo_payment_id??'')!==providerId))
+  throw new Error('Stripe payment requires explicit QuickBooks reconciliation before import');
+}
