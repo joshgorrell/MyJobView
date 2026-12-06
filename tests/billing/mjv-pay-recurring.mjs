@@ -239,3 +239,16 @@ test('reminder preview verifies account scope and never reserves or sends mail',
  assert.deepEqual(await previewExpirationReminders({...opts,env:()=>undefined,fetcher:()=>assert.fail('disabled')}),{status:'disabled'});
  assert.deepEqual(await previewExpirationReminders({...opts,db:{...db,rpc:async()=>({data:'acct_other'})},fetcher:()=>assert.fail('wrong account')}),{status:'preview',eligible:0,current:0,review:1,next:null});
 });
+
+test('sandbox reminder delivery uses only configured test recipient and reserves before sending', async () => {
+ const {deliverExpirationReminder}=await import('../../supabase/functions/_shared/mjv-pay-reminder-delivery.mjs');
+ const config={SUPABASE_URL:'https://sandbox.example.test',MJV_PAY_CONNECT_SANDBOX_PROJECT_URL:'https://sandbox.example.test',MJV_PAY_STRIPE_SANDBOX_SECRET:secret,MJV_PAY_SANDBOX_REMINDER_DELIVERY_ENABLED:'true',MJV_PAY_SANDBOX_REMINDER_TEST_EMAIL:'test@example.test',MJV_PAY_SANDBOX_REMINDER_FROM_EMAIL:'sender@example.test'};
+ const authorization={id:'auth1',organization_id:org,contact_id:contact,merchant_account_id:account,stripe_customer_id:'cus_dealer',payment_method_id:'pm_dealer',connect_direct:true,revoked_at:null};
+ let reserved=false,sends=0;
+ const db={rpc:async(name,args)=>{if(name==='read_mjv_pay_recurring_account')return {data:account};assert.equal(name,'reserve_mjv_pay_expiration_reminder');assert.equal(args.p_org,org);assert.equal(args.p_stage,'expires_30_days');if(reserved)return {data:false};reserved=true;return {data:true};}};
+ const opts={db,authorization,env:k=>config[k],now:new Date('2026-12-06T00:00:00Z'),fetcher:async()=>Response.json({id:'pm_dealer',customer:'cus_dealer',livemode:false,type:'card',card:{brand:'visa',last4:'4242',exp_month:12,exp_year:2026}}),sendEmail:async(init)=>{assert.equal(reserved,true);assert.deepEqual(JSON.parse(init.body).to,['test@example.test']);assert.ok(init.headers['Idempotency-Key']);sends++;return new Response('{}');}};
+ assert.equal(await deliverExpirationReminder({...opts,env:()=>undefined}),'disabled');
+ assert.equal(await deliverExpirationReminder(opts),'accepted');
+ assert.equal(await deliverExpirationReminder(opts),'already_reserved');
+ assert.equal(sends,1);
+});
