@@ -29,14 +29,23 @@ Deno.serve(async req=>{
  if(!customer.ok||String(customer.data?.Customer?.Id)!==customerId)throw Error('Customer verification failed');
  const items=[];
  if(entry.entry_kind==='adjustment')for(const line of memo.lines){
- if(!line.product_id)throw Error('Item mapping required');
+ if(!line.product_id){const fallback=line.item_type==='labor'?connection.service_labor_item_id:connection.service_parts_item_id;if(!fallback)throw Error('Item mapping required');items.push(String(fallback));continue;}
  const {data:product}=await db.from('products').select('id').eq('organization_id',org).eq('id',line.product_id).single();
  if(!product)throw Error('Product unavailable');
  const mapped=await getQboIdByLocalId(db,org,'item',product.id);
  if(!mapped)throw Error('Item mapping required');
  items.push(String(mapped));
  }
- const document=buildCreditAccountingExport({entry,memo,customerId,items});
+ for(const item of new Set(items)){if(!/^\d+$/.test(item))throw Error('Invalid item mapping');const remote=await qboRequest(db,connection,'GET','item/'+item);if(!remote.ok||String(remote.data?.Item?.Id)!==item||remote.data?.Item?.Active===false)throw Error('Item mapping unavailable');}
+ let originalInvoice=null;
+ if(Number(memo.tax_amount)>0){
+ const {data:original}=await db.from('invoices').select('qbo_invoice_id,tax_amount,contact_id').eq('organization_id',org).eq('id',memo.original_invoice_id).single();
+ if(!original?.qbo_invoice_id||original.contact_id!==memo.contact_id)throw Error('Original invoice mapping required');
+ const remote=await qboRequest(db,connection,'GET','invoice/'+encodeURIComponent(String(original.qbo_invoice_id)));
+ originalInvoice=remote.data?.Invoice;
+ if(!remote.ok||String(originalInvoice?.Id)!==String(original.qbo_invoice_id)||Math.round(Number(originalInvoice?.TxnTaxDetail?.TotalTax)*100)!==Math.round(Number(original.tax_amount)*100))throw Error('Historical invoice tax mismatch');
+ }
+ const document=buildCreditAccountingExport({entry,memo,customerId,items,originalInvoice});
  const realm=String(connection.realm_id);
  const {data:reserved,error:reserveError}=await db.rpc('reserve_credit_qbo_export',{p_org:org,p_entry:entry.id,p_realm:realm,p_customer:customerId,p_type:document.type});
  if(reserveError)throw reserveError;
