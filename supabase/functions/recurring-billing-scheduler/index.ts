@@ -1,5 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 
+import { dispatchRecurringSandboxAfterGeneration } from '../_shared/mjv-pay-recurring-scheduler.mjs';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
@@ -35,13 +37,15 @@ Deno.serve(async (req: Request) => {
       throw new Error(`Failed to generate recurring invoices: ${rpcError.message}`);
     }
 
-    console.log('Recurring billing scheduler completed:', result);
+    const paymentDispatch = await dispatchRecurringSandboxAfterGeneration(key => Deno.env.get(key));
+    console.log('Recurring billing scheduler completed:', result, paymentDispatch);
 
     return new Response(
       JSON.stringify({
         success: true,
         message: 'Recurring billing scheduler executed successfully',
         result,
+        paymentDispatch,
       }),
       {
         status: 200,
