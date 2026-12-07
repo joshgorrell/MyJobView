@@ -885,7 +885,7 @@ export function CreateSOInvoiceModal({
                 <dl className="space-y-1 rounded-lg bg-gray-800 p-3 text-xs text-gray-300" aria-label="Sales tax breakdown">
                   <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{approvedRate != null ? 'Approved proposal' : 'Primary dealer location fallback'}</dd></div>
                   <div><dt className="inline font-medium">Location </dt><dd className="inline">{[fallback?.address.street ?? order.proposal?.jobsite_address, fallback?.address.city ?? order.proposal?.jobsite_city, taxState, fallback?.address.zip ?? order.proposal?.jobsite_zip].filter(Boolean).join(', ') || 'Unavailable'}</dd></div>
-                  <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnv.replaceAll('_', ' ')} · {taxProjType.replaceAll('_', ' ')}</dd></div>
+                  <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnv.replace(/_/g, ' ')} · {taxProjType.replace(/_/g, ' ')}</dd></div>
                   {selectedRows.map(row => (
                     <div key={row.id} className="flex justify-between gap-2">
                       <dt>{row.label}</dt>

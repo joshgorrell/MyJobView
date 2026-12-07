@@ -11,7 +11,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import {
   X, Printer, Download, Mail, DollarSign, CheckCircle,
   Clock, AlertCircle, Send, CreditCard, Loader2,
-  Pencil, Check, ChevronDown, ShieldCheck,
+  Pencil, Check, ChevronDown,
   Ban, Trash2, BarChart2, ArrowLeftRight, Receipt, Eye
 } from 'lucide-react';
 import { RecordPaymentModal } from './RecordPaymentModal';
@@ -213,7 +213,7 @@ function InvoiceTaxVerification({ invoiceId, snapshotId, billedTax }: {
         <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-2 gap-y-1">
           <dt>Status</dt><dd>{evidence.tax_calculation_status?.replace(/_/g, ' ') || 'Unknown'}</dd>
           <dt>State</dt><dd>{evidence.state || 'Unknown'}</dd>
-          {evidence.tax_source && <><dt>Rate source</dt><dd>{evidence.tax_source.replaceAll('_', ' ')}</dd></>}
+          {evidence.tax_source && <><dt>Rate source</dt><dd>{evidence.tax_source.replace(/_/g, ' ')}</dd></>}
           {evidence.jurisdiction_name && <><dt>Jurisdiction</dt><dd>{evidence.jurisdiction_name}</dd></>}
           {evidence.material_taxable_amount != null && <><dt>Taxable materials</dt><dd>{money.format(evidence.material_taxable_amount)}</dd></>}
           {evidence.material_amount != null && evidence.material_taxable_amount != null && <><dt>Non-taxable materials</dt><dd>{money.format(evidence.material_amount - evidence.material_taxable_amount)}</dd></>}
@@ -1495,7 +1495,7 @@ function TaxBreakdownPanel({ invoice, fmt }: { invoice: InvoiceDetail; fmt: (n: 
     ['Environment', invoice.tax_environment && getEnvironmentDisplayName(invoice.tax_environment)],
     ['Project type', invoice.tax_project_type && getProjectTypeDisplayName(invoice.tax_project_type)],
     ['Override', invoice.tax_override && (invoice.tax_override_reason || 'Applied')],
-    ['Verification', invoice.tax_calculation_status?.replaceAll('_', ' ')],
+    ['Verification', invoice.tax_calculation_status?.replace(/_/g, ' ')],
     ['Saved sales tax', `$${fmt(invoice.tax_amount)}`],
   ];
 

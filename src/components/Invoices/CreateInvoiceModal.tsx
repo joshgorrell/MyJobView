@@ -1608,7 +1608,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                         <div><dt className="inline font-medium">Location </dt><dd className="inline">{(usingDealerFallback
                           ? [dealerFallback.address.street, dealerFallback.address.city, dealerFallback.address.state, dealerFallback.address.zip]
                           : [jobsiteAddress, jobsiteCity, jobsiteState, jobsiteZip]).filter(Boolean).join(', ') || 'Unavailable'}</dd></div>
-                        <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnvironment} · {taxProjectType.replaceAll('_', ' ')}</dd></div>
+                        <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnvironment} · {taxProjectType.replace(/_/g, ' ')}</dd></div>
                         {effectiveRate != null && <div><dt className="inline font-medium">Estimated sales tax </dt><dd className="inline">{formatCurrency(calculateTax())}</dd></div>}
                       </dl>
                       {selectedContactId ? (

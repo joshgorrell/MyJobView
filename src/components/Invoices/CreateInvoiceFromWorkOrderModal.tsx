@@ -1230,7 +1230,7 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
                             <dl className="space-y-1 rounded-lg border p-3 text-xs text-gray-700" aria-label="Sales tax breakdown">
                               <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{isTaxExempt ? 'Exemption' : usingDealerFallback ? 'Primary dealer location fallback' : 'Established customer or jobsite rate'}</dd></div>
                               <div><dt className="inline font-medium">Location </dt><dd className="inline">{[taxDestination?.street, taxDestination?.city, taxDestination?.state, taxDestination?.zip].filter(Boolean).join(', ') || 'Unavailable'}</dd></div>
-                              <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnvironment} · {taxProjectType.replaceAll('_', ' ')}</dd></div>
+                              <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnvironment} · {taxProjectType.replace(/_/g, ' ')}</dd></div>
                             </dl>
                           )}
                           <div className="flex justify-between pt-2 border-t border-gray-200">
