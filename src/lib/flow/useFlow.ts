@@ -111,7 +111,7 @@ export function useFlow(filters: FlowFilters) {
   }, [userId, organizationId, filterKey]);
 
   const markAllViewed = async (scope: Pick<FlowFilters, 'contact_id' | 'project_id' | 'work_order_id'> = {}) => {
-    if (!userId) return;
+    if (!userId) return false;
     try {
       let before: number | undefined;
       let total = 0;
@@ -136,8 +136,10 @@ export function useFlow(filters: FlowFilters) {
       }
       if (total) { readRevision.current++; window.dispatchEvent(new Event('flow-views-changed')); }
       await refresh();
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not mark all activity viewed. Please retry.');
+      return false;
     }
   };
 

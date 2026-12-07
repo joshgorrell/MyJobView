@@ -99,8 +99,9 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
   }, [conversationProps.openThreadId, initialTaskView]);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [viewedStatus, setViewedStatus] = useState<'all' | 'unviewed' | 'viewed'>('all');
-  const newOnly = viewedStatus === 'unviewed';
+  const [viewedStatus, setViewedStatus] = useState<'all' | 'unviewed' | 'viewed'>(scoped || focusUpdateId ? 'all' : 'unviewed');
+  const effectiveViewedStatus = view === 'activity' ? 'all' : viewedStatus;
+  const newOnly = effectiveViewedStatus === 'unviewed';
   const [createdRequestId, setCreatedRequestId] = useState<string | null>(() => !scoped ? window.sessionStorage.getItem('mjv-new-service-request') : null);
   useEffect(() => {
     if (scoped) return;
@@ -137,11 +138,11 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
     const until = to ? new Date(`${to}T00:00:00`) : null;
     if (until) until.setDate(until.getDate() + 1);
     return { ...scopeFilters(target ? { ...scope, ...targetScope(target) } : scope),
-      source_id: focusUpdateId || undefined, search: debouncedSearch, my_work: false, new_only: newOnly, viewed_only: viewedStatus === 'viewed', mentions_only: mentionsOnly, category, kind, office_id: office, actor_id: actor, location_id: location,
+      source_id: focusUpdateId || undefined, search: debouncedSearch, my_work: false, new_only: newOnly, viewed_only: effectiveViewedStatus === 'viewed', mentions_only: mentionsOnly, category, kind, office_id: office, actor_id: actor, location_id: location,
       since: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
       until: until?.toISOString(),
     };
-  }, [scope, target, focusUpdateId, debouncedSearch, newOnly, viewedStatus, mentionsOnly, category, kind, office, actor, location, from, to]);
+  }, [scope, target, focusUpdateId, debouncedSearch, newOnly, effectiveViewedStatus, mentionsOnly, category, kind, office, actor, location, from, to]);
   const flow = useFlow(filters);
   useEffect(() => {
     if (!createdRequestId) return;
@@ -152,7 +153,7 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
       window.history.replaceState(window.history.state, '', url);
     }
     setView('all');
-    setViewedStatus('all');
+    setViewedStatus('unviewed');
     setSearch('');
     setDebouncedSearch('');
     setMentionsOnly(false);
@@ -226,7 +227,13 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
   }
   async function markAll() {
     setMarking(true);
-    try { await flow.markAllViewed(scopeFilters(scope)); }
+    try {
+      if (await flow.markAllViewed(scopeFilters(scope))) {
+        setExpanded(null);
+        setViewedStatus('unviewed');
+        setView('all');
+      }
+    }
     finally { setMarking(false); }
   }
   const baseViews = scoped || hasModuleAccess('feed') || hasModuleAccess('messages') ? FLOW_VIEWS : [];
@@ -238,10 +245,10 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
   // Keep the normal Flow chronology and presentation for every item, including new service requests.
   const visibleEvents = flow.events.filter(event => {
     if (!matchesView(event, view, messageFilter)) return false;
-    if (viewedStatus === 'unviewed') return !event.viewed || event.id === expanded;
-    return viewedStatus === 'all' || event.viewed;
+    if (effectiveViewedStatus === 'unviewed') return !event.viewed || event.id === expanded;
+    return effectiveViewedStatus === 'all' || event.viewed;
   });
-  const activeFilterCount = chips.length + Number(mentionsOnly) + Number(viewedStatus !== 'all');
+  const activeFilterCount = chips.length + Number(mentionsOnly);
   // Counts only items whose read status is actually known. Conversation,
   // assignment and voicemail counts require their own recipient read-state APIs.
   // Reuse the per-user notification read state rather than treating all
@@ -362,10 +369,11 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
     {createMode&&<FlowCreateModal scope={chosenScope} initial={createMode} canInteract={hasModuleAccess('feed')&&canPost} onClose={()=>setCreateMode(null)} onSaved={()=>{setCreateMode(null);void flow.refresh();}}/>}
 
     <div className="flow-content">
+    {view === 'all' && <div className="flow-viewed-controls" role="group" aria-label="Viewed status">{(['unviewed', 'viewed', 'all'] as const).map(status => <button key={status} aria-pressed={viewedStatus === status} className={viewedStatus === status ? 'flow-selected' : ''} onClick={() => setViewedStatus(status)}>{status === 'unviewed' ? 'Unviewed' : status === 'viewed' ? 'Viewed' : 'All activity'}</button>)}</div>}
     {!scoped && view === 'voicemails' && canViewVoicemail && <PhoneVoicemailFlowInbox />}
     {view === 'tasks' && hasModuleAccess('tasks') && tasksContent}
     {view !== 'tasks' && view !== 'messages' && view !== 'voicemails' && showFilters && <div className="flow-filters" id={filtersId}>
-      <label>Viewed status<select aria-label="Viewed status" value={viewedStatus} onChange={e => setViewedStatus(e.target.value as typeof viewedStatus)}><option value="all">All activity</option><option value="unviewed">Unviewed</option><option value="viewed">Viewed</option></select></label>
+      
       <label>Content type<select aria-label="Show activity type" value={kind} onChange={e => setKind(e.target.value)}><option value="">All content types</option>{Object.entries(FLOW_KINDS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <div className="flow-filter-quick-controls"><button className={mentionsOnly ? 'flow-selected' : ''} aria-pressed={mentionsOnly} onClick={() => setMentionsOnly(!mentionsOnly)}>@ Mentions</button></div>
       <label>Activity<select value={category} onChange={e => setCategory(e.target.value)}><option value="">All types</option>{Object.entries(FLOW_CATEGORIES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
@@ -387,7 +395,7 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
     {flow.error && <div className="flow-error" role="alert">{flow.error} <button onClick={() => void flow.refresh()}>Retry</button></div>}
     <div className="flow-column-head" aria-hidden="true"><span /><span>Time</span><span>Customer / job</span><span>Activity</span><span>By</span><span /></div>
     <div aria-busy={flow.loading}>
-      {flow.loading ? <div className="flow-empty">Loading activity…</div> : !visibleEvents.length ? <div className="flow-empty"><Activity size={24} /><strong>{'You’re caught up for these filters.'}</strong><span>Try another view or change your filters.</span></div> : visibleEvents.map((event, index) => {
+      {flow.loading ? <div className="flow-empty">Loading activity…</div> : !visibleEvents.length ? <div className="flow-empty"><Activity size={24} /><strong>{view === 'all' && newOnly && !search && !activeFilterCount && !flow.hasMore && !flow.error ? 'You’re all caught up!' : 'No activity matches this view.'}</strong><span>{view === 'all' && newOnly && !search && !activeFilterCount && !flow.hasMore && !flow.error ? 'New activity will appear here.' : 'Try another view or change your filters.'}</span>{view === 'all' && newOnly && <button onClick={() => setViewedStatus('viewed')}>View previous activity</button>}</div> : visibleEvents.map((event, index) => {
         const group = dayLabel(event.created_at);
         const showDay = index === 0 || group !== dayLabel(visibleEvents[index - 1].created_at);
         const Icon = ICONS[event.category as keyof typeof ICONS] || Activity;

@@ -74,7 +74,8 @@ try{
   await page.goto(url+'/flow?flowUpdateId='+second+'&theme=dark');
   await page.getByRole('button',{name:/^Filters/}).click();
   const filters=page.locator('.flow-filters');
-  await filters.getByRole('combobox',{name:'Viewed status'}).selectOption('viewed');
+  const viewedStatus=page.getByRole('group',{name:'Viewed status'});
+  await viewedStatus.getByRole('button',{name:'Viewed',exact:true}).click();
   const activity=filters.getByRole('combobox',{name:'Activity',exact:true});
   await activity.selectOption('service');
   const mentions=page.getByRole('button',{name:'@ Mentions',exact:true});
@@ -84,15 +85,14 @@ try{
   await page.evaluate(id=>window.dispatchEvent(new CustomEvent('mjv-service-request-created',{detail:id})),first);
   const request=page.locator('.flow-row-main').filter({hasText:'First Customer'});
   await request.waitFor();
-  assert.equal(await filters.getByRole('combobox',{name:'Viewed status'}).inputValue(),'all');
+  assert.equal(await viewedStatus.getByRole('button',{name:'Unviewed',exact:true}).getAttribute('aria-pressed'),'true');
   assert.equal(await activity.inputValue(),'');
   assert.equal(await mentions.getAttribute('aria-pressed'),'false');
   assert.equal(new URL(page.url()).searchParams.has('flowUpdateId'),false);
   assert.equal(new URL(page.url()).searchParams.get('theme'),'dark');
   assert.equal(await page.evaluate(()=>window.activityFilters.source_id),undefined);
 
-  const viewedStatus=filters.getByRole('combobox',{name:'Viewed status'});
-  await viewedStatus.selectOption('unviewed');
+  await viewedStatus.getByRole('button',{name:'Unviewed',exact:true}).click();
   await request.click();
   const openedLink=page.getByRole('link',{name:/^Open service request/});
   await openedLink.waitFor();
@@ -103,7 +103,7 @@ try{
   await request.click();
   await request.waitFor({state:'hidden'});
   assert.equal(await openedLink.count(),0);
-  await viewedStatus.selectOption('viewed');
+  await viewedStatus.getByRole('button',{name:'Viewed',exact:true}).click();
   await request.waitFor();
   assert.equal(await request.getAttribute('aria-expanded'),'false','Viewed history retains the collapsed request');
  }
