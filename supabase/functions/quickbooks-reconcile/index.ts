@@ -58,10 +58,14 @@ Deno.serve(async (req: Request) => {
       .from('invoices')
       .select('id, invoice_number, contact_id, total, amount_due, amount_paid, status, qbo_invoice_id')
       .eq('organization_id', profile.organization_id);
-    const { data: localPayments } = await supabase
+    const paymentQuery = supabase
       .from('payments')
       .select('id, invoice_id, amount, payment_date, qbo_payment_id')
       .eq('organization_id', profile.organization_id);
+    if (connection.environment !== 'sandbox') {
+      paymentQuery.or('provider_environment.is.null,provider_environment.neq.sandbox');
+    }
+    const { data: localPayments } = await paymentQuery;
 
     const discrepancies: Array<Record<string, unknown>> = [];
     const mappedCustomers = new Set((contacts || []).map(contact => contact.qbo_customer_id).filter(Boolean));

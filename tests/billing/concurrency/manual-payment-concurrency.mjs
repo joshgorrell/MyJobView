@@ -364,27 +364,55 @@ insert into company_settings values ('${org}',false,true);
 insert into mjv_pay_connect_accounts
  (organization_id,stripe_account_id,environment,details_submitted,charges_enabled,payouts_enabled,card_active,ach_active,requirements_due,restricted,activated_at)
  values ('${org}','acct_connect','sandbox',true,true,true,true,true,false,false,now());`);
+await sql(`alter table invoices add column invoice_type text;
+create table profiles(id uuid primary key, organization_id uuid, role text, is_active boolean);
+create schema auth;
+create function auth.uid() returns uuid language sql as 'select null::uuid';`);
 for (const name of [
  '20261205223000_mjv_pay_portal_checkout_quote.sql',
+ '20261205224500_mjv_pay_recurring.sql',
  '20261206224000_mjv_pay_qbo_invoice_coexistence.sql',
  '20261206226000_mjv_pay_expired_checkout.sql',
  '20261206227000_mjv_pay_confirmed_checkout_status.sql',
+ '20261206225000_mjv_pay_invoice_refunds.sql',
  '20261206231000_mjv_pay_partial_checkout.sql',
+ '20261207190000_mjv_pay_shared_invoice_sandbox.sql',
 ]) await sql(readFileSync(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+
+await sql(`create schema private;
+create table commission_records (
+  invoice_id uuid, organization_id uuid, basis_type text, basis_amount numeric,
+  commission_rate numeric, total_potential_commission numeric, amount_collected numeric,
+  amount_earned numeric, amount_paid numeric, status text, approval_status text,
+  compensation_program_revision integer, updated_at timestamptz
+);
+create table employee_action_reward_settings(organization_id uuid, enabled boolean, invoice_points_per_dollar numeric);
+create table private.employee_payment_reward_accounts(organization_id uuid, user_id uuid, posted_points integer, revision integer);
+create function public.commissionable_invoice_amount(i public.invoices) returns numeric
+language sql as 'select i.total';`);
+for (const name of [
+ '20261202130000_protect_paid_commission_reconciliation.sql',
+ '20261207190100_mjv_pay_sandbox_compensation.sql',
+]) await sql(readFileSync(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+await sql(`create trigger fixture_commission after update of amount_paid on invoices
+  for each row execute function private.security_invoice_commission_update();`);
 
 const portalInvoice=id(87), hostedInvoice=id(88);
 await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status,qbo_payment_url) values
  ('${portalInvoice}','${org}','${contact}',100,100,'sent',null),
  ('${hostedInvoice}','${org}','${contact}',100,100,'sent','https://hosted.example.test');`);
-const portalSql=(query,role='service_role',isolated='on')=>sql(`set statement_timeout='15s';
- set mjv.isolated_payment_test_database='${isolated}'; set role ${role}; ${query}`);
+await sql(`insert into profiles values ('${contact}','${org}','finance',true);
+insert into commission_records(invoice_id,organization_id,basis_type,basis_amount,commission_rate,total_potential_commission,
+ amount_collected,amount_earned,amount_paid,status,approval_status,compensation_program_revision)
+ values ('${portalInvoice}','${org}','gross',100,6,6,0,0,0,'pending','pending_approval',1);`);
+const commissionCollected = () => sql(`select amount_collected::int,amount_earned::int,status from commission_records where invoice_id='${portalInvoice}';`);
+const portalSql=(query,role='service_role')=>sql(`set statement_timeout='15s'; set role ${role}; ${query}`);
 const reservePortal=(amount,balance,method='card',inv=portalInvoice,owner=contact)=>portalSql(
  `select id from reserve_mjv_pay_invoice_checkout('${org}','${inv}','${owner}','${method}',${amount},${balance});`);
-const quotePortal=(owner=contact,role='service_role',isolated='on')=>portalSql(
- `select amount_cents,reserved_cents from read_mjv_pay_portal_amounts('${org}','${portalInvoice}','${owner}');`,role,isolated);
+const quotePortal=(owner=contact,role='service_role')=>portalSql(
+ `select amount_cents,reserved_cents from read_mjv_pay_portal_amounts('${org}','${portalInvoice}','${owner}');`,role);
 assert.equal(await quotePortal(),'10000|');
 assert.equal(await quotePortal(id(97)),'');
-assert.equal(await quotePortal(contact,'service_role','off'),'');
 await assert.rejects(quotePortal(contact,'authenticated'),/permission denied/);
 await assert.rejects(reservePortal(3000,10000,'card',hostedInvoice),/Checkout quote changed/);
 await assert.rejects(reservePortal(3000,10000,'card',portalInvoice,id(97)),/Invoice unavailable/);
@@ -404,6 +432,7 @@ await assert.rejects(settlePortal(firstAttempt,'pi_partial87'),/Invoice balance 
 await sql(`update invoices set amount_due=100 where id='${portalInvoice}';`);
 const firstPayment=await settlePortal(firstAttempt,'pi_partial87');
 assert.equal(await quotePortal(),'7000|');
+assert.equal(await commissionCollected(),'0|0|pending');
 await assert.rejects(reservePortal(3000,10000),/Checkout quote changed/);
 const remainderAttempt=await reservePortal(7000,7000,'ach');
 assert.notEqual(remainderAttempt,firstAttempt);
@@ -414,4 +443,29 @@ assert.equal(await settlePortal(firstAttempt,'pi_partial87'),firstPayment);
 assert.deepEqual((await sql(`select amount_paid,amount_due,status from invoices where id='${portalInvoice}';`)).split('|').map((part,i)=>i<2?Number(part):part),[100,0,'paid']);
 assert.equal(await sql(`select count(*) from payments where invoice_id='${portalInvoice}' and convenience_fee_amount=0;`),'2');
 assert.equal(await quotePortal(),'');
+assert.equal(await commissionCollected(),'0|0|pending');
+assert.equal(await sql(`select sum(amount_due)::int from invoices where contact_id='${contact}' and id='${portalInvoice}';`), '0');
+assert.equal(await sql(`select available_cents from read_mjv_pay_invoice_refund_capacity('${org}','${portalInvoice}') where payment_id='${firstPayment}';`), '3000');
+await assert.rejects(sql(`set role service_role; select reserve_mjv_pay_invoice_refund('${id(99)}','${portalInvoice}','${firstPayment}','${contact}','${id(96)}',3000);`), /Invoice refund unavailable/);
 console.log('MJV Pay partial checkout, competing quotes, bound receipts and hosted route isolation passed');
+
+const liveChannel = inv => portalSql(`select reserve_invoice_qbo_payment_channel('${org}','${inv}',false,true,false);`);
+await assert.rejects(liveChannel(portalInvoice), /Sandbox invoice payment route unavailable/);
+assert.equal(await liveChannel(hostedInvoice), 'quickbooks');
+const refund = () => portalSql(`select reconcile_sandbox_stripe_refund('${org}','acct_connect','pi_partial87','re_partial87',3000);`);
+const achReturnPortal = () => portalSql(`select reconcile_sandbox_stripe_ach_return('${org}','acct_connect','pi_remainder87','dp_remainder87','ch_remainder87',7000);`);
+assert.equal(await refund(), firstPayment);
+assert.equal(await refund(), firstPayment);
+assert.equal(await sql(`select amount_due::int from invoices where id='${portalInvoice}';`), '30');
+assert.equal((await Promise.all([achReturnPortal(), achReturnPortal()]))[0], await achReturnPortal());
+assert.equal(await sql(`select amount_due::int,status from invoices where id='${portalInvoice}';`), '100|submitted');
+assert.equal(await sql(`select count(*) from payments where invoice_id='${portalInvoice}' and provider_environment='sandbox';`), '2');
+
+await sql(`update mjv_pay_connect_accounts set activated_at=null where organization_id='${org}';`);
+assert.equal(await quotePortal(), '');
+await assert.rejects(sql(`update payments set provider_environment='production' where id='${firstPayment}';`), /immutable/);
+await sql(`insert into payments(organization_id,company_id,invoice_id,amount,payment_method)
+ values ('${org}','${org}','${portalInvoice}',40,'cash');`);
+assert.equal(await sql(`select amount_due::int,status from invoices where id='${portalInvoice}';`), '60|partial');
+assert.equal(await commissionCollected(), '40|2|accruing');
+console.log('Shared sandbox reversals, immutable receipts, live accounting isolation and cash-only commission passed');
