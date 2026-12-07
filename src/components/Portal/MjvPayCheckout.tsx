@@ -52,7 +52,7 @@ export function MjvPayCheckout({ invoiceId, invoiceNumber, remainingInvoiceIds, 
           return;
         }
         if (error || data?.currency !== 'usd' || !Number.isSafeInteger(data?.amountCents)
-            || data.amountCents <= 0 || !Array.isArray(data.methods)) throw new Error();
+            || data.amountCents < 50 || data.amountCents > 9999999999 || !Array.isArray(data.methods)) throw new Error();
         const methods = (['card', 'ach'] as const).filter(option => data.methods.includes(option));
         if (!methods.length) throw new Error();
         const reservedCents = data.reservedCents ?? null;
@@ -74,7 +74,7 @@ export function MjvPayCheckout({ invoiceId, invoiceNumber, remainingInvoiceIds, 
   const amountCents = /^\d{1,8}(?:\.\d{1,2})?$/.test(paymentAmount)
     ? Math.round(Number(paymentAmount) * 100) : 0;
   const validAmount = quote && amountCents >= 50 && amountCents <= quote.amountCents
-    && (quote.reservedCents !== null || amountCents === quote.amountCents || quote.amountCents - amountCents >= 50);
+    && (quote.reservedCents !== null ? amountCents === quote.reservedCents : amountCents === quote.amountCents || quote.amountCents - amountCents >= 50);
 
   async function openCheckout() {
     if (!quote || !validAmount || requestInFlight.current) return;
@@ -98,7 +98,8 @@ export function MjvPayCheckout({ invoiceId, invoiceNumber, remainingInvoiceIds, 
       if (error || typeof data?.url !== 'string') throw new Error();
       const url = new URL(data.url);
       if (url.origin !== 'https://checkout.stripe.com' || url.username || url.password) throw new Error();
-      if (typeof data.attemptId === 'string') storeMjvPayReturn({ invoiceId, attemptId: data.attemptId, remainingInvoiceIds });
+      if (typeof data.attemptId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(data.attemptId)) throw new Error();
+      storeMjvPayReturn({ invoiceId, attemptId: data.attemptId, remainingInvoiceIds });
       window.location.assign(url.href);
     } catch {
       if (mounted.current) {
