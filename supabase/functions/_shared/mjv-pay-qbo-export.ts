@@ -1,5 +1,5 @@
 import { getSupabaseAdmin,qboRequest,getConnection,type QBOConnection } from './qbo-client.ts';
-import { assertMjvPayQboInvoiceCapacity, findMjvPayAccountingPayment, matchMjvPayAccountingPayment, executeMjvPayQboExport } from './qbo-invoice-payment-classification.ts';
+import { resumeOrExportMjvPayReceipt, findMjvPayAccountingPayment, matchMjvPayAccountingPayment, executeMjvPayQboExport } from './qbo-invoice-payment-classification.ts';
 async function loadReceipt(supabase:ReturnType<typeof getSupabaseAdmin>,organizationId:string,paymentId:unknown){
  if(typeof paymentId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(paymentId))throw Error('Invalid receipt identity');
  const {data:p,error}=await supabase.from('payments').select('id,invoice_id,amount,convenience_fee_amount,payment_date,payment_processor,provider_environment,provider_merchant_account_id,stripe_payment_intent_id,qbo_payment_id').eq('id',paymentId).eq('organization_id',organizationId).maybeSingle();
@@ -18,12 +18,21 @@ async function loadReceipt(supabase:ReturnType<typeof getSupabaseAdmin>,organiza
 export async function exportMjvPayReceipt(supabase:ReturnType<typeof getSupabaseAdmin>,connection:QBOConnection,organizationId:string,paymentId:unknown){
  if(connection.environment!=='sandbox')throw Error('Sandbox accounting connection unavailable');
  const receipt=await loadReceipt(supabase,organizationId,paymentId);
- const remote=await qboRequest(supabase,connection,'GET','invoice/'+encodeURIComponent(receipt.invoiceId));
- if(!remote.ok)throw Error('QuickBooks invoice unavailable');
- assertMjvPayQboInvoiceCapacity(remote.data?.Invoice,receipt);
- const status=await executeMjvPayQboExport({organizationId,db:supabase,sandbox:true,realm:connection.realm_id,receipt,
-  request:(path,body)=>qboRequest(supabase,connection,'POST',path,body)});
- return {status};
+ const {data:existing,error}=await supabase.from('mjv_pay_qbo_exports')
+  .select('state,sandbox_realm_id,qbo_payment_id').eq('organization_id',organizationId)
+  .eq('payment_id',receipt.paymentId).maybeSingle();
+ if(error)throw error;
+ return resumeOrExportMjvPayReceipt({
+  receipt,realm:connection.realm_id,existing,
+  readInvoice:async()=>{
+   const remote=await qboRequest(supabase,connection,'GET','invoice/'+encodeURIComponent(receipt.invoiceId));
+   if(!remote.ok)throw Error('QuickBooks invoice unavailable');
+   return remote.data?.Invoice;
+  },
+  recover:()=>recoverMjvPayQboExport(supabase,connection,organizationId,receipt.paymentId),
+  create:()=>executeMjvPayQboExport({organizationId,db:supabase,sandbox:true,realm:connection.realm_id,receipt,
+   request:(path,body)=>qboRequest(supabase,connection,'POST',path,body)}),
+ });
 }
 
 export async function runScheduledQboExports(db:ReturnType<typeof getSupabaseAdmin>,env:(key:string)=>string|undefined){

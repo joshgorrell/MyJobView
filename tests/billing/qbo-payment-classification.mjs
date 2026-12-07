@@ -189,7 +189,7 @@ assert.match(exportRoute,/MJV_PAY_CONNECT_SANDBOX_PROJECT_URL/);
 const exportWorkflow=readFileSync(new URL('../../supabase/functions/_shared/mjv-pay-qbo-export.ts',import.meta.url),'utf8');
 assert.match(exportWorkflow,/\.eq\('id',paymentId\)\.eq\('organization_id',organizationId\)/);
 assert.match(exportWorkflow,/account.stripe_account_id!==p.provider_merchant_account_id/);
-assert.match(exportWorkflow,/assertMjvPayQboInvoiceCapacity\(remote.data\?\.Invoice,receipt\);\s*const status=await executeMjvPayQboExport/);
+assert.match(exportWorkflow,/return resumeOrExportMjvPayReceipt/);
 assert.match(exportWorkflow,/qboRequest\(supabase,connection,'POST',path,body\)/);
 
 assert.match(exportRoute,/list_sandbox_mjv_pay_qbo_export_candidates/);
@@ -242,3 +242,41 @@ await executeMjvPayQboExport({...executionInput,realm:'900',db:{rpc:async(name,a
  return {data:name.startsWith('reserve')?exported.requestId:true};
 }}});
 assert.deepEqual(pinnedCalls.map(call=>call.args.p_realm),['900','900']);
+
+import {test} from 'node:test';
+import {resumeOrExportMjvPayReceipt} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+
+const boundReceipt={...exportInput,existingQboId:'123'};
+const confirmedExport={state:'confirmed',sandbox_realm_id:'900',qbo_payment_id:'123'};
+const unexpectedCall=async()=>assert.fail('Unexpected provider request');
+const retry={receipt:boundReceipt,realm:'900',existing:confirmedExport,
+ readInvoice:unexpectedCall,recover:unexpectedCall,create:unexpectedCall};
+
+test('An already posted receipt replays without requiring an open QuickBooks balance',async()=>{
+ assert.deepEqual(await resumeOrExportMjvPayReceipt(retry),{status:'confirmed'});
+ await assert.rejects(resumeOrExportMjvPayReceipt({...retry,realm:'901'}),/another QuickBooks company/);
+ await assert.rejects(resumeOrExportMjvPayReceipt({...retry,receipt:exportInput}),/binding requires review/);
+ assert.deepEqual(await resumeOrExportMjvPayReceipt({...retry,existing:{...confirmedExport,sandbox_realm_id:null}}),{status:'manual_review'});
+});
+
+test('An uncertain export uses read-only recovery, even when the invoice is fully paid',async()=>{
+ const result=await resumeOrExportMjvPayReceipt({...retry,receipt:exportInput,
+  existing:{...confirmedExport,state:'review_required',qbo_payment_id:null},
+  recover:async()=>({status:'confirmed'})});
+ assert.deepEqual(result,{status:'confirmed'});
+});
+
+test('Only new exports with sufficient provider balance can create an accounting payment',async()=>{
+ const createInput={...retry,receipt:exportInput,existing:null};
+ const invoice={Id:exportInput.invoiceId,CustomerRef:{value:exportInput.customerId}};
+ await assert.rejects(resumeOrExportMjvPayReceipt({...createInput,readInvoice:async()=>({...invoice,Balance:0})}),/balance requires accounting review/);
+ assert.deepEqual(await resumeOrExportMjvPayReceipt({...createInput,
+  readInvoice:async()=>({...invoice,Balance:100}),create:async()=>'confirmed'}),{status:'confirmed'});
+});
+
+test('QuickBooks must echo the receipt date before a new accounting payment can be bound',async()=>{
+ assert.equal(await executeMjvPayQboExport({...executionInput,request:async()=>({
+  ok:true,data:{Payment:{...recoverablePayment,TxnDate:'2026-12-01'}},
+ })}),'review_required');
+ assert.equal(finishedId,null);
+});

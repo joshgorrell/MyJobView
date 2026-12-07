@@ -205,7 +205,7 @@ type MjvPayAccountingPayment = Payment & {
 
 export function matchMjvPayAccountingPayment(remote:MjvPayAccountingPayment|null|undefined,receipt:MjvPayExportReceipt):string|null {
  if(!remote||typeof remote.Id!=='string'||!/^\d+$/.test(remote.Id)
-   ||remote.PaymentRefNum!==receipt.intent||String(remote.CustomerRef?.value)!==receipt.customerId||remote.ProcessPayment===true) return null;
+   ||remote.TxnDate!==receipt.date||remote.PaymentRefNum!==receipt.intent||String(remote.CustomerRef?.value)!==receipt.customerId||remote.ProcessPayment===true) return null;
  const classified=classifyInvoiceOnlyQboPayment(remote);
  const gross=cents(receipt.amount),fee=cents(receipt.fee);
  if(gross===null||fee===null||!classified.ok||classified.allocations.length!==1
@@ -223,8 +223,41 @@ export async function findMjvPayAccountingPayment(input:{
  const query="SELECT * FROM Payment WHERE PaymentRefNum = '"+receipt.intent+"' MAXRESULTS 2";
  const result=await input.request('query?query='+encodeURIComponent(query));
  const rows=result.ok?readQboPaymentQuery(result.data):null;
- if(!rows||rows.length!==1||rows[0].TxnDate!==receipt.date)return null;
+ if(!rows||rows.length!==1)return null;
  return matchMjvPayAccountingPayment(rows[0],receipt);
+}
+
+type QboExportRecord = {
+ state: string;
+ sandbox_realm_id: string | null;
+ qbo_payment_id: string | null;
+};
+
+export async function resumeOrExportMjvPayReceipt(input: {
+ receipt: MjvPayExportReceipt;
+ realm: string;
+ existing: QboExportRecord | null;
+ readInvoice: () => Promise<Parameters<typeof assertMjvPayQboInvoiceCapacity>[0]>;
+ recover: () => Promise<{status:string}>;
+ create: () => Promise<string>;
+}): Promise<{status:string}> {
+ const {existing, receipt, realm} = input;
+ if(existing) {
+  if(existing.sandbox_realm_id!==null && existing.sandbox_realm_id!==realm) {
+   throw Error('Export belongs to another QuickBooks company');
+  }
+  if(existing.sandbox_realm_id===null) return {status:'manual_review'};
+  if(existing.state==='confirmed') {
+   if(!existing.qbo_payment_id || existing.qbo_payment_id!==receipt.existingQboId) {
+    throw Error('Accounting payment binding requires review');
+   }
+   return {status:'confirmed'};
+  }
+  return input.recover();
+ }
+ if(receipt.existingQboId!=null) throw Error('Accounting payment binding requires review');
+ assertMjvPayQboInvoiceCapacity(await input.readInvoice(),receipt);
+ return {status:await input.create()};
 }
 
 export async function executeMjvPayQboExport(input:{organizationId:string;receipt:MjvPayExportReceipt;realm?:string;db:any;request:(path:string,body:unknown)=>Promise<{ok:boolean;data?:any}>;sandbox:boolean}):Promise<'confirmed'|'review_required'|'already_reserved'>{
