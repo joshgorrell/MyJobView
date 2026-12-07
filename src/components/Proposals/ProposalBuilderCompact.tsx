@@ -507,13 +507,13 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     const priceTotal = parseFloat(String(item.price_total || 0));
     const laborTotal = parseFloat(String(item.labor_total || 0));
 
-    if (!item.is_taxable || taxRate === 0) {
+    if (item.is_taxable === false || taxRate === 0 || proposal?.tax_calculation_status === 'exempt' || proposal?.tax_calculation_status === 'not_collecting') {
       return { partsTax: 0, laborTax: 0 };
     }
 
     const env = (proposal?.tax_environment || 'residential') as TaxEnvironment;
     const projType = (proposal?.tax_project_type || 'general_installation_repair') as TaxProjectType;
-    const { partsTaxable, laborTaxable } = getTaxApplicability(env, projType);
+    const { partsTaxable, laborTaxable } = getTaxApplicability(env, projType, proposal?.jobsite_state ?? undefined);
 
     return {
       partsTax: partsTaxable ? priceTotal * taxRate : 0,
@@ -2789,7 +2789,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     const adjustedSubtotal = modifiedMaterials + modifiedLabor;
 
     // Calculate tax based on proposal tax settings and sales tax matrix
-    const taxRateDecimal = (proposal?.tax_rate || 0) / 100;
+    const taxRateDecimal = proposal?.tax_rate ?? 0;
 
     let taxAmount = 0;
     if (proposal?.tax_override) {
@@ -2800,7 +2800,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         environment: (proposal?.tax_environment || 'residential') as TaxEnvironment,
         projectType: (proposal?.tax_project_type || 'general_installation_repair') as TaxProjectType,
         taxRate: taxRateDecimal,
-        isTaxExempt: false,
+        isTaxExempt: proposal?.tax_calculation_status === 'exempt' || proposal?.tax_calculation_status === 'not_collecting',
+        state: proposal?.jobsite_state ?? undefined,
         netModifierPct: netModifierPercent,
       });
       taxAmount = taxResult.taxAmount;
@@ -2836,7 +2837,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       custom2Percent,
       custom2Amount,
       adjustedSubtotal,
-      taxRate: taxRateDecimal * 100,
+      taxRate: taxRateDecimal,
       taxAmount,
       total,
       depositPercent,

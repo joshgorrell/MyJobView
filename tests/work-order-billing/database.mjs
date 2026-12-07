@@ -40,6 +40,34 @@ create function public.resolve_tax_exemption(uuid,text,text,text) returns table(
 language sql as $$ select null::text,false $$;`);
 await db.exec(await readFile('supabase/migrations/20261112130000_fix_change_order_tax_context_schema.sql','utf8'));
 await db.exec(await readFile('supabase/migrations/20261207180000_preserve_invoice_tax_destination.sql','utf8'));
+await db.exec(await readFile('supabase/migrations/20261207200500_use_decimal_rates_in_document_tax_context.sql','utf8'));
+await db.exec(`
+  create table proposals (
+    id uuid primary key, organization_id uuid, office_id uuid, contact_id uuid,
+    tax_environment text, tax_project_type text, tax_rate numeric,
+    jobsite_address text, jobsite_city text, jobsite_state text, jobsite_zip text,
+    parts_total numeric, labor_total numeric, project_design_amount numeric,
+    project_management_amount numeric, credit_card_fee_amount numeric
+  );
+  create table change_orders (
+    id uuid primary key, organization_id uuid, proposal_id uuid,
+    tax_environment text, tax_project_type text, tax_rate numeric
+  );
+  create table change_order_line_items (
+    change_order_id uuid, tax_classification_id uuid, item_type text, change_amount numeric
+  );
+  insert into proposals values (
+    '${a}', '${org}', null, '${customer}', 'commercial', 'general_installation_repair',
+    0.0935, '1 Main St', 'Topeka', 'KS', '66603', 200, 0, 0, 0, 0
+  );
+  insert into change_orders values ('${b}', '${org}', '${a}', 'commercial', 'general_installation_repair', 0.0935);
+  insert into change_order_line_items values ('${b}', null, 'material', 100);
+`);
+for (const [type, id, expected] of [['proposal', a, 18.7], ['change_order', b, 9.35]]) {
+  const { rows: [row] } = await db.query('select public.calculate_tax_context($1,$2) result', [type,id]);
+  assert.equal(row.result.tax_rate, 0.0935);
+  assert.equal(row.result.tax_amount, expected);
+}
 const deliverySql=await readFile('supabase/migrations/20261006152705_invoice_portal_delivery.sql','utf8');
 assert.doesNotMatch(deliverySql,/cron\.schedule\s*\(\s*['"]invoice-portal-delivery-every-minute/,'Legacy migration must not activate customer email delivery');
 const deliveryScheduleCleanup=await readFile('supabase/migrations/20261202170000_disable_invoice_portal_delivery_schedule.sql','utf8');
