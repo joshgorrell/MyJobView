@@ -338,19 +338,66 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
     const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
     return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', onFocus); window.removeEventListener('flow-views-changed', onFocus); document.removeEventListener('visibilitychange', onFocus); };
   }, [scoped, profile?.id, profile?.organization_id, canMessageCustomers]);
-  // Coworker conversations already persist per-user read state through flow_event_views.
-  // Count only other employees' visible discussion posts, never our own sent messages.
-  const unreadCoworkerMessages = flow.events.filter(event =>
-    event.source_table === 'discussion_posts' && !event.viewed && event.actor_id !== profile?.id
-  ).length;
+  // Read counts independently of the displayed page and its search/history filters.
+  const [activityCounts, setActivityCounts] = useState<{all:number; activity:number; coworkers:number} | null>(null);
+  useEffect(() => {
+    setActivityCounts(null);
+    if (!profile?.id) return;
+    let cancelled = false;
+    let running = false;
+    let queued = false;
+    const refresh = async () => {
+      if (cancelled || document.hidden) return;
+      if (running) { queued = true; return; }
+      running = true;
+      try {
+        const counts = { all: 0, activity: 0, coworkers: 0 };
+        let before: number | undefined;
+        // Badges display 99+; stop once every applicable count is saturated.
+        for (;;) {
+          const { data, error } = await supabase.rpc('get_flow_events', {
+            p_filters: { ...scopeFilters(scope), new_only: true }, p_limit: 50,
+            ...(before === undefined ? {} : { p_before: before }),
+          });
+          if (cancelled || error) return;
+          const page = (Array.isArray(data) ? data : []) as FlowEvent[];
+          for (const event of page) {
+            counts.all++;
+            if (matchesView(event, 'activity', 'all')) counts.activity++;
+            if (event.source_table === 'discussion_posts' && event.actor_id !== profile.id) counts.coworkers++;
+          }
+          if (page.length < 50 || (counts.all > 99 && counts.activity > 99 && counts.coworkers > 99)) break;
+          const last = page[page.length - 1].id;
+          if (before !== undefined && last >= before) return;
+          before = last;
+        }
+        if (!cancelled) setActivityCounts(counts);
+      } catch { /* Preserve the last successful counts. */ }
+      finally {
+        running = false;
+        if (queued && !cancelled) { queued = false; void refresh(); }
+      }
+    };
+    const onRefresh = () => { void refresh(); };
+    void refresh();
+    window.addEventListener('flow-views-changed', onRefresh);
+    window.addEventListener('focus', onRefresh);
+    document.addEventListener('visibilitychange', onRefresh);
+    const timer = window.setInterval(onRefresh, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('flow-views-changed', onRefresh);
+      window.removeEventListener('focus', onRefresh);
+      document.removeEventListener('visibilitychange', onRefresh);
+    };
+  }, [scope, profile?.id, profile?.organization_id]);
   const tabCount = (id: FlowView) => id === 'all'
-    ? unreadFlow
-    : id === 'activity' ? unreadActivity
-    : id === 'messages' ? Math.max(notificationCounts.messages, unreadCustomerMessages + unreadCoworkerMessages)
+    ? activityCounts?.all ?? 0
+    : id === 'activity' ? activityCounts?.activity ?? 0
+    : id === 'messages' ? unreadCustomerMessages + (activityCounts?.coworkers ?? 0)
     : id === 'tasks' ? notificationCounts.tasks
-    : canViewVoicemail ? Math.max(notificationCounts.voicemails, unreadVoicemails) : 0;
-  const unreadActivity = flow.events.filter(event => !event.viewed && matchesView(event, 'activity', 'all')).length;
-  const unreadFlow = flow.events.filter(event => !event.viewed).length;
+    : canViewVoicemail ? unreadVoicemails : 0;
   return <div ref={workspaceSize.ref} style={view === 'messages' && !scoped ? { height: workspaceSize.height } : undefined} className={`${scoped ? 'flow-embedded' : 'flow-workspace'} ${view === 'messages' ? 'flow-messaging' : ''}`}><section className={`flow ${!scoped?'flow--workspace':''} ${dark ? 'flow--dark' : ''}`} aria-label="Activity Flow">
     <header className="flow-heading"><div><h2><FlowWaveIcon className="text-xl" />{workOrderId ? 'Work Order Flow' : projectId ? 'Project Flow' : contactId ? 'Customer Flow' : 'Flow'}</h2></div>
       {(canPost || (view === 'messages' && (canMessageCustomers || hasModuleAccess('feed')))) && <div className="flow-heading-actions">
@@ -359,7 +406,7 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
       </div>}
     <div className="flow-toolbar">
       <div className="flow-view-tabs" role="tablist" aria-label="Flow view">{views.map(item => <button key={item.id} role="tab" aria-label={item.label} aria-selected={view === item.id} className={view === item.id ? 'flow-selected' : ''} onClick={() => changeView(item.id)}>{item.label}{tabCount(item.id) > 0 && <span className="flow-tab-unread" aria-label={`${tabCount(item.id)} unread`}>{tabCount(item.id) > 99 ? '99+' : tabCount(item.id)}</span>}</button>)}</div>
-      <select className="flow-view-select" aria-label="Flow view" value={view} onChange={e => changeView(e.target.value as FlowView)}>{views.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+      <select className="flow-view-select" aria-label="Flow view" value={view} onChange={e => changeView(e.target.value as FlowView)}>{views.map(item => <option key={item.id} value={item.id}>{item.label}{tabCount(item.id) > 0 ? ` (${tabCount(item.id) > 99 ? '99+' : tabCount(item.id)})` : ''}</option>)}</select>
       {view === 'messages' && <div className="flow-message-filters" role="group" aria-label="Message filters">{MESSAGE_FILTERS.map(item => <button key={item.id} aria-pressed={messageFilter === item.id} className={messageFilter === item.id ? 'flow-selected' : ''} onClick={() => { setMessageFilter(item.id); setThreadId(null); }}>{item.label}</button>)}</div>}
       {view !== 'tasks' && view !== 'messages' && view !== 'voicemails' && <>
       <button className={`flow-mentions ${mentionsOnly ? 'flow-selected' : ''}`} aria-pressed={mentionsOnly} onClick={() => setMentionsOnly(!mentionsOnly)}>@ Mentions</button>
