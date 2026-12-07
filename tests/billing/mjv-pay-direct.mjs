@@ -419,7 +419,7 @@ test('checkout recovery only releases provider-verified unpaid expirations',asyn
  const metadata={attempt_id:attempt.id,organization_id:org,invoice_id:invoice};
  const session={id:attempt.session_id,livemode:false,mode:'payment',currency:'usd',amount_total:1200,
    client_reference_id:invoice,metadata,status:'expired',payment_status:'unpaid',payment_intent:null};
- const intent={id:'pi_fixture',livemode:false,currency:'usd',status:'canceled',amount_received:0,latest_charge:null,metadata};
+ const intent={id:'pi_fixture',livemode:false,currency:'usd',status:'canceled',amount:1200,amount_received:0,latest_charge:null,metadata};
  const run=(sessionPatch={},intentPatch={})=>inspectSandboxCheckoutSession({attempt,secret,
    fetcher:connectAccountFetch(account,async(url,req)=>{
      assert.equal(req.headers.get('Stripe-Account'),account);
@@ -431,6 +431,9 @@ test('checkout recovery only releases provider-verified unpaid expirations',asyn
  assert.equal(await run({status:'open'}),'open');
  assert.equal(await run({status:'complete',payment_intent:intent.id}),'payment_pending');
  await assert.rejects(run({payment_status:'paid'}),/requires review/);
+ await assert.rejects(run({status:'complete',payment_status:'no_payment_required'}),/requires review/);
+ await assert.rejects(run({payment_intent:intent.id},{amount:1300}),/payment requires review/);
+ await assert.rejects(run({payment_intent:intent.id},{amount:undefined}),/payment requires review/);
  await assert.rejects(run({livemode:true}),/session mismatch/);
  await assert.rejects(run({metadata:{...metadata,organization_id:'other'}}),/session mismatch/);
  await assert.rejects(run({payment_intent:intent.id},{status:'processing'}),/payment requires review/);
