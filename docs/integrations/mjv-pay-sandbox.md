@@ -8,12 +8,12 @@ Sandbox activation records onboarding readiness for #1686. Billing #1286 retains
 
 ## Sandbox configuration
 
-Set these values in the sandbox project's Edge Function secrets. Stripe's sandbox platform must be configured for Connect using the Accounts v1 SaaS model, with Stripe managing requirements and fees and connected dealers using the full Stripe Dashboard.
+Set these values in the existing MyJobView project's Edge Function secrets. Stripe's sandbox platform must be configured for Connect using the Accounts v1 SaaS model, with Stripe managing requirements and fees and connected dealers using the full Stripe Dashboard.
 
 | Secret | Value |
 | --- | --- |
 | `MJV_PAY_STRIPE_SANDBOX_SECRET` | Secret key for the Stripe Connect sandbox, beginning with `sk_test_`. |
-| `MJV_PAY_CONNECT_SANDBOX_PROJECT_URL` | Exact `SUPABASE_URL` of the isolated sandbox project. |
+| `MJV_PAY_CONNECT_SANDBOX_PROJECT_URL` | Exact `SUPABASE_URL` of the existing MyJobView project. |
 | `MJV_PAY_CONNECT_RETURN_URL` | Sandbox app URL ending in `/settings/integrations`, over HTTPS. |
 | `MJV_PAY_CONNECT_REFRESH_URL` | Same sandbox origin and Integrations route, over HTTPS. |
 
@@ -31,12 +31,18 @@ Concurrent requests use the same dealer-scoped Stripe idempotency key and the sa
 
 The sandbox checkout endpoint `mjv-pay-invoice-checkout` supports a read-only quote and a checkout request. Checkout requires the authenticated customer to confirm the quoted balance in integer cents and select an available method. An activated dealer mapping and a fresh Stripe account check are required. Checkout uses the invoice balance in integer cents and the same invoice attempt table as legacy Stripe. The provider call uses the existing attempt ID for idempotency. If a previous attempt used another processor or amount, the endpoint requires review.
 
-Direct checkout requires `MJV_PAY_SANDBOX_CHECKOUT_ENABLED=true`, an HTTPS `INVOICE_SANDBOX_PORTAL_ORIGIN`, and the isolated ledger setting `mjv.isolated_payment_test_database=on`. Configure `MJV_PAY_CONNECT_WEBHOOK_SECRET` for the sandbox Stripe Connect endpoint `mjv-pay-connect-webhook`. Configure destination events for connected accounts. The signed Stripe account ID determines the dealer mapping. The webhook retrieves payment and reversal evidence in that account and uses the existing ledger and event inbox. Reversal posting retains the existing sandbox-only opt-in, `INVOICE_SANDBOX_REFUND_POSTING_ENABLED`.
+Direct checkout requires `MJV_PAY_SANDBOX_CHECKOUT_ENABLED=true`, an HTTPS `INVOICE_SANDBOX_PORTAL_ORIGIN`, and an activated MJV Pay sandbox connection for the dealer. Configure `MJV_PAY_CONNECT_WEBHOOK_SECRET` for the sandbox Stripe Connect endpoint `mjv-pay-connect-webhook`. Configure destination events for connected accounts. The signed Stripe account ID determines the dealer mapping. The webhook retrieves payment and reversal evidence in that account and uses the existing ledger and event inbox. Reversal posting retains the existing sandbox-only opt-in, `INVOICE_SANDBOX_REFUND_POSTING_ENABLED`.
 
-Set `VITE_MJV_PAY_PORTAL_SANDBOX=true` in the isolated portal build to enable the MJV Pay checkout dialog. The existing portal processor selection remains in place. The sandbox route excludes security billing, invoices with a QuickBooks payment link, and dealers already configured for another processor. Card checkout is unavailable when a card convenience fee is configured. The return page shows the current invoice balance while Stripe confirms settlement.
+Set `VITE_MJV_PAY_PORTAL_SANDBOX=true` in the existing portal build to enable the MJV Pay checkout dialog. The existing portal processor selection remains in place. The sandbox route excludes security billing, deposit invoices and invoices assigned to QuickBooks or another sandbox Stripe connection. Card checkout is unavailable when a card convenience fee is configured. The return page shows the current invoice balance while Stripe confirms settlement.
 
 - [Stripe authentication for connected accounts](https://docs.stripe.com/connect/authentication)
 - [Stripe Connect webhooks](https://docs.stripe.com/connect/webhooks)
+
+### Clear test balances
+
+Use dedicated test invoices and portal contacts in the dealer's existing account. A verified sandbox payment updates the invoice and customer balance, and its receipt is labeled Sandbox in invoice history. Sandbox receipts are excluded from cash collections, sales tax reports, and payment-based compensation. Invoices reserved for MJV Pay sandbox checkout are blocked from live QuickBooks invoice sync.
+
+Use the existing Finance refund control on the invoice to refund remaining test principal before disabling sandbox checkout. For an ACH return, wait for the verified Stripe return event to restore the balance. Refunds and returns preserve the original receipt and remain tenant-scoped. Keep the sandbox webhook enabled until all test payments and reversals are reconciled. Use fresh invoices for live payments.
 
 ## Batch 2 recurring card authorizations
 

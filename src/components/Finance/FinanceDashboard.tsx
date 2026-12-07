@@ -103,6 +103,7 @@ export function FinanceDashboard() {
       const { data: subscriptions } = await supabase
         .from('recurring_subscriptions')
         .select('plan:recurring_plans(amount)')
+        .or('provider_environment.is.null,provider_environment.neq.sandbox')
         .eq('status', 'active');
 
       const recurringRevenue = subscriptions?.reduce((sum, s: any) =>

@@ -36,6 +36,7 @@ interface InvoiceLineItem {
 }
 
 interface Payment {
+  provider_environment?: string | null;
   id: string;
   amount: number;
   payment_date: string;
@@ -415,7 +416,7 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
           id, description, quantity, unit_price, amount, is_taxable, item_type, notes, notes_visible_on_invoice, products(is_discontinued)
         ),
         payments (
-          id, amount, payment_date, payment_method
+          id, amount, payment_date, payment_method, provider_environment
         ),
         tax_jurisdictions:tax_jurisdiction_id (
           jurisdiction_name, combined_rate, city, county, state
@@ -1307,7 +1308,7 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
                         return (
                           <tr key={p.id}>
                             <td className="px-4 py-2.5 text-green-800">{new Date(p.payment_date).toLocaleDateString()}</td>
-                            <td className="px-4 py-2.5 text-green-700 capitalize">{p.payment_method}</td>
+                            <td className="px-4 py-2.5 text-green-700 capitalize">{p.payment_method}{p.provider_environment === 'sandbox' && <span className="ml-2 text-xs">Sandbox</span>}</td>
                             <td className="px-4 py-2.5 text-right font-semibold text-green-800">
                               ${fmt(p.amount)}
                               {refund && <InvoiceRefundControl invoiceId={invoice.id} payment={refund} onSettled={() => {
@@ -1920,7 +1921,7 @@ function buildPrintHTML(invoice: InvoiceDetail, settings: CompanySettings | null
           ${invoice.payments.map(p => `
             <tr>
               <td style="padding:6px 8px;font-size:12px;color:#166534;">${new Date(p.payment_date).toLocaleDateString()}</td>
-              <td style="padding:6px 8px;font-size:12px;color:#166534;text-transform:capitalize;">${p.payment_method}</td>
+              <td style="padding:6px 8px;font-size:12px;color:#166534;text-transform:capitalize;">${p.payment_method}{p.provider_environment === 'sandbox' && <span className="ml-2 text-xs">Sandbox</span>}</td>
               <td style="padding:6px 8px;text-align:right;font-size:12px;font-weight:600;color:#166534;">$${fmt(p.amount)}</td>
             </tr>
           `).join('')}
