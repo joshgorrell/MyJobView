@@ -55,6 +55,17 @@ Deno.serve(async (req: Request) => {
           state,
           zip
         ),
+        billing_contact:contacts!invoices_bill_to_contact_id_fkey (
+          contact_name,
+          first_name,
+          last_name,
+          email,
+          phone,
+          address,
+          city,
+          state,
+          zip
+        ),
         invoice_line_items (
           id,
           description,
@@ -79,10 +90,23 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { data: settings } = await supabaseClient
-      .from('company_settings')
-      .select('*')
-      .maybeSingle();
+    const organizationId = invoice.organization_id;
+    const settingsQuery = supabaseClient.from('company_settings').select('company_name, company_email');
+    const [settingsResult, organizationResult] = await Promise.all([
+      organizationId ? settingsQuery.eq('organization_id', organizationId).maybeSingle() : settingsQuery.maybeSingle(),
+      organizationId
+        ? supabaseClient.from('organizations').select('name, address, phone, primary_contact_email').eq('id', organizationId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    if (settingsResult.error && organizationId) throw settingsResult.error;
+    if (organizationResult.error) throw organizationResult.error;
+    const organization = organizationResult.data;
+    const settings = {
+      company_name: settingsResult.data?.company_name || organization?.name,
+      company_email: settingsResult.data?.company_email || organization?.primary_contact_email,
+      company_address: organization?.address,
+      company_phone: organization?.phone,
+    };
 
     const { data: coLinks } = await supabaseClient
       .from('invoice_change_order_links')
@@ -114,17 +138,33 @@ Deno.serve(async (req: Request) => {
 });
 
 function generateInvoiceHTML(invoice: any, settings: any, hasPartialCO = false): string {
-  const contact = invoice.contacts;
+  const contact = invoice.billing_contact || invoice.contacts;
   const items = customerSecurityInvoiceLines(invoice,invoice.invoice_line_items || []);
   const payments = invoice.payments || [];
+  const invoiceDate = formatInvoiceDate(invoice.invoice_date);
+  const dueDate = formatInvoiceDate(invoice.due_date);
 
-  const customerName = contact?.contact_name || 
-    `${contact?.first_name || ''} ${contact?.last_name || ''}`.trim() || 
+  const customerName = invoice.billing_name?.trim() || contact?.contact_name ||
+    [contact?.first_name, contact?.last_name].filter(Boolean).join(' ').trim() ||
     'Valued Customer';
 
-  const customerAddress = contact?.address ? 
-    `${contact.address}<br>${contact.city}, ${contact.state} ${contact.zip}` : 
-    '';
+  const billingLocality = [
+    invoice.billing_city?.trim(),
+    [invoice.billing_state?.trim(), invoice.billing_zip?.trim()].filter(Boolean).join(' '),
+  ].filter(Boolean).join(', ');
+  const billingAddress = [
+    invoice.billing_address_line1?.trim(),
+    invoice.billing_address_line2?.trim(),
+    billingLocality,
+  ].filter(Boolean);
+  const contactLocality = [
+    contact?.city,
+    [contact?.state, contact?.zip].filter(Boolean).join(' '),
+  ].filter(Boolean).join(', ');
+  const customerAddress = (billingAddress.length ? billingAddress : [contact?.address, contactLocality])
+    .filter(Boolean)
+    .map(escapeBillingText)
+    .join('<br>');
 
   const statusColors = {
     draft: '#6b7280',
@@ -140,7 +180,7 @@ function generateInvoiceHTML(invoice: any, settings: any, hasPartialCO = false):
   const itemsHTML = items.map((item: any) => `
     <tr style="border-bottom: 1px solid #e5e7eb;">
       <td style="padding: 12px; font-size: 13px; color: #374151;">
-        ${String(item.description ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
+        ${item.description}
       </td>
       <td style="text-align: center; padding: 12px; font-size: 13px; color: #374151;">${item.quantity}</td>
       <td style="text-align: right; padding: 12px; font-size: 13px; color: #374151;">$${item.unit_price.toFixed(2)}</td>
@@ -204,10 +244,10 @@ function generateInvoiceHTML(invoice: any, settings: any, hasPartialCO = false):
             </div>
           </div>
           <div style="text-align: right;">
-            <h2 style="margin: 0 0 4px 0; font-size: 20px; color: #1f2937;">${settings?.company_name || 'Your Company'}</h2>
-            ${settings?.company_address ? `<p style="margin: 2px 0; font-size: 13px; color: #6b7280;">${settings.company_address}</p>` : ''}
-            ${settings?.company_phone ? `<p style="margin: 2px 0; font-size: 13px; color: #6b7280;">Phone: ${settings.company_phone}</p>` : ''}
-            ${settings?.company_email ? `<p style="margin: 2px 0; font-size: 13px; color: #6b7280;">Email: ${settings.company_email}</p>` : ''}
+            <h2 style="margin: 0 0 4px 0; font-size: 20px; color: #1f2937;">${escapeBillingText(settings?.company_name || 'Your Company')}</h2>
+            ${settings?.company_address ? `<p style="margin: 2px 0; font-size: 13px; color: #6b7280;">${escapeBillingText(settings.company_address)}</p>` : ''}
+            ${settings?.company_phone ? `<p style="margin: 2px 0; font-size: 13px; color: #6b7280;">Phone: ${escapeBillingText(settings.company_phone)}</p>` : ''}
+            ${settings?.company_email ? `<p style="margin: 2px 0; font-size: 13px; color: #6b7280;">Email: ${escapeBillingText(settings.company_email)}</p>` : ''}
           </div>
         </div>
 
@@ -216,15 +256,15 @@ function generateInvoiceHTML(invoice: any, settings: any, hasPartialCO = false):
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
             <div>
               <h3 style="margin: 0 0 12px 0; font-size: 14px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Bill To</h3>
-              <p style="margin: 0; font-size: 16px; font-weight: 600; color: #1f2937;">${customerName}</p>
+              <p style="margin: 0; font-size: 16px; font-weight: 600; color: #1f2937;">${escapeBillingText(customerName)}</p>
               ${customerAddress ? `<p style="margin: 8px 0 0 0; font-size: 13px; color: #6b7280;">${customerAddress}</p>` : ''}
-              ${contact?.email ? `<p style="margin: 4px 0 0 0; font-size: 13px; color: #6b7280;">${contact.email}</p>` : ''}
-              ${contact?.phone ? `<p style="margin: 4px 0 0 0; font-size: 13px; color: #6b7280;">${contact.phone}</p>` : ''}
+              ${contact?.email ? `<p style="margin: 4px 0 0 0; font-size: 13px; color: #6b7280;">${escapeBillingText(contact.email)}</p>` : ''}
+              ${contact?.phone ? `<p style="margin: 4px 0 0 0; font-size: 13px; color: #6b7280;">${escapeBillingText(contact.phone)}</p>` : ''}
             </div>
             <div>
               <h3 style="margin: 0 0 12px 0; font-size: 14px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Invoice Details</h3>
-              <p style="margin: 0 0 6px 0; font-size: 13px; color: #374151;"><strong>Invoice Date:</strong> ${new Date(invoice.invoice_date).toLocaleDateString()}</p>
-              <p style="margin: 0 0 6px 0; font-size: 13px; color: #374151;"><strong>Due Date:</strong> ${new Date(invoice.due_date).toLocaleDateString()}</p>
+              <p style="margin: 0 0 6px 0; font-size: 13px; color: #374151;"><strong>Invoice Date:</strong> ${invoiceDate}</p>
+              ${dueDate ? `<p style="margin: 0 0 6px 0; font-size: 13px; color: #374151;"><strong>Due Date:</strong> ${dueDate}</p>` : ''}
               ${invoice.project_id ? `<p style="margin: 0 0 6px 0; font-size: 13px; color: #374151;"><strong>Project:</strong> Linked</p>` : ''}
             </div>
           </div>
@@ -277,6 +317,8 @@ function generateInvoiceHTML(invoice: any, settings: any, hasPartialCO = false):
                   <span>Amount Paid:</span>
                   <span style="font-weight: 500;">-$${invoice.amount_paid.toFixed(2)}</span>
                 </div>
+              ` : ''}
+              ${invoice.amount_due > 0 || invoice.amount_paid > 0 ? `
                 <div style="display: flex; justify-content: space-between; padding: 12px 0; margin-top: 8px; border-top: 2px solid #ef4444; font-size: 18px; font-weight: 700; color: #ef4444;">
                   <span>Amount Due:</span>
                   <span>$${invoice.amount_due.toFixed(2)}</span>
@@ -293,8 +335,8 @@ function generateInvoiceHTML(invoice: any, settings: any, hasPartialCO = false):
           <div style="margin-top: 40px; padding: 20px; background-color: #eff6ff; border: 1px solid #93c5fd; border-radius: 8px;">
             <h3 style="margin: 0 0 12px 0; font-size: 16px; color: #1e40af; font-weight: 600;">Payment Instructions</h3>
             <p style="margin: 0; font-size: 13px; color: #1e40af; line-height: 1.6;">
-              Please make payment by ${new Date(invoice.due_date).toLocaleDateString()}.<br>
-              ${settings?.payment_instructions || 'Contact us for payment options.'}
+              ${dueDate ? `Please make payment by ${dueDate}.<br>` : ''}
+              Contact us for payment options.
             </p>
           </div>
         ` : ''}
@@ -307,4 +349,14 @@ function generateInvoiceHTML(invoice: any, settings: any, hasPartialCO = false):
     </body>
     </html>
   `;
+}
+
+function escapeBillingText(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function formatInvoiceDate(value: string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { timeZone: 'UTC' });
 }
