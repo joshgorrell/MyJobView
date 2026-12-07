@@ -10,6 +10,8 @@ on:
       - 'src/components/Portal/PortalInvoices.tsx'
       - 'supabase/functions/_shared/recorded-payment-breakdown.ts'
       - 'supabase/functions/_shared/qbo-invoice-payment-classification.ts'
+      - 'supabase/functions/_shared/mjv-pay-qbo-export.ts'
+      - 'src/components/Admin/MjvPayAccounting.tsx'
       - 'supabase/functions/send-payment-receipt/**'
       - 'supabase/functions/quickbooks-sync-payments/**'
       - 'supabase/functions/quickbooks-payment-webhook/**'
