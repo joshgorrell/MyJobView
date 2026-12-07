@@ -1159,7 +1159,7 @@ export function SalesOrderBillingTab({ order, changeOrders, onRefresh }: SalesOr
           salesOrderId={order.id}
           taxEnvironment={(order.proposal?.tax_environment as TaxEnvironment) ?? 'residential'}
           taxProjectType={(order.proposal?.tax_project_type as TaxProjectType) ?? 'original_construction'}
-          taxRate={order.contact?.tax_rate ?? 0.0935}
+          taxRate={order.proposal?.tax_rate ?? 0}
           onClose={() => setShowTaxReport(false)}
         />
       )}

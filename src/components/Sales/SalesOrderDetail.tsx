@@ -46,6 +46,11 @@ export interface SalesOrderFull {
     id: string;
     proposal_number: string;
     title: string;
+    tax_rate?: number | null;
+    jobsite_address?: string | null;
+    jobsite_city?: string | null;
+    jobsite_state?: string | null;
+    jobsite_zip?: string | null;
     tax_environment?: string;
     tax_project_type?: string;
     total?: number;
@@ -191,7 +196,7 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
         .select(`
           *,
           contact:contacts(id, full_name, company_name, email, phone, tax_rate, default_payment_terms),
-          proposal:proposals!sales_orders_proposal_id_fkey(id, proposal_number, title, tax_environment, tax_project_type, total, deposit_amount),
+          proposal:proposals!sales_orders_proposal_id_fkey(id, proposal_number, title, tax_rate, jobsite_address, jobsite_city, jobsite_state, jobsite_zip, tax_environment, tax_project_type, total, deposit_amount),
           project:projects!projects_sales_order_id_fkey(
             id, project_number, name, status, assigned_pm,
             start_date, target_completion_date, substantial_completion_date,

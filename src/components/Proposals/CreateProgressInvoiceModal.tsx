@@ -1,3 +1,5 @@
+import { confirmCustomerInformation } from '../../lib/customerZip';
+import { getDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { X, Plus, Trash2, AlertCircle, DollarSign, Calendar, Package, Info } from 'lucide-react';
@@ -120,7 +122,8 @@ export default function CreateProgressInvoiceModal({
   const [selectedChangeOrders, setSelectedChangeOrders] = useState<Record<string, number>>({});
   const [coAmountInputs, setCoAmountInputs] = useState<Record<string, string>>({});
 
-  const [taxRate, setTaxRate] = useState(0);
+  const [resolvedTax, setResolvedTax] = useState<{ rate: number; fallback: boolean } | null>(null);
+  const taxRate = (resolvedTax?.rate ?? 0) * 100;
   const [taxAmount, setTaxAmount] = useState(0);
 
   const [taxInclusiveMode, _setTaxInclusiveMode] = useState(false);
@@ -142,13 +145,17 @@ export default function CreateProgressInvoiceModal({
       const ids = await getTaxClassificationIds();
       setClassificationIds(ids);
 
-      const { data: contact } = await supabase
-        .from('contacts')
+      const { data: approvedProposal, error: taxError } = await supabase
+        .from('proposals')
         .select('tax_rate')
-        .eq('id', contactId)
+        .eq('id', proposalId)
         .single();
-      // tax_rate is stored as a decimal (e.g. 0.0935); display and compute as percentage here
-      setTaxRate((contact?.tax_rate ?? 0) * 100);
+      if (taxError) throw taxError;
+      const approvedRate = approvedProposal?.tax_rate;
+      const fallback = approvedRate == null && profile?.organization_id
+        ? await getDealerTaxFallback(profile.organization_id) : null;
+      const rate = approvedRate ?? fallback?.rate;
+      setResolvedTax(rate == null ? null : { rate, fallback: !!fallback });
 
       const { data: changeOrders } = await supabase
         .from('change_orders')
@@ -366,6 +373,8 @@ export default function CreateProgressInvoiceModal({
   async function doSubmit() {
     setSubmitting(true);
     try {
+      if (!await confirmCustomerInformation(contactId, resolvedTax ?? {})) return;
+      if (resolvedTax == null) throw new Error(missingDealerTaxRate);
       const changeOrderLines = allocateChangeOrderLines();
       const lineItemsToInsert = lineItems
         .filter(item => item.description.trim() && item.quantity * item.unit_price > 0)

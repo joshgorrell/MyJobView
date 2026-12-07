@@ -7,13 +7,18 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const directory=await mkdtemp(join(tmpdir(),'billing-'));
 const fixture=`import React from 'react';window.saved=[];
-const contact={contact_name:'Customer',first_name:'Customer',last_name:'Test',tax_rate:0.1,default_payment_terms:'net_30',state:'KS'};
+const contact={contact_name:'Customer',first_name:'Customer',last_name:'Test',default_payment_terms:'net_30'};
 const orders=['a','b'].map((id,i)=>({id,work_order_number:'WO-'+id,title:'Service',type:'service',status:'completed',contact_id:'customer',is_billable:true,work_order_group_id:'group',contacts:contact}));
 let parts=['part-a','part-b'].map(id=>({id,work_order_id:id==='part-a'?'a':'b',part_name:'Catalog part',quantity:1,unit_price:100,unit_cost:20,part_sku:'SKU',product_id:'product',notes:'Internal part note'}));
 export const AddPartsModal=({onSuccess})=><button onClick={()=>{parts.push({...parts[0],id:'part-c'});onSuccess();}}>Add catalog item</button>;
 export const TaxRulesBadge=()=>null;
-// ZIP completion is tested separately; this billing fixture has a verified customer ZIP.
-export const requireCustomerZip=async()=> '66604';
+// Customer information prompting is covered separately.
+export const confirmCustomerInformation=async()=> true;
+export const missingCustomerAddress=()=> ['address'];
+export const useDealerTaxFallback=()=>({rate:0.0935,address:{street:'1 Dealer St',city:'Topeka',state:'KS',zip:'66603'}});
+export const missingDealerTaxRate='Rate unavailable';
+export const lookupTaxRateByZip=async()=>null;
+export const useAuth=()=>({profile:{organization_id:'org'}});
 export const computeInvoiceTax=({lineItems})=>({subtotal:lineItems.reduce((s,l)=>s+l.amount,0),taxAmount:0,total:lineItems.reduce((s,l)=>s+l.amount,0)});
 export const verifyInvoiceTax=async(invoiceId)=>{window.saved.push({name:'verifyInvoiceTax',invoiceId});};
 export const supabase={rpc:async(name,args)=>{window.saved.push({name,args});return{data:'invoice',error:null};},from(table){let selection='';let eqs={};const q={select:s=>{selection=s;return q;},eq:(key,value)=>{eqs[key]=value;return q;},neq:()=>q,in:()=>q,order:()=>q,limit:()=>q,maybeSingle:async()=>({data:table==='company_settings'?{default_labor_rate:100,portal_invoices_enabled:true}:null,error:null}),single:async()=>({data:null,error:null}),then:resolve=>Promise.resolve({data:table==='work_orders'?(eqs.id?orders.filter(w=>w.id===eqs.id):orders):table==='service_billing_queue'?[{work_order_id:'a',status:'ready_for_billing'},{work_order_id:'b',status:'ready_for_billing'}]:table==='service_parts_used'?parts:table==='time_entries'?[{id:'t1',technician_id:'tech1',work_order_id:'a',total_hours:2,clock_out:'2026-10-05',status:'draft',profiles:{first_name:'Tech',last_name:'One'}},{id:'t2',technician_id:'tech2',work_order_id:'b',total_hours:2.13,clock_out:'2026-10-05',status:'submitted',profiles:{first_name:'Tech',last_name:'Two'}}]:table==='job_completions'?[{tech_notes:'Internal visit notes'}]:[],error:null}).then(resolve)};return q;}};`;
@@ -21,7 +26,7 @@ const source=`import React from 'react';import{createRoot}from'react-dom/client'
 let browser;
 const server=createServer(async(req,res)=>{const name=req.url.includes('app.js')?'app.js':req.url.includes('style.css')?'style.css':'index.html';res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,name)));});
 try {
- await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(directory,'app.js'),plugins:[{name:'fixtures',setup(b){b.onResolve({filter:/lib\/supabase$|lib\/customerZip$|lib\/taxCalculations$|Production\/AddPartsModal$|Shared\/TaxRulesBadge$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture,loader:'tsx',resolveDir:process.cwd()}));}}]});
+ await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(directory,'app.js'),plugins:[{name:'fixtures',setup(b){b.onResolve({filter:/lib\/supabase$|lib\/dealerTax$|contexts\/AuthContext$|lib\/customerZip$|lib\/taxCalculations$|Production\/AddPartsModal$|Shared\/TaxRulesBadge$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture,loader:'tsx',resolveDir:process.cwd()}));}}]});
  const css=(await readdir('dist/assets')).find(p=>p.startsWith('index-')&&p.endsWith('.css'));await writeFile(join(directory,'style.css'),await readFile('dist/assets/'+css));await writeFile(join(directory,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"><div id="root"></div><script src="app.js"></script>');
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined,args:['--no-sandbox']});
  for(const width of [390,1280]) {
@@ -37,6 +42,9 @@ try {
   assert.equal(draft.name,'save_work_order_invoice');
   assert.deepEqual(draft.args.p_work_order_ids,['a','b']);
   assert.equal(draft.args.p_publish,false);
+  assert.equal(draft.args.p_header.tax_rate,0.0935);
+  assert.equal(draft.args.p_header.jobsite_zip,'66603');
+  assert.equal(draft.args.p_header.billing_zip,null);
   assert.equal(draft.args.p_lines.find(l=>l.item_type==='labor').quantity,4.5);
   const parts=draft.args.p_lines.filter(l=>l.source_part_id);
   assert.deepEqual(parts.map(l=>l.source_part_id),['part-a','part-b','part-c']);

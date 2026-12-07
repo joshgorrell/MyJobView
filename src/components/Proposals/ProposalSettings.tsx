@@ -9,6 +9,7 @@ import DepositConfiguration, { BillingPhase } from './DepositConfiguration';
 import ProgressBillingManager from './ProgressBillingManager';
 import CreateProgressInvoiceModal from './CreateProgressInvoiceModal';
 import { InvoiceDetailModal } from '../Invoices/InvoiceDetailModal';
+import { getDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax';
 import { getTaxApplicability, getApplicableTaxRate, calculateTaxJarTax, TaxEnvironment, TaxProjectType, TaxJarTaxResult } from '../../lib/taxCalculations';
 import EditCustomerModal from './EditCustomerModal';
 import { checkProposalReadiness, markSectionReviewed, type ValidationSection } from '../../lib/proposalValidation';
@@ -761,7 +762,11 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
       }
 
       // Get the applicable tax rate based on contact and zip code
-      const newTaxRate = await getApplicableTaxRate(contactId, zipCode);
+      const organizationId = profile?.organization_id;
+      if (!organizationId) return;
+      const newTaxRate = await getApplicableTaxRate(contactId, organizationId, zipCode)
+        ?? (await getDealerTaxFallback(organizationId))?.rate;
+      if (newTaxRate == null) throw new Error(missingDealerTaxRate);
 
       console.log('Updating tax rate to:', newTaxRate);
 

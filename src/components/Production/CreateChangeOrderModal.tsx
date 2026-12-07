@@ -1,3 +1,4 @@
+import { useDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax';
 import { notify } from '../../lib/feedback';
 import { accessoryPricing } from '../../lib/accessoryPricing';
 import React, { useState, useEffect } from 'react';
@@ -122,7 +123,9 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
   // Tax configuration
   const [taxEnvironment, setTaxEnvironment] = useState('residential');
   const [taxProjectType, setTaxProjectType] = useState('general_installation_repair');
-  const [taxRate, setTaxRate] = useState(0.0935);
+  const [storedTaxRate, setTaxRate] = useState<number | null>(null);
+  const dealerFallback = useDealerTaxFallback(profile?.organization_id, storedTaxRate == null && isOpen);
+  const taxRate = storedTaxRate ?? dealerFallback?.rate ?? null;
   const [isTaxExempt, setIsTaxExempt] = useState(false);
 
   // Modifiers
@@ -282,7 +285,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
       if (data.proposal) {
         setTaxEnvironment(data.proposal.tax_environment || 'residential');
         setTaxProjectType(data.proposal.tax_project_type || 'general_installation_repair');
-        setTaxRate(Number(data.proposal.tax_rate) || Number(data.proposal.contact?.tax_rate) || 0.0935);
+        setTaxRate(data.proposal.tax_rate ?? data.proposal.contact?.tax_rate ?? null);
         setIsTaxExempt(data.proposal.contact?.is_tax_exempt || false);
 
         const settings = data.proposal.proposal_settings?.[0] || {};
@@ -353,7 +356,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
       lineItems: [{ partsAmount: parts, laborAmount: labor }],
       environment: taxEnvironment as TaxEnvironment,
       projectType: taxProjectType as TaxProjectType,
-      taxRate,
+      taxRate: taxRate ?? 0,
       isTaxExempt,
       netModifierPct: baseSubtotal > 0
         ? ((runningTotal - baseSubtotal) / baseSubtotal) * 100
@@ -618,7 +621,8 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
       const projectId = soData.project_id || null;
 
       // Recalculate totals inline to avoid stale state
-      const effectiveTaxRate = Number(taxRate) || 0.0935;
+      const effectiveTaxRate = taxRate ?? (isTaxExempt ? 0 : null);
+      if (effectiveTaxRate == null) throw new Error(missingDealerTaxRate);
       let calcParts = 0;
       let calcLabor = 0;
       lineItems.forEach(item => {
@@ -1098,7 +1102,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                       </div>
                       <div>
                         <span className="text-gray-600">Tax Rate:</span>
-                        <span className="ml-2 font-medium">{(taxRate * 100).toFixed(2)}%</span>
+                        <span className="ml-2 font-medium">{taxRate == null ? 'Rate unavailable' : `${(taxRate * 100).toFixed(2)}%`}</span>
                       </div>
                       <div>
                         <span className="text-gray-600">Tax Exempt:</span>
@@ -1764,7 +1768,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                 )}
                 {(partsTax > 0 || laborTax > 0) && (
                   <div className="flex justify-between text-sm text-gray-300">
-                    <span>Tax ({(taxRate * 100).toFixed(2)}%)</span>
+                    <span>Tax ({taxRate == null ? 'Rate unavailable' : `${(taxRate * 100).toFixed(2)}%`})</span>
                     <span>+${taxAmount.toFixed(2)}</span>
                   </div>
                 )}
