@@ -33,6 +33,8 @@ const useFixtureFlow=(filters)=>{
 };
 const useHistory = location.pathname === '/flow-history';
 export const useFlow = useHistory ? useLiveFlow : useFixtureFlow;
+const readIds=new Set();
+window.addHistoryEvent=()=>{historyEvents.unshift({...historyEvents[0],id:126,source_id:'history-126',summary:'History event 126'});window.dispatchEvent(new Event('flow-views-changed'));};
 const historyEvents = Array.from({length:125},(_,index)=>({
   id:125-index,source_table:'flow_updates',source_id:'history-'+(125-index),
   category:'update',summary:'History event '+(125-index),created_at:'2026-10-18T09:00:00Z',viewed:false,
@@ -44,10 +46,10 @@ export const supabase={async rpc(name,args){
     window.failOlder=false;
     return {data:null,error:{message:'History unavailable'}};
   }
-  return {data:historyEvents.filter(event=>args.p_before==null||event.id<args.p_before).slice(0,args.p_limit),error:null};
-},removeChannel(){},channel:name=>({on(type,filter,callback){if(name==='service-requests-queue')window.refreshQueue=callback;return this},subscribe(){return this},unsubscribe(){}}),from(table){const filters=[];let exclude=false;const result=()=>{window.queries.push({table,filters});let data=table==='service_requests'?requests:[];for(const [key,value]of filters)data=data.filter(r=>r[key]===value);if(exclude)data=data.filter(r=>!['closed','cancelled'].includes(r.status));if(table==='service_requests'&&filters.some(([key,value])=>key==='priority'&&value==='emergency')){
+  return {data:historyEvents.filter(event=>(args.p_before==null||event.id<args.p_before)&&(!args.p_filters?.new_only||!readIds.has(event.id))&&(!args.p_filters?.viewed_only||readIds.has(event.id))).slice(0,args.p_limit).map(event=>({...event,viewed:readIds.has(event.id)})),error:null};
+},removeChannel(){},channel:name=>({on(type,filter,callback){if(name==='service-requests-queue')window.refreshQueue=callback;return this},subscribe(){return this},unsubscribe(){}}),from(table){const filters=[];let exclude=false;const result=()=>{window.queries.push({table,filters});let data=table==='service_requests'?requests:table==='flow_event_views'?[...readIds].map(event_id=>({event_id,user_id:profile.id})):[];for(const [key,value]of filters)data=data.filter(r=>r[key]===value);if(exclude)data=data.filter(r=>!['closed','cancelled'].includes(r.status));if(table==='service_requests'&&filters.some(([key,value])=>key==='priority'&&value==='emergency')){
   return new Promise(resolve=>{window.releaseStaleQueueLoad=()=>resolve({data:null,error:{message:'Stale emergency load failed'}});});
-}return Promise.resolve({data,error:table==='service_requests'&&window.failReads?{message:'Unavailable'}:null});};const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>result().then(a,b);if(key==='maybeSingle')return()=>result().then(({data,error})=>({data:data[0]||null,error}));if(key==='eq')return(k,v)=>{filters.push([k,v]);return q};if(key==='not')return()=>{exclude=true;return q};if(['insert','update','delete'].includes(key))return value=>{window.writes.push({table,value});return q};return()=>q}});return q}};`;
+}return Promise.resolve({data,error:table==='service_requests'&&window.failReads?{message:'Unavailable'}:null});};const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>result().then(a,b);if(key==='maybeSingle')return()=>result().then(({data,error})=>({data:data[0]||null,error}));if(key==='eq')return(k,v)=>{filters.push([k,v]);return q};if(key==='not')return()=>{exclude=true;return q};if(key==='upsert'&&table==='flow_event_views')return values=>{for(const value of values){if(value.user_id===profile.id)readIds.add(value.event_id);}return q};if(['insert','update','delete'].includes(key))return value=>{window.writes.push({table,value});return q};return()=>q}});return q}};`;
 const entry=`import React from'react';import{createRoot}from'react-dom/client';import Flow from'./src/components/Flow/Flow';import{ServiceRequestConsole}from'./src/components/Dispatch/ServiceRequestConsole';const params=new URLSearchParams(location.search);document.documentElement.dataset.theme=params.get('theme')||sessionStorage.getItem('fixtureTheme')||'dark';sessionStorage.setItem('fixtureTheme',document.documentElement.dataset.theme);createRoot(document.getElementById('root')).render(<main className="p-3">{location.pathname==='/service-requests'||params.get('tab')==='service_requests'?<ServiceRequestConsole/>:<Flow/>}</main>);`;
 let browser;
 const server=createServer(async(req,res)=>{const name=req.url.startsWith('/app.js')?'app.js':req.url.startsWith('/style.css')?'style.css':'index.html';res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,name)));});
@@ -151,6 +153,16 @@ try{
  assert.equal(await rows.count(),125,'Retry appends the final history page');
  assert.equal(await page.getByRole('alert').filter({hasText:'Older activity could not load'}).count(),0);
  assert.deepEqual(await page.evaluate(()=>window.historyCalls),[null,76,26,26]);
+ await page.getByRole('button',{name:'Mark all Flow activity viewed',exact:true}).click();
+ await page.getByText('You’re all caught up!',{exact:true}).waitFor();
+ assert.equal(await rows.count(),0);
+ await page.getByRole('group',{name:'Viewed status'}).getByRole('button',{name:'Viewed',exact:true}).click();
+ await rows.first().waitFor();
+ await page.getByRole('group',{name:'Viewed status'}).getByRole('button',{name:'Unviewed',exact:true}).click();
+ await page.getByText('You’re all caught up!',{exact:true}).waitFor();
+ await page.evaluate(()=>window.addHistoryEvent());
+ await rows.filter({hasText:'History event 126'}).waitFor();
+ assert.equal(await rows.count(),1,'New activity automatically appears after clearing the inbox');
  await page.goto(url+'/?tab=service_requests&serviceRequestId='+second);await page.getByTestId(`service-request-${second}`).getByRole('button',{name:'Collapse request',exact:true}).waitFor();
  await page.goto(url+'/service-requests?serviceRequestId='+closed);await page.getByTestId(`service-request-${closed}`).getByRole('button',{name:'Collapse request',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Schedule Work Order',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Mark Contacted',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Cancel',exact:true}).count(),0);assert.deepEqual(await page.evaluate(()=>window.writes),[]);
  await page.goto(url+'/service-requests?serviceRequestId='+missing);await page.getByRole('alert').filter({hasText:'Service request not found or you do not have access.'}).waitFor();assert.equal(await page.locator('[data-testid^=service-request-]').count(),0);
