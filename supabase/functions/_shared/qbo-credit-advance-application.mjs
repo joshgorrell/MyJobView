@@ -16,7 +16,7 @@ function linesByInvoice(lines) {
   return result;
 }
 
-export function buildQboAdvanceApplication({payment, mapping, invoice, amountCents}) {
+export function buildQboAdvanceApplication({payment, mapping, invoice, amountCents, reversal = false}) {
   const receiptCents = Number(mapping.receiptCents);
   const remaining = cents(payment?.UnappliedAmt);
   if (!id(mapping.paymentId) || !id(mapping.customerId) || !id(invoice?.Id)
@@ -26,7 +26,8 @@ export function buildQboAdvanceApplication({payment, mapping, invoice, amountCen
       || String(payment?.Id) !== mapping.paymentId || !id(payment.SyncToken)
       || String(payment.CustomerRef?.value) !== mapping.customerId
       || payment.PrivateNote !== 'MJV credit ' + mapping.entryId
-      || cents(payment.TotalAmt) !== receiptCents || !(remaining >= amountCents)) {
+      || cents(payment.TotalAmt) !== receiptCents || !Number.isSafeInteger(remaining) || remaining < 0
+      || (!reversal && remaining < amountCents)) {
     throw Error('Advance payment mapping or balance mismatch');
   }
   const existing = linesByInvoice(payment.Line ?? []);
@@ -34,7 +35,11 @@ export function buildQboAdvanceApplication({payment, mapping, invoice, amountCen
     throw Error('Advance payment allocation does not balance');
   }
   const target = String(invoice.Id);
-  existing.set(target, (existing.get(target) ?? 0) + amountCents);
+  const delta = reversal ? -amountCents : amountCents;
+  const next = (existing.get(target) ?? 0) + delta;
+  if (next < 0) throw Error('Advance invoice link was changed');
+  if (next === 0) existing.delete(target);
+  else existing.set(target, next);
   return {
     payload: {
       Id: mapping.paymentId,
@@ -45,7 +50,7 @@ export function buildQboAdvanceApplication({payment, mapping, invoice, amountCen
         LinkedTxn: [{TxnId: invoiceId, TxnType: 'Invoice'}],
       })),
     },
-    remaining: remaining - amountCents,
+    remaining: remaining - delta,
     receiptCents,
     customerId: mapping.customerId,
     note: payment.PrivateNote,

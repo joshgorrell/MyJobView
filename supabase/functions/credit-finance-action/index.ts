@@ -1,3 +1,4 @@
+import {requestStripeAdvanceRefund} from '../_shared/stripe-credit-reversal.mjs';
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {mjvPaySandboxConfigured} from '../_shared/mjv-pay-direct.mjs';
 Deno.serve(async req=>{
@@ -16,7 +17,22 @@ Deno.serve(async req=>{
  const {data:p}=await db.from('profiles').select('id,organization_id,role,is_active').eq('id',user.id).single();
  if(!p?.is_active||!['admin','finance'].includes(p.role))return reply(403,{error:'Finance access required'});
  const b=await req.json();
- if(!['issue','receive','apply','reverse'].includes(b.action)||!/^[0-9a-f-]{36}$/i.test(b.id??''))return reply(400,{error:'Invalid action'});
+ if(!['issue','receive','apply','reverse','refund'].includes(b.action)||!/^[0-9a-f-]{36}$/i.test(b.id??''))return reply(400,{error:'Invalid action'});
+ if(b.action==='refund'){
+   const {data:reservation,error}=await db.rpc('reserve_sandbox_credit_refund',{
+     p_org:p.organization_id,p_memo:b.id,p_actor:p.id,p_request:b.request??null,p_cents:b.cents??null});
+   if(error)throw error;
+   if(reservation.state!=='reserved')return reply(200,{status:reservation.state});
+   const evidence=await requestStripeAdvanceRefund({receipt:reservation.receipt,request:b.request,amount:b.cents,
+     secret:env('MJV_PAY_STRIPE_SANDBOX_SECRET')});
+   if(!evidence)return reply(200,{status:'pending'});
+   const {data:reversalId,error:reconcileError}=await db.rpc('reconcile_sandbox_requested_credit_refund',evidence);
+   if(reconcileError)throw reconcileError;
+   const {data:reversal,error:readError}=await db.from('customer_credit_provider_reversals')
+     .select('ledger_entry_id').eq('organization_id',p.organization_id).eq('id',reversalId).single();
+   if(readError)throw readError;
+   return reply(200,{status:reversal?.ledger_entry_id?'confirmed':'review_required'});
+ }
  const {data,error:rpcError}=await db.rpc('sandbox_credit_finance_action',{p_org:p.organization_id,p_actor:p.id,p_action:b.action,p_id:b.id,p_revision:b.revision??null,p_method:b.method??null,p_date:b.date??null,p_reference:b.reference??null,p_cents:b.cents??null,p_request:b.request??null});
  if(rpcError)return reply(409,{error:'Finance action rejected'});
  return reply(200,{entryId:data});

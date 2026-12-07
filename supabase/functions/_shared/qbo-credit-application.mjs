@@ -6,9 +6,9 @@ const link = (amount, id, type) => ({
   LinkedTxn: [{TxnId: String(id), TxnType: type}],
 });
 
-export function buildQboCreditApplication({applicationId, amountCents, customerId, invoice, credits}) {
+export function buildQboCreditApplication({applicationId, amountCents, customerId, invoice, credits, reversal = false}) {
   if (!validAmount(amountCents) || !validId(customerId) || !validId(invoice?.Id)
-      || String(invoice.CustomerRef?.value) !== customerId || !(cents(invoice.Balance) >= amountCents)
+      || String(invoice.CustomerRef?.value) !== customerId || (!reversal && !(cents(invoice.Balance) >= amountCents))
       || !credits.length) {
     throw Error('Credit application mapping or balance mismatch');
   }
@@ -17,7 +17,7 @@ export function buildQboCreditApplication({applicationId, amountCents, customerI
   const creditLines = credits.map(({credit, amountCents: amount}) => {
     const id = String(credit?.Id);
     if (!validAmount(amount) || !validId(id) || seen.has(id)
-        || String(credit.CustomerRef?.value) !== customerId || !(cents(credit.Balance) >= amount)) {
+        || String(credit.CustomerRef?.value) !== customerId || (!reversal && !(cents(credit.Balance) >= amount))) {
       throw Error('Credit application mapping or balance mismatch');
     }
     seen.add(id);
@@ -48,4 +48,20 @@ export function verifyQboCreditApplication(remote, payload) {
     if (matches.length !== 1) throw Error('Credit application links mismatch');
   }
   return String(remote.Id);
+}
+
+export function buildQboMemoApplicationReversal(payment, expected, paymentId) {
+  if (verifyQboCreditApplication(payment, expected) !== paymentId || !validId(payment.SyncToken)) {
+    throw Error('Credit Memo application changed in QuickBooks');
+  }
+  return {Id: paymentId, SyncToken: String(payment.SyncToken), sparse: true, Line: []};
+}
+
+export function verifyQboMemoApplicationReversal(payment, update, expected) {
+  if (String(payment?.Id) !== update.Id || !validId(payment.SyncToken)
+      || String(payment.SyncToken) === update.SyncToken
+      || payment.PrivateNote !== expected.PrivateNote || String(payment.CustomerRef?.value) !== expected.CustomerRef.value
+      || cents(payment.TotalAmt) !== 0 || cents(payment.UnappliedAmt ?? 0) !== 0 || (payment.Line ?? []).length !== 0) {
+    throw Error('QuickBooks credit reversal evidence mismatch');
+  }
 }

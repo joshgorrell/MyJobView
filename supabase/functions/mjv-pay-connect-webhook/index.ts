@@ -47,7 +47,7 @@ Deno.serve(async (request: Request) => {
       if(obj.status!==(kind==='refund'?'succeeded':'lost'))return reply(204);
       try{
         const args=await verifyAdvanceReversal({receipt,kind,reference:obj.id,secret,fetcher:connectAccountFetch(event.account)});
-        const {error}=await db.rpc('reconcile_sandbox_credit_reversal',args);
+        const {error}=await db.rpc(args.p_request?'reconcile_sandbox_requested_credit_refund':'reconcile_sandbox_credit_reversal',args);
         if(error)throw error;
         return reply(204);
       }catch{return reply(503);}
