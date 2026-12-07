@@ -1,4 +1,5 @@
 export function creditMemoDocument(memo: {
+ status?: string;
  memo_number?: number;
  memo_date: string;
  kind: string;
