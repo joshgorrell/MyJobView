@@ -308,14 +308,18 @@ test('invoice refund reservation, Stripe replay and QuickBooks export share one 
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT nullif(current_setting('test.uid',true),'')::uuid $$;
     CREATE TABLE profiles(id uuid PRIMARY KEY, organization_id uuid, role text, is_active boolean);
     CREATE TABLE invoices(id uuid PRIMARY KEY, organization_id uuid, total numeric, amount_paid numeric, amount_due numeric,
-      status text, security_billing_cycle_id uuid, updated_at timestamptz);
+      status text, security_billing_cycle_id uuid, updated_at timestamptz, contact_id uuid, qbo_invoice_id text);
+    CREATE TABLE contacts(id uuid PRIMARY KEY, organization_id uuid, qbo_customer_id text);
+    CREATE TABLE quickbooks_settings(organization_id uuid, realm_id text, is_connected boolean, environment text);
     CREATE TABLE payments(id uuid PRIMARY KEY, organization_id uuid, invoice_id uuid, amount numeric, convenience_fee_amount numeric,
-      payment_method text, payment_processor text, provider_environment text, provider_merchant_account_id text, stripe_payment_intent_id text, qbo_payment_id text);
+      payment_method text, payment_processor text, provider_environment text, provider_merchant_account_id text, stripe_payment_intent_id text, qbo_payment_id text, payment_date date);
     CREATE TABLE mjv_pay_connect_accounts(organization_id uuid, environment text, stripe_account_id text);
     CREATE TABLE invoice_checkout_attempts(organization_id uuid, invoice_id uuid, connect_direct boolean, state text, merchant_account_id text, payment_intent_id text);
     CREATE TABLE stripe_recurring_attempts(organization_id uuid, invoice_id uuid, connect_direct boolean, settled_payment_id uuid, merchant_account_id text, payment_intent_id text);
-    INSERT INTO invoices VALUES ('${invoice}','${org}',100,100,0,'paid',null,now());
-    INSERT INTO payments VALUES ('${payment}','${org}','${invoice}',100,0,'credit_card','stripe','sandbox','${account}','pi_invoice',null);
+    INSERT INTO invoices VALUES ('${invoice}','${org}',100,100,0,'paid',null,now(),'${contact}','20');
+    INSERT INTO contacts VALUES ('${contact}','${org}','21');
+    INSERT INTO quickbooks_settings VALUES ('${org}','900',true,'sandbox');
+    INSERT INTO payments VALUES ('${payment}','${org}','${invoice}',100,0,'credit_card','stripe','sandbox','${account}','pi_invoice',null,'2026-12-07');
     INSERT INTO profiles VALUES ('${actor}','${org}','finance',true),('${contact}','${org}','manager',true);
     INSERT INTO mjv_pay_connect_accounts VALUES ('${org}','sandbox','${account}');
     INSERT INTO invoice_checkout_attempts VALUES ('${org}','${invoice}',true,'verified','${account}','pi_invoice');
@@ -324,7 +328,7 @@ test('invoice refund reservation, Stripe replay and QuickBooks export share one 
     '20261203210000_sandbox_refund_balance.sql','20261203213000_durable_sandbox_refund_posting.sql',
     '20261203220000_atomic_sandbox_refund_webhook.sql','20261203223000_stripe_ach_return_evidence.sql',
     '20261203230000_sandbox_ach_return_posting.sql','20261206185500_mjv_pay_qbo_binding.sql','20261206190000_mjv_pay_qbo_export_reservation.sql',
-    '20261206225000_mjv_pay_invoice_refunds.sql']){
+    '20261206225000_mjv_pay_invoice_refunds.sql','20261206191000_mjv_pay_qbo_export_batch.sql','20261206192000_mjv_pay_qbo_scheduled_candidates.sql','20261206228000_mjv_pay_qbo_export_recovery.sql']){
       await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
    }
    const reserve=(id=request,cents=2500,user=actor)=>db.query('SELECT reserve_mjv_pay_invoice_refund($1,$2,$3,$4,$5,$6) AS result',[org,invoice,payment,user,id,cents]);
@@ -355,6 +359,38 @@ test('invoice refund reservation, Stripe replay and QuickBooks export share one 
    assert.equal(Number((await db.query('SELECT amount FROM payments')).rows[0].amount),100);
    assert.equal(Number((await quote()).rows[0].available_cents),7500);
    await assert.rejects(reserve(next,7501),/Finance review/);
+   const mapped='00000000-0000-0000-0000-000000000024';
+   const pending='00000000-0000-0000-0000-000000000025';
+   const legacy='00000000-0000-0000-0000-000000000026';
+   for(const [id,intent] of [[mapped,'pi_mapped'],[pending,'pi_pending'],[legacy,'pi_legacy']]){
+     await db.query("INSERT INTO payments VALUES ($1,$2,$3,100,0,'credit_card','stripe','sandbox',$4,$5,null,'2026-12-07')",[id,org,invoice,account,intent]);
+   }
+   const candidates=()=>db.query('SELECT * FROM list_sandbox_mjv_pay_qbo_export_candidates($1)',[org]);
+   assert.equal((await candidates()).rows.length,3);
+   await db.exec("UPDATE contacts SET qbo_customer_id=NULL");
+   assert.equal((await candidates()).rows.length,0);
+   await db.exec("UPDATE contacts SET qbo_customer_id='21'");
+   await db.query("INSERT INTO invoice_checkout_attempts VALUES ($1,$2,true,'verified',$3,'pi_pending')",[org,invoice,account]);
+   await db.query('SELECT reserve_mjv_pay_invoice_refund($1,$2,$3,$4,$5,100)',[org,invoice,pending,actor,next]);
+   assert.equal((await candidates()).rows.length,2);
+   const reserveExport=(realm='900')=>db.query('SELECT reserve_sandbox_mjv_pay_qbo_export($1,$2,$3) AS request',[org,mapped,realm]);
+   await assert.rejects(reserveExport('901'),/connection changed/);
+   assert.equal((await reserveExport()).rows[0].request,'mjv-'+mapped);
+   const claim=()=>db.query('SELECT * FROM claim_sandbox_mjv_pay_qbo_recovery_candidates()');
+   assert.deepEqual((await claim()).rows,[]);
+   await db.query('SELECT reserve_sandbox_mjv_pay_qbo_export($1,$2)',[org,legacy]);
+   await db.exec("UPDATE mjv_pay_qbo_exports SET created_at=now()-interval '10 minutes'");
+   await db.exec("UPDATE quickbooks_settings SET realm_id='901'");
+   assert.deepEqual((await claim()).rows,[]);
+   const finish=(realm='900')=>db.query("SELECT finish_sandbox_mjv_pay_qbo_export($1,$2,'51',$3) AS confirmed",[org,mapped,realm]);
+   await assert.rejects(finish(),/connection changed/);
+   await assert.rejects(finish('901'),/another QuickBooks company/);
+   await db.exec("UPDATE quickbooks_settings SET realm_id='900'");
+   assert.deepEqual((await claim()).rows,[{organization_id:org,payment_id:mapped}]);
+   assert.deepEqual((await claim()).rows,[]);
+   assert.equal((await finish()).rows[0].confirmed,true);
+   assert.equal((await finish()).rows[0].confirmed,true);
+   assert.equal((await db.query('SELECT qbo_payment_id FROM payments WHERE id=$1',[mapped])).rows[0].qbo_payment_id,'51');
  }finally{await db.close();}
 });
 

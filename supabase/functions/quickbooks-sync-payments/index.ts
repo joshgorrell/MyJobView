@@ -44,16 +44,22 @@ Deno.serve(async (req: Request) => {
     if (!connection) return jsonResponse({ error: 'QuickBooks not connected' }, 400);
 
     const body = await req.json().catch(() => ({}));
-    if(['export_mjv_pay','export_mjv_pay_batch','mjv_pay_export_status','mjv_pay_export_review','mjv_pay_export_recover'].includes(body.action)){
+    if(['export_mjv_pay','export_mjv_pay_batch','mjv_pay_export_status','mjv_pay_export_review','mjv_pay_export_recover','mjv_pay_export_find'].includes(body.action)){
       if(profile.role!=='admin'||profile.is_active!==true)return jsonResponse({error:'Administrator required'},403);
       if(connection.environment!=='sandbox'||Deno.env.get('MJV_PAY_SANDBOX_QBO_EXPORT_ENABLED')!=='true'||!Deno.env.get('SUPABASE_URL')||Deno.env.get('SUPABASE_URL')!==Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL'))return jsonResponse({error:'Sandbox export disabled'},409);
-      if(body.action==='mjv_pay_export_recover'){
-        return jsonResponse(await recoverMjvPayQboExport(supabase,connection,profile.organization_id,body.localPaymentId,body.qboPaymentId));
+      if(body.action==='mjv_pay_export_recover'||body.action==='mjv_pay_export_find'){
+        const explicit=body.action==='mjv_pay_export_recover';
+        if(explicit&&typeof body.qboPaymentId!=='string')return jsonResponse({error:'QuickBooks payment ID required'},400);
+        return jsonResponse(await recoverMjvPayQboExport(supabase,connection,profile.organization_id,body.localPaymentId,explicit?body.qboPaymentId:undefined));
       }
       if(body.action==='mjv_pay_export_review'){
-        const {data,error}=await supabase.from('mjv_pay_qbo_exports').select('payment_id,state,created_at').eq('organization_id',profile.organization_id).in('state',['reserved','review_required']).order('created_at').limit(20);
+        const {data,error}=await supabase.from('mjv_pay_qbo_exports').select('payment_id,state,created_at,sandbox_realm_id,recovery_checked_at,payments(payment_date,amount,invoice:invoices(invoice_number))').eq('organization_id',profile.organization_id).in('state',['reserved','review_required']).order('created_at').limit(20);
         if(error)throw error;
-        return jsonResponse({items:data??[]});
+        return jsonResponse({items:(data??[]).map(row=>({
+          payment_id:row.payment_id,state:row.state,created_at:row.created_at,
+          can_find:row.sandbox_realm_id===connection.realm_id,checked_at:row.recovery_checked_at,
+          payment_date:row.payments?.payment_date,amount:row.payments?.amount,invoice_number:row.payments?.invoice?.invoice_number,
+        }))});
       }
       if(body.action==='mjv_pay_export_status'){
         const {data,error}=await supabase.rpc('read_sandbox_mjv_pay_qbo_export_status',{p_org:profile.organization_id});

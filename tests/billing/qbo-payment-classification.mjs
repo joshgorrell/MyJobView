@@ -204,3 +204,34 @@ assert.equal(compareBalance({TotalAmt:100,Balance:15},
   {total:100,amount_paid:25,amount_due:15,credit_applied_amount:60}),'matched');
 assert.equal(compareBalance({TotalAmt:100,Balance:15},
   {total:100,amount_paid:85,amount_due:15,credit_applied_amount:60}),'unsupported');
+
+import {findMjvPayAccountingPayment} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const recoverablePayment={...exported.body,Id:'123',UnappliedAmt:0};
+const findPayment=async rows=>findMjvPayAccountingPayment({
+ receipt:exportInput,
+ request:async path=>{
+   assert.equal(decodeURIComponent(path),'query?query=SELECT * FROM Payment WHERE PaymentRefNum = \'pi_test\' MAXRESULTS 2');
+   return {ok:true,data:{QueryResponse:{Payment:rows}}};
+ },
+});
+assert.equal(await findPayment([recoverablePayment]),'123');
+for(const rows of [
+ [],
+ [recoverablePayment,{...recoverablePayment,Id:'456',TotalAmt:95}],
+ [{...recoverablePayment,TxnDate:'2026-12-07'}],
+ [{...recoverablePayment,PaymentRefNum:'pi_other'}],
+ [{...recoverablePayment,CustomerRef:{value:'13'}}],
+ [{...recoverablePayment,Line:[line(100,'other')]}],
+ [{...recoverablePayment,UnappliedAmt:5}],
+ [{...recoverablePayment,ProcessPayment:true}],
+]) assert.equal(await findPayment(rows),null);
+await assert.rejects(findMjvPayAccountingPayment({
+ receipt:{...exportInput,intent:"pi_bad'"},
+ request:async()=>{throw Error('Invalid reference must never hit the provider');},
+}),/Invalid receipt reference/);
+const pinnedCalls=[];
+await executeMjvPayQboExport({...executionInput,realm:'900',db:{rpc:async(name,args)=>{
+ pinnedCalls.push({name,args});
+ return {data:name.startsWith('reserve')?exported.requestId:true};
+}}});
+assert.deepEqual(pinnedCalls.map(call=>call.args.p_realm),['900','900']);

@@ -184,10 +184,40 @@ export function buildMjvPayQboExport(input:{paymentId:string;intent:string;envir
  return {requestId:'mjv-'+input.paymentId,body:{CustomerRef:{value:input.customerId},TxnDate:input.date,PaymentRefNum:input.intent,TotalAmt:principal,Line:[{Amount:principal,LinkedTxn:[{TxnId:input.invoiceId,TxnType:'Invoice'}]}]}};
 }
 
-export async function executeMjvPayQboExport(input:{organizationId:string;receipt:Parameters<typeof buildMjvPayQboExport>[0];db:any;request:(path:string,body:unknown)=>Promise<{ok:boolean;data?:any}>;sandbox:boolean}):Promise<'confirmed'|'review_required'|'already_reserved'>{
+type MjvPayExportReceipt = Parameters<typeof buildMjvPayQboExport>[0];
+type MjvPayAccountingPayment = Payment & {
+ Id?:unknown; PaymentRefNum?:unknown; CustomerRef?:{value?:unknown}; TxnDate?:unknown; ProcessPayment?:unknown;
+};
+
+export function matchMjvPayAccountingPayment(remote:MjvPayAccountingPayment|null|undefined,receipt:MjvPayExportReceipt):string|null {
+ if(!remote||typeof remote.Id!=='string'||!/^\d+$/.test(remote.Id)
+   ||remote.PaymentRefNum!==receipt.intent||String(remote.CustomerRef?.value)!==receipt.customerId||remote.ProcessPayment===true) return null;
+ const classified=classifyInvoiceOnlyQboPayment(remote);
+ const gross=cents(receipt.amount),fee=cents(receipt.fee);
+ if(gross===null||fee===null||!classified.ok||classified.allocations.length!==1
+   ||classified.allocations[0].invoiceId!==receipt.invoiceId
+   ||classified.allocations[0].principalCents!==gross-fee)return null;
+ return remote.Id;
+}
+
+export async function findMjvPayAccountingPayment(input:{
+ receipt:MjvPayExportReceipt; request:(path:string)=>Promise<{ok:boolean;data?:unknown}>;
+}):Promise<string|null>{
+ const {receipt}=input;
+ if(!/^pi_[A-Za-z0-9]+$/.test(receipt.intent))throw Error('Invalid receipt reference');
+ // Two matching references are ambiguous, even if only one matches the amount.
+ const query="SELECT * FROM Payment WHERE PaymentRefNum = '"+receipt.intent+"' MAXRESULTS 2";
+ const result=await input.request('query?query='+encodeURIComponent(query));
+ const rows=result.ok?readQboPaymentQuery(result.data):null;
+ if(!rows||rows.length!==1||rows[0].TxnDate!==receipt.date)return null;
+ return matchMjvPayAccountingPayment(rows[0],receipt);
+}
+
+export async function executeMjvPayQboExport(input:{organizationId:string;receipt:MjvPayExportReceipt;realm?:string;db:any;request:(path:string,body:unknown)=>Promise<{ok:boolean;data?:any}>;sandbox:boolean}):Promise<'confirmed'|'review_required'|'already_reserved'>{
  if(!input.sandbox)throw Error('Sandbox export disabled');
  const payload=buildMjvPayQboExport(input.receipt);
- const args={p_org:input.organizationId,p_payment:input.receipt.paymentId};
+ if(input.realm!==undefined&&!/^\d+$/.test(input.realm))throw Error('Invalid sandbox company');
+ const args={p_org:input.organizationId,p_payment:input.receipt.paymentId,...(input.realm?{p_realm:input.realm}:{})};
  const reservation=await input.db.rpc('reserve_sandbox_mjv_pay_qbo_export',args);
  if(reservation.error)throw reservation.error;
  if(reservation.data==null)return 'already_reserved';
@@ -196,10 +226,7 @@ export async function executeMjvPayQboExport(input:{organizationId:string;receip
  try{
  const response=await input.request('payment?requestid='+encodeURIComponent(payload.requestId),payload.body);
  const payment=response.data?.Payment;
- if(response.ok&&payment&&typeof payment.Id==='string'&&/^\d+$/.test(payment.Id)&&payment.PaymentRefNum===input.receipt.intent&&payment.CustomerRef?.value===input.receipt.customerId){
- const classified=classifyInvoiceOnlyQboPayment(payment);
- if(classified.ok&&classified.allocations.length===1&&classified.allocations[0].invoiceId===input.receipt.invoiceId&&classified.allocations[0].principalCents===Math.round(payload.body.TotalAmt*100))qboId=payment.Id;
- }
+ if(response.ok)qboId=matchMjvPayAccountingPayment(payment,input.receipt);
  }catch{ /* uncertain external outcome must never be blindly resent */ }
  const finish=await input.db.rpc('finish_sandbox_mjv_pay_qbo_export',{...args,p_qbo_id:qboId});
  if(finish.error)throw finish.error;
