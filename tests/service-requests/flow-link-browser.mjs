@@ -39,8 +39,8 @@ const historyEvents = Array.from({length:125},(_,index)=>({
 }));
 export const supabase={async rpc(name,args){
   if(name!=='get_flow_events')return {data:[],error:null};
-  window.historyCalls.push(args.p_before ?? null);
-  if(args.p_before != null && window.failOlder){
+  if (!args.p_filters?.new_only) window.historyCalls.push(args.p_before ?? null);
+  if(!args.p_filters?.new_only && args.p_before != null && window.failOlder){
     window.failOlder=false;
     return {data:null,error:{message:'History unavailable'}};
   }
@@ -136,6 +136,7 @@ try{
  assert.equal(await page.getByTestId(`service-request-${first}`).count(),1,'Late filter response leaves the latest results intact');
  assert.equal(await page.getByRole('alert').filter({hasText:'Unable to load the service request'}).count(),0);
  await page.goto(url+'/flow-history');
+ await page.getByRole('group',{name:'Viewed status'}).getByRole('button',{name:'All activity',exact:true}).click();
  const rows=page.locator('.flow-row-main');
  const older=page.getByRole('button',{name:'Load older activity',exact:true});
  await older.click();
