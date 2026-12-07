@@ -70,8 +70,8 @@ test('Connect settlement revalidates the charge bundle under the bound account a
   const metadata = { attempt_id: 'attempt', organization_id: org, invoice_id: invoice };
   const responses = {
     '/v1/account': { id: account, charges_enabled: false },
-    '/v1/checkout/sessions/cs_test_fixture': { id: normalized.sessionId, livemode: false, status: 'complete', payment_status: 'paid', amount_total: 1200, currency: 'usd', client_reference_id: invoice, metadata, payment_intent: normalized.intentId },
-    '/v1/payment_intents/pi_fixture': { id: normalized.intentId, livemode: false, status: 'succeeded', amount_received: 1200, currency: 'usd', metadata, latest_charge: 'ch_fixture' },
+    '/v1/checkout/sessions/cs_test_fixture': { id: normalized.sessionId, mode: 'payment', livemode: false, status: 'complete', payment_status: 'paid', amount_total: 1200, currency: 'usd', client_reference_id: invoice, metadata, payment_intent: normalized.intentId },
+    '/v1/payment_intents/pi_fixture': { id: normalized.intentId, livemode: false, status: 'succeeded', amount: 1200, amount_received: 1200, currency: 'usd', metadata, latest_charge: 'ch_fixture' },
     '/v1/charges/ch_fixture': { id: 'ch_fixture', livemode: false, paid: true, refunded: false, amount_refunded: 0, amount: 1200, currency: 'usd', payment_intent: normalized.intentId, disputed: false, captured: true, amount_captured: 1200, payment_method_details: { type: 'card' } },
   };
   let row = null;
@@ -444,7 +444,7 @@ test('portal settlement verifies a paid checkout and posts through the existing 
  const metadata={attempt_id:attempt.id,organization_id:org,invoice_id:invoice};
  const session={id:attempt.session_id,livemode:false,mode:'payment',currency:'usd',amount_total:1200,
    client_reference_id:invoice,metadata,status:'complete',payment_status:'paid',payment_intent:'pi_fixture'};
- const intent={id:'pi_fixture',livemode:false,currency:'usd',status:'succeeded',amount_received:1200,latest_charge:'ch_fixture',metadata};
+ const intent={id:'pi_fixture',livemode:false,currency:'usd',status:'succeeded',amount:1200,amount_received:1200,latest_charge:'ch_fixture',metadata};
  const charge={id:'ch_fixture',payment_intent:intent.id,livemode:false,currency:'usd',amount:1200,amount_captured:1200,
    paid:true,captured:true,disputed:false,refunded:false,amount_refunded:0,payment_method_details:{type:'us_bank_account'}};
  const posts=[];
