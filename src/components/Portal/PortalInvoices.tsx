@@ -1,7 +1,7 @@
 import { clearMjvPayReturn, readMjvPayReturn } from './mjvPayReturn';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
-import { ArrowLeft, CreditCard, CheckCircle, AlertCircle, Clock, RefreshCw, Calendar, Info, XCircle, Phone, Mail, FileText, History, RotateCcw, Printer } from 'lucide-react';
+import { ArrowLeft, CreditCard, CheckCircle, AlertCircle, Clock, RefreshCw, Calendar, Info, XCircle, Phone, Mail, FileText, History, Printer } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { MjvPayRecurring } from './MjvPayRecurring';
