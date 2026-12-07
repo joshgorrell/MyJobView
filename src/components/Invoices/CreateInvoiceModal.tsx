@@ -196,6 +196,9 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [contactSearching, setContactSearching] = useState(false);
+  const contactSearchRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => contactSearchRequest.current?.abort(), []);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showCatalogBrowser, setShowCatalogBrowser] = useState(false);
@@ -329,35 +332,53 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   }
 
   async function searchContacts(query: string) {
-    if (!query.trim()) {
+    contactSearchRequest.current?.abort();
+    const term = query.trim().replace(/\s+/g, ' ');
+    if (!term) {
       setContacts([]);
+      setContactSearching(false);
       return;
     }
+
+    const controller = new AbortController();
+    contactSearchRequest.current = controller;
     setContactSearching(true);
+    const contains = (value: string) => JSON.stringify('%' + value.replace(/[\\%_]/g, '\\$&') + '%');
+    const pattern = contains(term);
+    const filters = ['first_name', 'last_name', 'full_name', 'company_name', 'email']
+      .map(column => column + '.ilike.' + pattern);
+    const nameParts = term.split(' ');
+    if (nameParts.length > 1) {
+      const last = nameParts.pop()!;
+      filters.push('and(first_name.ilike.' + contains(nameParts.join(' ')) + ',last_name.ilike.' + contains(last) + ')');
+    }
+
     try {
-      const terms = query.trim().split(/\s+/);
-      let q = supabase
+      const { data, error } = await supabase
         .from('contacts')
         .select('id, first_name, last_name, full_name, company_name, email, tax_rate, is_tax_exempt, default_payment_terms, street_address, city, state, zip_code')
+        .or(filters.join(','))
         .order('first_name')
-        .limit(50);
+        .limit(50)
+        .abortSignal(controller.signal);
 
-      if (terms.length >= 2) {
-        q = q.or(
-          `first_name.ilike.%${terms[0]}%,last_name.ilike.%${terms[1]}%,` +
-          `first_name.ilike.%${query.trim()}%,last_name.ilike.%${query.trim()}%,company_name.ilike.%${query.trim()}%`
-        );
-      } else {
-        q = q.or(`first_name.ilike.%${query.trim()}%,last_name.ilike.%${query.trim()}%,company_name.ilike.%${query.trim()}%,email.ilike.%${query.trim()}%`);
-      }
-
-      const { data, error } = await q;
+      if (controller.signal.aborted) return;
       if (error) throw error;
-      setContacts(data || []);
+      const normalizedTerm = term.toLowerCase();
+      const rank = (contact: Contact) => {
+        const names = [contact.company_name, contact.full_name, [contact.first_name, contact.last_name].filter(Boolean).join(' ')]
+          .map(name => name?.trim().replace(/\s+/g, ' ').toLowerCase() || '');
+        if (names.includes(normalizedTerm)) return 0;
+        return names.some(name => name.startsWith(normalizedTerm)) ? 1 : 2;
+      };
+      setContacts((data || []).sort((a, b) => rank(a) - rank(b)));
     } catch (error) {
-      console.error('Error searching contacts:', error);
+      if (!controller.signal.aborted) {
+        console.error('Error searching contacts:', error);
+        setContacts([]);
+      }
     } finally {
-      setContactSearching(false);
+      if (!controller.signal.aborted) setContactSearching(false);
     }
   }
 
@@ -927,7 +948,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                       sublabel: c.email || undefined,
                     }));
                     if (selectedContact && !list.find(c => c.id === selectedContact.id)) {
-                      list.unshift({
+                      list.push({
                         id: selectedContact.id,
                         label: getContactDisplayName(selectedContact),
                         sublabel: selectedContact.email || undefined,
