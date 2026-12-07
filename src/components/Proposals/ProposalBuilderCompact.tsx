@@ -1,3 +1,4 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { proposalPresentation, proposalStatusLabel } from '../../lib/proposalPresentation';
 import { ProposalActivityDialog } from './ProposalActivityDialog';
@@ -4638,7 +4639,14 @@ lineTotal: (
               })()}
 
               <div className="flex justify-between pt-2 border-t border-subtle">
-                <span className="text-muted">{previewEnabled ? 'Tax:' : `Tax (${pricing.taxRate}%):`}</span>
+                <SalesTaxLabel
+                  rate={previewEnabled ? undefined : proposal?.tax_rate}
+                  onDetails={() => setShowTaxReport(true)}
+                  onEdit={presentation.locked ? undefined : () => {
+                    setActiveSettingsTab('tax');
+                    setShowSettings(true);
+                  }}
+                />
                 <span className="text-primary font-medium">{displayedTax}</span>
               </div>
               <div className="flex justify-between pt-2 border-t border-subtle">

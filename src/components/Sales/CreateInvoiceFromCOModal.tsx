@@ -1,13 +1,13 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
 import { confirmCustomerInformation } from '../../lib/customerZip';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
-import { X, Check, Save, ShieldAlert, CheckCircle, XCircle } from 'lucide-react';
+import { X, Check, Save } from 'lucide-react';
 import { formatCurrency } from '../../lib/utils';
 import type { SalesOrderFull, ChangeOrderSummary } from './SalesOrderDetail';
-import { getTaxApplicability, getEnvironmentDisplayName, getProjectTypeDisplayName, type TaxEnvironment, type TaxProjectType } from '../../lib/taxCalculations';
 
 interface COLineItem {
   id: string;
@@ -58,8 +58,7 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
   const [dueDate, setDueDate] = useState('');
   const [invoiceNotes, setInvoiceNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [showTaxConfirmation, setShowTaxConfirmation] = useState(false);
-  const [checkingFirstInvoice, setCheckingFirstInvoice] = useState(false);
+
 
   useEffect(() => {
     if (changeOrders.length === 1) {
@@ -128,28 +127,6 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
     return { subtotal, tax, total: subtotal + tax, taxRate };
   }
 
-  async function handleCreateClick() {
-    if (selectedCOs.size === 0) return;
-
-    setCheckingFirstInvoice(true);
-    try {
-      const { count } = await supabase
-        .from('invoices')
-        .select('id', { count: 'exact', head: true })
-        .eq('sales_order_id', order.id);
-
-      if ((count ?? 0) === 0) {
-        setShowTaxConfirmation(true);
-      } else {
-        await handleSubmit();
-      }
-    } catch {
-      await handleSubmit();
-    } finally {
-      setCheckingFirstInvoice(false);
-    }
-  }
-
   async function handleSubmit() {
     if (selectedCOs.size === 0) return;
     setSubmitting(true);
@@ -179,10 +156,10 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
           subtotal: totals.subtotal,
           tax_amount: totals.tax,
           tax_rate: resolvedRate,
-          jobsite_address: order.proposal?.jobsite_address ?? fallback?.address.street,
-          jobsite_city: order.proposal?.jobsite_city ?? fallback?.address.city,
-          jobsite_state: order.proposal?.jobsite_state ?? fallback?.address.state,
-          jobsite_zip: order.proposal?.jobsite_zip ?? fallback?.address.zip,
+          jobsite_address: fallback?.address.street ?? order.proposal?.jobsite_address,
+          jobsite_city: fallback?.address.city ?? order.proposal?.jobsite_city,
+          jobsite_state: fallback?.address.state ?? order.proposal?.jobsite_state,
+          jobsite_zip: fallback?.address.zip ?? order.proposal?.jobsite_zip,
           total: totals.total,
           amount_paid: 0,
           amount_due: totals.total,
@@ -285,14 +262,6 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
 
   const totals = calculateTotals();
   const selected = getSelectedLineItems();
-
-  const taxEnv = (order.proposal?.tax_environment || 'residential') as TaxEnvironment;
-  const taxProjType = (order.proposal?.tax_project_type || 'general_installation_repair') as TaxProjectType;
-  const taxInfo = getTaxApplicability(taxEnv, taxProjType);
-  const customerTaxRate = resolvedRate;
-  const customerTaxRateDisplay = customerTaxRate !== undefined && customerTaxRate !== null
-    ? `${(customerTaxRate * 100).toFixed(4)}%`
-    : 'Rate unavailable';
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 overflow-y-auto">
@@ -427,7 +396,7 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
                   <span className="text-white">{formatCurrency(totals.subtotal)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-gray-400">Tax ({(totals.taxRate * 100).toFixed(2)}%)</span>
+                  <SalesTaxLabel rate={resolvedRate} />
                   <span className="text-white">{formatCurrency(totals.tax)}</span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-gray-700">
@@ -447,102 +416,17 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
             Cancel
           </button>
           <button
-            onClick={handleCreateClick}
-            disabled={submitting || checkingFirstInvoice || selectedCOs.size === 0}
+            onClick={handleSubmit}
+            disabled={submitting || _loadingItems || selectedCOs.size === 0}
             className="flex items-center gap-2 px-5 py-2 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm"
           >
             <Save className="w-4 h-4" />
-            {checkingFirstInvoice ? 'Checking...' : submitting ? 'Creating...' : 'Create Invoice'}
+            {submitting ? 'Creating...' : 'Create Invoice'}
           </button>
         </div>
       </div>
 
-      {/* Tax settings confirmation modal for first invoice */}
-      {showTaxConfirmation && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-60 p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-gray-200">
-            <div className="p-6 border-b border-gray-200">
-              <div className="flex items-center gap-3 mb-2">
-                <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
-                  <ShieldAlert className="w-5 h-5 text-amber-600" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-gray-900">Confirm Tax Settings</h3>
-                  <p className="text-sm text-gray-500">This is the first invoice for this sales order</p>
-                </div>
-              </div>
-            </div>
 
-            <div className="p-6 space-y-4">
-              <p className="text-sm text-gray-700">
-                Once this invoice is created, the tax settings below will be <span className="font-semibold text-gray-900">permanently locked</span> for all future invoices on this sales order. Please verify they are correct before proceeding.
-              </p>
-
-              <div className="bg-gray-50 border border-gray-200 rounded-lg divide-y divide-gray-200">
-                <div className="flex items-center justify-between px-4 py-3">
-                  <span className="text-sm font-medium text-gray-600">Environment</span>
-                  <span className="text-sm font-semibold text-gray-900">{getEnvironmentDisplayName(taxEnv)}</span>
-                </div>
-                <div className="flex items-center justify-between px-4 py-3">
-                  <span className="text-sm font-medium text-gray-600">Project Type</span>
-                  <span className="text-sm font-semibold text-gray-900">{getProjectTypeDisplayName(taxProjType)}</span>
-                </div>
-                <div className="flex items-center justify-between px-4 py-3">
-                  <span className="text-sm font-medium text-gray-600">Customer Tax Rate</span>
-                  <span className="text-sm font-semibold text-gray-900">{customerTaxRateDisplay}</span>
-                </div>
-              </div>
-
-              <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Tax applicability under these settings</p>
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    {taxInfo.partsTaxable
-                      ? <CheckCircle className="w-4 h-4 text-green-600 shrink-0" />
-                      : <XCircle className="w-4 h-4 text-gray-400 shrink-0" />
-                    }
-                    <span className="text-sm text-gray-700">Parts/Materials: <span className="font-medium">{taxInfo.partsTaxable ? 'Taxable' : 'Not Taxable'}</span></span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {taxInfo.laborTaxable
-                      ? <CheckCircle className="w-4 h-4 text-green-600 shrink-0" />
-                      : <XCircle className="w-4 h-4 text-gray-400 shrink-0" />
-                    }
-                    <span className="text-sm text-gray-700">Labor: <span className="font-medium">{taxInfo.laborTaxable ? 'Taxable' : 'Not Taxable'}</span></span>
-                  </div>
-                  <p className="text-xs text-gray-500 italic mt-2">{taxInfo.explanation}</p>
-                </div>
-              </div>
-
-              <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
-                <p className="text-xs text-amber-800">
-                  <span className="font-semibold">Need to change these?</span> Close this modal, go back to the proposal's Tax settings tab before creating an invoice.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between p-5 border-t border-gray-200">
-              <button
-                onClick={() => setShowTaxConfirmation(false)}
-                className="px-4 py-2 text-sm font-medium text-gray-600 hover:text-gray-900 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
-              >
-                Go Back and Edit
-              </button>
-              <button
-                onClick={() => {
-                  setShowTaxConfirmation(false);
-                  handleSubmit();
-                }}
-                disabled={submitting}
-                className="flex items-center gap-2 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
-              >
-                <Check className="w-4 h-4" />
-                {submitting ? 'Creating...' : 'Confirm and Create Invoice'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
