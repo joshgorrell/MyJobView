@@ -47,7 +47,7 @@ export async function inspectSandboxCheckoutSession({attempt,secret,fetcher=fetc
    ||session.amount_total!==attempt.amount_cents||session.client_reference_id!==attempt.invoice_id
    ||session.metadata?.attempt_id!==attempt.id||session.metadata?.organization_id!==attempt.organization_id)throw Error('Checkout session mismatch');
  if(session.status==='open'&&session.payment_status==='unpaid')return 'open';
- if(session.status==='complete')return 'payment_pending';
+ if(session.status==='complete')return session.payment_status==='paid'?'payment_ready':'payment_pending';
  if(session.status!=='expired'||session.payment_status!=='unpaid')throw Error('Checkout requires review');
  if(session.payment_intent===null)return 'expired';
  if(!/^pi_[A-Za-z0-9]+$/.test(session.payment_intent))throw Error('Checkout payment requires review');
@@ -57,4 +57,12 @@ export async function inspectSandboxCheckoutSession({attempt,secret,fetcher=fetc
    ||intent.metadata?.attempt_id!==attempt.id||intent.metadata?.organization_id!==attempt.organization_id
    ||intent.metadata?.invoice_id!==attempt.invoice_id)throw Error('Checkout payment requires review');
  return 'expired';
+}
+
+export async function reconcilePortalSandboxCheckout({attempt,secret,fetcher=fetch,postSettlement}){
+ const state=await inspectSandboxCheckoutSession({attempt,secret,fetcher});
+ if(state!=='payment_ready')return state;
+ const evidence=await retrieveSandboxSettlement({attempt,secret,allowInactive:true,fetcher});
+ await postSettlement(evidence);
+ return 'payment_confirmed';
 }
