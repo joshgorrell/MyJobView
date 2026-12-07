@@ -99,7 +99,11 @@ export function MjvPayCheckout({ invoiceId, invoiceNumber, remainingInvoiceIds, 
       const url = new URL(data.url);
       if (url.origin !== 'https://checkout.stripe.com' || url.username || url.password) throw new Error();
       if (typeof data.attemptId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(data.attemptId)) throw new Error();
-      storeMjvPayReturn({ invoiceId, attemptId: data.attemptId, remainingInvoiceIds });
+      if (!storeMjvPayReturn({ invoiceId, attemptId: data.attemptId, remainingInvoiceIds })) {
+        setError('Enable browser session storage to safely return from Stripe, then refresh the quote.');
+        setQuote(null);
+        return;
+      }
       window.location.assign(url.href);
     } catch {
       if (mounted.current) {
