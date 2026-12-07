@@ -76,12 +76,14 @@ Deno.serve(async (request: Request) => {
           if (error) throw error;
         },
       });
-      if (isStatus || state === 'payment_pending' || state === 'payment_confirmed') return reply(200, { status: state });
+      if (state === 'payment_pending' || state === 'payment_confirmed') return reply(200, { status: state });
+      if (isStatus && state !== 'expired') return reply(200, { status: state });
       if (state === 'expired') {
         const { error: releaseError } = await db.rpc('release_expired_mjv_pay_invoice_session', {
           ...scope, p_attempt: activeSession.id, p_account: activeSession.merchant_account_id, p_session: activeSession.session_id,
         });
         if (releaseError) return reply(409, { error: 'checkout_unavailable' });
+        if (isStatus) return reply(200, { status: 'expired' });
       }
     }
     const { data, error } = await db.rpc('read_mjv_pay_portal_amounts', scope).maybeSingle();
