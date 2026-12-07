@@ -47,7 +47,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const qboCustomers = customersResult.data?.QueryResponse?.Customer || [];
-    const qboInvoices = invoicesResult.data?.QueryResponse?.Invoice || [];
+    const qboInvoices: Array<{ Id: string; TotalAmt?: number; Balance?: number }> =
+      invoicesResult.data?.QueryResponse?.Invoice || [];
     const qboPayments = paymentsResult.data?.QueryResponse?.Payment || [];
 
     const { data: contacts } = await supabase
