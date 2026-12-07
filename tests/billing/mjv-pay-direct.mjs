@@ -328,7 +328,7 @@ test('invoice refund reservation, Stripe replay and QuickBooks export share one 
     '20261203210000_sandbox_refund_balance.sql','20261203213000_durable_sandbox_refund_posting.sql',
     '20261203220000_atomic_sandbox_refund_webhook.sql','20261203223000_stripe_ach_return_evidence.sql',
     '20261203230000_sandbox_ach_return_posting.sql','20261206185500_mjv_pay_qbo_binding.sql','20261206190000_mjv_pay_qbo_export_reservation.sql',
-    '20261206225000_mjv_pay_invoice_refunds.sql','20261206191000_mjv_pay_qbo_export_batch.sql','20261206192000_mjv_pay_qbo_scheduled_candidates.sql','20261206228000_mjv_pay_qbo_export_recovery.sql']){
+    '20261206225000_mjv_pay_invoice_refunds.sql','20261206191000_mjv_pay_qbo_export_batch.sql','20261206192000_mjv_pay_qbo_scheduled_candidates.sql','20261206228000_mjv_pay_qbo_export_recovery.sql','20261206229000_mjv_pay_qbo_inbound_confirmation.sql']){
       await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
    }
    const reserve=(id=request,cents=2500,user=actor)=>db.query('SELECT reserve_mjv_pay_invoice_refund($1,$2,$3,$4,$5,$6) AS result',[org,invoice,payment,user,id,cents]);
@@ -392,9 +392,20 @@ test('invoice refund reservation, Stripe replay and QuickBooks export share one 
    const finish=(realm='900')=>db.query("SELECT finish_sandbox_mjv_pay_qbo_export($1,$2,'51',$3) AS confirmed",[org,mapped,realm]);
    await assert.rejects(finish(),/connection changed/);
    await assert.rejects(finish('901'),/another QuickBooks company/);
+   const inbound=(receipt=mapped,intent='pi_mapped',qbo='51',realm='900',amount=10000)=>db.query(
+     'SELECT confirm_sandbox_mjv_pay_qbo_import($1,$2,$3,$4,$5,$6,$7,$8) AS receipt',
+     [org,receipt,account,intent,qbo,invoice,amount,realm]);
+   await assert.rejects(inbound(),/connection changed/);
+   await assert.rejects(inbound(mapped,'pi_mapped','51','901'),/another QuickBooks company/);
+
    await db.exec("UPDATE quickbooks_settings SET realm_id='900'");
    assert.deepEqual((await claim()).rows,[{organization_id:org,payment_id:mapped}]);
    assert.deepEqual((await claim()).rows,[]);
+   await assert.rejects(inbound(mapped,'pi_mapped','51','900',1),/principal mismatch/);
+   await assert.rejects(inbound(pending,'pi_pending','52'),/accounting review/);
+   assert.equal((await inbound()).rows[0].receipt,mapped);
+   assert.equal((await inbound()).rows[0].receipt,mapped);
+   await assert.rejects(inbound(mapped,'pi_mapped','59'),/already confirmed/);
    assert.equal((await finish()).rows[0].confirmed,true);
    assert.equal((await finish()).rows[0].confirmed,true);
    assert.equal((await db.query('SELECT qbo_payment_id FROM payments WHERE id=$1',[mapped])).rows[0].qbo_payment_id,'51');

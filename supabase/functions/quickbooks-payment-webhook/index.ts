@@ -198,7 +198,7 @@ async function processPaymentEvent(
       .eq('organization_id',connection.organization_id).eq('contact_id',contact.id)
       .eq('qbo_invoice_id',allocation.invoiceId).maybeSingle();
     if(error||!invoice)throw Error('Stripe accounting invoice unavailable');
-    if(!await bindReferencedMjvPayReceipt({payment,invoiceId:invoice.id,amount:allocation.principalCents/100,organizationId:connection.organization_id,db:supabase,sandbox:true}))
+    if(!await bindReferencedMjvPayReceipt({payment,invoiceId:invoice.id,amount:allocation.principalCents/100,organizationId:connection.organization_id,db:supabase,realm:connection.realm_id,sandbox:true}))
       throw Error('Referenced Stripe receipt unavailable');
     await markEventProcessed(supabase,connection.organization_id,eventRowId,'processed','Existing Stripe receipt linked');
     return;

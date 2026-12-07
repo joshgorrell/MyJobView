@@ -195,7 +195,7 @@ async function syncPaymentData(
 
     let linked = 0;
     for (const { invoiceId, qboInvoiceId, amount } of mappedAllocations) {
-        if(await bindReferencedMjvPayReceipt({payment,invoiceId,amount,organizationId,db:supabase,sandbox:connection.environment==='sandbox' && Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')===Deno.env.get('SUPABASE_URL') && !!Deno.env.get('SUPABASE_URL')})){
+        if(await bindReferencedMjvPayReceipt({payment,invoiceId,amount,organizationId,db:supabase,realm:connection.realm_id,sandbox:connection.environment==='sandbox' && Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')===Deno.env.get('SUPABASE_URL') && !!Deno.env.get('SUPABASE_URL')})){
           await reconcileInvoiceBalance(supabase,connection,organizationId,invoiceId,qboInvoiceId);
           linked++;
           continue;
