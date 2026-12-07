@@ -118,7 +118,7 @@ async function syncInvoice(
     const qboId = String(qboInvoice.Id);
     const { data: localInvoice } = await supabase
       .from('invoices')
-      .select('id, total, amount_paid, amount_due, status, qbo_void_pending, credit_applied_amount')
+      .select('id, total, amount_paid, amount_due, status, qbo_void_pending, credit_applied_amount, sandbox_payment_channel')
       .eq('organization_id', organizationId)
       .eq('qbo_invoice_id', qboId)
       .maybeSingle();
@@ -136,6 +136,13 @@ async function syncInvoice(
 
     // QuickBooks balance combines cash and credit. Keep the local ledger as
     // the source of that split for invoices with an active credit application.
+    if (localInvoice.sandbox_payment_channel === 'mjv_pay') {
+      if (Math.round(Number(qboInvoice.TotalAmt)*100) !== Math.round(Number(localInvoice.total)*100)) {
+        throw Error('QuickBooks total differs from the MJVPay invoice');
+      }
+      await upsertEntityMapping(supabase, organizationId, 'invoice', localInvoice.id, qboId, qboInvoice.SyncToken);
+      return { success: true };
+    }
     if (Number(localInvoice.credit_applied_amount) > 0) {
       if (Math.round(Number(qboInvoice.TotalAmt)*100) !== Math.round(Number(localInvoice.total)*100)
         || Math.round(Number(qboInvoice.Balance)*100) !== Math.round(Number(localInvoice.amount_due)*100)) {
@@ -155,6 +162,7 @@ async function syncInvoice(
       .update({ total, amount_paid: amountPaid, amount_due: amountDue, status })
       .eq('id', localInvoice.id)
       .eq('credit_applied_amount', 0)
+      .or('sandbox_payment_channel.is.null,sandbox_payment_channel.eq.quickbooks')
       .eq('organization_id', organizationId);
 
     if (error) throw error;
