@@ -4,9 +4,11 @@ export type MjvPayReturnContext = { invoiceId: string; attemptId: string; remain
 
 export function storeMjvPayReturn(context: MjvPayReturnContext) {
   try {
-    sessionStorage.setItem(contextKey, JSON.stringify(context));
+    const serialized = JSON.stringify(context);
+    sessionStorage.setItem(contextKey, serialized);
+    return sessionStorage.getItem(contextKey) === serialized;
   } catch {
-    // Checkout remains available when browser storage is disabled.
+    return false;
   }
 }
 
