@@ -32,6 +32,7 @@ for (const file of ['CreateSOInvoiceModal', 'CreateInvoiceFromCOModal']) {
 }
 
 const invoiceDetail = await readFile('src/components/Invoices/InvoiceDetailModal.tsx', 'utf8');
+assert.match(invoiceDetail, /verifyAndSubmitInvoice\(invoice\.id, invoice\.sales_order_id \? invoice\.tax_amount : undefined\)/);
 const breakdown = invoiceDetail.slice(invoiceDetail.indexOf('function TaxBreakdownPanel'), invoiceDetail.indexOf('function buildBillingProgressHTML'));
 assert.doesNotMatch(breakdown, /getTaxApplicability|contacts\?\./);
 assert.match(breakdown, /invoice\.tax_amount/);

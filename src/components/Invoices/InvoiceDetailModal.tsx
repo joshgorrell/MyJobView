@@ -843,11 +843,12 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
                 if (links?.[0]) {
                   setEditWorkOrderId(links[0].work_order_id);
                 } else {
-                  await verifyAndSubmitInvoice(invoice.id);
+                  await verifyAndSubmitInvoice(invoice.id, invoice.sales_order_id ? invoice.tax_amount : undefined);
                   await loadInvoice();
                 }
               } catch (error) {
                 notify(error instanceof Error ? error.message : 'Invoice submission failed.', { theme: 'emerald', tone: 'error' });
+                if (invoice.sales_order_id) await loadInvoice();
               } finally {
                 setSubmittingDraft(false);
               }
