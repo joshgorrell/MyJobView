@@ -354,16 +354,36 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
     }
 
     try {
-      const { data, error } = await supabase
+      const prefix = (value: string) => JSON.stringify(value.replace(/[\\%_]/g, '\\$&') + '%');
+      const exact = (value: string) => JSON.stringify(value.replace(/[\\%_]/g, '\\$&'));
+      const nameColumns = ['full_name', 'company_name', 'first_name', 'last_name'];
+      const exactFilters = nameColumns.map(column => column + '.ilike.' + exact(term));
+      const prefixFilters = nameColumns.map(column => column + '.ilike.' + prefix(term));
+      if (nameParts.length && term.includes(' ')) {
+        const parts = term.split(' ');
+        const last = parts.pop()!;
+        exactFilters.push('and(first_name.ilike.' + exact(parts.join(' ')) + ',last_name.ilike.' + exact(last) + ')');
+        prefixFilters.push('and(first_name.ilike.' + exact(parts.join(' ')) + ',last_name.ilike.' + prefix(last) + ')');
+      }
+      const fetchMatches = (matchFilters: string[]) => supabase
         .from('contacts')
         .select('id, first_name, last_name, full_name, company_name, email, tax_rate, is_tax_exempt, default_payment_terms, street_address, city, state, zip_code')
-        .or(filters.join(','))
+        .or(matchFilters.join(','))
         .order('first_name')
+        .order('id')
         .limit(50)
         .abortSignal(controller.signal);
 
+      const results = await Promise.all([
+        fetchMatches(exactFilters),
+        fetchMatches(prefixFilters),
+        fetchMatches(filters),
+      ]);
       if (controller.signal.aborted) return;
-      if (error) throw error;
+      for (const result of results) {
+        if (result.error) throw result.error;
+      }
+      const data = Array.from(new Map(results.flatMap(result => result.data || []).map(contact => [contact.id, contact])).values());
       const normalizedTerm = term.toLowerCase();
       const rank = (contact: Contact) => {
         const names = [contact.company_name, contact.full_name, [contact.first_name, contact.last_name].filter(Boolean).join(' ')]
@@ -371,7 +391,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
         if (names.includes(normalizedTerm)) return 0;
         return names.some(name => name.startsWith(normalizedTerm)) ? 1 : 2;
       };
-      setContacts((data || []).sort((a, b) => rank(a) - rank(b)));
+      setContacts(data.sort((a, b) => rank(a) - rank(b)).slice(0, 50));
     } catch (error) {
       if (!controller.signal.aborted) {
         console.error('Error searching contacts:', error);
