@@ -98,7 +98,9 @@ export function useFlow(filters: FlowFilters) {
           const viewed = new Set((views || []).map(v => v.event_id));
           setEvents(previous => previous.map(e => ({ ...e, viewed: viewed.has(e.id) })));
           if (filterRef.current.new_only && current.every(e => viewed.has(e.id))) {
-            setEvents(previous => [...newest, ...previous.filter(e => !newest.some(n => n.id === e.id)).map(e => ({ ...e, viewed: viewed.has(e.id) }))]);
+            // Retain the expanded row only while the current page is still being read.
+            // Once new unread activity arrives, use its actual page boundary.
+            if (newest.length) setEvents(newest);
             setHasMore(newest.length === PAGE_SIZE); setPending(0);
           }
         }
@@ -143,7 +145,7 @@ export function useFlow(filters: FlowFilters) {
         total += page.length;
         if (page.length < PAGE_SIZE) break;
         const lastId = page[page.length - 1].id;
-        if (lastId === before) throw new Error('Activity pagination did not advance');
+        if (before !== undefined && lastId >= before) throw new Error('Activity pagination did not advance');
         before = lastId;
       }
       if (total) { readRevision.current++; window.dispatchEvent(new Event('flow-views-changed')); }
