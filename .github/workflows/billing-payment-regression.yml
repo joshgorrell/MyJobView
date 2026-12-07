@@ -16,6 +16,7 @@ on:
       - 'supabase/functions/quickbooks-sync-payments/**'
       - 'supabase/functions/quickbooks-payment-webhook/**'
       - 'supabase/functions/quickbooks-webhook/**'
+      - 'supabase/migrations/*qbo_invoice_payment_credit_capacity.sql'
       - 'supabase/functions/quickbooks-sync-invoices/**'
       - 'supabase/functions/_shared/qbo-invoice-push.ts'
       - 'supabase/functions/invoice-portal-delivery/**'

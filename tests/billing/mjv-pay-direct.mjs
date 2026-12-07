@@ -464,3 +464,34 @@ test('portal settlement verifies a paid checkout and posts through the existing 
  assert.equal(posts[0].paymentIntentId,intent.id);
  await assert.rejects(run({}, {}, async()=>{throw Error('Ledger unavailable');}),/Ledger unavailable/);
 });
+
+test('QuickBooks invoice imports honor ledger principal, credits, and duplicate identity',async()=>{
+ const db=new PGlite();
+ try{
+   await db.exec(`
+     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
+     CREATE TABLE invoices(id uuid PRIMARY KEY,organization_id uuid,status text,total numeric,credit_applied_amount numeric,amount_due numeric);
+     CREATE TABLE payments(id uuid DEFAULT gen_random_uuid() PRIMARY KEY,invoice_id uuid,organization_id uuid,
+       qbo_payment_id text,payment_method text,amount numeric,convenience_fee_amount numeric DEFAULT 0,
+       UNIQUE(invoice_id,qbo_payment_id));
+     CREATE TABLE sandbox_stripe_refund_postings(payment_id uuid PRIMARY KEY,principal_cents bigint);
+     INSERT INTO invoices VALUES ('${invoice}','${org}','paid',100,25,0);
+     INSERT INTO payments(invoice_id,organization_id,payment_method,amount,convenience_fee_amount)
+       VALUES ('${invoice}','${org}','cash',55,5);
+   `);
+   await db.exec(await readFile(new URL('../../supabase/migrations/20261206230000_qbo_invoice_payment_credit_capacity.sql',import.meta.url),'utf8'));
+   const record=(id,amount,tenant=org)=>db.query(
+     "INSERT INTO payments(invoice_id,organization_id,qbo_payment_id,payment_method,amount) VALUES ($1,$2,$3,'qbo_payments',$4)",
+     [invoice,tenant,id,amount]);
+   await assert.rejects(record('1',25.01),/exceeds remaining/);
+   await assert.rejects(record('1',25,contact),/no rows/);
+   await record('1',25);
+   await assert.rejects(record('1',25),/duplicate key/);
+   await assert.rejects(record('2',0.01),/exceeds remaining/);
+   await db.exec("INSERT INTO sandbox_stripe_refund_postings SELECT id,1000 FROM payments WHERE payment_method='cash'");
+   await record('2',10);
+   await db.exec("UPDATE invoices SET status='void'");
+   await assert.rejects(record('3',1),/requires reconciliation review/);
+   assert.equal((await db.query("SELECT count(*)::int AS n FROM payments WHERE payment_method='qbo_payments'")).rows[0].n,2);
+ } finally { await db.close(); }
+});

@@ -1,4 +1,4 @@
-import { mjvPayAccountingReference } from '../_shared/qbo-invoice-payment-classification.ts';
+import { buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, mjvPayAccountingReference, requireUnambiguousQboImport, validQboPaymentIdentity } from '../_shared/qbo-invoice-payment-classification.ts';
 import { isExportedQboCreditAdvance } from '../_shared/qbo-credit-advance-application.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
@@ -202,54 +202,44 @@ async function processPayment(
   if (connection.environment==='sandbox' && Deno.env.get('SUPABASE_URL')
       && Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')===Deno.env.get('SUPABASE_URL')
       && mjvPayAccountingReference(payment)) return { success: true };
-  const customerId = payment.CustomerRef?.value;
-  const { data: contact } = await supabase
-    .from('contacts')
-    .select('id')
-    .eq('organization_id', connection.organization_id)
-    .eq('qbo_customer_id', customerId)
-    .maybeSingle();
+  if (!validQboPaymentIdentity(payment.Id, payment.TxnDate)) {
+    return { success: false, error: 'Invalid provider payment identity or date' };
+  }
+  const classified = classifyInvoiceOnlyQboPayment(payment);
+  if (!classified.ok) return { success: false, error: 'Payment requires allocation review: '+classified.reason };
+  const { data: contact, error: contactError } = await supabase.from('contacts').select('id')
+    .eq('organization_id', connection.organization_id).eq('qbo_customer_id', payment.CustomerRef?.value).maybeSingle();
+  if (contactError) throw contactError;
   if (!contact) return { success: true };
 
-  for (const line of payment.Line || []) {
-    for (const linkedTxn of line.LinkedTxn || []) {
-      if (linkedTxn.TxnType !== 'Invoice') continue;
-      const qboInvoiceId = String(linkedTxn.TxnId);
-      const { data: invoice } = await supabase
-        .from('invoices')
-        .select('id')
-        .eq('organization_id', connection.organization_id)
-        .eq('qbo_invoice_id', qboInvoiceId)
-        .maybeSingle();
-      if (!invoice) continue;
-
-      const { data: existingPayment } = await supabase
-        .from('payments')
-        .select('id')
-        .eq('invoice_id', invoice.id)
-        .eq('qbo_payment_id', qboPaymentId)
-        .maybeSingle();
-      const paymentData = {
-        amount: Number(line.Amount || 0),
-        payment_date: payment.TxnDate,
-        payment_method: payment.PaymentMethodRef?.name || 'QuickBooks',
-        reference_number: payment.PaymentRefNum,
-      };
-      if (existingPayment) {
-        await supabase.from('payments').update(paymentData).eq('id', existingPayment.id).eq('invoice_id', invoice.id);
-      } else {
-        const { data: inserted } = await supabase.from('payments').insert({
-          invoice_id: invoice.id,
-          contact_id: contact.id,
-          qbo_payment_id: qboPaymentId,
-          ...paymentData,
-        }).select('id').maybeSingle();
-        if (inserted) await upsertEntityMapping(supabase, connection.organization_id, 'payment', inserted.id, qboPaymentId, payment.SyncToken);
-      }
-      const invoiceResult = await qboRequest(supabase, connection, 'GET', `invoice/${qboInvoiceId}?minorversion=40`);
-      if (invoiceResult.ok && invoiceResult.data?.Invoice) {
-        await updateInvoiceBalance(supabase, connection, invoice.id, qboInvoiceId, invoiceResult.data.Invoice);
-      }
+  const targets: { id: string; amount: number }[] = [];
+  for (const allocation of classified.allocations) {
+    const { data: invoice, error } = await supabase.from('invoices').select('id')
+      .eq('organization_id', connection.organization_id).eq('contact_id', contact.id)
+      .eq('qbo_invoice_id', allocation.invoiceId).maybeSingle();
+    if (error || !invoice) return { success: false, error: 'Payment invoice mapping requires reconciliation review' };
+    targets.push({ id: invoice.id, amount: allocation.principalCents/100 });
+  }
+  for (const target of targets) {
+    const allocation = await ensureQboInvoiceAllocation(target.amount, async () => {
+      const { data, error } = await supabase.from('payments').select('id,amount,convenience_fee_amount')
+        .eq('organization_id', connection.organization_id).eq('invoice_id', target.id).eq('qbo_payment_id', qboPaymentId).maybeSingle();
+      if (error) throw error;
+      return data;
+    }, async () => {
+      const { data: stripeRows, error: stripeError } = await supabase.from('payments').select('qbo_payment_id')
+        .eq('organization_id', connection.organization_id).eq('invoice_id', target.id).eq('payment_processor', 'stripe');
+      if (stripeError) throw stripeError;
+      requireUnambiguousQboImport(stripeRows??[],qboPaymentId);
+      const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
+        organizationId: connection.organization_id, invoiceId: target.id, qboPaymentId,
+        amount: target.amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
+      })).select('id').maybeSingle();
+      if (error && error.code!=='23505') throw error;
+      return { id: data?.id??null, conflict: error?.code==='23505' };
+    });
+    if (allocation.inserted) {
+      await upsertEntityMapping(supabase, connection.organization_id, 'payment', allocation.id, qboPaymentId, payment.SyncToken);
     }
   }
   await logSyncOperation(supabase, connection.organization_id, 'from_quickbooks', 'webhook', 'payment', null, qboPaymentId, 'success');
