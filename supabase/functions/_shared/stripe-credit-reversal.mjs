@@ -17,30 +17,36 @@ export async function verifyAdvanceReversal({receipt,kind,reference,secret,fetch
  return {...(requestId?{p_request:requestId}:{}),p_org:receipt.organization_id,p_account:receipt.account_ref,p_payment:receipt.payment_ref,p_ref:reference,p_kind:kind,p_cents:v.amount};
 }
 
-export async function requestStripeAdvanceRefund({receipt, request, amount, secret, fetcher = fetch}) {
- const principal=Number(receipt?.principal_cents);
- if(receipt?.processor!=='stripe'||receipt.environment!=='sandbox'||!/^acct_[A-Za-z0-9]+$/.test(receipt.account_ref)
-   ||!/^pi_[A-Za-z0-9]+$/.test(receipt.payment_ref)||!/^sk_test_/.test(secret||'')
-   ||!Number.isSafeInteger(principal)||Number(receipt.fee_cents)!==0||!Number.isSafeInteger(amount)
-   ||amount<=0||amount>principal||!/^[\da-f-]{36}$/i.test(request))throw Error('Invalid refund request');
- const headers={Authorization:'Bearer '+secret,'Stripe-Account':receipt.account_ref};
- const original=await fetcher('https://api.stripe.com/v1/payment_intents/'+receipt.payment_ref,{headers});
+export async function submitStripeSandboxRefund({account, intentId, principal, request, amount, secret, metadataKey, fetcher=fetch}) {
+ if(!/^acct_[A-Za-z0-9]+$/.test(account)||!/^pi_[A-Za-z0-9]+$/.test(intentId)||!/^sk_test_/.test(secret||'')
+   ||!Number.isSafeInteger(principal)||!Number.isSafeInteger(amount)||amount<=0||amount>principal
+   ||!/^[\da-f-]{36}$/i.test(request))throw Error('Invalid refund request');
+ const headers={Authorization:'Bearer '+secret,'Stripe-Account':account};
+ const original=await fetcher('https://api.stripe.com/v1/payment_intents/'+intentId,{headers,redirect:'error',signal:AbortSignal.timeout(10000)});
  if(!original.ok)throw Error('Original payment unavailable');
  const intent=await original.json();
- if(intent.id!==receipt.payment_ref||intent.livemode!==false||intent.currency!=='usd'
+ if(intent.id!==intentId||intent.livemode!==false||intent.currency!=='usd'
    ||intent.status!=='succeeded'||intent.amount_received!==principal)throw Error('Original payment requires review');
- const body=new URLSearchParams({payment_intent:receipt.payment_ref,amount:String(amount),
-   'metadata[mjv_credit_refund_request]':request});
- const response=await fetcher('https://api.stripe.com/v1/refunds',{method:'POST',
-   headers:{...headers,'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':'mjv-credit-refund-'+request},body});
+ const body=new URLSearchParams({payment_intent:intentId,amount:String(amount),['metadata['+metadataKey+']']:request});
+ const response=await fetcher('https://api.stripe.com/v1/refunds',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+   headers:{...headers,'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':
+     (metadataKey==='mjv_credit_refund_request'?'mjv-credit-refund-':'mjv-invoice-refund-')+request},body});
  if(!response.ok)throw Error('Refund outcome requires review');
  const refund=await response.json();
  if(!/^re_[A-Za-z0-9]+$/.test(refund.id)||refund.livemode!==false||refund.currency!=='usd'
-   ||refund.payment_intent!==receipt.payment_ref||refund.amount!==amount
-   ||refund.metadata?.mjv_credit_refund_request!==request)throw Error('Refund evidence mismatch');
+   ||refund.payment_intent!==intentId||refund.amount!==amount
+   ||refund.metadata?.[metadataKey]!==request)throw Error('Refund evidence mismatch');
  if(refund.status==='pending')return null;
  if(refund.status!=='succeeded')throw Error('Refund outcome requires review');
- const evidence=await verifyAdvanceReversal({receipt,kind:'refund',reference:refund.id,secret,fetcher});
+ return String(refund.id);
+}
+
+export async function requestStripeAdvanceRefund({receipt, request, amount, secret, fetcher = fetch}) {
+ if(receipt?.processor!=='stripe'||receipt.environment!=='sandbox'||Number(receipt.fee_cents)!==0)throw Error('Invalid refund request');
+ const refundId=await submitStripeSandboxRefund({account:receipt.account_ref,intentId:receipt.payment_ref,principal:Number(receipt.principal_cents),
+   request,amount,secret,metadataKey:'mjv_credit_refund_request',fetcher});
+ if(!refundId)return null;
+ const evidence=await verifyAdvanceReversal({receipt,kind:'refund',reference:refundId,secret,fetcher});
  if(evidence.p_request!==request||evidence.p_cents!==amount)throw Error('Refund evidence mismatch');
  return evidence;
 }

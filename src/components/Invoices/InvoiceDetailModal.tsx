@@ -1,3 +1,4 @@
+import { InvoiceRefundControl, useInvoiceRefunds } from './InvoiceRefundControl';
 import { notify, requestText } from '../../lib/feedback';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import {CreateInvoiceFromWorkOrderModal} from './CreateInvoiceFromWorkOrderModal';
@@ -256,6 +257,9 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
   const descriptionInputRef = useRef<HTMLInputElement>(null);
 
   const canManageBilling = ['admin','manager','service_manager','finance'].includes(profile?.role || '');
+  const canRefund = import.meta.env.VITE_MJV_PAY_PORTAL_SANDBOX === 'true'
+    && !customerView && !readonly && ['admin','finance'].includes(profile?.role || '');
+  const invoiceRefunds = useInvoiceRefunds(invoiceId, canRefund);
   const canDeletePaidInvoices = profile?.role === 'admin' || profile?.can_delete_invoices === true;
 
   async function reverseCOBillingForInvoice(inv: InvoiceDetail) {
@@ -1298,13 +1302,23 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-green-100">
-                      {invoice.payments.map(p => (
-                        <tr key={p.id}>
-                          <td className="px-4 py-2.5 text-green-800">{new Date(p.payment_date).toLocaleDateString()}</td>
-                          <td className="px-4 py-2.5 text-green-700 capitalize">{p.payment_method}</td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-green-800">${fmt(p.amount)}</td>
-                        </tr>
-                      ))}
+                      {invoice.payments.map(p => {
+                        const refund = invoiceRefunds.payments.find(row => row.payment_id === p.id);
+                        return (
+                          <tr key={p.id}>
+                            <td className="px-4 py-2.5 text-green-800">{new Date(p.payment_date).toLocaleDateString()}</td>
+                            <td className="px-4 py-2.5 text-green-700 capitalize">{p.payment_method}</td>
+                            <td className="px-4 py-2.5 text-right font-semibold text-green-800">
+                              ${fmt(p.amount)}
+                              {refund && <InvoiceRefundControl invoiceId={invoice.id} payment={refund} onSettled={() => {
+                                invoiceRefunds.refresh();
+                                void loadInvoice();
+                                onPaymentRecorded?.();
+                              }} />}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

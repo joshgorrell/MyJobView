@@ -240,6 +240,14 @@ test('Connect refunds and ACH returns verify account-scoped evidence before post
  assert.equal(calls[0][0],'record_sandbox_stripe_refund_evidence');
  assert.equal((await runRefund(true)).status,204);
  assert.deepEqual(calls[1],['reconcile_sandbox_stripe_refund',{p_org:org,p_merchant:account,p_intent:'pi_fixture',p_refund:'re_fixture',p_cents:400}]);
+ const requested='00000000-0000-0000-0000-000000000010';
+ refund={...refund,metadata:{mjv_invoice_refund_request:requested}};
+ assert.equal((await runRefund(false)).status,503);
+ assert.equal((await runRefund(true)).status,204);
+ assert.deepEqual(calls.pop(),['reconcile_requested_mjv_pay_invoice_refund',
+   {p_org:org,p_merchant:account,p_intent:'pi_fixture',p_refund:'re_fixture',p_cents:400,p_request:requested}]);
+ refund={...refund,metadata:{}};
+
  assert.equal((await runReturn(false)).status,204);
  assert.equal(calls[2][0],'record_sandbox_stripe_ach_return');
  assert.equal((await runReturn(true)).status,204);
@@ -250,4 +258,67 @@ test('Connect refunds and ACH returns verify account-scoped evidence before post
  bound=false;assert.equal((await runRefund(true)).status,503);
  found=false;assert.equal((await runReturn(true)).status,503);
  assert.equal(calls.length,4);
+});
+
+test('invoice refund reservation, Stripe replay and QuickBooks export share one payment ledger', async () => {
+ const db=new PGlite();
+ const actor='00000000-0000-0000-0000-000000000020';
+ const payment='00000000-0000-0000-0000-000000000021';
+ const request='00000000-0000-0000-0000-000000000022';
+ const next='00000000-0000-0000-0000-000000000023';
+ try{
+   await db.exec(`
+    CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
+    CREATE SCHEMA auth;
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT nullif(current_setting('test.uid',true),'')::uuid $$;
+    CREATE TABLE profiles(id uuid PRIMARY KEY, organization_id uuid, role text, is_active boolean);
+    CREATE TABLE invoices(id uuid PRIMARY KEY, organization_id uuid, total numeric, amount_paid numeric, amount_due numeric,
+      status text, security_billing_cycle_id uuid, updated_at timestamptz);
+    CREATE TABLE payments(id uuid PRIMARY KEY, organization_id uuid, invoice_id uuid, amount numeric, convenience_fee_amount numeric,
+      payment_method text, payment_processor text, provider_environment text, provider_merchant_account_id text, stripe_payment_intent_id text, qbo_payment_id text);
+    CREATE TABLE mjv_pay_connect_accounts(organization_id uuid, environment text, stripe_account_id text);
+    CREATE TABLE invoice_checkout_attempts(organization_id uuid, invoice_id uuid, connect_direct boolean, state text, merchant_account_id text, payment_intent_id text);
+    CREATE TABLE stripe_recurring_attempts(organization_id uuid, invoice_id uuid, connect_direct boolean, settled_payment_id uuid, merchant_account_id text, payment_intent_id text);
+    INSERT INTO invoices VALUES ('${invoice}','${org}',100,100,0,'paid',null,now());
+    INSERT INTO payments VALUES ('${payment}','${org}','${invoice}',100,0,'credit_card','stripe','sandbox','${account}','pi_invoice',null);
+    INSERT INTO profiles VALUES ('${actor}','${org}','finance',true),('${contact}','${org}','manager',true);
+    INSERT INTO mjv_pay_connect_accounts VALUES ('${org}','sandbox','${account}');
+    INSERT INTO invoice_checkout_attempts VALUES ('${org}','${invoice}',true,'verified','${account}','pi_invoice');
+   `);
+   for(const file of ['20261203192000_stripe_refund_reconciliation.sql','20261203203000_stripe_refund_principal_preview.sql',
+    '20261203210000_sandbox_refund_balance.sql','20261203213000_durable_sandbox_refund_posting.sql',
+    '20261203220000_atomic_sandbox_refund_webhook.sql','20261203223000_stripe_ach_return_evidence.sql',
+    '20261203230000_sandbox_ach_return_posting.sql','20261206185500_mjv_pay_qbo_binding.sql','20261206190000_mjv_pay_qbo_export_reservation.sql',
+    '20261206225000_mjv_pay_invoice_refunds.sql']){
+      await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+   }
+   const reserve=(id=request,cents=2500,user=actor)=>db.query('SELECT reserve_mjv_pay_invoice_refund($1,$2,$3,$4,$5,$6) AS result',[org,invoice,payment,user,id,cents]);
+   const reconcile=(cents=2500, ref='re_requested', merchant=account)=>db.query('SELECT reconcile_requested_mjv_pay_invoice_refund($1,$2,$3,$4,$5,$6)',
+     [org,merchant,'pi_invoice',ref,cents,request]);
+   const quote=()=>db.query('SELECT * FROM read_finance_mjv_pay_invoice_refunds($1)',[invoice]);
+   await assert.rejects(reserve(),/unavailable/);
+   await db.exec("SET mjv.isolated_payment_test_database='on'; SET test.uid='"+contact+"'; SET ROLE authenticated");
+   assert.deepEqual((await quote()).rows,[]);
+   await assert.rejects(reserve(),/permission denied/);
+   await db.exec("RESET ROLE; SET test.uid='"+actor+"'; SET ROLE authenticated");
+   assert.equal(Number((await quote()).rows[0].available_cents),10000);
+   await db.exec('RESET ROLE');
+   await assert.rejects(reserve(request,2500,contact),/unavailable/);
+   assert.equal((await reserve()).rows[0].result.status,'reserved');
+   assert.equal((await reserve()).rows[0].result.status,'review_required');
+   await assert.rejects(reserve(next),/Finance review/);
+   await assert.rejects(reserve(request,2501),/replay mismatch/);
+   await assert.rejects(db.query('SELECT reserve_sandbox_mjv_pay_qbo_export($1,$2)',[org,payment]),/accounting review/);
+   await assert.rejects(db.query("SELECT bind_sandbox_mjv_pay_qbo_payment($1,$2,$3,'pi_invoice','71',$4,10000)",
+     [org,payment,account,invoice]),/accounting review/);
+   await assert.rejects(reconcile(2501),/does not match/);
+   await assert.rejects(reconcile(2500,'re_requested','acct_other'),/no rows/);
+   await reconcile(); await reconcile();
+   await assert.rejects(reconcile(2500,'re_other'),/does not match/);
+   assert.equal((await reserve()).rows[0].result.status,'confirmed');
+   assert.equal(Number((await db.query('SELECT amount_paid FROM invoices')).rows[0].amount_paid),75);
+   assert.equal(Number((await db.query('SELECT amount FROM payments')).rows[0].amount),100);
+   assert.equal(Number((await quote()).rows[0].available_cents),7500);
+   await assert.rejects(reserve(next,7501),/Finance review/);
+ }finally{await db.close();}
 });
