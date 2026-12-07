@@ -18,7 +18,7 @@ const dir = await mkdtemp(join(tmpdir(), "mjv-flow-workspace-"));
 const fixture = `import{useState}from'react';export const useAuth=()=>({profile:{id:'rep',organization_id:'org',full_name:'Josh'},user:{id:'rep'}});export const useDepartments=()=>({hasModuleAccess:()=>true});window.calls=[];window.fail=false;
 const records=Array.from({length:50},(_,i)=>({id:i+1,created_at:new Date(Date.now()-i*60000).toISOString(),customer_name:'Customer with a long company name '+i,project_name:'Home theater project',actor_name:'Josh Gorrell',category:'sales',source_table:i===0?'proposals':'connections',source_id:i===0?'00000000-0000-0000-0000-000000000040':'interaction-'+i,event_type:i===0?'proposal_first_opened':'connections.insert',summary:i===0?'Customer first opened proposal PRO-100':'Phone call: a longer note about the next steps for the customer',details:'Original notes',viewed:false}));
 export function useFlow(filters){const [events,setEvents]=useState(records);return{events,loading:false,loadingMore:false,hasMore:false,error:'',pending:0,connected:true,refresh:async()=>window.calls.push({name:'refresh'}),markViewed:async(ids)=>setEvents(old=>old.map(e=>ids.includes(e.id)?{...e,viewed:true}:e))};}
-export const supabase={from(table){const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>Promise.resolve({data:[],error:null}).then(a,b);return()=>q;}});return q;},channel(){const c={on(){return c},subscribe(){return c},unsubscribe(){}};return c;},removeChannel(){},async rpc(name,input){window.calls.push({name,input});if(name==='search_flow_targets')return{data:[{kind:'contact',id:'c1',label:'Test Customer'}],error:null};return window.fail?{error:{message:'Fixture save rejected'}}:{data:'new',error:null};}};`;
+export const supabase={from(table){const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>Promise.resolve({data:[],error:null}).then(a,b);return()=>q;}});return q;},channel(){const c={on(){return c},subscribe(){return c},unsubscribe(){}};return c;},removeChannel(){},async rpc(name,input){window.calls.push({name,input});if(name==='get_flow_events'){const all=Array.from({length:75},(_,i)=>({id:75-i,source_table:i<10?'discussion_posts':'connections',actor_id:'other',viewed:false}));return{data:all.filter(e=>input.p_before==null||e.id<input.p_before).slice(0,input.p_limit),error:null}};if(name==='search_flow_targets')return{data:[{kind:'contact',id:'c1',label:'Test Customer'}],error:null};return window.fail?{error:{message:'Fixture save rejected'}}:{data:'new',error:null};}};`;
 const source = `import React from'react';import{createRoot}from'react-dom/client';import Flow from'./src/components/Flow/Flow';createRoot(document.getElementById('root')).render(<Flow tasksContent={<div data-testid="task-tools">Assigned tasks and comments</div>} initialTaskView={new URLSearchParams(location.search).has('task')} openThreadId={new URLSearchParams(location.search).get('thread')}/>);`;
 const server = createServer(async (req, res) => {
   const file = req.url.startsWith("/app.js")
@@ -97,6 +97,12 @@ try {
     await page.setViewportSize({ width, height });
     await page.goto(url);
     await page.locator(".flow-row").first().waitFor();
+    const badge = page.locator('.flow-view-tabs [aria-label="All"] .flow-tab-unread');
+    await page.waitForFunction(()=>document.querySelector('.flow-view-tabs [aria-label="All"] .flow-tab-unread')?.textContent==="75");
+    const history=page.getByRole("group",{name:"Viewed status"});
+    await history.getByRole("button",{name:"Viewed",exact:true}).click();
+    assert.equal(await badge.textContent(),"75");
+    await history.getByRole("button",{name:"Unviewed",exact:true}).click();
     await page.waitForTimeout(150);
     const bounds = await page.evaluate(() => ({
       card: document.querySelector(".flow").getBoundingClientRect().toJSON(),
