@@ -419,3 +419,7 @@
 @container (max-width:700px) {
   .flow .flow-heading:has(.flow-search--open) > .flow-toolbar { flex-basis:100%; order:3; }
 }
+
+.flow .flow-viewed-controls{display:flex;flex-wrap:wrap;gap:4px;padding:4px 12px 8px;align-items:center}
+.flow .flow-viewed-controls button{border:1px solid var(--flow-line);border-radius:6px;padding:5px 10px;min-height:32px;font-size:12px}
+.flow .flow-viewed-controls button[aria-pressed=true]{border-color:var(--flow-accent);color:var(--flow-accent);font-weight:600}
