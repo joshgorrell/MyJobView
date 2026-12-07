@@ -185,6 +185,20 @@ export function buildMjvPayQboExport(input:{paymentId:string;intent:string;envir
 }
 
 type MjvPayExportReceipt = Parameters<typeof buildMjvPayQboExport>[0];
+
+export function assertMjvPayQboInvoiceCapacity(
+ invoice:{Id?:unknown; CustomerRef?:{value?:unknown}; Balance?:unknown}|null|undefined,
+ receipt:MjvPayExportReceipt,
+) {
+ if(!invoice||String(invoice.Id)!==receipt.invoiceId||String(invoice.CustomerRef?.value)!==receipt.customerId) {
+  throw Error('Provider invoice mapping mismatch');
+ }
+ const balance=cents(invoice.Balance);
+ const gross=cents(receipt.amount),fee=cents(receipt.fee);
+ if(balance===null||gross===null||fee===null||gross<=fee||balance<gross-fee) {
+  throw Error('QuickBooks invoice balance requires accounting review');
+ }
+}
 type MjvPayAccountingPayment = Payment & {
  Id?:unknown; PaymentRefNum?:unknown; CustomerRef?:{value?:unknown}; TxnDate?:unknown; ProcessPayment?:unknown;
 };
