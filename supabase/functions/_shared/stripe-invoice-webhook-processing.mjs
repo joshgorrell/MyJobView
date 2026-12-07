@@ -20,7 +20,13 @@ export async function processStripeInvoiceEvent({
    const secret = await refundSecret(normalized.intentId);
    if (!secret) return reply(503);
    const evidence=await retrieveStripeRefundEvidence({payment,refundId:refund.id,secret,allowInactive:connectDirect,fetcher});
-   const {error:re}=await db.rpc(postReversals?'reconcile_sandbox_stripe_refund':'record_sandbox_stripe_refund_evidence',{p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:evidence.paymentIntentId,p_refund:evidence.refundId,p_cents:evidence.amountCents});
+   const args={p_org:binding.organization_id,p_merchant:binding.merchant_account_id,p_intent:evidence.paymentIntentId,p_refund:evidence.refundId,p_cents:evidence.amountCents};
+   if(evidence.requestId){
+    if(!connectDirect||!postReversals)return reply(503);
+    const {error}=await db.rpc('reconcile_requested_mjv_pay_invoice_refund',{...args,p_request:evidence.requestId});
+    return reply(error?503:204);
+   }
+   const {error:re}=await db.rpc(postReversals?'reconcile_sandbox_stripe_refund':'record_sandbox_stripe_refund_evidence',args);
    return reply(re?503:204);
   }catch{return reply(503);}
  }
