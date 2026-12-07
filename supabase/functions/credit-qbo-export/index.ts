@@ -1,7 +1,7 @@
 import {buildQboAdvanceApplication,verifyQboAdvanceApplication} from '../_shared/qbo-credit-advance-application.mjs';
 import {getSupabaseAdmin,getConnection,qboRequest,getQboIdByLocalId} from '../_shared/qbo-client.ts';
 import {buildCreditAccountingExport,verifyCreditAccountingExport} from '../_shared/qbo-credit-accounting.mjs';
-import {buildQboCreditApplication,verifyQboCreditApplication} from '../_shared/qbo-credit-application.mjs';
+import {buildQboCreditApplication,verifyQboCreditApplication,buildQboMemoApplicationReversal,verifyQboMemoApplicationReversal} from '../_shared/qbo-credit-application.mjs';
 type CreditApplicationSource = {source_entry_id:string;amount_cents:number|string};
 type CreditAccountingMapping = {entry_id:string;object_ref:string;customer_ref:string;object_type:'payment'|'credit_memo'};
 
@@ -20,7 +20,9 @@ Deno.serve(async req=>{
  const {data:p}=await db.from('profiles').select('organization_id,role,is_active').eq('id',user.id).single();
  if(!p?.is_active||!['admin','finance'].includes(p.role))return reply(403,{error:'Finance access required'});
  const org=p.organization_id;
- const {memoId,applicationId}=await req.json();
+ const {memoId,applicationId,action,reason}=await req.json();
+ const reversal=action==='reverse';
+ if(reversal&&(!applicationId||typeof reason!=='string'||!reason.trim()||reason.trim().length>1000))return reply(400,{error:'Invalid reversal reason'});
  if(!applicationId&&!/^[0-9a-f-]{36}$/i.test(memoId??''))return reply(400,{error:'Invalid credit memo'});
  const connection=await getConnection(db,org);
  if(!connection||connection.environment!=='sandbox')return reply(409,{error:'Sandbox QuickBooks connection unavailable'});
@@ -29,9 +31,16 @@ Deno.serve(async req=>{
  const realm=String(connection.realm_id);
  const {data:a}=await db.from('customer_credit_entries').select('id,contact_id,amount_cents').eq('organization_id',org).eq('id',applicationId).eq('entry_kind','application').single();
  const {data:link}=await db.from('customer_credit_applications').select('invoice_id').eq('entry_id',applicationId).single();
- const {data:existing,error:existingError}=await db.from('customer_credit_qbo_applications').select('state').eq('organization_id',org).eq('realm_id',realm).eq('application_id',applicationId).maybeSingle();
+ const {data:existing,error:existingError}=await db.from('customer_credit_qbo_applications').select('state,payment_ref,reversal_state,reversal_reason').eq('organization_id',org).eq('realm_id',realm).eq('application_id',applicationId).maybeSingle();
  if(existingError)throw existingError;
- if(existing)return reply(200,{status:existing.state==='confirmed'?'confirmed':'review_required'});
+ if(existing&&!reversal)return reply(200,{status:existing.state==='confirmed'&&!existing.reversal_state?'confirmed':'review_required'});
+ if(reversal){
+   if(existing?.state!=='confirmed')return reply(200,{status:'review_required'});
+   if(existing.reversal_state){
+     if(existing.reversal_reason!==reason.trim())return reply(409,{error:'Credit reversal replay mismatch'});
+     return reply(200,{status:existing.reversal_state==='confirmed'?'confirmed':'review_required'});
+   }
+ }
  if(!a||!link)throw Error('Application unavailable');
  const {data:sourceRows,error:sourceError}=await db.from('customer_credit_application_sources').select('source_entry_id,amount_cents').eq('application_id',applicationId);
  if(sourceError)throw sourceError;
@@ -51,7 +60,7 @@ Deno.serve(async req=>{
  const invoice=await qboRequest(db,connection,'GET','invoice/'+encodeURIComponent(String(i.qbo_invoice_id)));
  if(!invoice.ok||String(invoice.data?.Invoice?.Id)!==String(i.qbo_invoice_id))throw Error('Provider invoice mapping mismatch');
  const amountCents=-Number(a.amount_cents);
- if(!(Math.round(Number(invoice.data.Invoice.Balance)*100)>=amountCents))throw Error('Insufficient QuickBooks invoice balance');
+ if(!reversal&&!(Math.round(Number(invoice.data.Invoice.Balance)*100)>=amountCents))throw Error('Insufficient QuickBooks invoice balance');
  const credits=[];
  const advances=[];
  for(const source of sources){
@@ -66,7 +75,7 @@ Deno.serve(async req=>{
      if(!response.ok)throw Error('QuickBooks advance unavailable');
      const update=buildQboAdvanceApplication({payment:response.data.Payment,
        mapping:{paymentId:mapping.object_ref,customerId,entryId:source.source_entry_id,receiptCents:entry.amount_cents},
-       invoice:invoice.data.Invoice,amountCents:allocated});
+       invoice:invoice.data.Invoice,amountCents:allocated,reversal});
      advances.push({update});
    }else{
      const result=await qboRequest(db,connection,'GET','creditmemo/'+encodeURIComponent(mapping.object_ref));
@@ -75,7 +84,38 @@ Deno.serve(async req=>{
    }
  }
  const memoCents=credits.reduce((sum,credit)=>sum+credit.amountCents,0);
- const payload=credits.length?buildQboCreditApplication({applicationId,amountCents:memoCents,customerId,invoice:invoice.data.Invoice,credits}):null;
+ const payload=credits.length?buildQboCreditApplication({applicationId,amountCents:memoCents,customerId,invoice:invoice.data.Invoice,credits,reversal}):null;
+ if(reversal){
+   let memoUpdate=null;
+   if(payload){
+     const ref=existing?.payment_ref;
+     if(!ref||!/^\d+$/.test(ref))throw Error('QuickBooks application payment unavailable');
+     const remote=await qboRequest(db,connection,'GET','payment/'+ref);
+     if(!remote.ok)throw Error('QuickBooks application payment unavailable');
+     memoUpdate=buildQboMemoApplicationReversal(remote.data?.Payment,payload,ref);
+   }
+   const reservation=await db.rpc('reserve_credit_qbo_reversal',{p_org:org,p_application:applicationId,p_realm:realm,p_actor:user.id,p_reason:reason});
+   if(reservation.error)throw reservation.error;
+   if(reservation.data!=='reserved')return reply(200,{status:reservation.data});
+   let verified=false;
+   try{
+     const requestKey='rev-'+applicationId.replaceAll('-','');
+     for(const [index,{update}] of advances.entries()){
+       const result=await qboRequest(db,connection,'POST','payment?requestid='+requestKey+'a'+index.toString(36),update.payload);
+       if(!result.ok)throw Error('Advance reversal requires review');
+       verifyQboAdvanceApplication(result.data?.Payment,update);
+     }
+     if(memoUpdate&&payload){
+       const result=await qboRequest(db,connection,'POST','payment?requestid='+requestKey+'m',memoUpdate);
+       if(!result.ok)throw Error('Credit Memo reversal requires review');
+       verifyQboMemoApplicationReversal(result.data?.Payment,memoUpdate,payload);
+     }
+     verified=true;
+   }catch{/* An uncertain or partial update is held for review. */}
+   const finish=await db.rpc('finish_credit_qbo_reversal',{p_org:org,p_application:applicationId,p_realm:realm,p_verified:verified});
+   if(finish.error)throw finish.error;
+   return reply(200,{status:finish.data?'confirmed':'review_required'});
+ }
  const reservation=await db.rpc('reserve_credit_qbo_application',{p_org:org,p_application:applicationId,p_source:sources[0].source_entry_id,p_realm:realm,p_invoice:String(i.qbo_invoice_id)});
  if(reservation.error)throw reservation.error;
  if(!reservation.data)return reply(200,{status:'already_reserved'});

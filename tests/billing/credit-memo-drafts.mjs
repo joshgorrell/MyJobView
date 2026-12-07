@@ -28,7 +28,7 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  GRANT USAGE ON SCHEMA auth TO authenticated;
  GRANT SELECT ON profiles TO authenticated;
  `);
- for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql','20261206217000_credit_finance_actions.sql','20261206218000_credit_qbo_export.sql','20261206219000_credit_qbo_applications.sql','20261206220000_credit_application_sources.sql','20261206221000_credit_qbo_advance_application.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of ['20261206200000_credit_memo_drafts.sql','20261206201000_credit_memo_original_lines.sql','20261206202000_credit_memo_partial_tax.sql','20261206203000_customer_credit_ledger.sql','20261206204000_customer_credit_external_refs.sql','20261206205000_credit_memo_issue.sql','20261206206000_customer_credit_applications.sql','20261206207000_invoice_credit_balance.sql','20261206208000_credit_application_reversals.sql','20261206209000_manual_customer_advance.sql','20261206210000_electronic_customer_advance.sql','20261206211000_credit_checkout_binding.sql','20261206212000_credit_checkout_sandbox_access.sql','20261206213000_credit_checkout_payment_method.sql','20261206214000_credit_checkout_cancellation.sql','20261206215000_credit_provider_reversals.sql','20261206216000_credit_finance_activity.sql','20261206217000_credit_finance_actions.sql','20261206218000_credit_qbo_export.sql','20261206219000_credit_qbo_applications.sql','20261206220000_credit_application_sources.sql','20261206221000_credit_qbo_advance_application.sql','20261206222000_credit_qbo_reversal.sql','20261206223000_credit_refund_requests.sql'])await db.exec(await readFile(new URL('../../supabase/migrations/'+file,import.meta.url),'utf8'));
  const user=async n=>{await db.exec("RESET ROLE; SET test.uid='"+id(n)+"'; SET ROLE authenticated")};
  const line={description:'Product',quantity:2,unit_price:50,item_type:'material',product_id:id(8),source_line_id:id(10),is_taxable:true};
  const doc={contact_id:id(6),original_invoice_id:id(9),memo_date:'2026-12-06',kind:'adjustment',disposition:'account',lines:[line]};
@@ -245,6 +245,43 @@ test('credit drafts enforce tenant ownership, revision, source pricing and tax e
  assert.equal((await confirmAdvance(advanceOnly)).rows[0].ok,true);
  assert.equal((await reserveApplication(advanceOnly,received)).rows[0].ok,false);
  assert.equal((await db.query('SELECT payment_ref FROM customer_credit_qbo_applications WHERE application_id=$1',[advanceOnly])).rows[0].payment_ref,null);
+ const reserveQboReversal=(application,reason='Wrong invoice',actor=id(3))=>db.query(
+   "SELECT reserve_credit_qbo_reversal($1,$2,'700',$3,$4) AS state",[id(1),application,actor,reason]);
+ const finishQboReversal=(application,verified)=>db.query(
+   "SELECT finish_credit_qbo_reversal($1,$2,'700',$3) AS ok",[id(1),application,verified]);
+ await assert.rejects(reserveQboReversal(advanceOnly,'Wrong invoice',id(4)),/Finance access/);
+ assert.equal((await reserveQboReversal(advanceOnly)).rows[0].state,'reserved');
+ await assert.rejects(reverse(advanceOnly),/requires accounting review/);
+ assert.equal((await reserveQboReversal(advanceOnly)).rows[0].state,'review_required');
+ await assert.rejects(reserveQboReversal(mixedApplication),/requires review/);
+ assert.equal((await finishQboReversal(advanceOnly,true)).rows[0].ok,true);
+ assert.equal((await reserveQboReversal(advanceOnly)).rows[0].state,'confirmed');
+ await assert.rejects(reserveQboReversal(advanceOnly,'Different reason'),/replay mismatch/);
+ assert.equal((await finishQboReversal(advanceOnly,true)).rows[0].ok,true);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM customer_credit_application_reversals WHERE application_id=$1',[advanceOnly])).rows[0].n,1);
+ assert.equal((await reserveQboReversal(mixedApplication)).rows[0].state,'reserved');
+ assert.equal((await finishQboReversal(mixedApplication,false)).rows[0].ok,false);
+ await assert.rejects(reverse(mixedApplication),/requires accounting review/);
+ // Use a separate eligible fee-free receipt for the initiated refund.
+ await user(3);
+ const refundable=await save(advanceDoc);
+ await db.exec('RESET ROLE');
+ const receipt=(await db.query("SELECT record_verified_credit_advance_internal($1,$2,1,$3,'stripe','acct_test','pi_refundable',20000,0,'2026-01-01T00:00:00Z') AS id",[id(1),refundable,id(3)])).rows[0].id;
+ const reserveRefund=(cents,request,actor=id(3))=>db.query('SELECT reserve_sandbox_credit_refund($1,$2,$3,$4,$5) AS value',[id(1),refundable,actor,id(request),cents]);
+ await assert.rejects(reserveRefund(5000,90,id(4)),/Invalid refund/);
+ await assert.rejects(reserveRefund(20001,90),/ineligible/);
+ assert.equal((await reserveRefund(5000,90)).rows[0].value.state,'reserved');
+ assert.equal((await reserveRefund(5000,90)).rows[0].value.state,'review_required');
+ await assert.rejects(reserveRefund(5001,90),/replay mismatch/);
+ await assert.rejects(reserveRefund(5000,91),/ineligible/);
+ await assert.rejects(allocate(1,29),/reversal requires Finance review/);
+ await assert.rejects(db.query("SELECT reserve_credit_qbo_export($1,$2,'700','702','payment')",[id(1),receipt]),/accounting review/);
+ const settleRefund=(cents)=>db.query("SELECT reconcile_sandbox_requested_credit_refund($1,'acct_test','pi_refundable','re_initiated','refund',$2,$3) AS id",[id(1),cents,id(90)]);
+ await assert.rejects(settleRefund(5001),/does not match/);
+ const refundRow=(await settleRefund(5000)).rows[0].id;
+ assert.equal((await settleRefund(5000)).rows[0].id,refundRow);
+ assert.equal((await reserveRefund(5000,90)).rows[0].value.state,'confirmed');
+
 
 
 
@@ -405,4 +442,56 @@ test('QuickBooks payment imports recognize advance receipts by tenant and realm 
  row=null;
  await assert.rejects(isExportedQboCreditAdvance(args),/requires accounting review/);
  assert.equal(await isExportedQboCreditAdvance({...args,payment:{Id:'99'}}),false);
+});
+
+test('QuickBooks reversal restores unapplied advance principal and clears only the verified memo links', async () => {
+ const {buildQboAdvanceApplication,verifyQboAdvanceApplication}=await import('../../supabase/functions/_shared/qbo-credit-advance-application.mjs');
+ const {buildQboCreditApplication,buildQboMemoApplicationReversal,verifyQboMemoApplicationReversal}=await import('../../supabase/functions/_shared/qbo-credit-application.mjs');
+ const customer={value:'10'};
+ const invoice={Id:'12',CustomerRef:customer,Balance:0};
+ const line={Amount:25,LinkedTxn:[{TxnId:'12',TxnType:'Invoice'}]};
+ const unrelated={Amount:10,LinkedTxn:[{TxnId:'13',TxnType:'Invoice'}]};
+ const payment={Id:'8',SyncToken:'1',CustomerRef:customer,PrivateNote:'MJV credit '+id(9),TotalAmt:40,UnappliedAmt:5,Line:[line,unrelated]};
+ const args={payment,invoice,mapping:{paymentId:'8',customerId:'10',entryId:id(9),receiptCents:4000},amountCents:2500,reversal:true};
+ const update=buildQboAdvanceApplication(args);
+ assert.deepEqual(update.payload.Line,[unrelated]);
+ verifyQboAdvanceApplication({...payment,SyncToken:'2',UnappliedAmt:30,Line:[unrelated]},update);
+ assert.throws(()=>buildQboAdvanceApplication({...args,amountCents:2501}),/invoice link was changed/);
+
+ const expected=buildQboCreditApplication({applicationId:id(20),amountCents:2500,customerId:'10',invoice,reversal:true,
+   credits:[{amountCents:2500,credit:{Id:'99',CustomerRef:customer,Balance:0}}]});
+ const memoPayment={...expected,Id:'100',SyncToken:'2'};
+ const clear=buildQboMemoApplicationReversal(memoPayment,expected,'100');
+ assert.deepEqual(clear,{Id:'100',SyncToken:'2',sparse:true,Line:[]});
+ verifyQboMemoApplicationReversal({...memoPayment,SyncToken:'3',Line:[]},clear,expected);
+ assert.throws(()=>verifyQboMemoApplicationReversal({...memoPayment,SyncToken:'3'},clear,expected),/evidence mismatch/);
+ assert.throws(()=>buildQboMemoApplicationReversal({...memoPayment,TotalAmt:25},expected,'100'),/evidence mismatch/);
+});
+
+test('Stripe advance refund sends one scoped idempotent request and independently verifies its receipt',async()=>{
+ const {requestStripeAdvanceRefund}=await import('../../supabase/functions/_shared/stripe-credit-reversal.mjs');
+ const request=id(98);
+ const receipt={organization_id:id(1),processor:'stripe',environment:'sandbox',account_ref:'acct_test',payment_ref:'pi_test',principal_cents:10000,fee_cents:0};
+ const refund={id:'re_test',livemode:false,currency:'usd',payment_intent:'pi_test',status:'succeeded',amount:2000,charge:'ch_test',metadata:{mjv_credit_refund_request:request}};
+ const charge={id:'ch_test',livemode:false,currency:'usd',payment_intent:'pi_test',amount:10000,amount_refunded:2000};
+ const intent={id:'pi_test',livemode:false,currency:'usd',amount_received:10000,status:'succeeded'};
+ let posts=0;
+ const options={receipt,request,amount:2000,secret:'sk_test_fixture'};
+ const makeFetcher=(original=intent,providerRefund=refund)=>async(url,init)=>{
+   assert.equal(init.headers['Stripe-Account'],'acct_test');
+   if(init.method==='POST'){
+     posts++;
+     assert.equal(init.headers['Idempotency-Key'],'mjv-credit-refund-'+request);
+     assert.equal(init.body.get('payment_intent'),'pi_test');
+     assert.equal(init.body.get('amount'),'2000');
+     assert.equal(init.body.get('metadata[mjv_credit_refund_request]'),request);
+   }
+   return {ok:true,json:async()=>url.includes('/payment_intents/')?original:url.includes('/charges/')?charge:providerRefund};
+ };
+ assert.equal((await requestStripeAdvanceRefund({...options,fetcher:makeFetcher()})).p_request,request);
+ assert.equal(posts,1);
+ await assert.rejects(requestStripeAdvanceRefund({...options,fetcher:makeFetcher({...intent,livemode:true})}),/requires review/);
+ assert.equal(posts,1);
+ assert.equal(await requestStripeAdvanceRefund({...options,fetcher:makeFetcher(intent,{...refund,status:'pending'})}),null);
+ await assert.rejects(requestStripeAdvanceRefund({...options,fetcher:makeFetcher(intent,{...refund,amount:1999})}),/evidence mismatch/);
 });
