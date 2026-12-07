@@ -1,5 +1,5 @@
 import { getSupabaseAdmin,qboRequest,getConnection,type QBOConnection } from './qbo-client.ts';
-import { findMjvPayAccountingPayment, matchMjvPayAccountingPayment, executeMjvPayQboExport } from './qbo-invoice-payment-classification.ts';
+import { assertMjvPayQboInvoiceCapacity, findMjvPayAccountingPayment, matchMjvPayAccountingPayment, executeMjvPayQboExport } from './qbo-invoice-payment-classification.ts';
 async function loadReceipt(supabase:ReturnType<typeof getSupabaseAdmin>,organizationId:string,paymentId:unknown){
  if(typeof paymentId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(paymentId))throw Error('Invalid receipt identity');
  const {data:p,error}=await supabase.from('payments').select('id,invoice_id,amount,convenience_fee_amount,payment_date,payment_processor,provider_environment,provider_merchant_account_id,stripe_payment_intent_id,qbo_payment_id').eq('id',paymentId).eq('organization_id',organizationId).maybeSingle();
@@ -19,7 +19,8 @@ export async function exportMjvPayReceipt(supabase:ReturnType<typeof getSupabase
  if(connection.environment!=='sandbox')throw Error('Sandbox accounting connection unavailable');
  const receipt=await loadReceipt(supabase,organizationId,paymentId);
  const remote=await qboRequest(supabase,connection,'GET','invoice/'+encodeURIComponent(receipt.invoiceId));
- if(!remote.ok||String(remote.data?.Invoice?.Id)!==receipt.invoiceId||String(remote.data?.Invoice?.CustomerRef?.value)!==receipt.customerId)throw Error('Provider invoice mapping mismatch');
+ if(!remote.ok)throw Error('QuickBooks invoice unavailable');
+ assertMjvPayQboInvoiceCapacity(remote.data?.Invoice,receipt);
  const status=await executeMjvPayQboExport({organizationId,db:supabase,sandbox:true,realm:connection.realm_id,receipt,
   request:(path,body)=>qboRequest(supabase,connection,'POST',path,body)});
  return {status};
