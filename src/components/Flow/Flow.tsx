@@ -100,7 +100,7 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [viewedStatus, setViewedStatus] = useState<'all' | 'unviewed' | 'viewed'>(scoped || focusUpdateId ? 'all' : 'unviewed');
-  const effectiveViewedStatus = view === 'activity' ? 'all' : viewedStatus;
+  const effectiveViewedStatus = view === 'activity' || (view === 'all' && viewedStatus === 'unviewed' && search.trim()) ? 'all' : viewedStatus;
   const newOnly = effectiveViewedStatus === 'unviewed';
   const [createdRequestId, setCreatedRequestId] = useState<string | null>(() => !scoped ? window.sessionStorage.getItem('mjv-new-service-request') : null);
   useEffect(() => {
@@ -291,6 +291,8 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
     };
     void loadCounts();
     const refreshOnFocus = () => { if (!document.hidden) void loadCounts(); };
+    window.addEventListener('flow-views-changed', refreshOnFocus);
+    window.addEventListener('flow-voicemail-views-changed', refreshOnFocus);
     window.addEventListener('focus', refreshOnFocus);
     document.addEventListener('visibilitychange', refreshOnFocus);
     const timer = window.setInterval(() => { if (!document.hidden) void loadCounts(); }, 30000);
@@ -298,6 +300,8 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
       cancelled = true;
       window.clearInterval(timer);
       window.removeEventListener('focus', refreshOnFocus);
+      window.removeEventListener('flow-views-changed', refreshOnFocus);
+      window.removeEventListener('flow-voicemail-views-changed', refreshOnFocus);
       document.removeEventListener('visibilitychange', refreshOnFocus);
     };
   }, [scoped, profile?.id, profile?.organization_id]);
@@ -329,9 +333,10 @@ export default function Flow({ contactId, projectId, workOrderId, dark = false, 
     void refresh();
     const onFocus = () => { if (!document.hidden) void refresh(); };
     window.addEventListener('focus', onFocus);
+    window.addEventListener('flow-views-changed', onFocus);
     document.addEventListener('visibilitychange', onFocus);
     const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30000);
-    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus); };
+    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', onFocus); window.removeEventListener('flow-views-changed', onFocus); document.removeEventListener('visibilitychange', onFocus); };
   }, [scoped, profile?.id, profile?.organization_id, canMessageCustomers]);
   // Coworker conversations already persist per-user read state through flow_event_views.
   // Count only other employees' visible discussion posts, never our own sent messages.

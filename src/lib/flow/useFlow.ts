@@ -83,14 +83,24 @@ export function useFlow(filters: FlowFilters) {
         if (disposed || version !== generation.current) return;
         const newest = (data || []) as FlowEvent[];
         // Do not reorder a list someone is reading. Polling also catches missed realtime messages.
+        if (readsAtStart !== readRevision.current) return;
+        if (!current.length && newest.length) {
+          setEvents(newest); setHasMore(newest.length === PAGE_SIZE); setPending(0);
+          return;
+        }
         const topId = current[0]?.id || 0;
-        setPending(newest.filter(e => e.id > topId).length);
+        const known = new Set(current.map(e => e.id));
+        setPending(newest.filter(e => !known.has(e.id) && (e.id > topId || filterRef.current.new_only || filterRef.current.viewed_only)).length);
         if (current.length) {
           const { data: views, error: viewError } = await supabase.from('flow_event_views').select('event_id').eq('user_id', userId).in('event_id', current.map(e => e.id));
           if (viewError) throw viewError;
           if (disposed || version !== generation.current || readsAtStart !== readRevision.current) return;
           const viewed = new Set((views || []).map(v => v.event_id));
           setEvents(previous => previous.map(e => ({ ...e, viewed: viewed.has(e.id) })));
+          if (filterRef.current.new_only && current.every(e => viewed.has(e.id))) {
+            setEvents(previous => [...newest, ...previous.filter(e => !newest.some(n => n.id === e.id)).map(e => ({ ...e, viewed: viewed.has(e.id) }))]);
+            setHasMore(newest.length === PAGE_SIZE); setPending(0);
+          }
         }
       } catch { /* Keep the last usable list; the refresh action surfaces query failures. */ }
       finally { checkRunning = false; }
@@ -103,9 +113,11 @@ export function useFlow(filters: FlowFilters) {
     const interval = setInterval(() => void check(), 30000);
     document.addEventListener('visibilitychange', queueCheck);
     window.addEventListener('flow-views-changed', queueCheck);
+    window.addEventListener('focus', queueCheck);
     return () => {
       disposed = true; clearInterval(interval); clearTimeout(timer);
       document.removeEventListener('visibilitychange', queueCheck); window.removeEventListener('flow-views-changed', queueCheck);
+      window.removeEventListener('focus', queueCheck);
       void supabase.removeChannel(channel);
     };
   }, [userId, organizationId, filterKey]);
