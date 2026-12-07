@@ -1,3 +1,4 @@
+import { isExportedQboCreditAdvance } from '../_shared/qbo-credit-advance-application.mjs';
 import { requireUnambiguousQboImport, bindReferencedMjvPayReceipt, mjvPayAccountingReference } from '../_shared/qbo-invoice-payment-classification.ts';
 import { readQboPaymentQuery, validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
@@ -153,6 +154,7 @@ async function syncPaymentData(
   const qboPaymentId = String(payment.Id);
   try {
     if (!validQboPaymentIdentity(payment.Id, payment.TxnDate)) throw new Error('Invalid provider payment identity or date');
+    if (await isExportedQboCreditAdvance({db:supabase,organizationId,connection,payment})) return { success: true };
     const customerId = payment.CustomerRef?.value;
     const { data: contact, error: contactError } = await supabase
       .from('contacts')
@@ -237,7 +239,7 @@ async function reconcileInvoiceBalance(
   const invoiceResult = await qboRequest(supabase, connection, 'GET', `invoice/${qboInvoiceId}?minorversion=40`);
   if (!invoiceResult.ok || !invoiceResult.data?.Invoice) throw new Error('Provider invoice unavailable for reconciliation');
   const { data: local, error } = await supabase.from('invoices')
-    .select('total, amount_paid, amount_due').eq('id', invoiceId).eq('organization_id', organizationId).maybeSingle();
+    .select('total, amount_paid, amount_due, credit_applied_amount').eq('id', invoiceId).eq('organization_id', organizationId).maybeSingle();
   if (error || !local) throw new Error('Local invoice unavailable for reconciliation');
   const comparison = compareQboInvoiceBalance(invoiceResult.data.Invoice, local);
   if (comparison !== 'matched') throw new Error(`Invoice balance requires reconciliation review: ${comparison}`);

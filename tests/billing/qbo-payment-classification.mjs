@@ -199,3 +199,8 @@ assert.match(recovery,/Provider allocation mismatch/);
 assert.match(recovery,/finish_sandbox_mjv_pay_qbo_export/);
 assert.doesNotMatch(recovery,/'POST'/);
 assert.match(exportRoute,/mjv_pay_export_recover/);
+
+assert.equal(compareBalance({TotalAmt:100,Balance:15},
+  {total:100,amount_paid:25,amount_due:15,credit_applied_amount:60}),'matched');
+assert.equal(compareBalance({TotalAmt:100,Balance:15},
+  {total:100,amount_paid:85,amount_due:15,credit_applied_amount:60}),'unsupported');

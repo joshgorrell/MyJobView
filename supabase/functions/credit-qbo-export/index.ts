@@ -1,6 +1,10 @@
+import {buildQboAdvanceApplication,verifyQboAdvanceApplication} from '../_shared/qbo-credit-advance-application.mjs';
 import {getSupabaseAdmin,getConnection,qboRequest,getQboIdByLocalId} from '../_shared/qbo-client.ts';
 import {buildCreditAccountingExport,verifyCreditAccountingExport} from '../_shared/qbo-credit-accounting.mjs';
 import {buildQboCreditApplication,verifyQboCreditApplication} from '../_shared/qbo-credit-application.mjs';
+type CreditApplicationSource = {source_entry_id:string;amount_cents:number|string};
+type CreditAccountingMapping = {entry_id:string;object_ref:string;customer_ref:string;object_type:'payment'|'credit_memo'};
+
 Deno.serve(async req=>{
  const headers={'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS'};
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers});
@@ -29,14 +33,16 @@ Deno.serve(async req=>{
  if(existingError)throw existingError;
  if(existing)return reply(200,{status:existing.state==='confirmed'?'confirmed':'review_required'});
  if(!a||!link)throw Error('Application unavailable');
- const {data:sources,error:sourceError}=await db.from('customer_credit_application_sources').select('source_entry_id,amount_cents').eq('application_id',applicationId);
+ const {data:sourceRows,error:sourceError}=await db.from('customer_credit_application_sources').select('source_entry_id,amount_cents').eq('application_id',applicationId);
  if(sourceError)throw sourceError;
+ const sources:CreditApplicationSource[]|null=sourceRows;
  if(!sources?.length)return reply(200,{status:'review_required'});
  sources.sort((left,right)=>left.source_entry_id.localeCompare(right.source_entry_id));
- const {data:exports,error:exportsError}=await db.from('customer_credit_qbo_exports')
-   .select('entry_id,object_ref,customer_ref').eq('organization_id',org).eq('realm_id',realm)
-   .in('entry_id',sources.map(source=>source.source_entry_id)).eq('state','confirmed').eq('object_type','credit_memo');
+ const {data:exportRows,error:exportsError}=await db.from('customer_credit_qbo_exports')
+   .select('entry_id,object_ref,customer_ref,object_type').eq('organization_id',org).eq('realm_id',realm)
+   .in('entry_id',sources.map(source=>source.source_entry_id)).eq('state','confirmed');
  if(exportsError)throw exportsError;
+ const exports:CreditAccountingMapping[]|null=exportRows;
  if(exports?.length!==sources.length)return reply(200,{status:'review_required'});
  const {data:i}=await db.from('invoices').select('qbo_invoice_id').eq('organization_id',org).eq('contact_id',a.contact_id).eq('id',link.invoice_id).single();
  const {data:c}=await db.from('contacts').select('qbo_customer_id').eq('organization_id',org).eq('id',a.contact_id).single();
@@ -44,21 +50,55 @@ Deno.serve(async req=>{
  if(!i?.qbo_invoice_id||exports.some(source=>source.customer_ref!==customerId))throw Error('Application mapping unavailable');
  const invoice=await qboRequest(db,connection,'GET','invoice/'+encodeURIComponent(String(i.qbo_invoice_id)));
  if(!invoice.ok||String(invoice.data?.Invoice?.Id)!==String(i.qbo_invoice_id))throw Error('Provider invoice mapping mismatch');
+ const amountCents=-Number(a.amount_cents);
+ if(!(Math.round(Number(invoice.data.Invoice.Balance)*100)>=amountCents))throw Error('Insufficient QuickBooks invoice balance');
  const credits=[];
+ const advances=[];
  for(const source of sources){
    const mapping=exports.find(item=>item.entry_id===source.source_entry_id);
    if(!mapping)throw Error('Provider credit mapping unavailable');
-   const result=await qboRequest(db,connection,'GET','creditmemo/'+encodeURIComponent(mapping.object_ref));
-   if(!result.ok||String(result.data?.CreditMemo?.Id)!==mapping.object_ref)throw Error('Provider credit mapping mismatch');
-   credits.push({amountCents:Number(source.amount_cents),credit:result.data.CreditMemo});
+   const allocated=Number(source.amount_cents);
+   if(mapping.object_type==='payment'){
+     const {data:entry,error:entryError}=await db.from('customer_credit_entries').select('amount_cents')
+       .eq('organization_id',org).eq('contact_id',a.contact_id).eq('id',source.source_entry_id).eq('entry_kind','advance').single();
+     if(entryError||!entry)throw Error('Advance receipt unavailable');
+     const response=await qboRequest(db,connection,'GET','payment/'+encodeURIComponent(mapping.object_ref));
+     if(!response.ok)throw Error('QuickBooks advance unavailable');
+     const update=buildQboAdvanceApplication({payment:response.data.Payment,
+       mapping:{paymentId:mapping.object_ref,customerId,entryId:source.source_entry_id,receiptCents:entry.amount_cents},
+       invoice:invoice.data.Invoice,amountCents:allocated});
+     advances.push({update});
+   }else{
+     const result=await qboRequest(db,connection,'GET','creditmemo/'+encodeURIComponent(mapping.object_ref));
+     if(!result.ok||String(result.data?.CreditMemo?.Id)!==mapping.object_ref)throw Error('Provider credit mapping mismatch');
+     credits.push({amountCents:allocated,credit:result.data.CreditMemo});
+   }
  }
- const payload=buildQboCreditApplication({applicationId,amountCents:-Number(a.amount_cents),customerId,invoice:invoice.data.Invoice,credits});
+ const memoCents=credits.reduce((sum,credit)=>sum+credit.amountCents,0);
+ const payload=credits.length?buildQboCreditApplication({applicationId,amountCents:memoCents,customerId,invoice:invoice.data.Invoice,credits}):null;
  const reservation=await db.rpc('reserve_credit_qbo_application',{p_org:org,p_application:applicationId,p_source:sources[0].source_entry_id,p_realm:realm,p_invoice:String(i.qbo_invoice_id)});
  if(reservation.error)throw reservation.error;
  if(!reservation.data)return reply(200,{status:'already_reserved'});
  let paymentRef=null;
- try{const result=await qboRequest(db,connection,'POST','payment?requestid=apply-'+applicationId,payload);if(result.ok)paymentRef=verifyQboCreditApplication(result.data?.Payment,payload);}catch{/* uncertain provider outcome */}
- const finish=await db.rpc('finish_credit_qbo_application',{p_org:org,p_application:applicationId,p_realm:realm,p_payment:paymentRef});
+ let verified=false;
+ try{
+   for(const [index,{update}] of advances.entries()){
+     // Intuit request IDs are capped at 50 characters.
+     const requestId='adv-'+applicationId.replaceAll('-','')+index.toString(36);
+     const result=await qboRequest(db,connection,'POST','payment?requestid='+requestId,update.payload);
+     if(!result.ok)throw Error('Advance application requires review');
+     verifyQboAdvanceApplication(result.data?.Payment,update);
+   }
+   if(payload){
+     const result=await qboRequest(db,connection,'POST','payment?requestid=apply-'+applicationId,payload);
+     if(!result.ok)throw Error('Credit Memo application requires review');
+     paymentRef=verifyQboCreditApplication(result.data?.Payment,payload);
+   }
+   verified=true;
+ }catch{/* A partial or uncertain provider write stays reserved for review. */}
+ const finish=verified&&!payload
+   ? await db.rpc('confirm_credit_qbo_advance_application',{p_org:org,p_application:applicationId,p_realm:realm})
+   : await db.rpc('finish_credit_qbo_application',{p_org:org,p_application:applicationId,p_realm:realm,p_payment:paymentRef});
  if(finish.error)throw finish.error;
  return reply(200,{status:finish.data?'confirmed':'review_required'});
  }

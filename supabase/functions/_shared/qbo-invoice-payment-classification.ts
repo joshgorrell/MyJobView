@@ -122,15 +122,16 @@ export async function ensureQboInvoiceAllocation(
 /** Compare monetary snapshots without overwriting local ledger-derived balances or workflow status. */
 export function compareQboInvoiceBalance(
   provider: { TotalAmt?: unknown; Balance?: unknown },
-  local: { total: unknown; amount_due: unknown; amount_paid: unknown }
+  local: { total: unknown; amount_due: unknown; amount_paid: unknown; credit_applied_amount?: unknown }
 ): 'matched' | 'mismatch' | 'unsupported' {
   const providerTotal = cents(provider.TotalAmt);
   const providerDue = cents(provider.Balance);
   const localTotal = cents(local.total);
   const localDue = cents(local.amount_due);
   const localPaid = cents(local.amount_paid);
-  if (providerTotal === null || providerDue === null || localTotal === null || localDue === null || localPaid === null
-    || providerDue > providerTotal || localDue > localTotal || localPaid > localTotal || localTotal - localDue !== localPaid)
+  const localCredit = cents(local.credit_applied_amount ?? 0);
+  if (providerTotal === null || providerDue === null || localTotal === null || localDue === null || localPaid === null || localCredit === null
+    || providerDue > providerTotal || localDue > localTotal || localPaid > localTotal || localTotal - localDue - localCredit !== localPaid)
     return 'unsupported';
   return providerTotal === localTotal && providerDue === localDue ? 'matched' : 'mismatch';
 }

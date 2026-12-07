@@ -1,4 +1,5 @@
 const cents=v=>Math.round(Number(v)*100);
+/** @param {{entry:any,memo:any,customerId:string,items?:string[],originalInvoice?:any}} input */
 export function buildCreditAccountingExport({entry,memo,customerId,items=[],originalInvoice=null}){
  if(!/^\d+$/.test(customerId)||!Number.isSafeInteger(Number(entry.amount_cents))||Number(entry.amount_cents)<=0||memo.status!=='issued'||memo.tax_review_required||!/^\d{4}-\d{2}-\d{2}$/.test(memo.memo_date))throw Error('Credit accounting mapping unavailable');
  const amount=Number(entry.amount_cents);
