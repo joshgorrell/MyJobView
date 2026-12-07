@@ -343,40 +343,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
     const controller = new AbortController();
     contactSearchRequest.current = controller;
     setContactSearching(true);
-    const contains = (value: string) => JSON.stringify('%' + value.replace(/[\\%_]/g, '\\  async function searchContacts(query: string) {
-    if (!query.trim()) {
-      setContacts([]);
-      return;
-    }
-    setContactSearching(true);
-    try {
-      const terms = query.trim().split(/\s+/);
-      let q = supabase
-        .from('contacts')
-        .select('id, first_name, last_name, full_name, company_name, email, tax_rate, is_tax_exempt, default_payment_terms, street_address, city, state, zip_code')
-        .order('first_name')
-        .limit(50);
-
-      if (terms.length >= 2) {
-        q = q.or(
-          `first_name.ilike.%${terms[0]}%,last_name.ilike.%${terms[1]}%,` +
-          `first_name.ilike.%${query.trim()}%,last_name.ilike.%${query.trim()}%,company_name.ilike.%${query.trim()}%`
-        );
-      } else {
-        q = q.or(`first_name.ilike.%${query.trim()}%,last_name.ilike.%${query.trim()}%,company_name.ilike.%${query.trim()}%,email.ilike.%${query.trim()}%`);
-      }
-
-      const { data, error } = await q;
-      if (error) throw error;
-      setContacts(data || []);
-    } catch (error) {
-      console.error('Error searching contacts:', error);
-    } finally {
-      setContactSearching(false);
-    }
-  }
-
-') + '%');
+    const contains = (value: string) => JSON.stringify('%' + value.replace(/[\\%_]/g, '\\$&') + '%');
     const pattern = contains(term);
     const filters = ['first_name', 'last_name', 'full_name', 'company_name', 'email']
       .map(column => column + '.ilike.' + pattern);
