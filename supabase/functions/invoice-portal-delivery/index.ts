@@ -31,7 +31,7 @@ Deno.serve(async req => {
    if(invoice.work_order_billing_request_id && invoice.amount_due>0 && !invoice.qbo_payment_url) {
     const connection=await getConnection(db,delivery.organization_id);
     if(!connection) throw new Error('Connect QuickBooks Accounting before online invoice delivery');
-    if(!connection.payments_enabled&&(connection.environment!=='sandbox'||!mjvPaySandboxConfigured(name=>Deno.env.get(name)))) {
+    if(!connection.payments_enabled&&(connection.environment!=='sandbox'||!mjvPaySandboxConfigured((name:string)=>Deno.env.get(name)))) {
      throw new Error('Connect QuickBooks Payments before online invoice delivery');
     }
     const pushed=await pushInvoice(db,connection,delivery.organization_id,invoice.id);

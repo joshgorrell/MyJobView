@@ -192,6 +192,9 @@ test('database reserves only activated tenant invoices and shares duplicate prot
     assert.equal((await reserveAccounting(true,true,false,hosted)).rows[0].channel,'quickbooks');
     assert.deepEqual((await db.query('SELECT * FROM read_mjv_pay_checkout_quote($1,$2,$3)',[org,hosted,contact])).rows,[]);
     await db.query("INSERT INTO invoices(id,organization_id,contact_id,status,amount_due) VALUES ($1,$2,$3,'sent',12)",[second,org,contact]);
+    await db.query("INSERT INTO invoice_provider_routes VALUES ($1,'stripe','sandbox','card')",[org]);
+    await assert.rejects(reserveAccounting(true,true,false,second),/Configured Stripe checkout/);
+    await db.exec('DELETE FROM invoice_provider_routes');
     await db.query("INSERT INTO invoice_provider_routes VALUES ($1,'quickbooks','sandbox','card')",[org]);
     assert.equal((await reserveAccounting(true,true,false,second)).rows[0].channel,'quickbooks');
     await db.exec('DELETE FROM invoice_provider_routes');

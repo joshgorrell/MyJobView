@@ -118,6 +118,10 @@ BEGIN
      OR EXISTS(SELECT 1 FROM public.stripe_recurring_attempts a WHERE a.organization_id=p_org AND a.invoice_id=p_invoice)
    THEN RAISE EXCEPTION 'Existing Stripe checkout requires accounting review';
    END IF;
+   IF channel='quickbooks' AND EXISTS (
+     SELECT 1 FROM public.invoice_provider_routes WHERE organization_id=p_org AND environment='sandbox'
+     AND method IN ('card','ach') AND provider='stripe'
+   ) THEN RAISE EXCEPTION 'Configured Stripe checkout requires accounting review'; END IF;
  END IF;
  UPDATE public.invoices SET sandbox_payment_channel=channel WHERE id=p_invoice AND organization_id=p_org;
  RETURN channel;
