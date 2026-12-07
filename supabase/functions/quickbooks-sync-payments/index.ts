@@ -53,13 +53,11 @@ Deno.serve(async (req: Request) => {
         return jsonResponse(await recoverMjvPayQboExport(supabase,connection,profile.organization_id,body.localPaymentId,explicit?body.qboPaymentId:undefined));
       }
       if(body.action==='mjv_pay_export_review'){
-        const {data,error}=await supabase.from('mjv_pay_qbo_exports').select('payment_id,state,created_at,sandbox_realm_id,recovery_checked_at,payments(payment_date,amount,invoice:invoices(invoice_number))').eq('organization_id',profile.organization_id).in('state',['reserved','review_required']).order('created_at').limit(20);
+        const {data,error}=await supabase.rpc('list_sandbox_mjv_pay_qbo_export_review',{
+          p_org:profile.organization_id,p_realm:connection.realm_id,
+        });
         if(error)throw error;
-        return jsonResponse({items:(data??[]).map(row=>({
-          payment_id:row.payment_id,state:row.state,created_at:row.created_at,
-          can_find:row.sandbox_realm_id===connection.realm_id,checked_at:row.recovery_checked_at,
-          payment_date:row.payments?.payment_date,amount:row.payments?.amount,invoice_number:row.payments?.invoice?.invoice_number,
-        }))});
+        return jsonResponse({items:data??[]});
       }
       if(body.action==='mjv_pay_export_status'){
         const {data,error}=await supabase.rpc('read_sandbox_mjv_pay_qbo_export_status',{p_org:profile.organization_id});

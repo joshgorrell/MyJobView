@@ -77,3 +77,19 @@ RETURNS TABLE(organization_id uuid,payment_id uuid) LANGUAGE sql SECURITY DEFINE
  WHERE current_setting('mjv.isolated_payment_test_database',true)='on'
  ORDER BY p.payment_date,p.id LIMIT 5;
 $$;
+
+CREATE FUNCTION public.list_sandbox_mjv_pay_qbo_export_review(p_org uuid,p_realm text)
+RETURNS TABLE(payment_id uuid,state text,created_at timestamptz,can_find boolean,checked_at timestamptz,
+ payment_date date,amount numeric,invoice_number text)
+LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
+ SELECT e.payment_id,e.state,e.created_at,coalesce(e.sandbox_realm_id=p_realm,false),
+   e.recovery_checked_at,p.payment_date,p.amount,i.invoice_number::text
+ FROM public.mjv_pay_qbo_exports e
+ JOIN public.payments p ON p.id=e.payment_id AND p.organization_id=e.organization_id
+ JOIN public.invoices i ON i.id=p.invoice_id AND i.organization_id=p.organization_id
+ WHERE current_setting('mjv.isolated_payment_test_database',true)='on'
+   AND e.organization_id=p_org AND e.state IN ('reserved','review_required')
+ ORDER BY e.created_at,e.payment_id LIMIT 20;
+$$;
+REVOKE ALL ON FUNCTION public.list_sandbox_mjv_pay_qbo_export_review(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.list_sandbox_mjv_pay_qbo_export_review(uuid,text) TO service_role;

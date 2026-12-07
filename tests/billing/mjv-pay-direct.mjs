@@ -308,7 +308,7 @@ test('invoice refund reservation, Stripe replay and QuickBooks export share one 
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT nullif(current_setting('test.uid',true),'')::uuid $$;
     CREATE TABLE profiles(id uuid PRIMARY KEY, organization_id uuid, role text, is_active boolean);
     CREATE TABLE invoices(id uuid PRIMARY KEY, organization_id uuid, total numeric, amount_paid numeric, amount_due numeric,
-      status text, security_billing_cycle_id uuid, updated_at timestamptz, contact_id uuid, qbo_invoice_id text);
+      status text, security_billing_cycle_id uuid, updated_at timestamptz, contact_id uuid, qbo_invoice_id text, invoice_number text);
     CREATE TABLE contacts(id uuid PRIMARY KEY, organization_id uuid, qbo_customer_id text);
     CREATE TABLE quickbooks_settings(organization_id uuid, realm_id text, is_connected boolean, environment text);
     CREATE TABLE payments(id uuid PRIMARY KEY, organization_id uuid, invoice_id uuid, amount numeric, convenience_fee_amount numeric,
@@ -316,7 +316,7 @@ test('invoice refund reservation, Stripe replay and QuickBooks export share one 
     CREATE TABLE mjv_pay_connect_accounts(organization_id uuid, environment text, stripe_account_id text);
     CREATE TABLE invoice_checkout_attempts(organization_id uuid, invoice_id uuid, connect_direct boolean, state text, merchant_account_id text, payment_intent_id text);
     CREATE TABLE stripe_recurring_attempts(organization_id uuid, invoice_id uuid, connect_direct boolean, settled_payment_id uuid, merchant_account_id text, payment_intent_id text);
-    INSERT INTO invoices VALUES ('${invoice}','${org}',100,100,0,'paid',null,now(),'${contact}','20');
+    INSERT INTO invoices VALUES ('${invoice}','${org}',100,100,0,'paid',null,now(),'${contact}','20','INV-20');
     INSERT INTO contacts VALUES ('${contact}','${org}','21');
     INSERT INTO quickbooks_settings VALUES ('${org}','900',true,'sandbox');
     INSERT INTO payments VALUES ('${payment}','${org}','${invoice}',100,0,'credit_card','stripe','sandbox','${account}','pi_invoice',null,'2026-12-07');
@@ -380,6 +380,13 @@ test('invoice refund reservation, Stripe replay and QuickBooks export share one 
    assert.deepEqual((await claim()).rows,[]);
    await db.query('SELECT reserve_sandbox_mjv_pay_qbo_export($1,$2)',[org,legacy]);
    await db.exec("UPDATE mjv_pay_qbo_exports SET created_at=now()-interval '10 minutes'");
+   const review=(tenant=org,realm='900')=>db.query('SELECT * FROM list_sandbox_mjv_pay_qbo_export_review($1,$2)',[tenant,realm]);
+   assert.deepEqual((await review(invoice)).rows,[]);
+   assert.equal((await review()).rows.find(row=>row.payment_id===mapped).invoice_number,'INV-20');
+   assert.equal((await review()).rows.find(row=>row.payment_id===mapped).can_find,true);
+   assert.equal((await review()).rows.find(row=>row.payment_id===legacy).can_find,false);
+   assert.equal((await review(org,'901')).rows.find(row=>row.payment_id===mapped).can_find,false);
+
    await db.exec("UPDATE quickbooks_settings SET realm_id='901'");
    assert.deepEqual((await claim()).rows,[]);
    const finish=(realm='900')=>db.query("SELECT finish_sandbox_mjv_pay_qbo_export($1,$2,'51',$3) AS confirmed",[org,mapped,realm]);
