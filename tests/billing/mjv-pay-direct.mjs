@@ -495,3 +495,10 @@ test('QuickBooks invoice imports honor ledger principal, credits, and duplicate 
    assert.equal((await db.query("SELECT count(*)::int AS n FROM payments WHERE payment_method='qbo_payments'")).rows[0].n,2);
  } finally { await db.close(); }
 });
+
+ test('portal status releases verified expiration before reporting it', async()=>{
+ const source=await readFile(new URL('../../supabase/functions/mjv-pay-invoice-checkout/index.ts',import.meta.url),'utf8');
+ const block=source.slice(source.indexOf("if (state === 'payment_pending'"),source.indexOf("const { data, error } = await db.rpc('read_mjv_pay_portal_amounts'"));
+ assert.match(block,/if \(isStatus && state !== 'expired'\)/);
+ assert.match(block,/release_expired_mjv_pay_invoice_session[\s\S]*if \(releaseError\)[\s\S]*if \(isStatus\) return reply\(200, \{ status: 'expired' \}\)/);
+ });
