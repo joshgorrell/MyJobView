@@ -1,3 +1,4 @@
+import { mjvPayAccountingReference } from '../_shared/qbo-invoice-payment-classification.ts';
 import { isExportedQboCreditAdvance } from '../_shared/qbo-credit-advance-application.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
@@ -197,6 +198,10 @@ async function processPayment(
     // Memo applications use a zero-cash Payment only to link accounting entries.
     return Number(payment.TotalAmt)===0 ? { success: true } : { success: false, error: 'Credit application requires review' };
   }
+  // The dedicated payment webhook verifies and binds exported MJVPay receipts.
+  if (connection.environment==='sandbox' && Deno.env.get('SUPABASE_URL')
+      && Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')===Deno.env.get('SUPABASE_URL')
+      && mjvPayAccountingReference(payment)) return { success: true };
   const customerId = payment.CustomerRef?.value;
   const { data: contact } = await supabase
     .from('contacts')
@@ -266,6 +271,7 @@ async function updateInvoiceBalance(
     .from('invoices')
     .update({ total, amount_paid: amountPaid, amount_due: amountDue, status })
     .eq('credit_applied_amount', 0)
+    .or('sandbox_payment_channel.is.null,sandbox_payment_channel.eq.quickbooks')
     .eq('id', invoiceId)
     .eq('organization_id', connection.organization_id);
 }

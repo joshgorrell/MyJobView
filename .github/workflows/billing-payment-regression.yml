@@ -15,6 +15,8 @@ on:
       - 'supabase/functions/quickbooks-payment-webhook/**'
       - 'supabase/functions/quickbooks-webhook/**'
       - 'supabase/functions/quickbooks-sync-invoices/**'
+      - 'supabase/functions/_shared/qbo-invoice-push.ts'
+      - 'supabase/functions/invoice-portal-delivery/**'
       - 'supabase/functions/credit-qbo-export/**'
       - 'supabase/functions/credit-finance-action/**'
       - 'supabase/functions/_shared/stripe-credit-reversal.mjs'
@@ -67,7 +69,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check --node-modules-dir=none supabase/functions/invoice-stripe-recurring-worker/index.ts supabase/functions/invoice-stripe-webhook/index.ts supabase/functions/invoice-sandbox-checkout/index.ts supabase/functions/mjv-pay-connect-webhook/index.ts supabase/functions/mjv-pay-invoice-checkout/index.ts supabase/functions/mjv-pay-recurring-enrollment/index.ts supabase/functions/mjv-pay-recurring-worker/index.ts supabase/functions/recurring-billing-scheduler/index.ts supabase/functions/credit-qbo-export/index.ts supabase/functions/credit-finance-action/index.ts supabase/functions/quickbooks-sync-invoices/index.ts supabase/functions/quickbooks-sync-payments/index.ts supabase/functions/quickbooks-payment-webhook/index.ts supabase/functions/quickbooks-webhook/index.ts
+      - run: deno check --node-modules-dir=none supabase/functions/invoice-stripe-recurring-worker/index.ts supabase/functions/invoice-stripe-webhook/index.ts supabase/functions/invoice-sandbox-checkout/index.ts supabase/functions/mjv-pay-connect-webhook/index.ts supabase/functions/mjv-pay-invoice-checkout/index.ts supabase/functions/mjv-pay-recurring-enrollment/index.ts supabase/functions/mjv-pay-recurring-worker/index.ts supabase/functions/recurring-billing-scheduler/index.ts supabase/functions/credit-qbo-export/index.ts supabase/functions/credit-finance-action/index.ts supabase/functions/quickbooks-sync-invoices/index.ts supabase/functions/invoice-portal-delivery/index.ts supabase/functions/quickbooks-sync-payments/index.ts supabase/functions/quickbooks-payment-webhook/index.ts supabase/functions/quickbooks-webhook/index.ts
 
   concurrency:
     runs-on: ubuntu-latest

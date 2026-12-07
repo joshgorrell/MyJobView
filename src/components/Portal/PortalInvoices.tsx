@@ -23,6 +23,7 @@ interface Invoice {
   project_number: string | null;
   qbo_invoice_id: string | null;
   qbo_payment_url: string | null;
+  sandbox_payment_channel?: 'mjv_pay' | 'quickbooks' | null;
 }
 
 interface RecurringSubscription {
@@ -116,7 +117,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
 
       if (!profile?.contact_id) throw new Error('Customer billing profile unavailable.');
 
-      const loadPortalInvoices = (includePaymentLink: boolean) => supabase
+      const loadPortalInvoices = (includePaymentLink: boolean, includeSandboxChannel = mjvPaySandbox) => supabase
           .from('invoices')
           .select(`
             id,
@@ -132,6 +133,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
             project_id,
             qbo_invoice_id,
             ${includePaymentLink ? 'qbo_payment_url,' : ''}
+            ${includeSandboxChannel ? 'sandbox_payment_channel,' : ''}
             security_billing_cycle_id,
             portal_visible,
             projects:project_id (
@@ -174,9 +176,12 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
           .in('status', ['active', 'paused']).overrideTypes<RecurringSubscription[], { merge: false }>()
       ]);
 
-      const missingPaymentLinkColumn = invoiceResult.error?.code === '42703'
-        && /\bqbo_payment_url\b/.test(invoiceResult.error.message);
-      const invoicesRes = missingPaymentLinkColumn ? await loadPortalInvoices(false) : invoiceResult;
+      const routedInvoiceResult = invoiceResult.error?.code === '42703'
+        && /\bsandbox_payment_channel\b/.test(invoiceResult.error.message)
+        ? await loadPortalInvoices(true, false) : invoiceResult;
+      const missingPaymentLinkColumn = routedInvoiceResult.error?.code === '42703'
+        && /\bqbo_payment_url\b/.test(routedInvoiceResult.error.message);
+      const invoicesRes = missingPaymentLinkColumn ? await loadPortalInvoices(false, false) : routedInvoiceResult;
       if (invoicesRes.error) throw invoicesRes.error;
 
       const formattedInvoices = (invoicesRes.data || []).map((invoice: any) => ({
@@ -220,7 +225,8 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
 
   async function handlePayment(invoice: Invoice) {
     if (invoice.security_billing_cycle_id || invoice.amount_due <= 0 || ['paid','void','draft'].includes(invoice.status)) return;
-    if (mjvPaySandbox && !invoice.qbo_payment_url?.trim()) {
+    if (mjvPaySandbox && (invoice.sandbox_payment_channel === 'mjv_pay'
+      || (!invoice.sandbox_payment_channel && !invoice.qbo_invoice_id && !invoice.qbo_payment_url?.trim()))) {
       setMjvPayInvoiceId(invoice.id);
       return;
     }

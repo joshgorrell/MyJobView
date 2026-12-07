@@ -1,3 +1,4 @@
+import {mjvPaySandboxConfigured} from '../_shared/mjv-pay-direct.mjs';
 import {getSupabaseAdmin,getConnection,qboRequest} from '../_shared/qbo-client.ts';
 import {pushInvoice} from '../_shared/qbo-invoice-push.ts';
 import {sendSystemEmail} from '../_shared/system-email.ts';
@@ -29,20 +30,28 @@ Deno.serve(async req => {
    // Synchronize service invoices before announcing that their online payment is ready.
    if(invoice.work_order_billing_request_id && invoice.amount_due>0 && !invoice.qbo_payment_url) {
     const connection=await getConnection(db,delivery.organization_id);
-    if(!connection?.payments_enabled) throw new Error('Connect QuickBooks Payments before online invoice delivery');
-    {
-     const pushed=await pushInvoice(db,connection,delivery.organization_id,invoice.id);
-     if(!pushed.success) throw new Error(pushed.error);
+    if(!connection) throw new Error('Connect QuickBooks Accounting before online invoice delivery');
+    if(!connection.payments_enabled&&(connection.environment!=='sandbox'||!mjvPaySandboxConfigured((name:string)=>Deno.env.get(name)))) {
+     throw new Error('Connect QuickBooks Payments before online invoice delivery');
     }
-    const {data:fresh}=await db.from('invoices').select('qbo_invoice_id,qbo_payment_url,total').eq('id',invoice.id).eq('organization_id',delivery.organization_id).single();
-    if(Math.abs(Number(fresh?.total)-Number(invoice.total))>.01) throw new Error('QuickBooks invoice total differs; review tax setup');
-    let link=fresh?.qbo_payment_url;
-    if(!link && fresh?.qbo_invoice_id) {
-     const result=await qboRequest(db,connection,'GET',`invoice/${fresh.qbo_invoice_id}?include=invoiceLink`);
-     link=result.data?.Invoice?.InvoiceLink;
-     if(typeof link==='string' && link.startsWith('https://')) await db.from('invoices').update({qbo_payment_url:link}).eq('id',invoice.id).eq('organization_id',delivery.organization_id);
+    const pushed=await pushInvoice(db,connection,delivery.organization_id,invoice.id);
+    if(!pushed.success) throw new Error(pushed.error);
+    if(pushed.payment_channel==='mjv_pay'){
+     const {data:quote,error}=await db.rpc('read_mjv_pay_checkout_quote',{p_org:delivery.organization_id,p_invoice:invoice.id,p_contact:invoice.contact_id}).maybeSingle();
+     const methods=quote as {card_available:boolean;ach_available:boolean}|null;
+     if(error||!(methods?.card_available||methods?.ach_available)) throw new Error('MJVPay online checkout is not ready');
+    }else{
+     if(!connection.payments_enabled) throw new Error('Connect QuickBooks Payments before online invoice delivery');
+     const {data:fresh}=await db.from('invoices').select('qbo_invoice_id,qbo_payment_url,total').eq('id',invoice.id).eq('organization_id',delivery.organization_id).single();
+     if(Math.abs(Number(fresh?.total)-Number(invoice.total))>.01) throw new Error('QuickBooks invoice total differs; review tax setup');
+     let link=fresh?.qbo_payment_url;
+     if(!link && fresh?.qbo_invoice_id) {
+      const result=await qboRequest(db,connection,'GET',`invoice/${fresh.qbo_invoice_id}?include=invoiceLink`);
+      link=result.data?.Invoice?.InvoiceLink;
+      if(typeof link==='string' && link.startsWith('https://')) await db.from('invoices').update({qbo_payment_url:link}).eq('id',invoice.id).eq('organization_id',delivery.organization_id);
+     }
+     if(typeof link!=='string' || !link.startsWith('https://')) throw new Error('QuickBooks online payment link is not ready');
     }
-    if(typeof link!=='string' || !link.startsWith('https://')) throw new Error('QuickBooks online payment link is not ready');
    }
    let payload=delivery.email_payload;
    if(!payload) {
