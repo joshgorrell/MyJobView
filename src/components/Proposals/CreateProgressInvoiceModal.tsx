@@ -1,3 +1,4 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { confirmCustomerInformation } from '../../lib/customerZip';
 import { getDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax';
 import { notify } from '../../lib/feedback';
@@ -784,7 +785,7 @@ export default function CreateProgressInvoiceModal({
                       </div>
                       {taxRate > 0 && (
                         <div className="flex justify-between text-sm text-gray-600">
-                          <span>Tax ({taxRate}%)</span>
+                          <SalesTaxLabel rate={taxRate / 100} />
                           <span>{fmt(taxAmount)}</span>
                         </div>
                       )}
@@ -896,7 +897,7 @@ export default function CreateProgressInvoiceModal({
                     </div>
                     {taxRate > 0 && (
                       <div className="flex justify-between text-sm text-gray-600">
-                        <span>Tax ({taxRate}%)</span>
+                        <SalesTaxLabel rate={taxRate / 100} />
                         <span className="font-medium">{fmt(taxAmount)}</span>
                       </div>
                     )}

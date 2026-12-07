@@ -1,3 +1,4 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { useAuth } from '../../contexts/AuthContext';
 import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
 import { confirmCustomerInformation, missingCustomerAddress } from '../../lib/customerZip';
@@ -208,6 +209,7 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [showTaxDetails, setShowTaxDetails] = useState(false);
   const [taxEnvironment, setTaxEnvironment] = useState<'residential' | 'commercial'>('residential');
   const [taxProjectType, setTaxProjectType] = useState('general_installation_repair');
   const { profile } = useAuth();
@@ -904,6 +906,7 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
                   Environment *
                 </label>
                 <select
+                  id="work-order-invoice-tax-environment"
                   value={taxEnvironment}
                   onChange={(e) => setTaxEnvironment(e.target.value as 'residential' | 'commercial')}
                   required
@@ -1215,9 +1218,21 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
                             <span className="font-medium text-gray-900">{formatCurrency(taxResult.subtotal)}</span>
                           </div>
                           <div className="flex justify-between text-sm">
-                            <span className="text-gray-600">Tax ({taxRate == null ? "unavailable" : (taxRate * 100).toFixed(2) + "%"}):</span>
-                            <span className="font-medium text-gray-900">{formatCurrency(taxResult.taxAmount)}</span>
+                            <SalesTaxLabel
+                              rate={isTaxExempt ? 0 : taxRate}
+                              onDetails={() => setShowTaxDetails(open => !open)}
+                              detailsExpanded={showTaxDetails}
+                              onEdit={() => document.getElementById('work-order-invoice-tax-environment')?.focus()}
+                            />
+                            <span className="font-medium text-gray-900">{!isTaxExempt && taxRate == null ? 'Rate unavailable' : formatCurrency(taxResult.taxAmount)}</span>
                           </div>
+                          {showTaxDetails && (
+                            <dl className="space-y-1 rounded-lg border p-3 text-xs text-gray-700" aria-label="Sales tax breakdown">
+                              <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{isTaxExempt ? 'Exemption' : usingDealerFallback ? 'Primary dealer location fallback' : 'Established customer or jobsite rate'}</dd></div>
+                              <div><dt className="inline font-medium">Location </dt><dd className="inline">{[taxDestination?.street, taxDestination?.city, taxDestination?.state, taxDestination?.zip].filter(Boolean).join(', ') || 'Unavailable'}</dd></div>
+                              <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnvironment} · {taxProjectType.replaceAll('_', ' ')}</dd></div>
+                            </dl>
+                          )}
                           <div className="flex justify-between pt-2 border-t border-gray-200">
                             <span className="font-semibold text-gray-900">Total:</span>
                             <span className="text-xl font-bold text-gray-900">{formatCurrency(taxResult.total)}</span>

@@ -1,3 +1,4 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { useDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax';
 import { notify } from '../../lib/feedback';
 import { accessoryPricing } from '../../lib/accessoryPricing';
@@ -1768,7 +1769,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                 )}
                 {(partsTax > 0 || laborTax > 0) && (
                   <div className="flex justify-between text-sm text-gray-300">
-                    <span>Tax ({taxRate == null ? 'Rate unavailable' : `${(taxRate * 100).toFixed(2)}%`})</span>
+                    <SalesTaxLabel rate={taxRate} />
                     <span>+${taxAmount.toFixed(2)}</span>
                   </div>
                 )}

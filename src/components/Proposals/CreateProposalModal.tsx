@@ -1,3 +1,4 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { TaxExemptionCertificateRequest } from '../Shared/TaxExemptionCertificateRequest';
 import { confirmCustomerInformation, validCustomerZip } from '../../lib/customerZip';
 import { notify } from '../../lib/feedback';
@@ -755,7 +756,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
                     <div className="flex items-start gap-2">
                       <DollarSign className="text-green-500 flex-shrink-0 mt-0.5" size={18} />
                       <div className="flex-1">
-                        <div className="text-sm font-medium text-gray-300 mb-1">Sales Tax Rate {effectiveZip && <span className="font-normal text-gray-500">· ZIP {effectiveZip}</span>}</div>
+                        <div className="text-sm font-medium text-gray-300 mb-1"><SalesTaxLabel /> {effectiveZip && <span className="font-normal text-gray-500">· ZIP {effectiveZip}</span>}</div>
 
                         {taxLookupStatus === 'loading' && (
                           <div className="flex items-center gap-2 text-gray-400 text-sm">

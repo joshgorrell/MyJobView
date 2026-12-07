@@ -1,3 +1,4 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
 import { snapshotDocumentLine } from '../../lib/documentPriceSnapshot';
 import { confirmCustomerInformation, validCustomerZip } from '../../lib/customerZip';
@@ -980,7 +981,8 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
               <div className="lg:w-[130px] lg:flex-shrink-0">
                 <label className="block text-xs font-medium text-gray-400 mb-1">Environment *</label>
                 <select
-                  value={taxEnvironment}
+                  id="invoice-tax-environment"
+                    value={taxEnvironment}
                   onChange={(e) => setTaxEnvironment(e.target.value as 'residential' | 'commercial')}
                   required
                   className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -1564,22 +1566,13 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                     <span className="font-medium text-white">{formatCurrency(calculateSubtotal())}</span>
                   </div>
                   <div className="flex justify-between text-sm">
-                    <div className="flex items-center gap-2 text-gray-400">
-                      <span>{isExemptProject || selectedContact?.is_tax_exempt
-                        ? 'Sales tax (exempt)'
-                        : effectiveRate == null ? 'Sales tax' : `Sales tax (${(getEffectiveTaxRate() * 100).toFixed(2)}%)`}</span>
-                      <button
-                        type="button"
-                        ref={taxHelpButton}
-                        aria-label="How sales tax is calculated"
-                        aria-controls={showTaxExplanation ? 'invoice-tax-explanation' : undefined}
-                        aria-expanded={showTaxExplanation}
-                        onClick={() => setShowTaxExplanation(open => !open)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded text-blue-300 hover:bg-gray-700 focus-visible:outline focus-visible:outline-blue-400"
-                      >
-                        <HelpCircle size={16} aria-hidden="true" />
-                      </button>
-                    </div>
+                    <SalesTaxLabel
+                      rate={effectiveRate}
+                      onDetails={() => setShowTaxExplanation(open => !open)}
+                      detailsExpanded={showTaxExplanation}
+                      detailsRef={taxHelpButton}
+                      onEdit={() => document.getElementById('invoice-tax-environment')?.focus()}
+                    />
                     <span className="font-medium text-white">
                       {effectiveRate == null ? (awaitingLocationRate ? 'Looking up rate…' : 'Rate unavailable') : formatCurrency(calculateTax())}
                     </span>
@@ -1610,6 +1603,14 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                             : effectiveRate == null ? missingDealerTaxRate
                             : `This preview applies ${(getEffectiveTaxRate() * 100).toFixed(2)}% to taxable line items based on their tax settings, the environment, and project type. MyJobView recalculates tax at submission.`}
                       </p>
+                      <dl className="space-y-1 text-xs">
+                        <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{isExempt ? 'Exemption' : usingDealerFallback ? 'Primary dealer location fallback' : transactionLocation === 'dealer' ? 'Dealer location' : transactionLocation === 'custom' ? 'Custom transaction address' : 'Customer address'}</dd></div>
+                        <div><dt className="inline font-medium">Location </dt><dd className="inline">{(usingDealerFallback
+                          ? [dealerFallback.address.street, dealerFallback.address.city, dealerFallback.address.state, dealerFallback.address.zip]
+                          : [jobsiteAddress, jobsiteCity, jobsiteState, jobsiteZip]).filter(Boolean).join(', ') || 'Unavailable'}</dd></div>
+                        <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnvironment} · {taxProjectType.replaceAll('_', ' ')}</dd></div>
+                        {effectiveRate != null && <div><dt className="inline font-medium">Estimated sales tax </dt><dd className="inline">{formatCurrency(calculateTax())}</dd></div>}
+                      </dl>
                       {selectedContactId ? (
                         <p>
                           To add a customer exemption, open{' '}
