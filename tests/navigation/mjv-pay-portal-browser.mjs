@@ -45,6 +45,10 @@ export const supabase = {
       }
       if (body.action === 'status') {
         if (body.invoiceId !== '${mjvInvoice}' || body.attemptId !== '${attemptId}') throw Error('Unexpected receipt scope');
+        if (!window.checkedPayment) {
+          window.checkedPayment = true;
+          return { data: { status: 'payment_pending' } };
+        }
         Object.assign(invoice, { amount_due: 5, amount_paid: 5, status: 'partial' });
         return { data: { status: 'payment_confirmed' } };
       }
@@ -165,6 +169,9 @@ try {
   await dialog.getByRole('button', { name: 'Continue to Stripe' }).click();
   await page.waitForURL('https://checkout.stripe.com/c/pay/fixture');
   await page.goto('https://portal.example.test/portal?tab=invoices&mjvPayCheckout=returned');
+  await page.getByRole('status').filter({ hasText: 'balance will update' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Print invoice and payment history' }).count(), 0);
+  await page.getByRole('button', { name: 'Check payment status' }).click();
   await page.getByRole('status').filter({ hasText: 'Sandbox payment confirmed' }).waitFor();
   await page.getByRole('button', { name: 'Print invoice and payment history' }).click();
   await page.waitForFunction(() => Boolean(window.printedInvoice));
@@ -175,6 +182,7 @@ try {
   assert.doesNotMatch(receipt, /Includes fee/);
   await page.getByRole('button', { name: 'Continue to next invoice (1 remaining)' }).click();
   await dialog.getByText('Balance due $12.34', { exact: true }).waitFor();
+  await dialog.getByText('Second sandbox invoice', { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.checkoutCalls.at(-1).body),
     { action: 'quote', invoiceId: nextInvoice });
   assert.deepEqual(errors, []);

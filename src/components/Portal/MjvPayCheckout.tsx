@@ -10,7 +10,7 @@ interface Quote {
   methods: Method[];
 }
 
-export function MjvPayCheckout({ invoiceId, remainingInvoiceIds, onClose, onConfirmed }: { invoiceId: string; remainingInvoiceIds: string[]; onClose: () => void; onConfirmed: () => void }) {
+export function MjvPayCheckout({ invoiceId, invoiceNumber, remainingInvoiceIds, onClose, onConfirmed }: { invoiceId: string; invoiceNumber?: string; remainingInvoiceIds: string[]; onClose: () => void; onConfirmed: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [paymentAmount, setPaymentAmount] = useState('');
@@ -115,6 +115,7 @@ export function MjvPayCheckout({ invoiceId, remainingInvoiceIds, onClose, onConf
     <dialog ref={dialog} aria-labelledby="mjv-pay-checkout-title" className="w-full max-w-md rounded-xl bg-white p-6 text-gray-900 shadow-lg backdrop:bg-black/50"
       onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
       <h2 id="mjv-pay-checkout-title" className="text-lg font-semibold">MJV Pay sandbox checkout</h2>
+      {invoiceNumber && <p className="mt-2 text-sm font-medium">{invoiceNumber}</p>}
       <p className="mt-2 text-sm text-gray-600">Use Stripe test payment details for this sandbox invoice.</p>
       {loading && <p role="status" className="mt-3 text-sm">Checking payment options…</p>}
       {paymentPending && <p role="status" className="mt-3 text-sm">Checkout is complete. Your invoice will update once Stripe confirms payment.</p>}

@@ -445,6 +445,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
   const allQuickBooks = selectedInvoices.length > 0 && selectedInvoices.every(hasQuickBooksCheckout);
   const selectionIsCurrent = selectedInvoices.length === selectedInvoiceIds.length;
   const mjvPayQueue = selectedInvoices.filter(usesMjvPay).map(invoice => invoice.id);
+  const checkoutInvoice = invoices.find(invoice => invoice.id === mjvPayInvoiceId);
   const confirmedInvoice = invoices.find(invoice => invoice.id === confirmedInvoiceId);
   const remainingPayable = outstandingInvoices.filter(invoice =>
     remainingMjvPayInvoices.includes(invoice.id) && !invoice.security_billing_cycle_id && usesMjvPay(invoice));
@@ -1117,7 +1118,8 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
       )}
 
       {/* Payment Unavailable Modal */}
-      {mjvPayInvoiceId && <MjvPayCheckout key={mjvPayInvoiceId} invoiceId={mjvPayInvoiceId} remainingInvoiceIds={remainingMjvPayInvoices} onClose={() => setMjvPayInvoiceId(null)}
+      {mjvPayInvoiceId && <MjvPayCheckout key={mjvPayInvoiceId} invoiceId={mjvPayInvoiceId}
+        invoiceNumber={checkoutInvoice?.invoice_number} remainingInvoiceIds={remainingMjvPayInvoices} onClose={() => setMjvPayInvoiceId(null)}
         onConfirmed={() => { clearMjvPayReturn(); setConfirmedInvoiceId(mjvPayInvoiceId); setMjvPayInvoiceId(null); setCheckoutStatus('confirmed'); void loadInvoices(); }} />}
 
       {paymentUnavailableInvoice && (
