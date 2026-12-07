@@ -130,7 +130,11 @@ export default function InlineProductSearch({
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const justSelectedRef = useRef(false);
-  const [catalogResults, setCatalogResults] = useState<{ query: string; products: Product[] } | null>(null);
+  const [catalogFocused, setCatalogFocused] = useState(false);
+  const [catalogResults, setCatalogResults] = useState<{ query: string; products: Product[]; failed?: boolean } | null>(null);
+  const catalogQuery = value.trim();
+  const catalogStatus = catalogResults?.query === catalogQuery ? catalogResults : null;
+  const showCatalogStatus = searchCatalog && catalogFocused && Boolean(catalogQuery) && !dropdownItems.length;
   const [dropdownPosition, setDropdownPosition] = useState<React.CSSProperties>();
 
   useEffect(() => {
@@ -142,7 +146,7 @@ export default function InlineProductSearch({
 
   useEffect(() => {
     const query = value.trim();
-    if (!searchCatalog || !companySettings?.id || !query || inputRef.current !== document.activeElement) return;
+    if (!searchCatalog || !catalogFocused || !companySettings?.id || !query) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       const pattern = JSON.stringify('%' + query.replace(/[\\%_]/g, '\\$&') + '%');
@@ -154,16 +158,18 @@ export default function InlineProductSearch({
         .order('sku')
         .limit(8)
         .abortSignal(controller.signal);
-      if (!controller.signal.aborted && !error) setCatalogResults({ query, products: data || [] });
+      if (controller.signal.aborted) return;
+      if (error) console.error('Error searching product catalog:', error);
+      setCatalogResults({ query, products: data || [], failed: Boolean(error) });
     }, 175);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [searchCatalog, companySettings?.id, value]);
+  }, [searchCatalog, catalogFocused, companySettings?.id, value]);
 
   useEffect(() => {
-    if (!searchCatalog || !showDropdown) return;
+    if (!searchCatalog || (!showDropdown && !showCatalogStatus)) return;
     function positionDropdown() {
       const input = inputRef.current;
       if (!input) return;
@@ -187,7 +193,7 @@ export default function InlineProductSearch({
       window.removeEventListener('resize', positionDropdown);
       window.removeEventListener('scroll', positionDropdown, true);
     };
-  }, [searchCatalog, showDropdown]);
+  }, [searchCatalog, showDropdown, showCatalogStatus]);
 
   useEffect(() => {
     if (value.length >= 1) {
@@ -215,13 +221,13 @@ export default function InlineProductSearch({
 
       const combined = [...filteredProducts, ...filteredPackages];
       setDropdownItems(combined);
-      setShowDropdown(combined.length > 0 && (!searchCatalog || document.activeElement === inputRef.current));
+      setShowDropdown(combined.length > 0 && (!searchCatalog || catalogFocused));
       setSelectedIndex(0);
     } else {
       setDropdownItems([]);
       setShowDropdown(false);
     }
-  }, [value, products, packages, searchCatalog, catalogResults]);
+  }, [value, products, packages, searchCatalog, catalogFocused, catalogResults]);
 
   async function loadProducts() {
     try {
@@ -277,6 +283,7 @@ export default function InlineProductSearch({
   }, [companySettings?.id, recentProducts.length]);
 
   function handleFocus() {
+    if (searchCatalog) setCatalogFocused(true);
     if (value.length >= 1 && dropdownItems.length > 0) {
       setShowDropdown(true);
     } else if (value.length === 0) {
@@ -350,6 +357,7 @@ export default function InlineProductSearch({
   }
 
   function handleBlur() {
+    if (searchCatalog) setCatalogFocused(false);
     setTimeout(() => {
       if (!justSelectedRef.current) {
         setShowDropdown(false);
@@ -379,6 +387,18 @@ export default function InlineProductSearch({
         spellCheck={false}
         data-room-id={dataRoomId}
       />
+
+      {showCatalogStatus && dropdownPosition && renderDropdown(
+        <div
+          role="status"
+          className="z-[100] rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-gray-300 shadow-2xl"
+          style={dropdownPosition}
+        >
+          {catalogStatus
+            ? (catalogStatus.failed ? 'Could not search the catalog. You can still enter a custom item.' : 'No matching catalog items')
+            : (companySettings?.id ? 'Searching catalog…' : 'Product catalog unavailable')}
+        </div>
+      )}
 
       {showDropdown && dropdownItems.length > 0 && (!searchCatalog || dropdownPosition) && renderDropdown(
         <div
