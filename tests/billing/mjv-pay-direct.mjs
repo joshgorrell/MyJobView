@@ -505,3 +505,10 @@ test('QuickBooks invoice imports honor ledger principal, credits, and duplicate 
  assert.match(block,/if \(isStatus && state !== 'expired'\)/);
  assert.match(block,/release_expired_mjv_pay_invoice_session[\s\S]*if \(releaseError\)[\s\S]*if \(isStatus\) return reply\(200, \{ status: 'expired' \}\)/);
  });
+
+ test('portal checkout requires return identity and exact reserved amount',async()=>{
+ const source=await readFile(new URL('../../src/components/Portal/MjvPayCheckout.tsx',import.meta.url),'utf8');
+ assert.ok(source.includes('amountCents === quote.reservedCents'));
+ assert.ok(source.includes('data.amountCents > 9999999999'));
+ assert.match(source,/if \(typeof data.attemptId !== 'string'[^\n]+throw new Error\(\);\s+storeMjvPayReturn\([^\n]+\);\s+window.location.assign/);
+ });
