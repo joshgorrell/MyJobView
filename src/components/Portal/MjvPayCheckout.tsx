@@ -1,3 +1,4 @@
+import { storeMjvPayReturn } from './mjvPayReturn';
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
@@ -8,7 +9,7 @@ interface Quote {
   methods: Method[];
 }
 
-export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onClose: () => void }) {
+export function MjvPayCheckout({ invoiceId, onClose, onConfirmed }: { invoiceId: string; onClose: () => void; onConfirmed: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [method, setMethod] = useState<Method>('card');
@@ -18,6 +19,8 @@ export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onCl
   const [paymentPending, setPaymentPending] = useState(false);
   const [revision, setRevision] = useState(0);
   const requestInFlight = useRef(false);
+  const confirmedCallback = useRef(onConfirmed);
+  confirmedCallback.current = onConfirmed;
   const mounted = useRef(false);
 
   useEffect(() => {
@@ -38,6 +41,10 @@ export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onCl
           body: { action: 'quote', invoiceId },
         });
         if (canceled) return;
+        if (!error && data?.status === 'payment_confirmed') {
+          confirmedCallback.current();
+          return;
+        }
         if (!error && data?.status === 'payment_pending') {
           setPaymentPending(true);
           return;
@@ -68,6 +75,10 @@ export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onCl
         body: { action: 'checkout', invoiceId, method, amountCents: quote.amountCents },
       });
       if (!mounted.current) return;
+      if (!error && data?.status === 'payment_confirmed') {
+        onConfirmed();
+        return;
+      }
       if (!error && data?.status === 'payment_pending') {
         setQuote(null);
         setPaymentPending(true);
@@ -76,6 +87,7 @@ export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onCl
       if (error || typeof data?.url !== 'string') throw new Error();
       const url = new URL(data.url);
       if (url.origin !== 'https://checkout.stripe.com' || url.username || url.password) throw new Error();
+      if (typeof data.attemptId === 'string') storeMjvPayReturn({ invoiceId, attemptId: data.attemptId });
       window.location.assign(url.href);
     } catch {
       if (mounted.current) {

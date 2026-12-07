@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import { connectAccountFetch, mjvPaySandboxConfigured, readConnectPaymentMethods } from '../_shared/mjv-pay-direct.mjs';
-import { executeSandboxCheckout, inspectSandboxCheckoutSession } from '../_shared/stripe-sandbox-checkout.mjs';
+import { executeSandboxCheckout, reconcilePortalSandboxCheckout } from '../_shared/stripe-sandbox-checkout.mjs';
 
 Deno.serve(async (request: Request) => {
   const env = (name: string) => Deno.env.get(name);
@@ -39,14 +39,18 @@ Deno.serve(async (request: Request) => {
     if (profileError || !profile?.organization_id || !profile.contact_id || profile.is_active !== true) {
       return reply(403, { error: 'customer_required' });
     }
-    const { action, invoiceId, method, amountCents } = await request.json();
+    const { action, invoiceId, attemptId, method, amountCents } = await request.json();
     if (typeof invoiceId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(invoiceId)) {
       return reply(400, { error: 'invalid_request' });
     }
     const org = profile.organization_id;
     const scope = { p_org: org, p_invoice: invoiceId, p_contact: profile.contact_id };
     const isQuote = action === 'quote';
-    if (!isQuote && (action !== 'checkout' || !['card', 'ach'].includes(method)
+    const isStatus = action === 'status';
+    if (isStatus && (typeof attemptId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(attemptId))) {
+      return reply(400, { error: 'invalid_request' });
+    }
+    if (!isQuote && !isStatus && (action !== 'checkout' || !['card', 'ach'].includes(method)
         || !Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 9999999999)) {
       return reply(400, { error: 'invalid_request' });
     }
@@ -56,11 +60,22 @@ Deno.serve(async (request: Request) => {
       id: string; merchant_account_id: string; session_id: string; organization_id: string; invoice_id: string;
       state: string; connect_direct: boolean; amount_cents: number;
     } | null;
+    if (isStatus && activeSession?.id !== attemptId) {
+      const { data: confirmed, error } = await db.rpc('read_confirmed_mjv_pay_invoice_session', { ...scope, p_attempt: attemptId });
+      if (error || confirmed !== true) return reply(409, { error: 'checkout_unavailable' });
+      return reply(200, { status: 'payment_confirmed' });
+    }
     if (activeSession) {
-      const state = await inspectSandboxCheckoutSession({
+      const state = await reconcilePortalSandboxCheckout({
         attempt: activeSession, secret, fetcher: connectAccountFetch(activeSession.merchant_account_id),
+        postSettlement: async (evidence: { paymentIntentId: string; details: unknown }) => {
+          const { error } = await db.rpc('record_sandbox_invoice_settlement', {
+            p_org: org, p_attempt: activeSession.id, p_intent: evidence.paymentIntentId, p_details: evidence.details,
+          });
+          if (error) throw error;
+        },
       });
-      if (state === 'payment_pending') return reply(200, { status: 'payment_pending' });
+      if (isStatus || state === 'payment_pending' || state === 'payment_confirmed') return reply(200, { status: state });
       if (state === 'expired') {
         const { error: releaseError } = await db.rpc('release_expired_mjv_pay_invoice_session', {
           ...scope, p_attempt: activeSession.id, p_account: activeSession.merchant_account_id, p_session: activeSession.session_id,

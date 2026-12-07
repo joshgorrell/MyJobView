@@ -1,3 +1,4 @@
+import { clearMjvPayReturn, readMjvPayReturn } from './mjvPayReturn';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { ArrowLeft, CreditCard, CheckCircle, AlertCircle, Clock, RefreshCw, Calendar, Info, XCircle, Phone, Mail, FileText, History, RotateCcw, Printer } from 'lucide-react';
@@ -63,6 +64,8 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
   const mjvPaySandbox = import.meta.env.VITE_MJV_PAY_PORTAL_SANDBOX === 'true';
   const [mjvPayInvoiceId, setMjvPayInvoiceId] = useState<string | null>(null);
   const [checkoutReturned] = useState(() => mjvPaySandbox && new URLSearchParams(window.location.search).get('mjvPayCheckout') === 'returned');
+  const [checkoutContext] = useState(() => checkoutReturned ? readMjvPayReturn() : null);
+  const [checkoutStatus, setCheckoutStatus] = useState<'pending' | 'checking' | 'confirmed' | 'incomplete' | 'unavailable'>('pending');
   const [paymentUnavailableInvoice, setPaymentUnavailableInvoice] = useState<Invoice | null>(null);
   const [companyContact, setCompanyContact] = useState<{ phone?: string; email?: string } | null>(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -83,6 +86,31 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
     loadInvoices();
     loadCompanyContact();
   }, []);
+
+  useEffect(() => {
+    if (checkoutContext) void checkReturnedPayment();
+  }, [checkoutContext]);
+
+  async function checkReturnedPayment() {
+    if (!checkoutContext) return;
+    setCheckoutStatus('checking');
+    try {
+      const { data, error } = await supabase.functions.invoke('mjv-pay-invoice-checkout', {
+        body: { action: 'status', ...checkoutContext },
+      });
+      if (error) throw error;
+      if (data?.status === 'payment_confirmed') {
+        clearMjvPayReturn();
+        setCheckoutStatus('confirmed');
+        await loadInvoices();
+      } else {
+        setCheckoutStatus(data?.status === 'payment_pending' ? 'pending'
+          : ['open', 'expired'].includes(data?.status) ? 'incomplete' : 'unavailable');
+      }
+    } catch {
+      setCheckoutStatus('unavailable');
+    }
+  }
 
   async function loadCompanyContact() {
     const { data } = await supabase
@@ -444,7 +472,20 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
   const mainContent = (
     <>
       {mjvPaySandbox && <MjvPayRecurring />}
-      {checkoutReturned && <p role="status" className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">Your invoice balance will update after Stripe confirms the sandbox payment.</p>}
+      {(checkoutReturned || checkoutStatus === 'confirmed') && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
+          <p role="status">{checkoutStatus === 'confirmed' ? 'Sandbox payment confirmed. Your invoice balance has been refreshed.'
+            : checkoutStatus === 'checking' ? 'Checking your sandbox payment…'
+            : checkoutStatus === 'unavailable' ? 'Payment confirmation is unavailable. Try checking the status again.'
+            : checkoutStatus === 'incomplete' ? 'Checkout is incomplete. You can return to the invoice to pay.'
+            : 'Your invoice balance will update after Stripe confirms the sandbox payment.'}</p>
+          {checkoutContext && (checkoutStatus === 'pending' || checkoutStatus === 'unavailable') && (
+            <button type="button" className="rounded border border-blue-300 px-2 py-1" onClick={() => void checkReturnedPayment()}>
+              Check payment status
+            </button>
+          )}
+        </div>
+      )}
         <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Invoice balance summary">
           {[
             { label: 'Outstanding balance', cents: outstandingCents, color: 'text-gray-900' },
@@ -1071,7 +1112,8 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
       )}
 
       {/* Payment Unavailable Modal */}
-      {mjvPayInvoiceId && <MjvPayCheckout key={mjvPayInvoiceId} invoiceId={mjvPayInvoiceId} onClose={() => setMjvPayInvoiceId(null)} />}
+      {mjvPayInvoiceId && <MjvPayCheckout key={mjvPayInvoiceId} invoiceId={mjvPayInvoiceId} onClose={() => setMjvPayInvoiceId(null)}
+        onConfirmed={() => { clearMjvPayReturn(); setMjvPayInvoiceId(null); setCheckoutStatus('confirmed'); void loadInvoices(); }} />}
 
       {paymentUnavailableInvoice && (
         <div className="fixed inset-0 bg-black/75 flex items-end sm:items-center justify-center sm:p-4 z-50">

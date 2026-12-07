@@ -3,7 +3,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { readFile } from 'node:fs/promises';
 import { authenticateConnectEvent, connectAccountFetch, readConnectPaymentMethods } from '../../supabase/functions/_shared/mjv-pay-direct.mjs';
-import { executeSandboxCheckout, inspectSandboxCheckoutSession } from '../../supabase/functions/_shared/stripe-sandbox-checkout.mjs';
+import { executeSandboxCheckout, inspectSandboxCheckoutSession, reconcilePortalSandboxCheckout } from '../../supabase/functions/_shared/stripe-sandbox-checkout.mjs';
 import { processStripeInvoiceEvent } from '../../supabase/functions/_shared/stripe-invoice-webhook-processing.mjs';
 
 const secret = 'sk_test_fixture';
@@ -231,6 +231,17 @@ test('database reserves only activated tenant invoices and shares duplicate prot
     await assert.rejects(binder(previous),/binding conflict/);
     const history=(await db.query('SELECT state,session_id FROM invoice_checkout_attempts WHERE id=$1',[previous])).rows[0];
     assert.deepEqual(history,{state:'expired',session_id:session});
+    await db.exec(await readFile(new URL('../../supabase/migrations/20261206227000_mjv_pay_confirmed_checkout_status.sql', import.meta.url), 'utf8'));
+    const confirmed=(attemptId=replacement.id, customer=contact)=>db.query('SELECT read_confirmed_mjv_pay_invoice_session($1,$2,$3,$4) AS found',[org,invoice,customer,attemptId]);
+    assert.equal((await confirmed()).rows[0].found,false);
+    await db.query("UPDATE invoice_checkout_attempts SET state='verified',payment_intent_id='pi_replacement' WHERE id=$1",[replacement.id]);
+    assert.equal((await confirmed()).rows[0].found,true);
+    assert.equal((await confirmed(previous)).rows[0].found,false);
+    assert.equal((await confirmed(replacement.id, invoice)).rows[0].found,false);
+    await db.exec('SET ROLE authenticated');
+    await assert.rejects(confirmed(),/permission denied/);
+    await db.exec('RESET ROLE');
+
     await db.exec('SET ROLE service_role');
     await assert.rejects(db.query('SELECT reserve_mjv_pay_invoice_checkout_internal($1,$2,$3,$4)', [org, invoice, contact, 'card']), /permission denied/);
     await db.exec('SET ROLE authenticated');
@@ -370,4 +381,32 @@ test('checkout recovery only releases provider-verified unpaid expirations',asyn
  await assert.rejects(run({metadata:{...metadata,organization_id:'other'}}),/session mismatch/);
  await assert.rejects(run({payment_intent:intent.id},{status:'processing'}),/payment requires review/);
  await assert.rejects(run({payment_intent:intent.id},{latest_charge:'ch_fixture'}),/payment requires review/);
+});
+
+
+test('portal settlement verifies a paid checkout and posts through the existing idempotent ledger', async () => {
+ const attempt={id:'attempt',organization_id:org,invoice_id:invoice,merchant_account_id:account,
+   connect_direct:true,state:'open',session_id:'cs_test_fixture',amount_cents:1200,method:'ach'};
+ const metadata={attempt_id:attempt.id,organization_id:org,invoice_id:invoice};
+ const session={id:attempt.session_id,livemode:false,mode:'payment',currency:'usd',amount_total:1200,
+   client_reference_id:invoice,metadata,status:'complete',payment_status:'paid',payment_intent:'pi_fixture'};
+ const intent={id:'pi_fixture',livemode:false,currency:'usd',status:'succeeded',amount_received:1200,latest_charge:'ch_fixture',metadata};
+ const charge={id:'ch_fixture',payment_intent:intent.id,livemode:false,currency:'usd',amount:1200,amount_captured:1200,
+   paid:true,captured:true,disputed:false,refunded:false,amount_refunded:0,payment_method_details:{type:'us_bank_account'}};
+ const posts=[];
+ const run=(sessionPatch={},chargePatch={},postSettlement=async evidence=>{posts.push(evidence);})=>reconcilePortalSandboxCheckout({
+   attempt,secret,postSettlement,fetcher:connectAccountFetch(account,async(url,req)=>{
+     assert.equal(req.headers.get('Stripe-Account'),account);
+     const path=new URL(url).pathname;
+     return Response.json(path==='/v1/account'?{id:account,charges_enabled:false}
+       :path.includes('/checkout/')?{...session,...sessionPatch}:path.includes('/payment_intents/')?intent:{...charge,...chargePatch});
+   }),
+ });
+ assert.equal(await run({payment_status:'unpaid'}),'payment_pending');
+ assert.equal(posts.length,0);
+ await assert.rejects(run({},{refunded:true}),/Settlement requires review/);
+ assert.equal(posts.length,0);
+ assert.equal(await run(),'payment_confirmed');
+ assert.equal(posts[0].paymentIntentId,intent.id);
+ await assert.rejects(run({}, {}, async()=>{throw Error('Ledger unavailable');}),/Ledger unavailable/);
 });
