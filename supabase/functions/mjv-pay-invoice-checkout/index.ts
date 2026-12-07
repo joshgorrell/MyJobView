@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import { connectAccountFetch, mjvPaySandboxConfigured, readConnectPaymentMethods } from '../_shared/mjv-pay-direct.mjs';
-import { executeSandboxCheckout } from '../_shared/stripe-sandbox-checkout.mjs';
+import { executeSandboxCheckout, inspectSandboxCheckoutSession } from '../_shared/stripe-sandbox-checkout.mjs';
 
 Deno.serve(async (request: Request) => {
   const env = (name: string) => Deno.env.get(name);
@@ -49,6 +49,24 @@ Deno.serve(async (request: Request) => {
     if (!isQuote && (action !== 'checkout' || !['card', 'ach'].includes(method)
         || !Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 9999999999)) {
       return reply(400, { error: 'invalid_request' });
+    }
+    const { data: boundSession, error: sessionError } = await db.rpc('read_open_mjv_pay_invoice_session', scope).maybeSingle();
+    if (sessionError) return reply(409, { error: 'checkout_unavailable' });
+    const activeSession = boundSession as {
+      id: string; merchant_account_id: string; session_id: string; organization_id: string; invoice_id: string;
+      state: string; connect_direct: boolean; amount_cents: number;
+    } | null;
+    if (activeSession) {
+      const state = await inspectSandboxCheckoutSession({
+        attempt: activeSession, secret, fetcher: connectAccountFetch(activeSession.merchant_account_id),
+      });
+      if (state === 'payment_pending') return reply(200, { status: 'payment_pending' });
+      if (state === 'expired') {
+        const { error: releaseError } = await db.rpc('release_expired_mjv_pay_invoice_session', {
+          ...scope, p_attempt: activeSession.id, p_account: activeSession.merchant_account_id, p_session: activeSession.session_id,
+        });
+        if (releaseError) return reply(409, { error: 'checkout_unavailable' });
+      }
     }
     const { data, error } = await db.rpc('read_mjv_pay_checkout_quote', scope).maybeSingle();
     const quote = data as { amount_cents: number; stripe_account_id: string; card_available: boolean; ach_available: boolean } | null;

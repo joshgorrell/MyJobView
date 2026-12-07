@@ -3,7 +3,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { readFile } from 'node:fs/promises';
 import { authenticateConnectEvent, connectAccountFetch, readConnectPaymentMethods } from '../../supabase/functions/_shared/mjv-pay-direct.mjs';
-import { executeSandboxCheckout } from '../../supabase/functions/_shared/stripe-sandbox-checkout.mjs';
+import { executeSandboxCheckout, inspectSandboxCheckoutSession } from '../../supabase/functions/_shared/stripe-sandbox-checkout.mjs';
 import { processStripeInvoiceEvent } from '../../supabase/functions/_shared/stripe-invoice-webhook-processing.mjs';
 
 const secret = 'sk_test_fixture';
@@ -207,6 +207,30 @@ test('database reserves only activated tenant invoices and shares duplicate prot
     await db.exec('SET ROLE authenticated');
     await assert.rejects(reserveAccounting(),/permission denied/);
     await db.exec('RESET ROLE');
+    await db.exec(await readFile(new URL('../../supabase/migrations/20261206226000_mjv_pay_expired_checkout.sql', import.meta.url), 'utf8'));
+    const previous=(await confirm()).rows[0].id;
+    const session='cs_test_expired';
+    const binder=id=>db.query('SELECT bind_sandbox_checkout_session($1,$2,$3,$4)',[id,org,session,'https://checkout.stripe.com/old']);
+    await binder(previous);
+    const lookup=(customer=contact)=>db.query('SELECT * FROM read_open_mjv_pay_invoice_session($1,$2,$3)',[org,invoice,customer]);
+    const release=(customer=contact,boundSession=session)=>db.query('SELECT release_expired_mjv_pay_invoice_session($1,$2,$3,$4,$5,$6)',[org,invoice,customer,previous,account,boundSession]);
+    assert.equal((await lookup()).rows[0].id,previous);
+    assert.deepEqual((await lookup(invoice)).rows,[]);
+    await assert.rejects(release(invoice),/attempt changed/);
+    await assert.rejects(release(contact,'cs_test_other'),/attempt changed/);
+    await db.exec('SET ROLE authenticated');
+    await assert.rejects(release(),/permission denied/);
+    await db.exec('RESET ROLE');
+    await release();
+    const replacement=(await confirm()).rows[0];
+    assert.notEqual(replacement.id,previous);
+    assert.equal(replacement.portal_checkout,true);
+    assert.equal((await confirm()).rows[0].id,replacement.id);
+    await release();
+    assert.equal((await confirm()).rows[0].id,replacement.id);
+    await assert.rejects(binder(previous),/binding conflict/);
+    const history=(await db.query('SELECT state,session_id FROM invoice_checkout_attempts WHERE id=$1',[previous])).rows[0];
+    assert.deepEqual(history,{state:'expired',session_id:session});
     await db.exec('SET ROLE service_role');
     await assert.rejects(db.query('SELECT reserve_mjv_pay_invoice_checkout_internal($1,$2,$3,$4)', [org, invoice, contact, 'card']), /permission denied/);
     await db.exec('SET ROLE authenticated');
@@ -321,4 +345,29 @@ test('invoice refund reservation, Stripe replay and QuickBooks export share one 
    assert.equal(Number((await quote()).rows[0].available_cents),7500);
    await assert.rejects(reserve(next,7501),/Finance review/);
  }finally{await db.close();}
+});
+
+
+test('checkout recovery only releases provider-verified unpaid expirations',async()=>{
+ const attempt={id:'attempt',organization_id:org,invoice_id:invoice,merchant_account_id:account,
+   connect_direct:true,state:'open',session_id:'cs_test_fixture',amount_cents:1200};
+ const metadata={attempt_id:attempt.id,organization_id:org,invoice_id:invoice};
+ const session={id:attempt.session_id,livemode:false,mode:'payment',currency:'usd',amount_total:1200,
+   client_reference_id:invoice,metadata,status:'expired',payment_status:'unpaid',payment_intent:null};
+ const intent={id:'pi_fixture',livemode:false,currency:'usd',status:'canceled',amount_received:0,latest_charge:null,metadata};
+ const run=(sessionPatch={},intentPatch={})=>inspectSandboxCheckoutSession({attempt,secret,
+   fetcher:connectAccountFetch(account,async(url,req)=>{
+     assert.equal(req.headers.get('Stripe-Account'),account);
+     assert.equal(req.method,'GET');
+     return Response.json(url.includes('checkout/sessions')?{...session,...sessionPatch}:{...intent,...intentPatch});
+   })});
+ assert.equal(await run(),'expired');
+ assert.equal(await run({payment_intent:intent.id}),'expired');
+ assert.equal(await run({status:'open'}),'open');
+ assert.equal(await run({status:'complete',payment_intent:intent.id}),'payment_pending');
+ await assert.rejects(run({payment_status:'paid'}),/requires review/);
+ await assert.rejects(run({livemode:true}),/session mismatch/);
+ await assert.rejects(run({metadata:{...metadata,organization_id:'other'}}),/session mismatch/);
+ await assert.rejects(run({payment_intent:intent.id},{status:'processing'}),/payment requires review/);
+ await assert.rejects(run({payment_intent:intent.id},{latest_charge:'ch_fixture'}),/payment requires review/);
 });

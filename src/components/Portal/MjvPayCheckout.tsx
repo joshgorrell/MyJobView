@@ -15,6 +15,7 @@ export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onCl
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [paymentPending, setPaymentPending] = useState(false);
   const [revision, setRevision] = useState(0);
   const requestInFlight = useRef(false);
   const mounted = useRef(false);
@@ -30,12 +31,17 @@ export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onCl
     setLoading(true);
     setQuote(null);
     setError('');
+    setPaymentPending(false);
     async function loadQuote() {
       try {
         const { data, error } = await supabase.functions.invoke('mjv-pay-invoice-checkout', {
           body: { action: 'quote', invoiceId },
         });
         if (canceled) return;
+        if (!error && data?.status === 'payment_pending') {
+          setPaymentPending(true);
+          return;
+        }
         if (error || data?.currency !== 'usd' || !Number.isSafeInteger(data?.amountCents)
             || data.amountCents <= 0 || !Array.isArray(data.methods)) throw new Error();
         const methods = (['card', 'ach'] as const).filter(option => data.methods.includes(option));
@@ -62,6 +68,11 @@ export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onCl
         body: { action: 'checkout', invoiceId, method, amountCents: quote.amountCents },
       });
       if (!mounted.current) return;
+      if (!error && data?.status === 'payment_pending') {
+        setQuote(null);
+        setPaymentPending(true);
+        return;
+      }
       if (error || typeof data?.url !== 'string') throw new Error();
       const url = new URL(data.url);
       if (url.origin !== 'https://checkout.stripe.com' || url.username || url.password) throw new Error();
@@ -83,6 +94,7 @@ export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onCl
       <h2 id="mjv-pay-checkout-title" className="text-lg font-semibold">MJV Pay sandbox checkout</h2>
       <p className="mt-2 text-sm text-gray-600">Use Stripe test payment details for this sandbox invoice.</p>
       {loading && <p role="status" className="mt-3 text-sm">Checking payment options…</p>}
+      {paymentPending && <p role="status" className="mt-3 text-sm">Checkout is complete. Your invoice will update once Stripe confirms payment.</p>}
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
       {quote && (
         <fieldset disabled={busy} className="mt-4 space-y-2">
@@ -100,7 +112,7 @@ export function MjvPayCheckout({ invoiceId, onClose }: { invoiceId: string; onCl
         {quote && <button type="button" disabled={busy} onClick={() => void openCheckout()} className="min-h-11 rounded-lg bg-blue-600 px-4 text-white disabled:opacity-50">
           {busy ? 'Opening Stripe…' : 'Continue to Stripe'}
         </button>}
-        {error && <button type="button" onClick={() => setRevision(value => value + 1)} className="min-h-11 rounded-lg border px-4">Refresh quote</button>}
+        {(error || paymentPending) && <button type="button" onClick={() => setRevision(value => value + 1)} className="min-h-11 rounded-lg border px-4">Refresh quote</button>}
       </div>
     </dialog>
   );
