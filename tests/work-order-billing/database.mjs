@@ -58,14 +58,15 @@ await db.exec(`
   );
   insert into proposals values (
     '${a}', '${org}', null, '${customer}', 'commercial', 'general_installation_repair',
-    0.0935, '1 Main St', 'Topeka', 'KS', '66603', 200, 0, 0, 0, 0
+    0.0935, '1 Main St', 'Topeka', 'KS', '66603', 200, 100, 0, 0, 0
   );
   insert into change_orders values ('${b}', '${org}', '${a}', 'commercial', 'general_installation_repair', 0.0935);
-  insert into change_order_line_items values ('${b}', null, 'material', 100);
+  insert into change_order_line_items values ('${b}', null, 'material', 100), ('${b}', null, 'labor', 100);
 `);
 for (const [type, id, expected] of [['proposal', a, 18.7], ['change_order', b, 9.35]]) {
   const { rows: [row] } = await db.query('select public.calculate_tax_context($1,$2) result', [type,id]);
   assert.equal(row.result.tax_rate, 0.0935);
+  assert.equal(row.result.taxable_subtotal, type === 'proposal' ? 200 : 100);
   assert.equal(row.result.tax_amount, expected);
 }
 const deliverySql=await readFile('supabase/migrations/20261006152705_invoice_portal_delivery.sql','utf8');

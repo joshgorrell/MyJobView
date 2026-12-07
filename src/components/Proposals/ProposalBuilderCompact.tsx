@@ -2660,6 +2660,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     // Always calculate materials and labor breakdown from line items
     let totalLabor = 0;
     let totalMaterials = 0;
+    let taxableMaterials = 0;
+    let taxableLabor = 0;
     let calculatedSubtotal = 0;
     let totalLaborHours = 0;
     const laborHoursByPhase: { [key: string]: { name: string; hours: number } } = {};
@@ -2685,6 +2687,12 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
         // Add nested children totals
         const nestedChildren = room.line_items.filter(nested => nested.parent_item_id === item.id);
+        for (const line of [item, ...nestedChildren]) {
+          if (line.is_taxable === false) continue;
+          const labor = parseFloat(String(line.labor_total || 0));
+          taxableLabor += labor;
+          taxableMaterials += line.unit_price * line.quantity - labor;
+        }
         const nestedMaterialTotal = nestedChildren.reduce((sum, nested) =>
           sum + (nested.unit_price * nested.quantity), 0);
         const nestedLaborTotal = nestedChildren.reduce((sum, nested) =>
@@ -2796,7 +2804,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       taxAmount = proposal?.tax_amount || 0;
     } else {
       const taxResult = computeTaxTotals({
-        lineItems: [{ partsAmount: totalMaterials, laborAmount: totalLabor }],
+        lineItems: [{ partsAmount: taxableMaterials, laborAmount: taxableLabor }],
         environment: (proposal?.tax_environment || 'residential') as TaxEnvironment,
         projectType: (proposal?.tax_project_type || 'general_installation_repair') as TaxProjectType,
         taxRate: taxRateDecimal,
