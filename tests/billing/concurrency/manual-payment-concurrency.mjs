@@ -355,3 +355,63 @@ assert.deepEqual(JSON.parse(await exportStatus()),{confirmed:1,review_required:0
 assert.deepEqual(JSON.parse(await exportStatus(id(97))),{confirmed:0,review_required:0,reserved:0});
 await assert.rejects(exportStatus(org,'authenticated'),/permission denied/);
 assert.equal(await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select count(*) from list_sandbox_mjv_pay_qbo_export_candidates('${id(97)}');`),'0');
+
+await sql(`alter table organizations add column payment_processor text;
+alter table invoices add column portal_visible boolean not null default true, add column security_billing_cycle_id uuid,
+ add column qbo_payment_url text, add column qbo_invoice_id text;
+create table company_settings(organization_id uuid, cc_convenience_fee_enabled boolean, portal_invoices_enabled boolean);
+insert into company_settings values ('${org}',false,true);
+insert into mjv_pay_connect_accounts
+ (organization_id,stripe_account_id,environment,details_submitted,charges_enabled,payouts_enabled,card_active,ach_active,requirements_due,restricted,activated_at)
+ values ('${org}','acct_connect','sandbox',true,true,true,true,true,false,false,now());`);
+for (const name of [
+ '20261205223000_mjv_pay_portal_checkout_quote.sql',
+ '20261206224000_mjv_pay_qbo_invoice_coexistence.sql',
+ '20261206226000_mjv_pay_expired_checkout.sql',
+ '20261206227000_mjv_pay_confirmed_checkout_status.sql',
+ '20261206231000_mjv_pay_partial_checkout.sql',
+]) await sql(readFileSync(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+
+const portalInvoice=id(87), hostedInvoice=id(88);
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status,qbo_payment_url) values
+ ('${portalInvoice}','${org}','${contact}',100,100,'sent',null),
+ ('${hostedInvoice}','${org}','${contact}',100,100,'sent','https://hosted.example.test');`);
+const portalSql=(query,role='service_role',isolated='on')=>sql(`set statement_timeout='15s';
+ set mjv.isolated_payment_test_database='${isolated}'; set role ${role}; ${query}`);
+const reservePortal=(amount,balance,method='card',inv=portalInvoice,owner=contact)=>portalSql(
+ `select id from reserve_mjv_pay_invoice_checkout('${org}','${inv}','${owner}','${method}',${amount},${balance});`);
+const quotePortal=(owner=contact,role='service_role',isolated='on')=>portalSql(
+ `select amount_cents,reserved_cents from read_mjv_pay_portal_amounts('${org}','${portalInvoice}','${owner}');`,role,isolated);
+assert.equal(await quotePortal(),'10000|');
+assert.equal(await quotePortal(id(97)),'');
+assert.equal(await quotePortal(contact,'service_role','off'),'');
+await assert.rejects(quotePortal(contact,'authenticated'),/permission denied/);
+await assert.rejects(reservePortal(3000,10000,'card',hostedInvoice),/Checkout quote changed/);
+await assert.rejects(reservePortal(3000,10000,'card',portalInvoice,id(97)),/Invoice unavailable/);
+await assert.rejects(reservePortal(10001,10000),/Checkout quote changed/);
+await assert.rejects(reservePortal(9999,10000),/Checkout quote changed/);
+const firstAttempts=await Promise.all([reservePortal(3000,10000),reservePortal(3000,10000)]);
+assert.equal(firstAttempts[0],firstAttempts[1]);
+const firstAttempt=firstAttempts[0];
+assert.equal(await quotePortal(),'10000|3000');
+await assert.rejects(reservePortal(4000,10000),/Checkout quote changed/);
+await assert.rejects(reservePortal(3000,10000,'ach'),/Checkout quote changed/);
+const bindPortal=(attempt,session)=>portalSql(`select bind_sandbox_checkout_session('${attempt}','${org}','${session}','https://checkout.stripe.com/test');`);
+const settlePortal=(attempt,intent)=>portalSql(`select record_sandbox_invoice_settlement('${org}','${attempt}','${intent}','{}');`);
+await bindPortal(firstAttempt,'cs_test_partial87');
+await sql(`update invoices set amount_due=99 where id='${portalInvoice}';`);
+await assert.rejects(settlePortal(firstAttempt,'pi_partial87'),/Invoice balance changed/);
+await sql(`update invoices set amount_due=100 where id='${portalInvoice}';`);
+const firstPayment=await settlePortal(firstAttempt,'pi_partial87');
+assert.equal(await quotePortal(),'7000|');
+await assert.rejects(reservePortal(3000,10000),/Checkout quote changed/);
+const remainderAttempt=await reservePortal(7000,7000,'ach');
+assert.notEqual(remainderAttempt,firstAttempt);
+await bindPortal(remainderAttempt,'cs_test_remainder87');
+assert.equal(await portalSql(`select read_confirmed_mjv_pay_invoice_session('${org}','${portalInvoice}','${contact}','${firstAttempt}');`),'t');
+await settlePortal(remainderAttempt,'pi_remainder87');
+assert.equal(await settlePortal(firstAttempt,'pi_partial87'),firstPayment);
+assert.deepEqual((await sql(`select amount_paid,amount_due,status from invoices where id='${portalInvoice}';`)).split('|').map((part,i)=>i<2?Number(part):part),[100,0,'paid']);
+assert.equal(await sql(`select count(*) from payments where invoice_id='${portalInvoice}' and convenience_fee_amount=0;`),'2');
+assert.equal(await quotePortal(),'');
+console.log('MJV Pay partial checkout, competing quotes, bound receipts and hosted route isolation passed');
