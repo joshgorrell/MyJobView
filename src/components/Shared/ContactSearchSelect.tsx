@@ -42,18 +42,31 @@ export function ContactSearchSelect({
 
   const selected = contacts.find(c => c.id === value) || null;
 
-  const filtered = onSearch
-    ? contacts
-    : query.trim()
-      ? contacts.filter(c =>
-          c.label.toLowerCase().includes(query.toLowerCase()) ||
-          (c.sublabel && c.sublabel.toLowerCase().includes(query.toLowerCase()))
-        )
-      : contacts;
+  const normalized = query.trim().replace(/\s+/g, ' ').toLowerCase();
+  const rank = (contact: ContactOption) => {
+    const name = contact.label.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (name === normalized) return 0;
+    if (name.startsWith(normalized)) return 1;
+    if (normalized.split(' ').every(word => name.includes(word))) return 2;
+    if (name.includes(normalized)) return 3;
+    if (normalized.split(' ').some(word => name.includes(word))) return 4;
+    if (contact.sublabel?.toLowerCase().includes(normalized)) return 5;
+    return 6;
+  };
+  const filtered = normalized
+    ? contacts.filter(c => onSearch || rank(c) < 6)
+        .slice().sort((a, b) => rank(a) - rank(b))
+    : contacts;
+  const [pendingSearch, setPendingSearch] = useState(false);
+  const busy = searching || pendingSearch;
+
+  useEffect(() => () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+  }, []);
 
   useEffect(() => {
     setHighlighted(0);
-  }, [query, open]);
+  }, [query, open, contacts]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -88,13 +101,13 @@ export function ContactSearchSelect({
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setHighlighted(h => Math.min(h + 1, filtered.length - 1));
+      setHighlighted(h => Math.max(0, Math.min(h + 1, filtered.length - 1)));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setHighlighted(h => Math.max(h - 1, 0));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (filtered[highlighted]) {
+      if (!busy && filtered[highlighted]) {
         handleSelect(filtered[highlighted].id);
       }
     } else if (e.key === 'Escape') {
@@ -140,7 +153,11 @@ export function ContactSearchSelect({
               setQuery(val);
               if (onSearch) {
                 if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-                searchTimerRef.current = setTimeout(() => onSearch(val), 300);
+                setPendingSearch(true);
+                searchTimerRef.current = setTimeout(() => {
+                  onSearch(val);
+                  setPendingSearch(false);
+                }, 300);
               }
             }}
             onKeyDown={handleKeyDown}
@@ -188,7 +205,7 @@ export function ContactSearchSelect({
           ref={listRef}
           className={`absolute z-50 w-full mt-1 border rounded-lg shadow-xl max-h-56 overflow-y-auto ${dropdownBase}`}
         >
-          {searching ? (
+          {busy ? (
             <div className={`flex items-center gap-2 px-3 py-3 text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
               <Loader2 className="w-4 h-4 animate-spin" />
               Searching...
