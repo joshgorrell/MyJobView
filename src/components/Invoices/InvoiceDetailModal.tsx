@@ -1489,7 +1489,7 @@ function TaxBreakdownPanel({ invoice, fmt }: { invoice: InvoiceDetail; fmt: (n: 
   const jurisdictionLabel = jurisdiction
     ? [jurisdiction.jurisdiction_name, jurisdiction.city, jurisdiction.county, jurisdiction.state].filter(Boolean).join(', ')
     : null;
-  const details = [
+  const details: [string, string | false | null | undefined][] = [
     ['Transaction location', location],
     ['Jurisdiction', jurisdictionLabel],
     ['Environment', invoice.tax_environment && getEnvironmentDisplayName(invoice.tax_environment)],
