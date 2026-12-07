@@ -981,7 +981,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                       sublabel: c.email || undefined,
                     }));
                     if (selectedContact && !list.find(c => c.id === selectedContact.id)) {
-                      list.unshift({
+                      list.push({
                         id: selectedContact.id,
                         label: getContactDisplayName(selectedContact),
                         sublabel: selectedContact.email || undefined,
