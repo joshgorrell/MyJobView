@@ -1,5 +1,6 @@
+import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
 import { snapshotDocumentLine } from '../../lib/documentPriceSnapshot';
-import { requireCustomerZip, validCustomerZip } from '../../lib/customerZip';
+import { confirmCustomerInformation, validCustomerZip } from '../../lib/customerZip';
 import { notify } from '../../lib/feedback';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -231,8 +232,11 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
   useEffect(() => {
     loadData();
-    loadOffices();
   }, []);
+
+  useEffect(() => {
+    if (_profile?.organization_id) void loadOffices();
+  }, [_profile?.organization_id]);
 
   useEffect(() => {
     setTransactionLocation('customer');
@@ -262,11 +266,13 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
       const { data, error } = await supabase
         .from('company_offices')
         .select('id, office_name, address_line1, address_line2, city, state, zip')
+        .eq('organization_id', _profile?.organization_id ?? '')
         .eq('is_active', true)
+        .order('is_headquarters', { ascending: false, nullsFirst: false })
         .order('display_order', { ascending: true });
       if (error) throw error;
       setOffices(data || []);
-      if (data && data.length === 1) {
+      if (data && data.length > 0) {
         setSelectedOfficeId(data[0].id);
       }
     } catch (error) {
@@ -354,7 +360,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
     }
   }
 
-  async function loadContactDetails(cid: string) {
+  async function loadContactDetails(cid: string, preserveBilling = false) {
     try {
       const { data, error } = await supabase
         .from('contacts')
@@ -364,10 +370,10 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
       if (error) throw error;
       setSelectedContact(data);
-      if (billingSource === 'customer') {
-        applyContactToBilling(data);
+      if (!preserveBilling) {
+        if (billingSource === 'customer') applyContactToBilling(data);
+        applyPaymentTerms(data, invoiceDate);
       }
-      applyPaymentTerms(data, invoiceDate);
     } catch (error) {
       console.error('Error loading contact details:', error);
     }
@@ -559,9 +565,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   }
 
   function getEffectiveTaxRate() {
-    return locationRate?.key === locationKey && locationRate?.rate != null
-      ? locationRate.rate
-      : 0;
+    return effectiveRate ?? 0;
   }
 
   const isExemptProject = taxProjectType === 'exempt_project';
@@ -577,6 +581,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
       projectType: taxProjectType as TaxProjectType,
       taxRate: getEffectiveTaxRate(),
       isTaxExempt: selectedContact?.is_tax_exempt ?? false,
+      state: (usingDealerFallback ? dealerFallback?.address.state : jobsiteState) ?? undefined,
     });
     return result.taxAmount;
   }
@@ -608,8 +613,8 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
       return;
     }
 
-    if (action !== 'draft' && awaitingLocationRate) {
-      notify('Sales tax rate is unavailable for this location. You can save an open draft.', { theme: 'emerald', tone: 'warning' });
+    if (awaitingLocationRate) {
+      notify('Sales tax lookup is in progress.', { theme: 'emerald', tone: 'warning' });
       return;
     }
 
@@ -630,9 +635,14 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
     setSubmitting(true);
     try {
-      const customerZip = transactionLocation === 'custom' && validCustomerZip(jobsiteZip)
-        ? jobsiteZip : await requireCustomerZip(selectedContactId);
-      if (!customerZip) return;
+      if (!await confirmCustomerInformation(selectedContactId, {
+        rate: effectiveRate, fallback: usingDealerFallback,
+      })) {
+        await loadContactDetails(selectedContactId, true);
+        return;
+      }
+      if (effectiveRate == null) throw new Error(missingDealerTaxRate);
+      const fallbackAddress = usingDealerFallback ? dealerFallback?.address : null;
       const subtotal = calculateSubtotal();
       const tax = calculateTax();
       const total = calculateTotal();
@@ -678,12 +688,12 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
           billing_address_line2: billing.billing_address_line2 || null,
           billing_city: billing.billing_city || null,
           billing_state: billing.billing_state || null,
-          billing_zip: billing.billing_zip || (transactionLocation === 'custom' ? null : customerZip),
+          billing_zip: billing.billing_zip || null,
           bill_to_contact_id: billToContact?.id || null,
-          jobsite_address: jobsiteAddress,
-          jobsite_city: jobsiteCity,
-          jobsite_state: jobsiteState,
-          jobsite_zip: jobsiteZip || customerZip,
+          jobsite_address: fallbackAddress?.street ?? jobsiteAddress,
+          jobsite_city: fallbackAddress?.city ?? jobsiteCity,
+          jobsite_state: fallbackAddress?.state ?? jobsiteState,
+          jobsite_zip: fallbackAddress?.zip ?? jobsiteZip,
         },
         p_line_items: lineItemsData,
         p_submit: false,
@@ -699,7 +709,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
       if (action !== 'draft') {
         try {
-          await verifyAndSubmitInvoice(invoiceId);
+          await verifyAndSubmitInvoice(invoiceId, tax);
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Tax verification or submission failed.';
           notify(`Invoice saved as a draft. ${message}`, { theme: 'emerald', tone: 'error' });
@@ -831,8 +841,18 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   const locationKey = JSON.stringify([jobsiteAddress, jobsiteCity, jobsiteState, jobsiteZip]);
   const hasCompleteLocation = !!jobsiteAddress?.trim() && !!jobsiteCity?.trim()
     && /^[A-Za-z]{2}$/.test(jobsiteState?.trim() ?? '') && validCustomerZip(jobsiteZip);
-  const hasLocationRate = locationRate?.key === locationKey && locationRate?.rate != null;
-  const awaitingLocationRate = !!selectedContact && !isExemptProject && !hasLocationRate;
+  const dealerFallback = useDealerTaxFallback(_profile?.organization_id, transactionLocation === 'customer' && !!selectedContact);
+  const addressRate = locationRate?.key === locationKey ? locationRate?.rate : undefined;
+  const isExempt = isExemptProject || !!selectedContact?.is_tax_exempt;
+  const establishedRate = isExempt ? 0
+    : (transactionLocation === 'customer' ? selectedContact?.tax_rate : null) ?? addressRate;
+  const usingDealerFallback = transactionLocation === 'customer' && establishedRate == null && !!dealerFallback
+    && !hasCompleteLocation;
+  const effectiveRate = establishedRate ?? (usingDealerFallback ? dealerFallback?.rate : null);
+  const awaitingLocationRate = !!selectedContact && effectiveRate == null && (
+    (hasCompleteLocation && locationRate?.key !== locationKey)
+    || (transactionLocation === 'customer' && dealerFallback === undefined)
+  );
 
   useEffect(() => {
     if (!hasCompleteLocation || isExemptProject || !jobsiteAddress || !jobsiteCity || !jobsiteState || !jobsiteZip) return;
@@ -1547,7 +1567,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                     <div className="flex items-center gap-2 text-gray-400">
                       <span>{isExemptProject || selectedContact?.is_tax_exempt
                         ? 'Sales tax (exempt)'
-                        : awaitingLocationRate ? 'Sales tax' : `Sales tax (${(getEffectiveTaxRate() * 100).toFixed(2)}%)`}</span>
+                        : effectiveRate == null ? 'Sales tax' : `Sales tax (${(getEffectiveTaxRate() * 100).toFixed(2)}%)`}</span>
                       <button
                         type="button"
                         ref={taxHelpButton}
@@ -1561,7 +1581,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                       </button>
                     </div>
                     <span className="font-medium text-white">
-                      {awaitingLocationRate ? (!hasCompleteLocation ? 'Enter full location' : locationRate?.key === locationKey ? 'Rate unavailable' : 'Looking up rate…') : formatCurrency(calculateTax())}
+                      {effectiveRate == null ? (awaitingLocationRate ? 'Looking up rate…' : 'Rate unavailable') : formatCurrency(calculateTax())}
                     </span>
                   </div>
                   {showTaxExplanation && (
@@ -1587,7 +1607,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                           ? 'Exempt Project is selected. To submit with an exemption, the customer needs an active certificate for the state shown under Location.'
                           : selectedContact?.is_tax_exempt
                             ? 'The customer is marked Tax Exempt. At submission, MyJobView checks for an active certificate for the state shown under Location.'
-                            : awaitingLocationRate ? 'MyJobView needs a street-address rate for the invoice Location.'
+                            : effectiveRate == null ? missingDealerTaxRate
                             : `This preview applies ${(getEffectiveTaxRate() * 100).toFixed(2)}% to taxable line items based on their tax settings, the environment, and project type. MyJobView recalculates tax at submission.`}
                       </p>
                       {selectedContactId ? (
@@ -1610,7 +1630,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                   )}
                   <div className="flex justify-between pt-2 border-t border-gray-700">
                     <span className="font-semibold text-white">Estimated total</span>
-                    <span className="text-xl font-bold text-green-400">{awaitingLocationRate ? '—' : formatCurrency(calculateTotal())}</span>
+                    <span className="text-xl font-bold text-green-400">{effectiveRate == null ? '—' : formatCurrency(calculateTotal())}</span>
                   </div>
                 </div>
               </div>

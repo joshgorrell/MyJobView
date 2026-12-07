@@ -60,20 +60,22 @@ const supabase = {
   storage: { from: () => ({ remove: async paths => { mutations.push({ paths }); return { error: null }; } }) },
 };
 const feedback = { notify() { throw new Error('Unexpected error feedback'); } };
-const invoice = harness('src/components/Invoices/CreateInvoiceModal.tsx', {
+const invoiceImports = {
   '../../lib/documentPriceSnapshot': { snapshotDocumentLine: line => ({ ...line, amount: Math.round(line.unit_price * line.quantity * 100) / 100 }) },
   '../../lib/feedback': feedback, '../../lib/supabase': { supabase },
   '../../contexts/AuthContext': { useAuth: () => ({ companySettings: { id: 'company' } }) },
   '../../lib/utils': { formatCurrency: value => `$${value}` },
   '../../lib/taxCalculations': { computeInvoiceTax: () => ({ taxAmount: 0 }), lookupTaxRateByZip: async () => ({ combined_rate: 0.0915 }) },
-  '../../lib/customerZip': { requireCustomerZip: async () => '66603', validCustomerZip: value => /^\d{5}(?:-\d{4})?$/.test(value ?? '') },
+  '../../lib/dealerTax': { useDealerTaxFallback: () => null },
+  '../../lib/customerZip': { confirmCustomerInformation: async () => true, validCustomerZip: value => /^\d{5}(?:-\d{4})?$/.test(value ?? '') },
   '../Products/ProductStatusNotice': { default: 'ProductStatusNotice' },
   '../Shared/ContactSearchSelect': { ContactSearchSelect: 'ContactSearchSelect' },
   '../Proposals/InlineProductSearch': { default: 'InlineProductSearch' },
   '../Proposals/packageProposalRows': { buildPackageLines() { throw new Error('Unexpected package selection'); } },
   './InvoiceCatalogBrowser': { default: 'InvoiceCatalogBrowser' },
   '../Shared/TaxRulesBadge': { TaxRulesBadge: 'TaxRulesBadge' },
-});
+};
+const invoice = harness('src/components/Invoices/CreateInvoiceModal.tsx', invoiceImports);
 const invoiceProps = { contactId: 'customer', onClose() {}, onSuccess() {} };
 let tree = await invoice.settle(invoiceProps, 'CreateInvoiceModal');
 assert.ok(text(tree).includes('Ada Customer'));
@@ -84,6 +86,42 @@ nodes(tree).find(node => node.type === 'input' && node.props.placeholder === 'Bi
 tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
 assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.placeholder === 'Billing name...').props.value, 'Customer Accounts');
 assert.equal(mutations.length, 0, 'Editing billing details must not create or submit an invoice');
+
+const retailSaves = [];
+const warnings = [];
+const walkInCustomer = { id: 'walk-in', first_name: 'Walk-in', last_name: 'Customer', full_name: 'Walk-in Customer' };
+const retail = harness('src/components/Invoices/CreateInvoiceModal.tsx', {
+  ...invoiceImports,
+  '../../lib/feedback': { notify(message, options) { assert.notEqual(options.tone, 'error', message); } },
+  '../../lib/dealerTax': { useDealerTaxFallback: () => ({
+    rate: 0.0935, address: { street: '1 Dealer St', city: 'Topeka', state: 'KS', zip: '66603' },
+  }) },
+  '../../lib/customerZip': {
+    ...invoiceImports['../../lib/customerZip'],
+    confirmCustomerInformation: async (id, options) => { warnings.push({ id, ...options }); return true; },
+  },
+  '../../lib/supabase': { supabase: {
+    from(table) {
+      if (table !== 'contacts') return supabase.from(table);
+      const query = { select: () => query, eq: () => query, single: async () => ({ data: walkInCustomer }) };
+      return query;
+    },
+    async rpc(name, payload) { retailSaves.push({ name, payload }); return { data: 'walk-in-invoice' }; },
+  } },
+});
+const retailProps = { ...invoiceProps, contactId: 'walk-in' };
+let retailTree = await retail.settle(retailProps, 'CreateInvoiceModal');
+nodes(retailTree).find(node => node.props?.placeholder === 'Description *').props.onChange({ target: { value: 'Replacement part' } });
+retailTree = retail.render(retailProps, 'CreateInvoiceModal');
+nodes(retailTree).find(node => node.type === 'button' && text(node) === 'Save Draft').props.onClick({ preventDefault() {} });
+await retail.settle(retailProps, 'CreateInvoiceModal');
+assert.equal(warnings.length, 1);
+assert.equal(warnings[0].rate, 0.0935);
+assert.equal(warnings[0].fallback, true);
+assert.equal(retailSaves[0].name, 'create_manual_invoice_atomic');
+assert.equal(retailSaves[0].payload.p_invoice.billing_zip, null);
+assert.equal(retailSaves[0].payload.p_invoice.jobsite_zip, '66603');
+assert.equal(retailSaves[0].payload.p_invoice.tax_rate, 0.0935);
 
 let deleted = 0;
 const attachments = harness('src/components/FileUpload/FileAttachmentsList.tsx', {

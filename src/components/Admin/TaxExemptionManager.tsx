@@ -829,7 +829,7 @@ function TaxExemptionHelpModal({ onClose }: { onClose: () => void }) {
                   <p className="font-medium text-gray-900">No Certificate Uploaded</p>
                   <p className="text-sm text-gray-600 mt-1">
                     If a contact is marked as tax-exempt but NO certificate has been uploaded, the
-                    default sales tax rate (9.35%) is automatically applied until a valid
+                    default sales tax rate may apply until a valid
                     certificate is added.
                   </p>
                 </div>

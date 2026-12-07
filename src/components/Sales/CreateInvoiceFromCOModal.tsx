@@ -1,4 +1,5 @@
-import { requireCustomerZip } from '../../lib/customerZip';
+import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
+import { confirmCustomerInformation } from '../../lib/customerZip';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -47,6 +48,9 @@ function normalizePaymentTerms(terms: string | undefined | null): string {
 
 export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSuccess }: CreateInvoiceFromCOModalProps) {
   const { profile, companySettings } = useAuth();
+  const approvedRate = order.proposal?.tax_rate;
+  const fallback = useDealerTaxFallback(order.organization_id, approvedRate == null);
+  const resolvedRate = approvedRate ?? fallback?.rate;
   const [selectedCOs, setSelectedCOs] = useState<Set<string>>(new Set());
   const [lineItems, setLineItems] = useState<Record<string, COLineItem[]>>({});
   const [_loadingItems, setLoadingItems] = useState(false);
@@ -119,7 +123,7 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
       });
     });
 
-    const taxRate = order.contact?.tax_rate || 0.0935;
+    const taxRate = resolvedRate ?? 0;
     const tax = taxableAmount * taxRate;
     return { subtotal, tax, total: subtotal + tax, taxRate };
   }
@@ -153,7 +157,10 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
-      if (!await requireCustomerZip(order.contact?.id || order.contact_id)) return;
+      if (!await confirmCustomerInformation(order.contact?.id || order.contact_id, {
+        rate: resolvedRate, fallback: approvedRate == null && !!fallback,
+      })) return;
+      if (resolvedRate == null) throw new Error(missingDealerTaxRate);
 
       const totals = calculateTotals();
       const selected = getSelectedLineItems();
@@ -171,6 +178,11 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
           status: 'draft',
           subtotal: totals.subtotal,
           tax_amount: totals.tax,
+          tax_rate: resolvedRate,
+          jobsite_address: order.proposal?.jobsite_address ?? fallback?.address.street,
+          jobsite_city: order.proposal?.jobsite_city ?? fallback?.address.city,
+          jobsite_state: order.proposal?.jobsite_state ?? fallback?.address.state,
+          jobsite_zip: order.proposal?.jobsite_zip ?? fallback?.address.zip,
           total: totals.total,
           amount_paid: 0,
           amount_due: totals.total,
@@ -277,10 +289,10 @@ export function CreateInvoiceFromCOModal({ order, changeOrders, onClose, onSucce
   const taxEnv = (order.proposal?.tax_environment || 'residential') as TaxEnvironment;
   const taxProjType = (order.proposal?.tax_project_type || 'general_installation_repair') as TaxProjectType;
   const taxInfo = getTaxApplicability(taxEnv, taxProjType);
-  const customerTaxRate = order.contact?.tax_rate;
+  const customerTaxRate = resolvedRate;
   const customerTaxRateDisplay = customerTaxRate !== undefined && customerTaxRate !== null
     ? `${(customerTaxRate * 100).toFixed(4)}%`
-    : '9.35% (default)';
+    : 'Rate unavailable';
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 overflow-y-auto">

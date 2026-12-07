@@ -1,4 +1,4 @@
-import { requireCustomerZip } from '../../lib/customerZip';
+import { confirmCustomerInformation } from '../../lib/customerZip';
 import { useCompletion } from '../../hooks/useCompletion';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -43,7 +43,6 @@ export function DuplicateProposalModal({
   const [newTitle, setNewTitle] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [currentContactHasZip, setCurrentContactHasZip] = useState(true);
   const [acknowledgedWarning, setAcknowledgedWarning] = useState(false);
   const [showExplanation, setShowExplanation] = useState(false);
 
@@ -57,23 +56,7 @@ export function DuplicateProposalModal({
 
   useEffect(() => {
     loadOriginalTitle();
-    checkCurrentContactZip();
   }, [proposalId, currentContactId]);
-
-  async function checkCurrentContactZip() {
-    try {
-      const { data, error } = await supabase
-        .from('contacts')
-        .select('zip_code')
-        .eq('id', currentContactId)
-        .single();
-
-      if (error) throw error;
-      setCurrentContactHasZip(!!data?.zip_code?.trim());
-    } catch (error) {
-      console.error('Error checking contact ZIP code:', error);
-    }
-  }
 
   async function loadOriginalTitle() {
     try {
@@ -123,7 +106,7 @@ export function DuplicateProposalModal({
         throw new Error('Please select a contact');
       }
 
-      if (!await requireCustomerZip(targetContactId)) return;
+      if (!await confirmCustomerInformation(targetContactId)) return;
 
       const {data:newId,error:copyError}=await supabase.rpc('duplicate_job_proposal',{p_source:proposalId,p_contact:targetContactId,p_title:newTitle,p_include:includeLineItems});
       if(copyError)throw copyError;
@@ -281,18 +264,6 @@ export function DuplicateProposalModal({
             </div>
           )}
 
-          {duplicationType === 'same' && !currentContactHasZip && (
-            <div className="p-3 bg-amber-500/20 border border-amber-500/50 rounded-lg flex items-start gap-2 text-amber-300 text-sm">
-              <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-              <div>
-                <div className="font-medium mb-1">ZIP Code Required</div>
-                <div>
-                  The current customer does not have a ZIP code. Please add a ZIP code to this contact before duplicating the proposal, as it's required for accurate sales tax calculation.
-                </div>
-              </div>
-            </div>
-          )}
-
           {duplicationType === 'different' && (
             <div>
               <label className="block text-sm font-medium text-gray-300 mb-1">
@@ -317,8 +288,7 @@ export function DuplicateProposalModal({
                       onClick={() => setSelectedContactId(contact.id)}
                       className={`w-full p-3 text-left hover:bg-gray-700 transition-colors border-b border-gray-700 last:border-b-0 ${
                         selectedContactId === contact.id ? 'bg-blue-500/20' : ''
-                      } ${!contact.zip_code?.trim() ? 'opacity-60' : ''}`}
-                      disabled={!contact.zip_code?.trim()}
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex-1">
@@ -383,7 +353,6 @@ export function DuplicateProposalModal({
             disabled={
               loading ||
               !newTitle.trim() ||
-              (duplicationType === 'same' && !currentContactHasZip) ||
               (duplicationType === 'same' && !acknowledgedWarning)
             }
             className="px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"

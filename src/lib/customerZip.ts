@@ -4,31 +4,64 @@ export function validCustomerZip(value: unknown): value is string {
   return typeof value === 'string' && /^\d{5}(-\d{4})?$/.test(value.trim());
 }
 
-type ZipRequest = { contactId: string; name: string; resolve: (zip: string | null) => void };
-let request: ZipRequest | null = null;
+export type CustomerTaxAddress = {
+  street_address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+};
+
+export function missingCustomerAddress(address: CustomerTaxAddress) {
+  return [
+    !address.street_address?.trim() && 'street address',
+    !address.city?.trim() && 'city',
+    !/^[A-Za-z]{2}$/.test(address.state?.trim() ?? '') && 'state',
+    !validCustomerZip(address.zip_code) && 'ZIP code',
+  ].filter(Boolean);
+}
+
+type CustomerRequest = {
+  contactId: string;
+  name: string;
+  address: CustomerTaxAddress;
+  missing: ReturnType<typeof missingCustomerAddress>;
+  rate?: number | null;
+  fallback: boolean;
+  locationId?: string;
+  onAddressSaved?: (address: CustomerTaxAddress) => void;
+  resolve: (proceed: boolean) => void;
+};
+
+let request: CustomerRequest | null = null;
 const listeners = new Set<() => void>();
-export const subscribeZipRequest = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+export const subscribeZipRequest = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
 export const getZipRequest = () => request;
-export function finishZipRequest(zip: string | null) {
+export function finishZipRequest(proceed: boolean) {
   const pending = request;
   request = null;
   listeners.forEach(listener => listener());
-  pending?.resolve(zip);
+  pending?.resolve(proceed);
 }
 
-/** Re-read at creation time; the completion prompt preserves the caller's draft. */
-export async function requireCustomerZip(contactId: string, enteredZip?: string): Promise<string | null> {
-  const { data, error } = await supabase.from('contacts').select('id, contact_name, zip_code').eq('id', contactId).single();
+export async function confirmCustomerInformation(
+  contactId: string,
+  options: { location?: (CustomerTaxAddress & { id?: string }) | null; rate?: number | null; fallback?: boolean; onAddressSaved?: (address: CustomerTaxAddress) => void } = {},
+): Promise<boolean> {
+  const { data: contact, error } = await supabase.from('contacts')
+    .select('contact_name, street_address, city, state, zip_code')
+    .eq('id', contactId)
+    .single();
   if (error) throw error;
-  if (validCustomerZip(data.zip_code)) return data.zip_code.trim();
-  if (validCustomerZip(enteredZip)) {
-    const { data: saved, error: saveError } = await supabase.from('contacts').update({ zip_code: enteredZip.trim() }).eq('id', contactId).select('id').single();
-    if (saveError || !saved) throw saveError || new Error('Customer ZIP was not saved.');
-    return enteredZip.trim();
-  }
-  if (request) throw new Error('Complete the open customer ZIP prompt first.');
+  const missing = missingCustomerAddress(options.location ?? contact);
+  if (!missing.length && !options.fallback) return true;
+  if (request) throw new Error('Finish the open customer information prompt first.');
   return new Promise(resolve => {
-    request = { contactId, name: data.contact_name, resolve };
+    request = { contactId, name: contact.contact_name, address: options.location ?? contact, missing, locationId: options.location?.id,
+      onAddressSaved: options.onAddressSaved,
+      rate: options.rate, fallback: options.fallback ?? false, resolve };
     listeners.forEach(listener => listener());
   });
 }

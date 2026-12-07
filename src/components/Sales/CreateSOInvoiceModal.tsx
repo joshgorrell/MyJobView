@@ -1,4 +1,5 @@
-import { requireCustomerZip } from '../../lib/customerZip';
+import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
+import { confirmCustomerInformation } from '../../lib/customerZip';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -118,6 +119,9 @@ export function CreateSOInvoiceModal({
   onSuccess,
 }: CreateSOInvoiceModalProps) {
   const { profile } = useAuth();
+  const approvedRate = order.proposal?.tax_rate;
+  const fallback = useDealerTaxFallback(order.organization_id, approvedRate == null);
+  const resolvedRate = approvedRate ?? fallback?.rate;
 
   const today = new Date().toISOString().split('T')[0];
   const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
@@ -296,12 +300,12 @@ export function CreateSOInvoiceModal({
   const [taxEnv, setTaxEnv] = useState<TaxEnvironment>((order.proposal?.tax_environment || 'residential') as TaxEnvironment);
   const [taxProjType, setTaxProjType] = useState<TaxProjectType>((order.proposal?.tax_project_type || 'general_installation_repair') as TaxProjectType);
   const taxInfo = getTaxApplicability(taxEnv, taxProjType);
-  const customerTaxRate = order.contact?.tax_rate;
+  const customerTaxRate = resolvedRate;
   const customerTaxRateDisplay = customerTaxRate !== undefined && customerTaxRate !== null
     ? `${(customerTaxRate * 100).toFixed(4)}%`
-    : '9.35% (default)';
+    : 'Rate unavailable';
 
-  const taxRate = order.contact?.tax_rate || 0.0935;
+  const taxRate = resolvedRate ?? 0;
 
   const selectedRows = rows.filter(r => r.isSelected);
 
@@ -457,7 +461,10 @@ export function CreateSOInvoiceModal({
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
-      if (!await requireCustomerZip(order.contact?.id || order.contact_id)) return;
+      if (!await confirmCustomerInformation(order.contact?.id || order.contact_id, {
+        rate: resolvedRate, fallback: approvedRate == null && !!fallback,
+      })) return;
+      if (resolvedRate == null) throw new Error(missingDealerTaxRate);
 
       const selectedCORows = selectedRows.filter(r => r.type === 'change_order');
       const hasContractRow = selectedRows.some(r => r.type === 'contract');
@@ -492,6 +499,11 @@ export function CreateSOInvoiceModal({
           status: 'draft',
           subtotal: finalTotals.subtotal,
           tax_amount: finalTotals.taxAmount,
+          tax_rate: resolvedRate,
+          jobsite_address: order.proposal?.jobsite_address ?? fallback?.address.street,
+          jobsite_city: order.proposal?.jobsite_city ?? fallback?.address.city,
+          jobsite_state: order.proposal?.jobsite_state ?? fallback?.address.state,
+          jobsite_zip: order.proposal?.jobsite_zip ?? fallback?.address.zip,
           total: finalTotals.total,
           amount_paid: 0,
           amount_due: finalTotals.total,
