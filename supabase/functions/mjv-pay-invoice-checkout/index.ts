@@ -39,7 +39,7 @@ Deno.serve(async (request: Request) => {
     if (profileError || !profile?.organization_id || !profile.contact_id || profile.is_active !== true) {
       return reply(403, { error: 'customer_required' });
     }
-    const { action, invoiceId, attemptId, method, amountCents } = await request.json();
+    const { action, invoiceId, attemptId, method, amountCents, balanceCents = amountCents } = await request.json();
     if (typeof invoiceId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(invoiceId)) {
       return reply(400, { error: 'invalid_request' });
     }
@@ -51,7 +51,8 @@ Deno.serve(async (request: Request) => {
       return reply(400, { error: 'invalid_request' });
     }
     if (!isQuote && !isStatus && (action !== 'checkout' || !['card', 'ach'].includes(method)
-        || !Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 9999999999)) {
+        || !Number.isSafeInteger(amountCents) || amountCents < 50 || !Number.isSafeInteger(balanceCents)
+        || balanceCents < amountCents || balanceCents > 9999999999)) {
       return reply(400, { error: 'invalid_request' });
     }
     const { data: boundSession, error: sessionError } = await db.rpc('read_open_mjv_pay_invoice_session', scope).maybeSingle();
@@ -83,20 +84,22 @@ Deno.serve(async (request: Request) => {
         if (releaseError) return reply(409, { error: 'checkout_unavailable' });
       }
     }
-    const { data, error } = await db.rpc('read_mjv_pay_checkout_quote', scope).maybeSingle();
-    const quote = data as { amount_cents: number; stripe_account_id: string; card_available: boolean; ach_available: boolean } | null;
-    if (error || !quote || (!isQuote && quote.amount_cents !== amountCents)) {
+    const { data, error } = await db.rpc('read_mjv_pay_portal_amounts', scope).maybeSingle();
+    const quote = data as { amount_cents: number; reserved_cents: number | null; stripe_account_id: string; card_available: boolean; ach_available: boolean } | null;
+    if (error || !quote || (quote.reserved_cents ?? quote.amount_cents) < 50
+        || (!isQuote && (quote.amount_cents !== balanceCents
+          || (quote.reserved_cents !== null && quote.reserved_cents !== amountCents)))) {
       return reply(409, { error: 'checkout_unavailable' });
     }
     const providerMethods = await readConnectPaymentMethods({ secret, accountId: quote.stripe_account_id });
     const methods = providerMethods.filter(option => option === 'card' ? quote.card_available : quote.ach_available);
-    if (isQuote && methods.length) return reply(200, { amountCents: quote.amount_cents, currency: 'usd', methods });
+    if (isQuote && methods.length) return reply(200, { amountCents: quote.amount_cents, reservedCents: quote.reserved_cents, currency: 'usd', methods });
     if (!methods.includes(method)) return reply(409, { error: 'checkout_unavailable' });
 
     const { data: attempt, error: reserveError } = await db.rpc('reserve_mjv_pay_invoice_checkout', {
-      ...scope, p_method: method, p_confirmed_amount_cents: amountCents,
+      ...scope, p_method: method, p_confirmed_amount_cents: amountCents, p_balance_cents: balanceCents,
     });
-    if (reserveError || !attempt?.connect_direct || attempt.merchant_account_id !== quote.stripe_account_id) {
+    if (reserveError || !attempt?.connect_direct || attempt.merchant_account_id !== quote.stripe_account_id || attempt.amount_cents !== amountCents) {
       return reply(409, { error: 'checkout_unavailable' });
     }
 

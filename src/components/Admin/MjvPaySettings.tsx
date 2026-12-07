@@ -37,6 +37,7 @@ function onboardingMarker() {
 function clearCallback() {
   const url = new URL(window.location.href);
   url.searchParams.delete('mjvPay');
+  url.searchParams.set('integration', 'payment_processor');
   window.history.replaceState(window.history.state, '', url);
 }
 

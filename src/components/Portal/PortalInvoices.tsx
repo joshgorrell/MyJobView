@@ -1,7 +1,7 @@
 import { clearMjvPayReturn, readMjvPayReturn } from './mjvPayReturn';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
-import { ArrowLeft, CreditCard, CheckCircle, AlertCircle, Clock, RefreshCw, Calendar, Info, XCircle, Phone, Mail, FileText, History, RotateCcw, Printer } from 'lucide-react';
+import { ArrowLeft, CreditCard, CheckCircle, AlertCircle, Clock, RefreshCw, Calendar, Info, XCircle, Phone, Mail, FileText, History, Printer } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { MjvPayRecurring } from './MjvPayRecurring';
@@ -63,6 +63,8 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
   const [selectedSubscription, setSelectedSubscription] = useState<RecurringSubscription | null>(null);
   const mjvPaySandbox = import.meta.env.VITE_MJV_PAY_PORTAL_SANDBOX === 'true';
   const [mjvPayInvoiceId, setMjvPayInvoiceId] = useState<string | null>(null);
+  const [remainingMjvPayInvoices, setRemainingMjvPayInvoices] = useState<string[]>([]);
+  const [confirmedInvoiceId, setConfirmedInvoiceId] = useState<string | null>(null);
   const [checkoutReturned] = useState(() => mjvPaySandbox && new URLSearchParams(window.location.search).get('mjvPayCheckout') === 'returned');
   const [checkoutContext] = useState(() => checkoutReturned ? readMjvPayReturn() : null);
   const [checkoutStatus, setCheckoutStatus] = useState<'pending' | 'checking' | 'confirmed' | 'incomplete' | 'unavailable'>('pending');
@@ -73,11 +75,9 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
   const [submitting, setSubmitting] = useState(false);
   const [showRetentionPrompt, setShowRetentionPrompt] = useState(false);
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
-  const [payingAll, setPayingAll] = useState(false);
   const [detailInvoiceId, setDetailInvoiceId] = useState<string | null>(null);
   useEffect(()=>{const id=new URLSearchParams(window.location.search).get('invoice');if(id && invoices.some(inv=>inv.id===id)){setDetailInvoiceId(id);}},[invoices]);
   const [confirmPayAll, setConfirmPayAll] = useState(false);
-  const [paymentWindowsOpened, setPaymentWindowsOpened] = useState(false);
   const [printingInvoiceId, setPrintingInvoiceId] = useState<string | null>(null);
 
   const dissatisfactionReasons = ['too_expensive', 'not_using_service', 'switching_provider', 'service_quality', 'financial_reasons', 'other'];
@@ -96,11 +96,13 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
     setCheckoutStatus('checking');
     try {
       const { data, error } = await supabase.functions.invoke('mjv-pay-invoice-checkout', {
-        body: { action: 'status', ...checkoutContext },
+        body: { action: 'status', invoiceId: checkoutContext.invoiceId, attemptId: checkoutContext.attemptId },
       });
       if (error) throw error;
       if (data?.status === 'payment_confirmed') {
         clearMjvPayReturn();
+        setRemainingMjvPayInvoices(checkoutContext.remainingInvoiceIds ?? []);
+        setConfirmedInvoiceId(checkoutContext.invoiceId);
         setCheckoutStatus('confirmed');
         await loadInvoices();
       } else {
@@ -241,30 +243,41 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
     );
   }
 
+  function usesMjvPay(invoice: Invoice) {
+    return mjvPaySandbox && (invoice.sandbox_payment_channel === 'mjv_pay'
+      || (!invoice.sandbox_payment_channel && !invoice.qbo_invoice_id && !invoice.qbo_payment_url?.trim()));
+  }
+
+  function hasQuickBooksCheckout(invoice: Invoice) {
+    return invoice.sandbox_payment_channel !== 'mjv_pay'
+      && Boolean(invoice.qbo_invoice_id && invoice.qbo_payment_url?.startsWith('https://'));
+  }
+
+  function canSelectInvoice(invoice: Invoice) {
+    return !invoice.security_billing_cycle_id && (usesMjvPay(invoice) || hasQuickBooksCheckout(invoice));
+  }
+
   function selectAllUnpaidInvoices() {
-    const unpaidInvoices = outstandingInvoices.filter(inv => !inv.security_billing_cycle_id && inv.qbo_invoice_id && inv.qbo_payment_url?.startsWith('https://'));
-    setSelectedInvoiceIds(unpaidInvoices.map(inv => inv.id));
+    setSelectedInvoiceIds(outstandingInvoices.filter(canSelectInvoice).map(inv => inv.id));
   }
 
   function clearSelection() {
     setSelectedInvoiceIds([]);
-    setPaymentWindowsOpened(false);
   }
 
   async function handlePayment(invoice: Invoice) {
     if (invoice.security_billing_cycle_id || invoice.amount_due <= 0 || ['paid','void','draft'].includes(invoice.status)) return;
-    if (mjvPaySandbox && (invoice.sandbox_payment_channel === 'mjv_pay'
-      || (!invoice.sandbox_payment_channel && !invoice.qbo_invoice_id && !invoice.qbo_payment_url?.trim()))) {
+    if (usesMjvPay(invoice)) {
+      setRemainingMjvPayInvoices([]);
       setMjvPayInvoiceId(invoice.id);
       return;
     }
     try {
-      if (!invoice.qbo_invoice_id) {
+      if (!hasQuickBooksCheckout(invoice) || !invoice.qbo_payment_url) {
         setPaymentUnavailableInvoice(invoice);
         return;
       }
 
-      if (!invoice.qbo_payment_url || !invoice.qbo_payment_url.startsWith('https://')) {setPaymentUnavailableInvoice(invoice);return;}
       window.open(invoice.qbo_payment_url, '_blank', 'noopener,noreferrer');
     } catch (error) {
       console.error('Error initiating payment:', error);
@@ -272,40 +285,22 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
     }
   }
 
-  async function executePayAll() {
-    setPayingAll(true);
-    setConfirmPayAll(false);
-    try {
-      const selectedInvoices = invoices.filter(inv => !inv.security_billing_cycle_id && inv.amount_due > 0 && !['paid','void','draft'].includes(inv.status) && selectedInvoiceIds.includes(inv.id));
-      if (!selectedInvoices.length || selectedInvoices.length !== selectedInvoiceIds.length || selectedInvoices.some(inv => !inv.qbo_invoice_id || !inv.qbo_payment_url?.startsWith('https://'))) {
-        notify('The selected invoices are no longer available for online payment. Refresh and try again.', { theme: 'blue', tone: 'warning' });
-        return;
-      }
-      for (const invoice of selectedInvoices) {
-        if (invoice.qbo_payment_url?.startsWith('https://')) window.open(invoice.qbo_payment_url, '_blank', 'noopener,noreferrer');
-      }
-
-      setPaymentWindowsOpened(true);
-    } catch (error) {
-      console.error('Error initiating batch payment:', error);
-      notify('Failed to process payments. Please try again or contact support.', { theme: 'blue', tone: 'error' });
-    } finally {
-      setPayingAll(false);
-    }
-  }
-
-  async function handlePayAll() {
-    if (selectedInvoiceIds.length === 0) return;
-
-    const selectedInvoices = invoices.filter(inv => !inv.security_billing_cycle_id && inv.amount_due > 0 && !['paid','void','draft'].includes(inv.status) && selectedInvoiceIds.includes(inv.id));
-    const unsyncedInvoices = selectedInvoices.filter(inv => !inv.qbo_invoice_id || !inv.qbo_payment_url?.startsWith('https://'));
-
-    if (unsyncedInvoices.length > 0) {
-      notify(`${unsyncedInvoices.length} invoice(s) are not yet synced with QuickBooks. Please contact support.`, { theme: 'blue', tone: 'warning' });
+  function handlePayAll() {
+    if (!selectedInvoices.length || selectedInvoices.length !== selectedInvoiceIds.length
+      || selectedInvoices.some(invoice => !canSelectInvoice(invoice))) {
+      notify('The selected invoices are no longer available for online payment. Refresh and try again.', { theme: 'blue', tone: 'warning' });
       return;
     }
-
     setConfirmPayAll(true);
+  }
+
+  function startMjvPayQueue(invoiceIds: string[]) {
+    const [first, ...remaining] = invoiceIds;
+    if (!first) return;
+    setConfirmPayAll(false);
+    clearSelection();
+    setRemainingMjvPayInvoices(remaining);
+    setMjvPayInvoiceId(first);
   }
 
   async function handlePrintInvoice(invoice: Invoice) {
@@ -381,6 +376,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
       openInvoicePrint(html);
     } catch (err) {
       console.error('Error generating print:', err);
+      notify('Invoice and payment history could not be printed. Please try again.', { theme: 'blue', tone: 'error' });
     } finally {
       setPrintingInvoiceId(null);
     }
@@ -446,6 +442,13 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
   const overdueCents = outstandingInvoices.filter(inv => inv.due_date && inv.due_date.slice(0, 10) < today)
     .reduce((sum, inv) => sum + Math.round(Number(inv.amount_due) * 100), 0);
   const selectedInvoices = invoices.filter(inv => !inv.security_billing_cycle_id && inv.amount_due > 0 && !['paid','void','draft'].includes(inv.status) && selectedInvoiceIds.includes(inv.id));
+  const allQuickBooks = selectedInvoices.length > 0 && selectedInvoices.every(hasQuickBooksCheckout);
+  const selectionIsCurrent = selectedInvoices.length === selectedInvoiceIds.length;
+  const mjvPayQueue = selectedInvoices.filter(usesMjvPay).map(invoice => invoice.id);
+  const checkoutInvoice = invoices.find(invoice => invoice.id === mjvPayInvoiceId);
+  const confirmedInvoice = invoices.find(invoice => invoice.id === confirmedInvoiceId);
+  const remainingPayable = outstandingInvoices.filter(invoice =>
+    remainingMjvPayInvoices.includes(invoice.id) && !invoice.security_billing_cycle_id && usesMjvPay(invoice));
   const selectedTotal = selectedInvoices.reduce((sum, inv) => sum + inv.amount_due, 0);
 
   if (loading) {
@@ -479,6 +482,18 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
             : checkoutStatus === 'unavailable' ? 'Payment confirmation is unavailable. Try checking the status again.'
             : checkoutStatus === 'incomplete' ? 'Checkout is incomplete. You can return to the invoice to pay.'
             : 'Your invoice balance will update after Stripe confirms the sandbox payment.'}</p>
+          {checkoutStatus === 'confirmed' && confirmedInvoice && (
+            <button type="button" className="rounded border border-blue-300 px-2 py-1"
+              disabled={printingInvoiceId === confirmedInvoice.id} onClick={() => void handlePrintInvoice(confirmedInvoice)}>
+              Print invoice and payment history
+            </button>
+          )}
+          {checkoutStatus === 'confirmed' && !mjvPayInvoiceId && remainingPayable.length > 0 && (
+            <button type="button" className="rounded border border-blue-300 px-2 py-1"
+              onClick={() => startMjvPayQueue(remainingPayable.map(invoice => invoice.id))}>
+              Continue to next invoice ({remainingPayable.length} remaining)
+            </button>
+          )}
           {checkoutContext && (checkoutStatus === 'pending' || checkoutStatus === 'unavailable') && (
             <button type="button" className="rounded border border-blue-300 px-2 py-1" onClick={() => void checkReturnedPayment()}>
               Check payment status
@@ -561,28 +576,6 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
         {/* Outstanding Tab */}
         {viewMode === 'outstanding' && (
           <>
-            {/* Payment windows opened notice */}
-            {paymentWindowsOpened && (
-              <div className="mb-4 p-4 bg-green-50 border border-green-200 rounded-lg flex items-start justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <CheckCircle className="w-5 h-5 text-green-600 mt-0.5 flex-shrink-0" />
-                  <div>
-                    <p className="font-medium text-green-900 text-sm">Payment windows opened</p>
-                    <p className="text-green-700 text-sm mt-0.5">
-                      Complete the payment in each QuickBooks window. Once done, refresh this page to see updated balances.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => { setPaymentWindowsOpened(false); clearSelection(); loadInvoices(); }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors flex-shrink-0"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Refresh
-                </button>
-              </div>
-            )}
-
             {outstandingInvoices.length === 0 ? (
               <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 sm:p-12 text-center">
                 <CheckCircle className="w-16 h-16 text-green-400 mx-auto mb-4" />
@@ -606,8 +599,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
                           Clear ({selectedInvoiceIds.length})
                         </button>
                         <button
-                          onClick={() => handlePayAll}
-                          disabled={payingAll}
+                          onClick={handlePayAll}
                           className="px-3 sm:px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2 text-sm font-medium disabled:opacity-50 transition-colors min-h-[40px]"
                         >
                           <CreditCard className="w-4 h-4" />
@@ -638,7 +630,8 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
                       <div className="flex-1 flex items-start gap-3 min-w-0">
                         <input
                           type="checkbox"
-                          disabled={Boolean(invoice.security_billing_cycle_id) || !invoice.qbo_invoice_id || !invoice.qbo_payment_url?.startsWith('https://')}
+                          disabled={!canSelectInvoice(invoice)}
+                          aria-label={`Select invoice ${invoice.invoice_number}`}
                           checked={selectedInvoiceIds.includes(invoice.id)}
                           onChange={() => toggleInvoiceSelection(invoice.id)}
                           className="mt-1.5 w-5 h-5 text-blue-600 rounded focus:ring-blue-500 cursor-pointer flex-shrink-0"
@@ -1066,7 +1059,15 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
                           <p className="text-xs text-gray-500">Project {inv.project_number}</p>
                         )}
                       </div>
-                      <p className="text-sm font-semibold text-orange-600">{formatCurrency(inv.amount_due)}</p>
+                      <div className="text-right">
+                        <p className="text-sm font-semibold text-orange-600">{formatCurrency(inv.amount_due)}</p>
+                        {allQuickBooks && selectionIsCurrent && inv.qbo_payment_url && (
+                          <a href={inv.qbo_payment_url} target="_blank" rel="noopener noreferrer"
+                            className="inline-flex min-h-10 items-center text-sm font-medium text-blue-700">
+                            Pay {inv.invoice_number} in QuickBooks
+                          </a>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1077,7 +1078,13 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
               </div>
 
               <p className="text-xs text-gray-500 mb-5">
-                A separate QuickBooks payment window will open for each invoice. Complete the payment in each window to settle your balance.
+                {!selectionIsCurrent
+                  ? 'The selection changed. Close this dialog and select the invoices again.'
+                  : allQuickBooks
+                    ? 'Open each invoice’s QuickBooks checkout to pay. Refresh your invoices after completing payment.'
+                  : mjvPayQueue.length === selectedInvoices.length
+                    ? 'Each invoice has its own checkout. Confirm the first payment before continuing to the next invoice.'
+                    : 'This selection uses both MJV Pay and QuickBooks. Select invoices from one payment provider at a time.'}
               </p>
 
               <div className="flex gap-3">
@@ -1085,16 +1092,15 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
                   onClick={() => setConfirmPayAll(false)}
                   className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium transition-colors text-sm"
                 >
-                  Cancel
+                  Close
                 </button>
-                <button
-                  onClick={executePayAll}
-                  disabled={payingAll}
-                  className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-colors text-sm flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  <CreditCard className="w-4 h-4" />
-                  Open Payment Windows
-                </button>
+                {!allQuickBooks && selectionIsCurrent && mjvPayQueue.length > 0 && mjvPayQueue.length === selectedInvoices.length && (
+                  <button onClick={() => startMjvPayQueue(mjvPayQueue)}
+                    className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-colors text-sm flex items-center justify-center gap-2">
+                    <CreditCard className="w-4 h-4" />
+                    Continue to first invoice
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1112,8 +1118,9 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
       )}
 
       {/* Payment Unavailable Modal */}
-      {mjvPayInvoiceId && <MjvPayCheckout key={mjvPayInvoiceId} invoiceId={mjvPayInvoiceId} onClose={() => setMjvPayInvoiceId(null)}
-        onConfirmed={() => { clearMjvPayReturn(); setMjvPayInvoiceId(null); setCheckoutStatus('confirmed'); void loadInvoices(); }} />}
+      {mjvPayInvoiceId && <MjvPayCheckout key={mjvPayInvoiceId} invoiceId={mjvPayInvoiceId}
+        invoiceNumber={checkoutInvoice?.invoice_number} remainingInvoiceIds={remainingMjvPayInvoices} onClose={() => setMjvPayInvoiceId(null)}
+        onConfirmed={() => { clearMjvPayReturn(); setConfirmedInvoiceId(mjvPayInvoiceId); setMjvPayInvoiceId(null); setCheckoutStatus('confirmed'); void loadInvoices(); }} />}
 
       {paymentUnavailableInvoice && (
         <div className="fixed inset-0 bg-black/75 flex items-end sm:items-center justify-center sm:p-4 z-50">

@@ -2,19 +2,28 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
+const mjvInvoice = '00000000-0000-4000-8000-000000000001';
+const nextInvoice = '00000000-0000-4000-8000-000000000002';
+const attemptId = '00000000-0000-4000-8000-000000000003';
 const fixture = `
-const invoice = { id: 'mjv', invoice_number: 'Sandbox invoice', status: 'sent', invoice_date: '2026-12-05', amount_due: 10, amount_paid: 0, total: 10 };
-const rows = [invoice, { ...invoice, id: 'qbo', invoice_number: 'QuickBooks invoice', amount_due: 20,
+const invoice = { id: '${mjvInvoice}', invoice_number: 'Sandbox invoice', status: 'sent', invoice_date: '2026-12-05', amount_due: 10, amount_paid: 0, total: 10 };
+const rows = [invoice, { ...invoice, id: '${nextInvoice}', invoice_number: 'Second sandbox invoice', amount_due: 15 },
+ { ...invoice, id: 'qbo', invoice_number: 'QuickBooks invoice', amount_due: 20,
   qbo_invoice_id: 'legacy', qbo_payment_url: 'https://payments.example.test/invoice' }];
 window.checkoutCalls = [];
-window.open = (...args) => { window.legacyPayment = args; };
+window.open = (...args) => {
+  if (args[0]) { window.legacyPayment = args; return; }
+  return { document: { write: html => { window.printedInvoice = html; }, close() {} }, focus() {}, print() {} };
+};
 export const supabase = {
   auth: { getUser: async () => ({ data: { user: { id: 'customer' } } }) },
   rpc: async () => ({ data: null }),
   from(table) {
-    const values = { invoices: rows, profiles: { contact_id: 'contact' }, company_settings: {}, recurring_subscriptions: [] };
+    const values = {
+      invoices: rows, invoice_line_items: [], payments: [{ amount: 5, payment_method: 'credit_card',
+        payment_date: '2026-12-05', convenience_fee_amount: 0 }], profiles: { contact_id: 'contact' }, company_settings: {}, recurring_subscriptions: [] };
     const query = new Proxy({}, { get(_, key) {
-      if (key === 'then') return (resolve, reject) => Promise.resolve({ data: values[table] ?? [] }).then(resolve, reject);
+      if (key === 'then') return (resolve, reject) => Promise.resolve({ data: values[table] ?? [], count: values[table]?.length }).then(resolve, reject);
       return () => query;
     } });
     return query;
@@ -34,12 +43,21 @@ export const supabase = {
         }
         if (body.action === 'revoke') return { data: { revoked: true } };
       }
+      if (body.action === 'status') {
+        if (body.invoiceId !== '${mjvInvoice}' || body.attemptId !== '${attemptId}') throw Error('Unexpected receipt scope');
+        if (!window.checkedPayment) {
+          window.checkedPayment = true;
+          return { data: { status: 'payment_pending' } };
+        }
+        Object.assign(invoice, { amount_due: 5, amount_paid: 5, status: 'partial' });
+        return { data: { status: 'payment_confirmed' } };
+      }
       if (body.action === 'quote') return { data: { amountCents: 1234, currency: 'usd', methods: ['card', 'ach'] } };
       if (!window.checkedOut) {
         window.checkedOut = true;
         return { error: { message: 'Quote changed' } };
       }
-      return { data: { url: 'https://checkout.stripe.com/c/pay/fixture' } };
+      return { data: { url: 'https://checkout.stripe.com/c/pay/fixture', attemptId: '${attemptId}' } };
     }
   }
 };
@@ -101,6 +119,14 @@ try {
   assert.deepEqual(await page.evaluate(() => window.checkoutCalls.filter(call => call.name === 'mjv-pay-invoice-checkout')), []);
   assert.equal(await page.evaluate(() => window.legacyPayment[0]), 'https://payments.example.test/invoice');
 
+  await page.getByRole('checkbox', { name: 'Select invoice QuickBooks invoice', exact: true }).check();
+  await page.getByRole('button', { name: 'Pay 1 · $20.00' }).click();
+  const hostedLink = page.getByRole('link', { name: 'Pay QuickBooks invoice in QuickBooks' });
+  assert.equal(await hostedLink.getAttribute('href'), 'https://payments.example.test/invoice');
+  assert.equal(await hostedLink.getAttribute('target'), '_blank');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Clear (1)' }).click();
+
   const recurring = page.getByRole('region', { name: 'MJV Pay recurring cards (sandbox)' });
   await recurring.getByRole('textbox', { name: 'Maximum per recurring invoice (USD)' }).fill('12.34');
   assert.equal(await recurring.getByRole('button', { name: 'Enter test card' }).isEnabled(), false);
@@ -121,19 +147,44 @@ try {
   await recurring.getByText('Sandbox recurring card authorization revoked.').waitFor();
   assert.equal(await recurring.getByRole('button', { name: 'Revoke authorization' }).count(), 0);
 
-  await page.getByRole('button', { name: 'Pay $10.00', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Select invoice Sandbox invoice', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'Select invoice Second sandbox invoice', exact: true }).check();
+  await page.getByRole('button', { name: 'Pay 2 · $25.00' }).click();
+  await page.getByRole('button', { name: 'Continue to first invoice' }).click();
   const dialog = page.getByRole('dialog', { name: 'MJV Pay sandbox checkout' });
-  await dialog.getByText('Pay $12.34', { exact: true }).waitFor();
+  await dialog.getByText('Balance due $12.34', { exact: true }).waitFor();
+  const amount = dialog.getByRole('textbox', { name: 'Payment amount (USD)' });
+  await amount.fill('12.35');
+  assert.equal(await dialog.getByRole('button', { name: 'Continue to Stripe' }).isEnabled(), false);
+  await amount.fill('5.00');
   await dialog.getByRole('radio', { name: 'Bank account (ACH)' }).check();
   await dialog.getByRole('button', { name: 'Continue to Stripe' }).click();
   await dialog.getByRole('alert').filter({ hasText: 'Refresh the quote' }).waitFor();
   assert.equal(await dialog.getByRole('button', { name: 'Continue to Stripe' }).count(), 0);
   assert.deepEqual(await page.evaluate(() => window.checkoutCalls.at(-1).body),
-    { action: 'checkout', invoiceId: 'mjv', method: 'ach', amountCents: 1234 });
+    { action: 'checkout', invoiceId: mjvInvoice, method: 'ach', amountCents: 500, balanceCents: 1234 });
 
   await dialog.getByRole('button', { name: 'Refresh quote' }).click();
+  await amount.fill('5.00');
   await dialog.getByRole('button', { name: 'Continue to Stripe' }).click();
   await page.waitForURL('https://checkout.stripe.com/c/pay/fixture');
+  await page.goto('https://portal.example.test/portal?tab=invoices&mjvPayCheckout=returned');
+  await page.getByRole('status').filter({ hasText: 'balance will update' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Print invoice and payment history' }).count(), 0);
+  await page.getByRole('button', { name: 'Check payment status' }).click();
+  await page.getByRole('status').filter({ hasText: 'Sandbox payment confirmed' }).waitFor();
+  await page.getByRole('button', { name: 'Print invoice and payment history' }).click();
+  await page.waitForFunction(() => Boolean(window.printedInvoice));
+  const receipt = await page.evaluate(() => window.printedInvoice);
+  assert.match(receipt, /Payment History/);
+  assert.match(receipt, /credit_card/);
+  assert.match(receipt, /5\.00/);
+  assert.doesNotMatch(receipt, /Includes fee/);
+  await page.getByRole('button', { name: 'Continue to next invoice (1 remaining)' }).click();
+  await dialog.getByText('Balance due $12.34', { exact: true }).waitFor();
+  await dialog.getByText('Second sandbox invoice', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.checkoutCalls.at(-1).body),
+    { action: 'quote', invoiceId: nextInvoice });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
