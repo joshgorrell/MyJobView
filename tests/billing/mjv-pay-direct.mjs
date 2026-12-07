@@ -512,3 +512,9 @@ test('QuickBooks invoice imports honor ledger principal, credits, and duplicate 
  assert.ok(source.includes('data.amountCents > 9999999999'));
  assert.match(source,/if \(typeof data.attemptId !== 'string'[^\n]+throw new Error\(\);\s+storeMjvPayReturn\([^\n]+\);\s+window.location.assign/);
  });
+
+ test('portal reconciles canceled and completed Stripe returns',async()=>{
+ const source=await readFile(new URL('../../src/components/Portal/PortalInvoices.tsx',import.meta.url),'utf8');
+ assert.ok(source.includes("['returned', 'canceled'].includes(new URLSearchParams"));
+ assert.ok(source.includes('checkoutReturned ? readMjvPayReturn() : null'));
+ });

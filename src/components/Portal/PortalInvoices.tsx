@@ -65,7 +65,7 @@ export function PortalInvoices({ isEmbedded = false }: { isEmbedded?: boolean } 
   const [mjvPayInvoiceId, setMjvPayInvoiceId] = useState<string | null>(null);
   const [remainingMjvPayInvoices, setRemainingMjvPayInvoices] = useState<string[]>([]);
   const [confirmedInvoiceId, setConfirmedInvoiceId] = useState<string | null>(null);
-  const [checkoutReturned] = useState(() => mjvPaySandbox && new URLSearchParams(window.location.search).get('mjvPayCheckout') === 'returned');
+  const [checkoutReturned] = useState(() => mjvPaySandbox && ['returned', 'canceled'].includes(new URLSearchParams(window.location.search).get('mjvPayCheckout') ?? ''));
   const [checkoutContext] = useState(() => checkoutReturned ? readMjvPayReturn() : null);
   const [checkoutStatus, setCheckoutStatus] = useState<'pending' | 'checking' | 'confirmed' | 'incomplete' | 'unavailable'>('pending');
   const [paymentUnavailableInvoice, setPaymentUnavailableInvoice] = useState<Invoice | null>(null);
