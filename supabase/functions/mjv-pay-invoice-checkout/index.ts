@@ -50,8 +50,12 @@ Deno.serve(async (request: Request) => {
         || !Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 9999999999)) {
       return reply(400, { error: 'invalid_request' });
     }
-    const { data: activeSession, error: sessionError } = await db.rpc('read_open_mjv_pay_invoice_session', scope).maybeSingle();
+    const { data: boundSession, error: sessionError } = await db.rpc('read_open_mjv_pay_invoice_session', scope).maybeSingle();
     if (sessionError) return reply(409, { error: 'checkout_unavailable' });
+    const activeSession = boundSession as {
+      id: string; merchant_account_id: string; session_id: string; organization_id: string; invoice_id: string;
+      state: string; connect_direct: boolean; amount_cents: number;
+    } | null;
     if (activeSession) {
       const state = await inspectSandboxCheckoutSession({
         attempt: activeSession, secret, fetcher: connectAccountFetch(activeSession.merchant_account_id),
