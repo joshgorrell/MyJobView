@@ -47,13 +47,17 @@ export async function inspectSandboxCheckoutSession({attempt,secret,fetcher=fetc
    ||session.amount_total!==attempt.amount_cents||session.client_reference_id!==attempt.invoice_id
    ||session.metadata?.attempt_id!==attempt.id||session.metadata?.organization_id!==attempt.organization_id)throw Error('Checkout session mismatch');
  if(session.status==='open'&&session.payment_status==='unpaid')return 'open';
- if(session.status==='complete')return session.payment_status==='paid'?'payment_ready':'payment_pending';
+ if(session.status==='complete') {
+   if(session.payment_status==='paid')return 'payment_ready';
+   if(session.payment_status==='unpaid')return 'payment_pending';
+   throw Error('Checkout requires review');
+ }
  if(session.status!=='expired'||session.payment_status!=='unpaid')throw Error('Checkout requires review');
  if(session.payment_intent===null)return 'expired';
  if(!/^pi_[A-Za-z0-9]+$/.test(session.payment_intent))throw Error('Checkout payment requires review');
  const intent=await get('payment_intents/'+session.payment_intent);
  if(intent.id!==session.payment_intent||intent.livemode!==false||intent.status!=='canceled'
-   ||intent.currency!=='usd'||intent.amount_received!==0||intent.latest_charge!==null
+   ||intent.currency!=='usd'||intent.amount!==attempt.amount_cents||intent.amount_received!==0||intent.latest_charge!==null
    ||intent.metadata?.attempt_id!==attempt.id||intent.metadata?.organization_id!==attempt.organization_id
    ||intent.metadata?.invoice_id!==attempt.invoice_id)throw Error('Checkout payment requires review');
  return 'expired';
