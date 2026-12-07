@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { verifySandboxSettlement } from '../../supabase/functions/_shared/stripe-sandbox-checkout.mjs';
+const attempt={id:'a',organization_id:'o',invoice_id:'i',state:'open',session_id:'cs_test_abc',amount_cents:500,method:'card'};
+const session={id:attempt.session_id,mode:'payment',livemode:false,status:'complete',payment_status:'paid',amount_total:500,currency:'usd',client_reference_id:'i',metadata:{attempt_id:'a',organization_id:'o'},payment_intent:'pi_abc'};
+const intent={id:'pi_abc',livemode:false,status:'succeeded',amount:500,amount_received:500,currency:'usd',metadata:{attempt_id:'a',organization_id:'o',invoice_id:'i'},latest_charge:'ch_abc'};
+const charge={id:'ch_abc',livemode:false,paid:true,refunded:false,amount_refunded:0,amount:500,currency:'usd',payment_intent:'pi_abc',payment_method_details:{type:'card'},disputed:false,captured:true,amount_captured:500};
+assert.equal(verifySandboxSettlement(attempt,session,intent,charge).paymentIntentId,'pi_abc');
+assert.throws(()=>verifySandboxSettlement(attempt,{...session,mode:'subscription'},intent,charge));
+assert.throws(()=>verifySandboxSettlement(attempt,session,{...intent,amount:600},charge));
+assert.throws(()=>verifySandboxSettlement(attempt,{...session,payment_intent:'bad'},{...intent,id:'bad'},{...charge,payment_intent:'bad'}));
+assert.throws(()=>verifySandboxSettlement(attempt,session,{...intent,latest_charge:'bad'},{...charge,id:'bad'}));
+console.log('Settlement evidence regression passed');
