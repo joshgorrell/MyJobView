@@ -166,6 +166,13 @@ try {
 
   await dialog.getByRole('button', { name: 'Refresh quote' }).click();
   await amount.fill('5.00');
+  await page.evaluate(() => { window.originalSetItem = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('Storage disabled'); }; });
+  await dialog.getByRole('button', { name: 'Continue to Stripe' }).click();
+  await dialog.getByRole('alert').filter({ hasText: 'Enable browser session storage' }).waitFor();
+  assert.equal(new URL(page.url()).origin, 'https://portal.example.test');
+  await page.evaluate(() => { Storage.prototype.setItem = window.originalSetItem; });
+  await dialog.getByRole('button', { name: 'Refresh quote' }).click();
+  await amount.fill('5.00');
   await dialog.getByRole('button', { name: 'Continue to Stripe' }).click();
   await page.waitForURL('https://checkout.stripe.com/c/pay/fixture');
   await page.goto('https://portal.example.test/portal?tab=invoices&mjvPayCheckout=returned');
