@@ -5,8 +5,12 @@ export function prorateBillingTax(
   approvedTotal: number,
   approvedTax: number,
 ) {
-  if (!approvedTotal) return 0;
-  const taxAt = (gross: number) => Math.round((gross / approvedTotal) * Math.abs(approvedTax) * 100);
-  const taxCents = taxAt(previouslyBilled + amount) - taxAt(previouslyBilled);
+  const totalCents = Math.round(approvedTotal * 100);
+  if (!totalCents) return 0;
+  const approvedTaxCents = Math.round(Math.abs(approvedTax) * 100);
+  const previouslyBilledCents = Math.round(previouslyBilled * 100);
+  const amountCents = Math.round(amount * 100);
+  const taxAt = (grossCents: number) => Math.round(grossCents * approvedTaxCents / totalCents);
+  const taxCents = taxAt(previouslyBilledCents + amountCents) - taxAt(previouslyBilledCents);
   return taxCents === 0 ? 0 : Math.sign(approvedTotal) * taxCents / 100;
 }
