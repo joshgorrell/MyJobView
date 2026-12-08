@@ -80,3 +80,29 @@ test('returns a safe identity document hint only when onboarding details are req
  assert.equal(pending.identity_document_due,false);
  assert.equal(pending.verification_pending,true);
 });
+
+test('rechecks incomplete verification metadata while preserving the sandbox approval guard', async () => {
+ const enabled={id:accountId,object:'account',details_submitted:true,charges_enabled:true,payouts_enabled:true,capabilities:{card_payments:'active'}};
+ const versions=[];
+ const fetcher=async(_url,request)=>{
+  versions.push(request.headers['Stripe-Version']);
+  return Response.json(versions.length===1 ? enabled : {...enabled,requirements:{
+   currently_due:[],past_due:[],pending_verification:[],disabled_reason:null,
+  }});
+ };
+ const resolved=await readConnectAccount({secret,accountId,fetcher,includeOnboardingDetails:true});
+ assert.deepEqual(versions,[undefined,'2026-09-30.endive']);
+ assert.equal(resolved.requirements_due,false);
+ assert.equal(resolved.restricted,false);
+ const missing=await readConnectAccount({secret,accountId,includeOnboardingDetails:true,fetcher:async()=>Response.json(enabled)});
+ assert.equal(missing.requirements_unavailable,true);
+ assert.equal(missing.requirements_due,true);
+ let calls=0;
+ const restricted=await readConnectAccount({secret,accountId,includeOnboardingDetails:true,fetcher:async()=>{
+  calls++;
+  return Response.json({...enabled,requirements:{currently_due:['individual.verification.document'],past_due:[],disabled_reason:'requirements.past_due'}});
+ }});
+ assert.equal(calls,1);
+ assert.equal(restricted.identity_document_due,true);
+ assert.equal(restricted.requirements_due,true);
+});
