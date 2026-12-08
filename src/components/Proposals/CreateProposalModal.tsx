@@ -1,3 +1,6 @@
+import { generateUniqueUsername } from '../../lib/username';
+import { useDuplicateContactReview } from '../../hooks/useDuplicateContactReview';
+import { DuplicateContactDetails, DuplicateContactWarning } from '../Contacts/DuplicateContactReview';
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { TaxExemptionCertificateRequest } from '../Shared/TaxExemptionCertificateRequest';
 import { confirmCustomerInformation, validCustomerZip } from '../../lib/customerZip';
@@ -64,6 +67,15 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searchError, setSearchError] = useState('');
   const [selectedResult, setSelectedResult] = useState<SearchResult | null>(savedDraft?.selectedResult || null);
+  const [chosenLeadContact, setChosenLeadContact] = useState<{ leadId: string; id: string; name: string } | null>(null);
+  const leadIdentity = selectedResult?.source === 'lead' ? selectedResult.raw as Lead : null;
+  const chosenContact = chosenLeadContact?.leadId === leadIdentity?.id ? chosenLeadContact : null;
+  const review = useDuplicateContactReview({
+    contact_name: leadIdentity?.contact_name,
+    company_name: leadIdentity?.company_name,
+    email: leadIdentity?.email,
+    phone: leadIdentity?.phone,
+  }, Boolean(leadIdentity && !leadIdentity.contact_id && !leadIdentity.converted_from_contact_id && !chosenContact), '', true);
   const [selectedLocation, setSelectedLocation] = useState<CustomerLocation | null>(savedDraft?.selectedLocation || null);
   const [searchQuery, setSearchQuery] = useState(prefill?.contactSearchName || savedDraft?.searchQuery || '');
   const [title, setTitle] = useState(prefill?.title || savedDraft?.title || '');
@@ -71,6 +83,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
   const [taxProjectType, setTaxProjectType] = useState<string>(prefill?.taxProjectType || savedDraft?.taxProjectType || 'general_installation_repair');
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
+  const submitting = useRef(false);
   const searchRequestRef = useRef(0);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [updatingZip, setUpdatingZip] = useState(false);
@@ -141,7 +154,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
 
       let leadQuery = supabase
         .from('leads')
-        .select('id, contact_name, company_name, email, phone, assigned_to, office_id')
+        .select('id, contact_name, company_name, email, phone, assigned_to, office_id, contact_id, converted_from_contact_id')
         .is('converted_at', null)
         .not('status', 'in', '("closed_won","closed_lost")')
         .order('contact_name')
@@ -358,6 +371,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
   }
 
   async function handleCreate() {
+    if (submitting.current || review.selected) return;
     if (!selectedResult) {
       notify('Please select a contact or lead', { theme: 'violet', tone: 'warning' });
       return;
@@ -377,6 +391,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
   async function doCreate() {
     if (!selectedResult) return;
     try {
+      submitting.current = true;
       setCreating(true);
 
       const { data: companySettings, error: settingsError } = await supabase
@@ -426,36 +441,37 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
           if (!linkedContact) throw new Error('The Contact linked to this Lead could not be found. Resolve the Lead Contact before creating a proposal.');
           resolvedContactId = linkedContact.id;
         } else {
-          // Legacy Leads without an explicit link: only use a uniquely matching
-          // nonblank email. Never silently choose between multiple Contacts.
-          const normalizedEmail = lead.email?.trim().toLowerCase() || '';
+          // Legacy leads have no canonical contact. Apply an existing contact only
+          // after the user explicitly selected it in duplicate review.
           let existingContact: { id: string } | null = null;
-          if (normalizedEmail) {
-            const { data: matches, error: matchError } = await supabase
-              .from('contacts')
-              .select('id, email')
-              .ilike('email', normalizedEmail)
-              .limit(20);
-            if (matchError) throw matchError;
-            const exactMatches = (matches || []).filter(contact => contact.email?.trim().toLowerCase() === normalizedEmail);
-            if (exactMatches.length > 1) {
-              throw new Error('Multiple Contacts share this email. Link the correct Contact to this Lead before creating a proposal.');
-            }
-            existingContact = exactMatches[0] || null;
+          if (chosenContact) {
+            const { data, error } = await supabase.from('contacts').select('id')
+              .eq('organization_id', profile?.organization_id).eq('id', chosenContact.id).maybeSingle();
+            if (error || !data) throw new Error('The selected contact is unavailable. Choose another contact and try again.');
+            existingContact = data;
           }
           if (existingContact) {
             resolvedContactId = existingContact.id;
           } else {
+            let officeId = lead.office_id || userOffices?.office_id;
+            if (!officeId) {
+              const { data: office } = await supabase.from('company_offices').select('id')
+                .eq('organization_id', profile?.organization_id).order('display_order').limit(1).maybeSingle();
+              officeId = office?.id;
+            }
+            if (!officeId) throw new Error('Set up a dealer office before creating the lead contact.');
+            const username = await generateUniqueUsername(lead.contact_name, supabase);
             const { data: newContact, error: contactError } = await supabase
               .from('contacts')
               .insert({
                 contact_name: lead.contact_name,
+                username,
                 company_name: lead.company_name || null,
                 email: lead.email || null,
                 phone: lead.phone || null,
                 contact_type: 'lead',
                 zip_code: zipCode.trim() || null,
-                office_id: (lead as any).office_id || userOffices?.office_id || null,
+                office_id: officeId,
                 assigned_to: lead.assigned_to || profile?.id || null,
                 created_by: profile?.id,
               })
@@ -537,6 +553,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
       const errorMessage = error?.message || error?.toString() || 'Unknown error';
       notify(`Failed to create proposal: ${errorMessage}`, { theme: 'violet', tone: 'error' });
     } finally {
+      submitting.current = false;
       setCreating(false);
     }
   }
@@ -549,13 +566,24 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
     <div className="fixed inset-0 bg-black bg-opacity-50 z-50 overflow-y-auto overscroll-contain p-0 sm:p-4">
       <div className="bg-gray-800 rounded-none sm:rounded-lg shadow-xl w-full max-w-full sm:max-w-2xl mx-auto min-h-full sm:min-h-0 flex flex-col">
         <div className="flex items-center justify-between p-3 sm:p-4 border-b border-gray-700 flex-shrink-0">
-          <h2 className="text-lg sm:text-xl font-bold text-white">Create New Proposal</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-white flex-shrink-0">
+          <h2 className="text-lg sm:text-xl font-bold text-white">{review.selected ? "Review existing record" : "Create New Proposal"}</h2>
+          <button onClick={review.selected ? review.close : onClose} aria-label={review.selected ? "Return to form" : "Close proposal form"} className="text-gray-400 hover:text-white flex-shrink-0">
             <X size={20} className="sm:hidden" />
             <X size={24} className="hidden sm:block" />
           </button>
         </div>
 
+        <div role={review.selected ? "dialog" : undefined} aria-label="Review existing record" onKeyDown={event => {
+          if (review.selected && event.key === 'Escape') { event.stopPropagation(); review.close(); }
+        }}>
+          <DuplicateContactDetails review={review} onUse={record => {
+            if (!leadIdentity) return;
+            setChosenLeadContact({ leadId: leadIdentity.id, id: record.id, name: record.contact_name || record.company_name || 'Existing contact' });
+            review.close();
+            requestAnimationFrame(() => document.getElementById('proposal-create-contact-choice')?.focus());
+          }} />
+        </div>
+        <div hidden={Boolean(review.selected)}>
         <div className="flex-1 p-3 sm:p-4 space-y-3">
           {prefill && (
             <div className="flex items-center gap-2 px-3 py-2 bg-blue-900/40 border border-blue-700/50 rounded-lg">
@@ -648,6 +676,11 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
             />
           )}
 
+          {chosenContact ? (
+            <p className="text-sm text-primary">Using {chosenContact.name}.{' '}
+              <button id="proposal-create-contact-choice" type="button" className="underline" onClick={() => setChosenLeadContact(null)}>Change choice</button>
+            </p>
+          ) : <DuplicateContactWarning review={review} disabled={creating} continueLabel="Continue with lead" />}
           <div>
             <label className="block text-sm font-medium text-gray-300 mb-2">
               Select Contact or Lead *
@@ -873,6 +906,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
           >
             {creating ? 'Creating...' : taxLookupStatus === 'loading' ? 'Looking up tax rate...' : 'Create Proposal'}
           </button>
+        </div>
         </div>
       </div>
 

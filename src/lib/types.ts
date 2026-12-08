@@ -52,6 +52,8 @@ export interface Profile {
 }
 
 export interface Lead {
+  contact_id?: string | null;
+  converted_from_contact_id?: string | null;
   priority?: string | null;
   id: string;
   company_name: string | null;
@@ -82,6 +84,7 @@ export interface Lead {
 }
 
 export interface Contact {
+  business_contact_id?: string | null;
   id: string;
   /**
    * contact_type encodes both entity shape AND sales status:

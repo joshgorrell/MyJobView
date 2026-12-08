@@ -252,7 +252,7 @@ function AppContent() {
     if (record.kind === 'proposal') { setOpenProposalId(record.id); setActiveTab('proposals'); }
     else if (record.kind === 'lead') { setSelectedLeadId(record.id); }
     else if (record.kind === 'order') { setOpenSalesOrderId(record.id); setActiveTab('sales_orders'); }
-    else if (record.kind === 'contact') { const url = new URL(window.location.href); url.searchParams.set('contactId', record.id); window.history.replaceState({}, '', url); setActiveTab('contacts'); }
+    else if (record.kind === 'contact') openContactRecord(record.id);
   };
   const navigateSalesDashboard = (tab: string, recordId?: string) => {
     if (recordId && tab === 'work_orders') setSelectedWorkOrderId(recordId);
@@ -290,6 +290,14 @@ function AppContent() {
     }
     setActiveTabState(page);
   }, [profile, isPortalUser]);
+  function openContactRecord(id: string) {
+    setActiveTab('contacts');
+    const url = new URL(window.location.href);
+    url.searchParams.set('contactId', id);
+    window.history.replaceState({}, '', url);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }
+
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     const saved = localStorage.getItem('departmentSidebarOpen');
     return saved !== null ? saved === 'true' : false;
@@ -1293,9 +1301,12 @@ function AppContent() {
         <Suspense fallback={null}>
           <ContactForm
             onClose={() => setShowContactForm(false)}
-            onSuccess={() => {
+            onUseExisting={checkModuleAccess('contacts') ? openContactRecord : undefined}
+            onSuccess={(id) => {
               setShowContactForm(false);
-              setActiveTab('contacts');
+              if (!checkModuleAccess('contacts')) return;
+              if (id && navigator.onLine) openContactRecord(id);
+              else setActiveTab('contacts');
             }}
           />
         </Suspense>
