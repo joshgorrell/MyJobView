@@ -25,7 +25,17 @@ export async function exportMjvPayReceipt(supabase:ReturnType<typeof getSupabase
   if(existing.sandbox_realm_id===null)return {status:'manual_review'};
   if(existing.sandbox_realm_id!==connection.realm_id)throw Error('Export belongs to another QuickBooks company');
   if(existing.state==='confirmed'){
-   if(!existing.qbo_payment_id||String(existing.qbo_payment_id)!==String(receipt.existingQboId))throw Error('Accounting payment binding requires review');
+   // Confirmation may commit after the initial receipt read.
+   let boundId = receipt.existingQboId;
+   if (boundId == null) {
+    const { data: payment, error: readError } = await supabase.from('payments')
+      .select('qbo_payment_id').eq('id', receipt.paymentId).eq('organization_id', organizationId).maybeSingle();
+    if (readError) throw readError;
+    boundId = payment?.qbo_payment_id;
+   }
+   if (!existing.qbo_payment_id || String(existing.qbo_payment_id) !== String(boundId)) {
+    throw Error('Accounting payment binding requires review');
+   }
    return {status:'confirmed'};
   }
   return recoverMjvPayQboExport(supabase,connection,organizationId,receipt.paymentId);
