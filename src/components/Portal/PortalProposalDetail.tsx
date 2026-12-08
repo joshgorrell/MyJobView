@@ -1010,6 +1010,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                             {template?.show_unit_price && !hideCostsOverride && (
                               <th className="text-right py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Price</th>
                             )}
+                            {template?.show_installed_price !== false && !hideCostsOverride && (
+                              <th className="text-right py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Installed</th>
+                            )}
                             {template?.show_line_item_total && !hideCostsOverride && (
                               <th className="text-right py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Total</th>
                             )}
@@ -1047,6 +1050,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                   {formatCurrency(item.unit_price)}
                                 </td>
                               )}
+                              {template?.show_installed_price !== false && !hideCostsOverride && (
+                                <td className="text-right py-4 text-sm font-bold text-gray-900">{formatCurrency(proposalLineAmounts(item).installed)}</td>
+                              )}
                               {template?.show_line_item_total && !hideCostsOverride && (
                                 <td className="text-right py-4 text-sm font-bold text-gray-900">
                                   {formatCurrency(item.line_total)}
@@ -1055,7 +1061,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                             </tr>
                           ))}
                         </tbody>
-                        {template?.show_area_subtotals && hasRooms && (
+                        {template?.show_area_subtotals && !hideCostsOverride && hasRooms && (
                           <tfoot className="bg-gray-50">
                             <tr>
                               <td colSpan={
@@ -1063,6 +1069,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                 1 +
                                 (template?.show_quantity ? 1 : 0) +
                                 (template?.show_unit_price && !hideCostsOverride ? 1 : 0) +
+                                (template?.show_installed_price !== false && !hideCostsOverride ? 1 : 0) +
                                 (template?.show_line_item_total && !hideCostsOverride ? 1 : 0) - 1
                               } className="pt-4 pb-4 pr-4 text-right font-bold text-gray-900 text-sm uppercase tracking-wide">
                                 Subtotal:

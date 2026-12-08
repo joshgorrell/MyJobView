@@ -9,7 +9,7 @@ const dir=await mkdtemp(join(tmpdir(),'live-preview-'));
 const fixture=`export const useAuth=()=>({profile:{id:'rep',organization_id:'org'}});
 export const checkProposalReadiness=async()=>({isReady:true,sections:[]});
 export const markAllSectionsReviewed=async()=>{};
-export const loadProposalDocument=async(id,num,promise,template,options)=>{window.renders.push({promise,template,options});return {content:btoa('<html><body>Proposal fixture</body></html>'),mimeType:'text/html'}};
+export const loadProposalDocument=async(id,num,promise,template,options,cover)=>{window.renders.push({promise,template,options,cover});return {content:btoa('<html><body>Proposal fixture</body></html>'),mimeType:'text/html'}};
 export const downloadProposalDocument=()=>{};
 export const EmailProposalModal=()=>null;
 const proposal={id:'p',title:'Test Proposal',proposal_number:'P-1',status:'designing',expires_at:null,total:250,tax_amount:0,report_template_id:'t',include_promise_page:true,report_display_overrides:{}};
@@ -29,7 +29,7 @@ export const supabase={
    return q;
  }
 };`;
-const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PreSendValidationModal} from './src/components/Proposals/PreSendValidationModal';window.renders=[];window.writes=[];window.submissions=[];createRoot(document.getElementById('root')).render(<PreSendValidationModal proposalId="p" proposalNumber="P-1" customerName="Test Customer" proposalTitle="Test Proposal" organizationId="org" previewOnly={location.search.includes("preview-only")} onClose={()=>{}} onSend={async(...args)=>{window.submissions.push(args)}} onCopyLink={()=>{}} onNavigateToSettings={()=>{}}/>);`;
+const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PreSendValidationModal} from './src/components/Proposals/PreSendValidationModal';window.renders=[];window.writes=[];window.submissions=[];createRoot(document.getElementById('root')).render(<PreSendValidationModal proposalId="p" proposalNumber="P-1" customerName="Test Customer" proposalTitle="Test Proposal" organizationId="org" previewOnly={/preview-only|report-draft/.test(location.search)} reportDraft={location.search.includes("report-draft") ? {templateId:"t2",displayOptions:{hideAllPrices:true},includePromisePage:false,coverPageImage:"https://example.test/cover.jpg"} : undefined} onClose={()=>{}} onSend={async(...args)=>{window.submissions.push(args)}} onCopyLink={()=>{}} onNavigateToSettings={()=>{}}/>);`;
 let browser,server;
 try {
 await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'fixture',setup(b){b.onResolve({filter:/(?:^|\/)(?:supabase|proposalValidation|proposalDocument|AuthContext|EmailProposalModal)(?:\.tsx?)?$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
@@ -80,5 +80,12 @@ await page.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
 await page.getByRole('button',{name:'Save to Proposal'}).click();
 await page.waitForFunction(()=>window.writes[0]?.report_display_overrides.show_quantity===false);
 assert.deepEqual(await page.evaluate(()=>window.submissions),[]);
+await page.goto('http://127.0.0.1:'+server.address().port+'?report-draft');
+await page.getByTitle('Proposal document preview').waitFor();
+assert.deepEqual(await page.evaluate(()=>window.renders), [{
+  template:'t2',promise:false,options:{hideAllPrices:true},cover:'https://example.test/cover.jpg',
+}]);
+assert.equal(await page.getByRole('button',{name:'Customer Portal'}).count(),0);
+assert.deepEqual(await page.evaluate(()=>window.writes),[]);
 console.log('Live preview popup: responsive layout, customization, submission and delivery gating passed with mocked backend');
 }finally{await browser?.close();server?.close();await rm(dir,{recursive:true,force:true});}

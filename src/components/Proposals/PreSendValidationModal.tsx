@@ -13,6 +13,13 @@ const previewFields = [["show_line_item_description","Show item descriptions","s
 
 interface PreSendValidationModalProps {
   previewOnly?: boolean;
+  reportDraft?: {
+    templateId: string;
+    templateName?: string;
+    displayOptions: Record<string, boolean>;
+    includePromisePage: boolean;
+    coverPageImage?: string;
+  };
   presentationLocked?: boolean;
   statusLabel?: string;
   initialPreviewMode?: 'portal' | 'print';
@@ -38,6 +45,7 @@ interface PreSendValidationModalProps {
 
 export function PreSendValidationModal({
   previewOnly = false,
+  reportDraft,
   presentationLocked = false,
   statusLabel,
   initialPreviewMode = 'portal',
@@ -64,7 +72,7 @@ export function PreSendValidationModal({
   const [templates, setTemplates] = useState<Array<{ id: string; name: string; is_default: boolean; is_personal: boolean; created_by: string } & Record<string, unknown>>>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [includePromisePage, setIncludePromisePage] = useState(true);
-  const [mode, setMode] = useState<'portal' | 'print'>(initialPreviewMode);
+  const [mode, setMode] = useState<'portal' | 'print'>(reportDraft ? 'print' : initialPreviewMode);
   const printFrame = useRef<HTMLIFrameElement>(null);
   const [previewRetry, setPreviewRetry] = useState(0);
   const [saved, setSaved] = useState<{templateId: string; promise: boolean; overrides: Record<string, boolean>}>();
@@ -92,9 +100,9 @@ export function PreSendValidationModal({
   useEffect(() => {
     if (previewOnly) setLoading(false);
     else void loadAndAutoConfirm();
-    void loadTemplates();
+    if (!reportDraft) void loadTemplates();
     if (!previewOnly && organizationId) void supabase.from('organizations').select('proposal_approval_days').eq('id', organizationId).single().then(({data,error}) => { if (!error) setApprovalWindow(data?.proposal_approval_days ?? 30); });
-  }, [proposalId, profile?.id, organizationId, previewOnly]);
+  }, [proposalId, profile?.id, organizationId, previewOnly, reportDraft]);
 
   async function loadTemplates() {
     const [{data: proposal, error: proposalError}, {data: available, error}] = await Promise.all([
@@ -198,7 +206,7 @@ export function PreSendValidationModal({
   }, [previewTab]);
 
   useEffect(() => {
-    if ((!previewOnly && !previewTab) || mode !== 'print' || !templatesLoaded) return;
+    if ((!previewOnly && !previewTab) || mode !== 'print' || (!templatesLoaded && !reportDraft)) return;
     let cancelled = false;
     let url = '';
     setPreviewing(true);
@@ -206,7 +214,14 @@ export function PreSendValidationModal({
     setPreviewError('');
     const timer = window.setTimeout(async () => {
       try {
-        const file = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId || null, displayOverrides);
+        const file = await loadProposalDocument(
+          proposalId,
+          proposalNumber,
+          reportDraft?.includePromisePage ?? includePromisePage,
+          reportDraft?.templateId ?? (selectedTemplateId || null),
+          reportDraft?.displayOptions ?? displayOverrides,
+          reportDraft?.coverPageImage,
+        );
         if (cancelled) return;
         url = URL.createObjectURL(new Blob([Uint8Array.from(atob(file.content), c => c.charCodeAt(0))], {type: file.mimeType}));
         setPreviewUrl(url);
@@ -215,7 +230,7 @@ export function PreSendValidationModal({
       } finally { if (!cancelled) setPreviewing(false); }
     }, 250);
     return () => { cancelled = true; window.clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
-  }, [previewOnly, previewTab, mode, previewRetry, templatesLoaded, proposalId, proposalNumber, includePromisePage, selectedTemplateId, templateOverrides]);
+  }, [previewOnly, previewTab, mode, previewRetry, templatesLoaded, proposalId, proposalNumber, includePromisePage, selectedTemplateId, templateOverrides, reportDraft]);
 
   async function loadAndAutoConfirm() {
     setLoading(true);
@@ -331,12 +346,13 @@ export function PreSendValidationModal({
       <div role="dialog" aria-modal="true" aria-label="Proposal Preview" className="fixed inset-0 z-[9999] flex flex-col bg-[#0b1724] text-white">
         <header className="flex shrink-0 flex-wrap items-center gap-2 p-3 sm:gap-3 sm:p-4 border-b border-slate-700">
           <img src="/MJV_icon.PNG" alt="" className="h-10 w-10 object-contain" />
-          <div className="flex-1 min-w-40"><h1 className="font-bold text-lg">Proposal Preview</h1><p className="break-words text-sm text-slate-300">{[customerName, proposalTitle, statusLabel].filter(Boolean).join(' | ')}</p></div>
-          <div className="flex gap-1" aria-label="Preview format">
+          <div className="flex-1 min-w-40"><h1 className="font-bold text-lg">{reportDraft ? 'Print / PDF Preview' : 'Proposal Preview'}</h1><p className="break-words text-sm text-slate-300">{[customerName, proposalTitle, statusLabel].filter(Boolean).join(' | ')}</p></div>
+          {!reportDraft && <div className="flex gap-1" aria-label="Preview format">
             <button type="button" className={deliveryClass + " aria-pressed:border-sky-400 aria-pressed:bg-sky-900"} aria-pressed={mode === 'portal'} onClick={() => setMode('portal')}>Customer Portal</button>
             <button type="button" className={deliveryClass + " aria-pressed:border-sky-400 aria-pressed:bg-sky-900"} aria-pressed={mode === 'print'} onClick={() => setMode('print')}>Print / PDF</button>
-          </div>
-          <button className={deliveryClass} onClick={() => setSettingsOpen(v => !v)} aria-expanded={settingsOpen}>Customize</button>
+          </div>}
+          {!reportDraft && <button className={deliveryClass} onClick={() => setSettingsOpen(v => !v)} aria-expanded={settingsOpen}>Customize</button>}
+          {reportDraft && <span className="text-xs text-slate-300">{reportDraft.templateName || 'Selected template'} · Unsaved report options</span>}
           {templatesLoaded && <span className="max-w-full truncate text-xs text-slate-300">{baseTemplate?.name || (selectedTemplateId ? 'Assigned template' : 'Dealer default')}</span>}
           {!previewOnly && <button className={deliveryClass} disabled={!linkActivated || sending} onClick={() => setPreviewEmailOpen(true)}><Mail className="h-4 w-4" /> Email</button>}
           {mode === 'print' && <button className={deliveryClass} disabled={previewing || !previewUrl || sending}
@@ -347,7 +363,7 @@ export function PreSendValidationModal({
         </header>
         {submissionError && <p role="alert" className="p-3 text-red-300">{submissionError}</p>}
         <div className="flex flex-1 min-h-0 flex-col md:flex-row">
-          {settingsOpen && <aside className="max-h-[40dvh] md:max-h-none md:w-72 shrink-0 p-4 border-b md:border-b-0 md:border-r border-slate-700 space-y-4 overflow-auto">
+          {!reportDraft && settingsOpen && <aside className="max-h-[40dvh] md:max-h-none md:w-72 shrink-0 p-4 border-b md:border-b-0 md:border-r border-slate-700 space-y-4 overflow-auto">
             <h2 className="font-semibold">Template Settings</h2>
             <select aria-label="Proposal template" className="w-full rounded-lg bg-slate-800 p-3" value={selectedTemplateId} disabled={locked || !templatesLoaded} onChange={e => selectTemplate(e.target.value)}>
               {!saved?.templateId && <option value="">Dealer default</option>}
@@ -370,7 +386,7 @@ export function PreSendValidationModal({
             {!previewOnly && !linkActivated && !validationData?.isReady && <p role="alert" className="text-sm text-red-300">Resolve proposal readiness issues before submitting.</p>}
           </aside>}
           <main className="flex-1 min-w-0 min-h-0 bg-slate-800 flex flex-col">
-            {!templatesLoaded ? <p className="p-6">Loading proposal presentation…</p> : mode === 'portal' ? (
+            {!templatesLoaded && !reportDraft ? <p className="p-6">Loading proposal presentation…</p> : mode === 'portal' ? (
               <div data-theme-fixed data-theme="light" className="flex-1 overflow-auto bg-gray-50">
                 <Suspense fallback={<p className="p-6 text-gray-900">Loading proposal…</p>}>
                   <PortalProposalDetail key={selectedTemplateId} proposalId={proposalId} onBack={onClose} previewMode
