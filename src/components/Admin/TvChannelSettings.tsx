@@ -13,7 +13,8 @@ type Display = {
   revoked_at: string | null;
   online: boolean;
 };
-type Editor = { display?: Display; name: string; channel: Channel; code: string; enabled: boolean };
+type OfficeSettings = { offices: Array<{ id: string; name: string }>; assignments: Record<string, string> };
+type Editor = { officeId: string; display?: Display; name: string; channel: Channel; code: string; enabled: boolean };
 
 const field = 'mt-1 block w-full rounded border border-subtle bg-canvas p-2 text-primary';
 const button = 'rounded border border-subtle px-3 py-2 disabled:opacity-50';
@@ -22,6 +23,7 @@ const primary = 'rounded bg-blue-600 px-3 py-2 font-semibold text-white disabled
 export default function TvChannelSettings() {
   const [displays, setDisplays] = useState<Display[] | null>(null);
   const [showHelp, setShowHelp] = useState(false);
+  const [offices, setOffices] = useState<OfficeSettings | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [error, setError] = useState('');
   const [listError, setListError] = useState('');
@@ -29,9 +31,10 @@ export default function TvChannelSettings() {
   const [confirmation, setConfirmation] = useState<'revoke' | 'remove' | null>(null);
 
   const load = useCallback(async () => {
-    const { data, error } = await supabase.rpc('tv_list_displays');
-    setListError(error?.message || '');
-    if (!error) setDisplays(data || []);
+    const [list, scope] = await Promise.all([supabase.rpc('tv_list_displays'), supabase.rpc('tv_display_offices')]);
+    setListError(list.error?.message || scope.error?.message || '');
+    if (!list.error) setDisplays(list.data || []);
+    if (!scope.error) setOffices(scope.data);
   }, []);
 
   useEffect(() => {
@@ -45,6 +48,7 @@ export default function TvChannelSettings() {
     setConfirmation(null);
     setEditor({
       display, name: display?.display_name || '', channel: display?.channel || 'sales',
+      officeId: display ? offices?.assignments[display.id] || '' : '',
       code: '', enabled: display?.enabled ?? true,
     });
   }
@@ -57,12 +61,12 @@ export default function TvChannelSettings() {
       if (editor.display) {
         const { error } = await supabase.rpc('tv_manage_display', {
           p_id: editor.display.id, p_action: action, p_display_name: editor.name,
-          p_channel: editor.channel, p_enabled: editor.enabled,
+          p_channel: editor.channel, p_enabled: editor.enabled, p_office_id: editor.officeId || null,
         });
         if (error) throw error;
       } else {
         const { data, error } = await supabase.rpc('tv_pair_display', {
-          p_code: editor.code, p_display_name: editor.name, p_channel: editor.channel,
+          p_code: editor.code, p_display_name: editor.name, p_channel: editor.channel, p_office_id: editor.officeId || null,
         });
         if (error) throw error;
         if (data !== 'paired') {
@@ -95,7 +99,7 @@ export default function TvChannelSettings() {
             className="grid h-8 w-8 place-items-center rounded-full text-sm font-semibold text-muted hover:bg-surface-secondary"
             onClick={() => setShowHelp(true)}>?</button>
         </div>
-        <button type="button" className={primary} onClick={() => openEditor()}>Add Display</button>
+        <button type="button" className={primary} disabled={!offices} onClick={() => openEditor()}>Add Display</button>
       </div>
       {listError && <p role="alert" className="text-red-500">{listError}</p>}
       {displays === null && !listError && <p>Loading displays…</p>}
@@ -112,11 +116,13 @@ export default function TvChannelSettings() {
                 <tr key={display.id} className="border-t border-subtle">
                   <th className="p-3 font-medium" scope="row">{display.display_name}</th>
                   <td className="p-3">{channels[display.channel]}</td>
-                  <td className="p-3">All Offices</td>
+                  <td className="p-3">{!offices ? '—' : offices.assignments[display.id]
+                    ? offices.offices.find(office => office.id === offices.assignments[display.id])?.name || 'Office unavailable'
+                    : 'All Offices'}</td>
                   <td className="p-3">{display.revoked_at ? 'Revoked' : !display.enabled ? 'Disabled' : display.online ? 'Online' : 'Offline'}</td>
                   <td className="p-3">{display.last_seen_at ? new Date(display.last_seen_at).toLocaleString() : '—'}</td>
                   <td className="p-3">{new Date(display.paired_at).toLocaleDateString()}</td>
-                  <td className="p-3"><button type="button" className={button} aria-label={`Settings for ${display.display_name}`} onClick={() => openEditor(display)}>Settings</button></td>
+                  <td className="p-3"><button type="button" className={button} disabled={!offices} aria-label={`Settings for ${display.display_name}`} onClick={() => openEditor(display)}>Settings</button></td>
                 </tr>
               ))}
             </tbody>
@@ -158,6 +164,18 @@ export default function TvChannelSettings() {
                 <option value="sales">Sales TV</option>
                 <option value="production">Production TV</option>
               </select>
+            </label>
+            <label className="block">Office
+              <select className={field} value={editor.officeId} disabled={!!editor.display?.revoked_at}
+                onChange={event => setEditor({ ...editor, officeId: event.target.value })}>
+                <option value="">All Offices</option>
+                {editor.officeId && !offices?.offices.some(office => office.id === editor.officeId) &&
+                  <option value={editor.officeId} disabled>Office unavailable</option>}
+                {offices?.offices.map(office => <option key={office.id} value={office.id}>{office.name}</option>)}
+              </select>
+              {editor.officeId && editor.channel === 'sales' && (
+                <span className="mt-1 block text-sm text-muted">Office Sales TV shows office bookings and pipeline. Company-wide imports and goals appear under All Offices.</span>
+              )}
             </label>
             {editor.display && !editor.display.revoked_at && (
               <label className="flex items-center gap-2">

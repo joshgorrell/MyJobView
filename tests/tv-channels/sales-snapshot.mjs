@@ -23,6 +23,12 @@ test('Sales TV validates the device before and after a tenant-scoped snapshot', 
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
     const table = url.pathname.split('/').pop();
+    if (table === 'tv_proposal_metrics') {
+      assert.deepEqual(JSON.parse(init.body), { p_organization_id: org, p_office_id: null });
+      return Response.json({ pipelineValue: 9000, proposalsOut: 1, aging: {
+        toSubmissionDays: 5, activeDays: 15, toApprovalDays: 42,
+      } });
+    }
     if (table === 'tv_sales_snapshot_scope') {
       assert.deepEqual(JSON.parse(init.body), { p_token: token });
       authorizationChecks++;
@@ -76,6 +82,7 @@ test('Sales TV validates the device before and after a tenant-scoped snapshot', 
     assert.equal(snapshot.data.monthlyRevenue, 10000);
     assert.equal(snapshot.data.ytdTotal, 10000);
     assert.equal(snapshot.data.pipelineValue, 9000);
+    assert.equal(snapshot.aging.toApprovalDays, 42);
     assert.equal(snapshot.reps[0].ytdSales, 10000);
     assert.equal(snapshot.reps[1].repId, goalOnlyRep);
     assert.equal(snapshot.reps[1].ytdSales, 0);

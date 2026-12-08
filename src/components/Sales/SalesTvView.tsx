@@ -10,11 +10,12 @@ const emptyData: SalesTvSnapshot['data'] = {
 const money = (v: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(v || 0);
 const compact = (v: number) => v >= 1000000 ? `$${(v / 1000000).toFixed(2)}M` : v >= 1000 ? `$${Math.round(v / 1000)}K` : money(v);
 const pct = (v: number) => `${Math.round(v || 0)}%`;
-export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected = false, actions, retry }: {
+export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected = false, dedicated = false, actions, retry }: {
   snapshot: SalesTvSnapshot | null;
   lastUpdate: Date | null;
   loadError: string | null;
   realtimeConnected?: boolean;
+  dedicated?: boolean;
   actions?: ReactNode;
   retry?: () => void;
 }) {
@@ -25,6 +26,7 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
     return () => window.clearInterval(timer);
   }, []);
   const hasLoaded = !!snapshot;
+  const officeName = snapshot?.officeName;
   const { data = emptyData, reps = [], recentSales = [], dealerName: orgName = '', dealerLogo: orgLogo = '' } = snapshot ?? {};
 
   // Rotate leaderboard pages automatically so every qualifying employee appears
@@ -67,26 +69,34 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
         </div>}
 
         <TvChannelHeader
-          title="Sales Scoreboard"
+          title={officeName ? `Sales Scoreboard · ${officeName}` : 'Sales Scoreboard'}
           dealerName={orgName}
           dealerLogo={orgLogo}
           now={now}
-          status={loadError || (lastUpdate && now.getTime() - lastUpdate.getTime() > 90000) ? 'DATA ERROR' : !hasLoaded ? 'LOADING' : realtimeConnected ? 'LIVE' : 'POLLING'}
+          status={loadError || (lastUpdate && now.getTime() - lastUpdate.getTime() > 90000) ? 'DATA ERROR' : !hasLoaded ? 'LOADING' : (realtimeConnected || dedicated) ? 'LIVE' : 'POLLING'}
           refreshAge={lastUpdate ? `${Math.max(0, Math.floor((Date.now() - lastUpdate.getTime()) / 1000))}s` : '—'}
           actions={actions}
         />
 
         <section className="grid h-[13.5vh] min-h-[132px] shrink-0 grid-cols-3 gap-[.65vw] p-[.65vw] pb-0">
-          <TopKpi label="Reported Sales · MTD" value={hasLoaded ? compact(totals.month) : '—'} sub={!hasLoaded ? '' : totals.monthlyGoal > 0 ? `${pct(totals.monthProgress)} of ${compact(totals.monthlyGoal)} goal` : `${data.salesOrderCount} sales orders`} tone={totals.monthProgress >= expectedMonthPace ? 'green' : 'amber'} icon={<DollarSign />} />
-          <TopKpi label="Reported Sales · YTD" value={hasLoaded ? compact(totals.ytd) : '—'} sub={!hasLoaded ? '' : totals.annualGoal > 0 ? `${pct(totals.annualProgress)} of annual goal` : 'Year to date'} tone="green" icon={<DollarSign />} />
-          <TopKpi label="Pipeline" value={hasLoaded ? compact(data.pipelineValue) : '—'} sub={hasLoaded ? `${data.proposalsOut} proposals out` : ''} tone="blue" icon={<Target />} />
+          <TopKpi label={officeName ? 'Office Bookings · MTD' : 'Reported Sales · MTD'} value={hasLoaded ? compact(totals.month) : '—'} sub={!hasLoaded ? '' : totals.monthlyGoal > 0 ? `${pct(totals.monthProgress)} of ${compact(totals.monthlyGoal)} goal` : `${data.salesOrderCount} sales orders`} tone={totals.monthProgress >= expectedMonthPace ? 'green' : 'amber'} icon={<DollarSign />} />
+          <TopKpi label={officeName ? 'Office Bookings · YTD' : 'Reported Sales · YTD'} value={hasLoaded ? compact(totals.ytd) : '—'} sub={!hasLoaded ? '' : totals.annualGoal > 0 ? `${pct(totals.annualProgress)} of annual goal` : 'Year to date'} tone="green" icon={<DollarSign />} />
+          <TopKpi label="Awaiting Approval" value={hasLoaded ? compact(data.pipelineValue) : '—'} sub={hasLoaded ? `${data.proposalsOut} active proposals` : ''} tone="blue" icon={<Target />} />
         </section>
+
+        {snapshot?.aging && (
+          <section aria-label="Proposal aging" className="grid shrink-0 grid-cols-3 gap-[.65vw] px-[.65vw] pt-[.65vw]">
+            <AgingStat label="Created to submitted · 90d" days={snapshot.aging.toSubmissionDays} />
+            <AgingStat label="Active since first submission" days={snapshot.aging.activeDays} />
+            <AgingStat label="Created to approved · 90d" days={snapshot.aging.toApprovalDays} />
+          </section>
+        )}
 
         <main className="grid min-h-0 flex-1 grid-cols-[1.25fr_1fr] grid-rows-1 gap-[.65vw] p-[.65vw]">
           <section className={tvPanelClass}>
             <PanelHeader title="Sales Team Leaderboard" icon={<Award />} right={`${reps.length} CONTRIBUTORS${leaderboardPages > 1 ? ` · PAGE ${visibleLeaderboardPage + 1}/${leaderboardPages}` : ""}`} />
             <div className="grid h-[3vh] min-h-[32px] shrink-0 grid-cols-[.4fr_2fr_1fr_1fr] items-center border-b border-slate-800 px-[.75vw] text-[clamp(10px,.68vw,26px)] font-black uppercase tracking-wider text-slate-400">
-              <span>#</span><span>Rep</span><span>Monthly Goal</span><span>Annual Goal</span>
+              <span>#</span><span>Rep</span><span>{officeName ? 'MTD bookings' : 'Monthly Goal'}</span><span>{officeName ? 'YTD bookings' : 'Annual Goal'}</span>
             </div>
             <div className="min-h-0 flex-1">
               {reps.length ? reps.slice(visibleLeaderboardPage * 7, (visibleLeaderboardPage + 1) * 7).map((rep, index) => {
@@ -97,7 +107,7 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
                 return <div key={rep.repId} className="grid h-[calc(100%/7)] grid-cols-[.4fr_2fr_1fr_1fr] items-center border-b border-slate-800/70 px-[.75vw] text-[clamp(12px,.91vw,35px)]">
                   <span className={`font-black ${globalRank === 0 ? 'text-amber-300' : globalRank === 1 ? 'text-slate-300' : globalRank === 2 ? 'text-orange-300' : 'text-slate-400'}`}>{globalRank + 1}</span>
                   <div className="min-w-0"><div className="truncate font-black">{rep.repName}</div><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-800"><div className={`h-full rounded-full ${onMonthPace ? 'bg-emerald-400' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, monthPct)}%` }} /></div></div>
-                  <b className={onMonthPace ? 'text-emerald-400' : 'text-amber-400'}>{rep.monthlyQuota > 0 ? pct(monthPct) : '—'}</b><b className={onAnnualPace ? 'text-emerald-400' : 'text-amber-400'}>{rep.annualQuota > 0 ? pct(rep.quotaProgress) : '—'}</b>
+                  <b className={onMonthPace ? 'text-emerald-400' : 'text-amber-400'}>{officeName ? compact(rep.thisMonthSales) : rep.monthlyQuota > 0 ? pct(monthPct) : '—'}</b><b className={onAnnualPace ? 'text-emerald-400' : 'text-amber-400'}>{officeName ? compact(rep.ytdSales) : rep.annualQuota > 0 ? pct(rep.quotaProgress) : '—'}</b>
                 </div>;
               }) : <Empty text={hasLoaded ? "No sales contributors or goals configured" : "Waiting for sales data"} />}
             </div>
@@ -119,6 +129,15 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
           </section>
         </main>
       </div>
+    </div>
+  );
+}
+
+function AgingStat({ label, days }: { label: string; days: number | null }) {
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 px-[.85vw] py-2">
+      <span className="text-[clamp(12px,.75vw,26px)] text-slate-300">Avg. {label.toLowerCase()}</span>
+      <strong className="whitespace-nowrap text-[clamp(14px,.95vw,34px)]">{days === null ? '—' : `${days.toFixed(1)} d`}</strong>
     </div>
   );
 }

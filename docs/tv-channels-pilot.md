@@ -1,10 +1,10 @@
 # TV Channels pilot
 
-Electronic Life is the first dealer for the TV Channels pilot. The existing MyJobView Bolt deployment and Supabase project host the feature. Both channels use All Offices. Sales and Production sections use different office relationships, so individual offices require a separate data audit before being offered.
+Electronic Life is the first dealer for the TV Channels pilot. The existing MyJobView Bolt deployment and Supabase project host the feature. Choose All Offices or a specific office per display. Office Sales shows attributed bookings and proposals. Company-wide sales imports and goals are available under All Offices. Office Production includes activity tied to that office through work orders, projects, or clock entries.
 
 ## Deploy in order
 
-1. Apply `20261208170000_tv_display_pairing.sql`, `20261208171000_tv_production_snapshot.sql`, and `20261208171500_tv_sales_snapshot_scope.sql` through the existing migration procedure. The pairing migration uses Supabase's existing pgcrypto extension.
+1. Apply `20261208170000_tv_display_pairing.sql`, `20261208171000_tv_production_snapshot.sql`, `20261208171500_tv_sales_snapshot_scope.sql`, and `20261208190000_tv_display_offices.sql` through the existing migration procedure. The pairing migration uses Supabase's existing pgcrypto extension.
 2. Deploy the Sales snapshot function from the repo root to the existing project.
 
    ```sh
@@ -14,6 +14,12 @@ Electronic Life is the first dealer for the TV Channels pilot. The existing MyJo
    The function configuration in `supabase/config.toml` uses a device credential for authorization. Supabase supplies its existing `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the function. The existing web build uses `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. [Supabase function deployment](https://supabase.com/docs/guides/functions/deploy)
 3. Publish the MyJobView project in Bolt. Open **All project settings → Domains & Hosting**, choose **Connect a domain you own**, and enter `tv.myjobview.com` on that project. In the authoritative DNS control panel for `myjobview.com`, create the explicit `tv` CNAME with the target Bolt displays and add any ownership TXT record Bolt requests. Keep the existing apex and dealer records. If the DNS provider asks for a proxy mode during verification, use DNS-only. Wait for Bolt to show the hostname as verified and confirm HTTPS serves the pairing page. [Bolt registrar setup](https://support.bolt.new/cloud/domains/third-party-guides)
 4. Open the existing employee Sales TV and Production TV routes from a dealer hostname. Verify both load with employee access. Open a known business-card link and a public proposal link on the same deployment to confirm those routes still resolve.
+
+## Sales TV proposal metrics
+
+Awaiting Approval uses one cohort for the value and count. Proposals must have reached the customer, remain pending, and be within the current validity window. Existing portal and viewed records use the same submission evidence as emailed or physical deliveries.
+
+Creation-to-submission and creation-to-approval average the events from the last 90 days. Active age runs from first submission through today for proposals still awaiting approval. Renewals extend the eligibility window. First submission is recorded prospectively, so older records without that timestamp can count as awaiting approval but are omitted from first-submission timing.
 
 ## Electronic Life acceptance
 

@@ -11,6 +11,12 @@ interface RecentSale {
 }
 
 export interface SalesTvSnapshot {
+  officeName?: string;
+  aging?: {
+    toSubmissionDays: number | null;
+    activeDays: number | null;
+    toApprovalDays: number | null;
+  };
   dealerName: string;
   dealerLogo: string;
   data: Pick<TvDashboardData, 'monthlyRevenue' | 'ytdTotal' | 'pipelineValue' | 'proposalsOut' | 'salesOrderCount'>;
@@ -19,7 +25,7 @@ export interface SalesTvSnapshot {
 }
 
 export async function loadSalesTvSnapshot(client: SupabaseClient, orgId: string, timeZone?: string): Promise<SalesTvSnapshot> {
-  const [organization, data, reps, recent] = await Promise.all([
+  const [organization, data, reps, recent, proposals] = await Promise.all([
     client.from('organizations').select('name, logo_url').eq('id', orgId).maybeSingle(),
     fetchTvDashboardData(client, orgId, timeZone),
     fetchAllRepGoalProgress(client, orgId, timeZone),
@@ -31,14 +37,18 @@ export async function loadSalesTvSnapshot(client: SupabaseClient, orgId: string,
       .order('booked_at', { ascending: false })
       .order('id')
       .limit(7),
+    client.rpc('tv_proposal_metrics', { p_organization_id: orgId, p_office_id: null }),
   ]);
   if (organization.error) throw organization.error;
   if (recent.error) throw recent.error;
-  const { monthlyRevenue, ytdTotal, pipelineValue, proposalsOut, salesOrderCount } = data;
+  if (proposals.error) throw proposals.error;
+  const { monthlyRevenue, ytdTotal, salesOrderCount } = data;
+  const { pipelineValue, proposalsOut, aging } = proposals.data;
   return {
     dealerName: organization.data?.name || '',
     dealerLogo: organization.data?.logo_url || '',
     data: { monthlyRevenue, ytdTotal, pipelineValue, proposalsOut, salesOrderCount },
+    aging,
     reps,
     recentSales: (recent.data || []).map(row => ({
       id: row.id, repId: row.sales_rep_id, creator: row.created_by_name, bookedAt: row.booked_at,

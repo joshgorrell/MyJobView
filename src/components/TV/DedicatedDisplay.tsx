@@ -10,7 +10,7 @@ type Snapshot = (
 
 type DisplayStatus =
   | { state: 'pairing'; code: string }
-  | { state: 'paired'; channel: 'sales' | 'production'; name: string }
+  | { state: 'paired'; channel: 'sales' | 'production'; name: string; officeId?: string }
   | { state: 'busy' | 'disabled' | 'invalid' };
 
 const STORAGE_KEY = 'myjobview-tv-display';
@@ -32,7 +32,7 @@ export default function DedicatedDisplay() {
     let pending = false;
     let token = '';
     let nextSnapshotAt = 0;
-    let assignedChannel: 'sales' | 'production' | null = null;
+    let assignedView: string | null = null;
 
     function displayTimeZone() {
       try {
@@ -69,8 +69,10 @@ export default function DedicatedDisplay() {
         if (stopped) return;
         setStatus(next);
         const channel = next.state === 'paired' ? next.channel : null;
-        if (channel !== assignedChannel) {
-          assignedChannel = channel;
+        const office = next.state === 'paired' ? next.officeId : undefined;
+        const view = channel ? `${channel}:${office || ''}` : null;
+        if (view !== assignedView) {
+          assignedView = view;
           setSnapshot(null);
           nextSnapshotAt = 0;
         }
@@ -79,7 +81,8 @@ export default function DedicatedDisplay() {
           const day = `${now.getFullYear()}-${('0' + (now.getMonth() + 1)).slice(-2)}-${('0' + now.getDate()).slice(-2)}`;
           const result = channel === 'production'
             ? await post('/rest/v1/rpc/tv_production_snapshot', { p_token: token, p_day: day }, controller?.signal)
-            : await post('/functions/v1/tv-sales-snapshot', { p_token: token, timeZone: displayTimeZone() }, controller?.signal);
+            : office ? await post('/rest/v1/rpc/tv_office_sales_snapshot', { p_token: token, p_timezone: displayTimeZone() }, controller?.signal)
+              : await post('/functions/v1/tv-sales-snapshot', { p_token: token, timeZone: displayTimeZone() }, controller?.signal);
           if ((result.status === 401 || result.status === 403) && !stopped) setSnapshot(null);
           if (!result.ok) throw new Error('Dashboard data unavailable');
           const data = await result.json();
@@ -112,10 +115,10 @@ export default function DedicatedDisplay() {
   if (status?.state === 'paired') {
     if (status.channel === 'production') {
       const current = snapshot?.channel === 'production' ? snapshot : null;
-      return <ProductionTvView data={current?.data ?? null} refreshedAt={current?.refreshedAt ?? null} failed={offline} />;
+      return <ProductionTvView data={current?.data ?? null} refreshedAt={current?.refreshedAt ?? null} failed={offline} dedicated />;
     }
     const current = snapshot?.channel === 'sales' ? snapshot : null;
-    return <SalesTvView snapshot={current?.data ?? null} lastUpdate={current?.refreshedAt ?? null}
+    return <SalesTvView dedicated snapshot={current?.data ?? null} lastUpdate={current?.refreshedAt ?? null}
       loadError={offline ? 'Connection interrupted. Retrying automatically.' : null} />;
   }
 
