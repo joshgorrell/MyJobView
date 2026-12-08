@@ -142,6 +142,7 @@ async function loadProductionSnapshot(orgId: string) {
     serviceCount: service.count ?? 0,
     punchCount: punch.count ?? 0,
     averageWait: (wait.data as { average_minutes: number | null } | null)?.average_minutes ?? null,
+    partialFailure: Boolean(wait.error || drafts.error),
     refreshedAt: new Date(),
   };
 }
@@ -194,17 +195,20 @@ export default function TVDashboard() {
     const timer = window.setInterval(refresh, 30000);
     setRealtime(false);
     const channel = supabase.channel(`production-tv-${orgId}`);
-    for (const table of ['work_orders', 'service_requests', 'punchlist_tasks', 'project_tasks', 'project_punchlist_requests']) {
+    for (const table of ['work_orders', 'daily_clock_entries', 'service_requests', 'punchlist_tasks', 'project_tasks', 'project_punchlist_requests']) {
       channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `organization_id=eq.${orgId}` }, refresh);
     }
     channel.subscribe(status => {
       if (!stopped) setRealtime(status === 'SUBSCRIBED');
     });
+    const onVisibility = () => { if (document.visibilityState === 'visible') void refresh(); };
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('online', refresh);
     window.addEventListener('focus', refresh);
     return () => {
       stopped = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', refresh);
       window.removeEventListener('focus', refresh);
       void supabase.removeChannel(channel);
@@ -223,15 +227,16 @@ export default function TVDashboard() {
           dealerName={data?.dealerName || ''}
           dealerLogo={data?.dealerLogo || ''}
           now={now}
-          status={failed ? 'DATA ERROR' : !data ? 'LOADING' : realtime ? 'LIVE' : 'POLLING'}
+          status={failed || data?.partialFailure || (data && now.getTime() - data.refreshedAt.getTime() > 90000) ? 'DATA ERROR' : !data ? 'LOADING' : realtime ? 'LIVE' : 'POLLING'}
           refreshAge={data ? age(data.refreshedAt.toISOString()) : '—'}
         />
+        {data && (failed || data.partialFailure || now.getTime() - data.refreshedAt.getTime() > 90000) && <div role="alert" className="shrink-0 bg-amber-950 px-4 py-2 text-center text-amber-200">Some production data is unavailable or outdated. Retrying automatically.</div>}
         {data ? (
           <>
             <div className="flex h-[4.8vh] min-h-[48px] shrink-0 items-center gap-[2vw] border-b border-slate-800 bg-slate-900/70 px-[1.4vw] text-[clamp(13px,.78vw,30px)] font-bold">
               <Stat n={data.techs.length} label="TECHS CLOCKED IN" />
               <Stat n={data.currentCount} label="TODAY" />
-              <Stat n={data.serviceCount} label="READY TO SCHEDULE" warn={data.service.some(item => Date.now() - new Date(item.created_at).getTime() > 86400000)} />
+              <Stat n={data.serviceCount} label="ACTIVE SERVICE REQUESTS" warn={data.service.some(item => Date.now() - new Date(item.created_at).getTime() > 86400000)} />
               <Stat n={data.punchCount} label="OPEN PUNCH LIST" />
               <div className="ml-auto flex items-baseline gap-2 whitespace-nowrap">
                 <b className="text-sky-400">{formatScheduleWait(data.averageWait)}</b>
