@@ -4,6 +4,9 @@ on:
     paths:
       - 'src/**'
       - 'tests/modals/**'
+      - 'tests/contacts/**'
+      - 'supabase/migrations/*_link_individuals_to_business_contacts.sql'
+      - 'supabase/migrations/*_convert_leads_using_explicit_contact_links.sql'
       - 'supabase/migrations/*create_workflow_readiness.sql'
       - 'tests/flow/create-workflow-database.mjs'
       - 'tests/smart-intake/service-entry-contract.mjs'
@@ -24,6 +27,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node tests/flow/create-workflow-database.mjs && node tests/smart-intake/service-entry-contract.mjs
+      - run: npm run test:contact-duplicates
       - run: npm run build
       - name: Install headless Chromium and verify launch
         timeout-minutes: 5
@@ -32,4 +36,5 @@ jobs:
           node --input-type=module -e 'import { chromium } from "playwright"; const browser = await chromium.launch({headless: true}); await browser.close();'
       - run: npm run test:modals:feedback
       - run: node tests/modals/responsive-browser.mjs
+      - run: node tests/contacts/duplicate-review-browser.mjs
       - run: node tests/modals/assignment-browser.mjs
