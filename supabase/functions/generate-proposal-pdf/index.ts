@@ -1,3 +1,4 @@
+import { isProposalExpired, proposalValidityDate } from '../_shared/proposalValidity.ts';
 import { proposalLineAmounts } from '../_shared/proposalLineAmounts.ts';
 import { hasElectronicLifePromise, proposalPromiseStyles, renderProposalPromise } from '../_shared/proposalPromise.ts';
 import { applyProposalBrand, resolveProposalLogo } from '../_shared/proposalBrand.ts';
@@ -64,7 +65,7 @@ Deno.serve(async (req: Request) => {
         templateOptions = {
           showRoomScope: template.show_area_descriptions,
           showProposalNotes: template.show_notes,
-          showDeposit: template.show_deposit_amount,
+          showDeposit: template.show_deposit_amount ?? template.show_deposit_percentage,
           showModifiers: template.show_discount || template.show_project_management_fee,
           showQuantity: template.show_quantity,
           showUnitPrice: template.show_unit_price,
@@ -82,10 +83,11 @@ Deno.serve(async (req: Request) => {
           showPackageItems: true, // Not in template
           hideAllPrices: false,
           showDescription: template.show_line_item_description,
+          showProductImages: template.show_product_images ?? true,
+          includeCoverPage: template.include_cover_page ?? true,
           showScopeOfWorkPage: template.show_scope_of_work,
           showContractPage: template.show_contract_terms,
           showDepositPage: template.show_payment_schedule,
-          classDisplayMode: 'none'
         };
     }
 
@@ -111,12 +113,14 @@ Deno.serve(async (req: Request) => {
       showPackageItems: true,
       hideAllPrices: false,
       showDescription: true,
+      showProductImages: true,
+      includeCoverPage: true,
       showScopeOfWorkPage: true,
       showContractPage: true,
       showDepositPage: true,
       classDisplayMode: 'none',
       includePromisePage: true,
-      ...templateOptions, // Apply template settings first
+      ...Object.fromEntries(Object.entries(templateOptions).filter(([, value]) => value != null)),
       ...(resolved.can_customize ? displayOptions : {}) // Only authorized staff may customize a document
     };
 
@@ -214,7 +218,8 @@ Deno.serve(async (req: Request) => {
           sku,
           manufacturer_model_number,
           manufacturer,
-          item_color
+          item_color,
+          image_url
         )
       `)
       .eq('proposal_id', proposalId)
@@ -230,6 +235,7 @@ Deno.serve(async (req: Request) => {
         model: escapeProposalText(product?.manufacturer_model_number),
         manufacturer: escapeProposalText(product?.manufacturer),
         color: escapeProposalText(product?.item_color),
+        imageUrl: safeProposalImage(product?.image_url),
       };
     });
 
@@ -245,6 +251,10 @@ Deno.serve(async (req: Request) => {
       .eq('organization_id', proposal.organization_id)
       .maybeSingle();
 
+    if (!resolved.can_customize || displayOptions?.classDisplayMode == null) {
+      options.classDisplayMode = proposalSettings?.class_display_mode ?? 'none';
+    }
+
     // Fetch billing phases if deposit type is custom
     let billingPhases: any[] = [];
     if (proposalSettings?.deposit_type === 'custom') {
@@ -256,17 +266,7 @@ Deno.serve(async (req: Request) => {
       billingPhases = phasesData || [];
     }
 
-    // Fetch contract if configured
-    let contract = null;
-    if (proposalSettings?.contract_id) {
-      const { data: contractData } = await supabaseClient
-        .from('contracts')
-        .select('*')
-        .eq('id', proposalSettings.contract_id)
-        .eq('organization_id', proposal.organization_id)
-        .maybeSingle();
-      contract = contractData;
-    }
+    const contract = resolved.contract;
 
     // Fetch organization settings (replaces deprecated company_settings)
     const { data: org } = await supabaseClient
@@ -283,17 +283,9 @@ Deno.serve(async (req: Request) => {
       company_logo_url: org.header_logo_url || org.logo_url
     } : null;
 
-    // Fetch sales rep profile
-    let salesRep = null;
-    if (proposal.created_by) {
-      const { data: repData } = await supabaseClient
-        .from('profiles')
-        .select('id, full_name, first_name, last_name, email, username')
-        .eq('id', proposal.created_by)
-        .eq('organization_id', proposal.organization_id)
-        .maybeSingle();
-      salesRep = repData;
-    }
+    const { data: salesRep } = await caller.rpc('get_customer_proposal_representative', {
+      p_proposal_id: proposalId,
+    });
 
     // Fetch proposal classes
     const { data: proposalClasses } = await supabaseClient
@@ -313,7 +305,9 @@ Deno.serve(async (req: Request) => {
       options,
       contract,
       proposalClasses || [],
-      resolved.can_customize ? coverPageImage || null : null,
+      options.includeCoverPage
+        ? safeProposalImage((resolved.can_customize && coverPageImage) || proposalSettings?.cover_page_image_url)
+        : null,
       salesRep,
       billingPhases
     );
@@ -336,6 +330,12 @@ Deno.serve(async (req: Request) => {
     );
   }
 });
+
+function safeProposalImage(value: unknown): string {
+  return typeof value === 'string' && /^(https?:\/\/|\/[^/])/i.test(value)
+    ? escapeProposalText(value)
+    : '';
+}
 
 function escapeProposalText(value: unknown): string {
   return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -374,10 +374,12 @@ function generateProposalHTML(
     ? `${billToContact.street_address}<br>${billToContact.city}, ${billToContact.state} ${billToContact.zip_code}`
     : '';
 
-  const salesRepName = salesRep?.full_name ||
-    `${salesRep?.first_name || ''} ${salesRep?.last_name || ''}`.trim() ||
-    proposal.created_by_name || '';
-  const salesRepEmail = salesRep?.email || '';
+  const salesRepName = escapeProposalText(salesRep?.name);
+  const salesRepEmail = escapeProposalText(salesRep?.email);
+  const salesRepPhone = escapeProposalText(salesRep?.rep_phone);
+  const salesRepOffice = escapeProposalText(salesRep?.office_phone);
+  const validityDate = proposalValidityDate(proposal);
+  const expired = isProposalExpired(proposal);
 
   // Filter line items based on display options
   let filteredLineItems = lineItems.filter(item => !item.is_hidden);
@@ -406,8 +408,10 @@ function generateProposalHTML(
   });
 
   // Helper function to build table headers
+  const showProductImages = options.showProductImages && filteredLineItems.some(item => item.imageUrl);
   const buildTableHeaders = () => {
     const headers: string[] = [];
+    if (showProductImages) headers.push('<th style="text-align: left;">Image</th>');
     if (options.showDescription) headers.push('<th style="text-align: left; padding: 14px 16px;">Description</th>');
     if (options.showManufacturer) headers.push('<th style="text-align: left; padding: 14px 16px; width: 120px;">Manufacturer</th>');
     if (options.showModelNumber) headers.push('<th style="text-align: left; padding: 14px 16px; width: 100px;">Model</th>');
@@ -426,6 +430,9 @@ function generateProposalHTML(
   // Helper function to build table row
   const buildTableRow = (item: any) => {
     const cells: string[] = [];
+    if (showProductImages) {
+      cells.push(`<td style="padding: 6px;">${item.imageUrl ? `<img src="${item.imageUrl}" alt="" style="width: 40px; height: 40px; object-fit: contain;">` : ''}</td>`);
+    }
     if (options.showDescription) {
       cells.push(`
         <td style="padding: 14px 16px; font-size: 13px; color: #2d3748;">
@@ -528,7 +535,7 @@ function generateProposalHTML(
     }
 
     return `
-      <div style="margin-bottom: 48px; page-break-inside: avoid;">
+      <div style="margin-bottom: 48px;">
         <div style="margin-bottom: 20px;">
           <h3 style="margin: 0; color: #111827;">${room.name}</h3>
           <div class="accent-bar" style="width: 60px;"></div>
@@ -604,7 +611,7 @@ function generateProposalHTML(
     }
 
     unassignedHTML = `
-      <div style="margin-bottom: 48px; page-break-inside: avoid;">
+      <div style="margin-bottom: 48px;">
         ${hasRooms ? `
           <div style="margin-bottom: 20px;">
             <h3 style="margin: 0; color: #92400e;">Unassigned Items</h3>
@@ -885,7 +892,7 @@ function generateProposalHTML(
             page-break-after: avoid;
           }
 
-          table, figure, img {
+          tr, figure, img {
             page-break-inside: avoid;
           }
 
@@ -898,7 +905,7 @@ function generateProposalHTML(
 
           /* Cover page print handling */
           .cover-page {
-            min-height: 100vh !important;
+            min-height: 11in !important;
             margin: -0.5in;
             padding: 0;
             width: calc(100% + 1in);
@@ -916,7 +923,7 @@ function generateProposalHTML(
 
           /* Optimize table headers for print */
           thead {
-            display: table-row-group;
+            display: table-header-group;
           }
         }
 
@@ -1245,10 +1252,17 @@ function generateProposalHTML(
             <div style="font-size: 38px; font-weight: 700; color: #2563eb; margin-bottom: 8px;">${proposal.proposal_number}</div>
             <div style="font-size: 13px; color: #718096; line-height: 1.6;">
               <div style="margin-bottom: 4px;"><strong style="color: #4a5568;">Date:</strong> ${new Date(proposal.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</div>
-              ${proposal.valid_until ? `<div><strong style="color: #4a5568;">Valid Until:</strong> ${new Date(proposal.valid_until).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</div>` : ''}
+              ${expired ? '<div><strong>Proposal Expired</strong></div>' : ''}
+              ${validityDate ? `<div><strong style="color: #4a5568;">${expired ? 'Expired on' : 'Valid until'}</strong> ${validityDate}</div>` : ''}
             </div>
           </div>
         </div>
+
+        ${salesRepName ? `<div class="info-box"><strong>Your representative:</strong> ${salesRepName}
+          ${salesRepOffice ? `<div>Office: ${salesRepOffice}</div>` : ''}
+          ${salesRepPhone ? `<div>Direct: ${salesRepPhone}</div>` : ''}
+          ${salesRepEmail ? `<div>Email: ${salesRepEmail}</div>` : ''}
+        </div>` : ''}
 
         <!-- Customer Info -->
         ${billToName ? `
@@ -1362,7 +1376,7 @@ function generateProposalHTML(
         ${options.showContractPage && contract ? `
           <div class="page-break" style="margin-top: 40px;">
             <h2 style="font-size: 24px; font-weight: 700; color: #1e3a8a; margin: 0 0 24px 0;">Terms & Conditions</h2>
-            <div style="font-size: 14px; line-height: 1.8; color: #374151; white-space: pre-wrap;">${contract.content}</div>
+            <div style="font-size: 14px; line-height: 1.8; color: #374151; white-space: pre-wrap;">${escapeProposalText(contract.content)}</div>
           </div>
         ` : ''}
 

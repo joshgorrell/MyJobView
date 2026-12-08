@@ -22,3 +22,9 @@ assert.equal(workspacePage('/test-and-tune'),'punchlist');
 
 const testTuneLink=new URL('https://elife.myjobview.com/test-and-tune?projectId=project&contactId=customer&serviceRequestId=request&history=1');
 assert.equal(workspaceUrl(testTuneLink,'punchlist'),'/test-and-tune?projectId=project&contactId=customer&serviceRequestId=request&history=1','App URL normalization preserves Test & Tune request history context');
+
+const cards = await build({entryPoints:['src/lib/businessCardLinks.ts'],bundle:true,format:'esm',write:false,platform:'node'});
+const {getBusinessCardSlugFromLocation} = await import(`data:text/javascript;base64,${Buffer.from(cards.outputFiles[0].text).toString('base64')}`);
+for (const path of ['/proposals-fullscreen','/proposals-fullscreen/']) assert.equal(getBusinessCardSlugFromLocation(path,'elife.myjobview.com'),null);
+assert.equal(getBusinessCardSlugFromLocation('/josh','elife.myjobview.com'),'josh');
+assert.equal(getBusinessCardSlugFromLocation('/card/josh','myjobview.com'),'josh');

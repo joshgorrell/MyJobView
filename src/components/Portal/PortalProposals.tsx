@@ -1,3 +1,4 @@
+import { isProposalExpired } from '../../../supabase/functions/_shared/proposalValidity';
 import { useState, useEffect } from 'react';
 import { FileText, CheckCircle, Clock, XCircle, ChevronRight, ArrowLeft, Send, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -24,14 +25,6 @@ interface RenewalModalProps {
 
 interface PortalProposalsProps {
   isEmbedded?: boolean;
-}
-
-function isProposalExpired(proposal: Proposal): boolean {
-  if (proposal.status === 'expired') return true;
-  if (proposal.expires_at) {
-    return new Date(proposal.expires_at) < new Date();
-  }
-  return false;
 }
 
 export function PortalProposals({ isEmbedded = false }: PortalProposalsProps = {}) {

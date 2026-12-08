@@ -1,3 +1,4 @@
+import { isProposalExpired, proposalValidityDate } from '../../../supabase/functions/_shared/proposalValidity';
 import { LossFeedbackModal } from './LossFeedbackModal';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { proposalStatusLabel } from '../../lib/proposalPresentation';
@@ -262,10 +263,11 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
       if (showExpired === 'active') {
         // Active means not expired AND not declined
         query = query
-          .or('expires_at.is.null,expires_at.gte.' + new Date().toISOString())
-          .neq('status', 'declined');
+          .neq('status', 'declined')
+          .neq('status', 'expired')
+          .or('status.not.in.(sent,portal,viewed),expires_at.is.null,expires_at.gt.' + new Date().toISOString());
       } else if (showExpired === 'expired') {
-        query = query.lt('expires_at', new Date().toISOString());
+        query = query.or('status.eq.expired,and(status.in.(sent,portal,viewed),expires_at.lte.' + new Date().toISOString() + ')');
       }
 
       // Apply sorting - use simpler approach for status
@@ -606,9 +608,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
   const STALE_DAYS = 30;
 
   function isExpired(proposal: any): boolean {
-    if (!proposal.expires_at) return false;
-    if (!POST_SEND_STATUSES.includes(proposal.status)) return false;
-    return new Date(proposal.expires_at) < new Date();
+    return POST_SEND_STATUSES.includes(proposal.status) && isProposalExpired(proposal);
   }
 
   function isStale(proposal: any): boolean {
@@ -1412,7 +1412,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                       <p>Portal: {proposal.is_portal_visible ? 'Visible' : 'Hidden'}</p>
                       <p>Created: {formatDate(proposal.created_at)}</p>
                       {proposal.sent_at && <p>Sent: {formatDate(proposal.sent_at)}</p>}
-                      {proposal.expires_at && <p>Expires: {formatDate(proposal.expires_at)}</p>}
+                      {proposal.expires_at && <p>{isExpired(proposal) ? 'Expired on' : 'Valid until'} {proposalValidityDate(proposal)}</p>}
                       {(proposal.revision_count ?? 0) > 1 && <p>Revision: {proposal.revision_count}</p>}
                       {proposal.bill_to_contact && <p>Billed to: {(proposal.bill_to_contact as any).company_name || (proposal.bill_to_contact as any).full_name}</p>}
                       {proposal.require_deposit && <p>Deposit: {proposal.deposit_paid ? 'Paid' : `Awaiting payment — $${(proposal.deposit_amount_due ?? proposal.deposit_amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</p>}
@@ -1477,7 +1477,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                       </button>
                       {openMenuId === proposal.id && (
                         <div className={`menu-dropdown absolute right-0 w-52 max-w-[calc(100vw-1rem)] bg-elevated border border-strong rounded-lg shadow-xl z-[200] max-h-[80vh] overflow-y-auto ${menuOpenAbove ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
-                          {proposal.status === 'expired' && (
+                          {isExpired(proposal) && (
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1730,7 +1730,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                           <span className="flex-shrink-0">•</span>
                           <span className={`whitespace-nowrap flex-shrink-0 flex items-center gap-1 ${isExpired(proposal) ? 'text-danger' : ''}`}>
                             <Clock size={10} />
-                            Expires: {formatDate(proposal.expires_at)}
+                            {isExpired(proposal) ? 'Expired on' : 'Valid until'} {proposalValidityDate(proposal)}
                           </span>
                         </>
                       )}
@@ -1782,7 +1782,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                     </button>
                     {openMenuId === proposal.id && (
                       <div className={`menu-dropdown absolute right-0 w-52 max-w-[calc(100vw-1rem)] bg-elevated border border-strong rounded-lg shadow-xl z-[200] max-h-[80vh] overflow-y-auto ${menuOpenAbove ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
-                        {proposal.status === 'expired' && (
+                        {isExpired(proposal) && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation();

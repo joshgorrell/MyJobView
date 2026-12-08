@@ -1,3 +1,4 @@
+import { proposalDeadline } from '../_shared/proposalValidity.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 
 const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
@@ -16,7 +17,7 @@ Deno.serve(async req => {
       .eq('token_hash', hash).maybeSingle();
     if (linkError || !link || link.revoked_at || (link.expires_at && Date.parse(link.expires_at) <= Date.now())) return json({ error: 'Invalid or expired link' }, 404);
     const { data: proposal, error: proposalError } = await db.from('proposals')
-      .select('id,organization_id,proposal_number,title,status,total,current_portal_version,expires_at,sent_at,is_active_revision,is_portal_visible')
+      .select('id,organization_id,proposal_number,title,status,total,current_portal_version,expires_at,valid_until,sent_at,is_active_revision,is_portal_visible')
       .eq('id', link.proposal_id).eq('organization_id', link.organization_id).maybeSingle();
     if (proposalError || !proposal || !proposal.is_active_revision || !proposal.is_portal_visible || !['sent', 'viewed', 'portal', 'approved', 'approved_pending_action'].includes(proposal.status)) return json({ error: 'This proposal link is no longer valid' }, 410);
     // A newly published portal revision invalidates an older shared document link.
@@ -24,9 +25,9 @@ Deno.serve(async req => {
     if (Number(link.portal_version) !== Number(proposal.current_portal_version ?? 1)) {
       return json({ error: 'This proposal has been revised. Please request the latest link.' }, 410);
     }
-    // Approval and link viewing use the same stored submission expiration. Resubmission resets expires_at.
+    // Viewing links retain their submission window even after approval.
     if (!proposal.sent_at || !Number.isFinite(Date.parse(proposal.sent_at)) ||
-      (!proposal.expires_at || !Number.isFinite(Date.parse(proposal.expires_at)) || Date.now() >= Date.parse(proposal.expires_at))) {
+      (!proposal.expires_at || (proposalDeadline(proposal) ?? 0) <= Date.now())) {
       return json({ error: 'This proposal viewing period has expired. Please request a resubmission.' }, 410);
     }
     // Deliberately limited projection: never return contacts, internal notes, pricing details or other tenant data.
