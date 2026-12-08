@@ -105,6 +105,10 @@ async function readBounded(response: Response, limit: number): Promise<Uint8Arra
   return bytes;
 }
 
+function importFailure(status: number, code: string): Response {
+  return Response.json({ code }, { status, headers: corsHeaders });
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, {
@@ -113,23 +117,32 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+  if (!token) return importFailure(401, "session_required");
+
   try {
     const supabaseClient = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
       Deno.env.get("SUPABASE_ANON_KEY") ?? "",
       {
         global: {
-          headers: { Authorization: req.headers.get("Authorization")! },
+          headers: { Authorization: `Bearer ${token}` },
         },
       }
     );
 
     const {
       data: { user },
-    } = await supabaseClient.auth.getUser();
+      error: authError,
+    } = await supabaseClient.auth.getUser(token);
 
-    if (!user) {
-      throw new Error("Unauthorized");
+    if (authError || !user) {
+      if (authError?.status && authError.status >= 500) {
+        console.error("Product import auth service unavailable", authError.status);
+        return importFailure(503, "request_failed");
+      }
+      console.warn("Product import session rejected", authError?.code, authError?.status);
+      return importFailure(401, "session_required");
     }
 
     // The API key column is not readable by the signed-in user's role, so it is
@@ -146,9 +159,7 @@ Deno.serve(async (req: Request) => {
       .eq("id", user.id)
       .single();
     if (profileError || !profile?.organization_id || profile.is_active !== true) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" }
-      });
+      return importFailure(403, "access_denied");
     }
     const { data: organization, error: organizationError } = await supabaseAdmin
       .from("organizations")
@@ -156,16 +167,20 @@ Deno.serve(async (req: Request) => {
       .eq("id", profile.organization_id)
       .single();
     if (organizationError || organization?.is_active !== true) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" }
-      });
+      return importFailure(403, "access_denied");
     }
 
-    const apiKey = await resolveDealerAiKey(profile.organization_id, async (table, organizationId) => {
-      const { data, error } = await supabaseAdmin.from(table)
-        .select("openai_api_key").eq("organization_id", organizationId).maybeSingle();
-      return { key: data?.openai_api_key, error };
-    });
+    let apiKey: string;
+    try {
+      apiKey = await resolveDealerAiKey(profile.organization_id, async (table, organizationId) => {
+        const { data, error } = await supabaseAdmin.from(table)
+          .select("openai_api_key").eq("organization_id", organizationId).maybeSingle();
+        return { key: data?.openai_api_key, error };
+      });
+    } catch (error) {
+      console.error("Product import AI configuration unavailable", error);
+      return importFailure(503, "import_unavailable");
+    }
 
     // Rate limiting
     const { data: recentRequests } = await supabaseClient
@@ -177,9 +192,7 @@ Deno.serve(async (req: Request) => {
       .limit(1);
 
     if (recentRequests && recentRequests.length > 0) {
-      throw new Error(
-        "Please wait 10 seconds between AI extraction requests to avoid rate limits."
-      );
+      return importFailure(429, "rate_limited");
     }
 
     await supabaseClient
@@ -191,33 +204,33 @@ Deno.serve(async (req: Request) => {
         details: { timestamp: new Date().toISOString() }
       });
 
-    const { url }: { url: string } = await req.json();
-
-    if (!url) {
-      throw new Error("URL is required");
-    }
-
-    // Validate URL format
+    const body = await req.json().catch(() => null);
     let validUrl: URL;
     try {
-      validUrl = validatePublicUrl(url);
+      if (typeof body?.url !== "string") return importFailure(400, "invalid_url");
+      validUrl = validatePublicUrl(body.url.trim());
     } catch {
-      throw new Error("Invalid URL format");
+      return importFailure(400, "invalid_url");
     }
 
-    // Fetch the webpage content
-    console.log('Fetching product webpage');
-    const { response: webpageResponse, finalUrl: pageUrl } = await safeFetch(url, {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-    });
-
-    if (!webpageResponse.ok) {
-      throw new Error(`Failed to fetch webpage: ${webpageResponse.status} ${webpageResponse.statusText}`);
+    let pageUrl: URL;
+    let html: string;
+    try {
+      const { response, finalUrl } = await safeFetch(validUrl.href, {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      });
+      const pageType = response.headers.get("content-type") || "";
+      if (!response.ok || !/^(text\/html|application\/xhtml\+xml)(;|$)/i.test(pageType)) {
+        console.warn("Product import could not read vendor response", response.status);
+        await response.body?.cancel();
+        return importFailure(422, "page_unavailable");
+      }
+      pageUrl = finalUrl;
+      html = new TextDecoder().decode(await readBounded(response, 2 * 1024 * 1024));
+    } catch {
+      console.warn("Product import vendor page fetch failed");
+      return importFailure(422, "page_unavailable");
     }
-
-    const pageType = webpageResponse.headers.get('content-type') || '';
-    if (!/^(text\/html|application\/xhtml\+xml)(;|$)/i.test(pageType)) throw new Error('URL must point to a product webpage');
-    const html = new TextDecoder().decode(await readBounded(webpageResponse, 2 * 1024 * 1024));
 
     // Truncate HTML if too long (to avoid token limits)
     const maxHtmlLength = 50000;
@@ -259,7 +272,7 @@ Deno.serve(async (req: Request) => {
   "retail_evidence": "Exact visible text containing the retail price label and amount, otherwise null",
   "list_price": "Explicit MSRP or list price in USD, otherwise null",
   "list_evidence": "Exact visible text containing the MSRP or list price label and amount, otherwise null",
-  "product_link": "${url}",
+  "product_link": "${validUrl.href}",
   "image_url": "The main product image URL (absolute URL)",
   "additional_images": ["array of additional image URLs"],
   "specifications": "Key technical specifications formatted as bullet points",
@@ -443,18 +456,7 @@ ${truncatedHtml}`;
       }
     );
   } catch (error) {
-    console.error("Error extracting product:", error);
-    return new Response(
-      JSON.stringify({
-        error: error.message || "Failed to extract product information",
-      }),
-      {
-        status: 500,
-        headers: {
-          ...corsHeaders,
-          "Content-Type": "application/json",
-        },
-      }
-    );
+    console.error("Product extraction failed", error instanceof Error ? error.name : "Unknown error");
+    return importFailure(500, "request_failed");
   }
 });

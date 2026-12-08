@@ -93,11 +93,24 @@ for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],
  await productPage.getByRole('button',{name:'Close product form',exact:true}).click();
  assert.equal(await productPage.title(),'Product form closed');
 }
-// Exercise the real editor against a mocked extraction endpoint, without live AI calls.
+// Exercise the real editor against a mocked extraction endpoint using a test session.
+await productContext.route('**/rest/v1/profiles?**', route => route.fulfill({
+  json: { id: 'fixture-user', organization_id: 'fixture-dealer', role: 'employee', is_active: true },
+}));
+await productContext.addInitScript(() => {
+  localStorage.setItem('sb-security-test-auth-token', JSON.stringify({
+    access_token: 'fixture-product-import-token',
+    refresh_token: 'fixture-refresh-token',
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { id: 'fixture-user', aud: 'authenticated' },
+  }));
+});
 let importResponse = { data: { manufacturer_model_number: 'AI-100', sales_description: 'Imported customer description', purchase_description: 'Imported technical description', cost: 400, list_price: 699 } };
+let importStatus = 200;
 await productContext.route('**/functions/v1/extract-product-from-url', async route => {
   assert.equal(route.request().postDataJSON().url, 'https://example.com/product');
-  await route.fulfill({json:importResponse});
+  assert.equal(route.request().headers().authorization, 'Bearer fixture-product-import-token');
+  await route.fulfill({status:importStatus,json:importResponse});
 });
 for (const [width,height] of [[390,844],[1366,768]]) {
   await productPage.setViewportSize({width,height});
@@ -122,19 +135,32 @@ for (const [width,height] of [[390,844],[1366,768]]) {
   await image.fill('https://example.com/photo.jpg');
   assert.ok(!(await image.getAttribute('class')).includes('ring-amber-400'));
   const nav=productPage.getByRole('navigation',{name:'Product editor sections'});
-  await nav.getByRole('button',{name:/Pricing & Labor/}).click();
+  for (const title of ['Product information', 'Pricing', 'Inventory', 'Labor']) {
+    assert.ok(await productPage.getByRole('heading', { name: title, exact: true }).isVisible());
+  }
   const prices=await productPage.locator('input[type=number]').evaluateAll(inputs=>inputs.map(input=>Number(input.value)));
   assert.ok(prices.includes(400) && prices.includes(699),'Dealer cost and selling price are populated separately');
   await nav.getByRole('button',{name:/Details/}).click();
   assert.equal(await productPage.getByPlaceholder('Description that customers will see on proposals').inputValue(),'Imported customer description');
   await nav.getByRole('button',{name:/Overview/}).click();
-  importResponse={data:{}};
+  importStatus=500;
+  importResponse={error:'Unauthorized'};
   await assistant.click();
   await url.fill('https://example.com/product');
   await importButton.click();
-  await productPage.getByRole('alert').filter({hasText:'Unable to read this webpage'}).waitFor();
+  await productPage.getByRole('alert').filter({hasText:'could not verify your session'}).waitFor();
   assert.equal(await assistant.getAttribute('aria-expanded'),'true','Assistant stays open on import failure');
   assert.equal(await productPage.getByPlaceholder('Enter model number').inputValue(),'AI-100','Failed import preserves product fields');
+  importStatus=422;
+  importResponse={code:'page_unavailable'};
+  await importButton.click();
+  await productPage.getByRole('alert').filter({hasText:'could not read this vendor page'}).waitFor();
+  assert.equal(await productPage.getByPlaceholder('Enter model number').inputValue(),'AI-100');
+  importStatus=200;
+  importResponse={data:{}};
+  await importButton.click();
+  await productPage.getByRole('alert').filter({hasText:'Unable to read this webpage'}).waitFor();
+  assert.equal(await productPage.getByPlaceholder('Enter model number').inputValue(),'AI-100');
   importResponse={data:{manufacturer_model_number:'AI-100',sales_description:'Imported customer description',purchase_description:'Imported technical description',cost:400,list_price:699}};
 }
 await productContext.close();
