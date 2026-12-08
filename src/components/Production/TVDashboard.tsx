@@ -65,24 +65,34 @@ function formatScheduleWait(minutes: number | null) {
   return `${Math.floor(rounded / 1440)}d ${Math.floor((rounded % 1440) / 60)}h`;
 }
 
+async function readProductionRows<T>(query: { order(column: string): { range(from: number, to: number): PromiseLike<{ data: T[] | null; error: { message: string } | null; count: number | null }> } }) {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const result = await query.order('id').range(offset, offset + 499);
+    if (result.error) return { data: null, error: result.error, count: null };
+    rows.push(...(result.data ?? []));
+    if (!result.data || result.data.length < 500) return { data: rows, error: null, count: rows.length };
+  }
+}
+
 async function loadProductionSnapshot(orgId: string) {
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(yesterday.getDate() - 1);
 
-  const workOrders = (date: Date) => supabase.from('work_orders')
+  const workOrders = (date: Date) => readProductionRows(supabase.from('work_orders')
     .select('id, work_order_number, status, assigned_to_name, needs_info', { count: 'exact' })
     .eq('organization_id', orgId).eq('start_date', dateKey(date)).not('status', 'in', CLOSED_WO)
-    .order('work_order_number');
+    .order('work_order_number'));
 
   const [org, clocks, active, current, previous, service, punch, drafts, wait] = await Promise.all([
     supabase.from('organizations').select('name, logo_url').eq('id', orgId).maybeSingle(),
-    supabase.from('daily_clock_entries')
+    readProductionRows(supabase.from('daily_clock_entries')
       .select('technician_id, clock_in, profiles:technician_id!inner(first_name, last_name)')
-      .eq('organization_id', orgId).eq('profiles.organization_id', orgId).is('clock_out', null).order('clock_in'),
-    supabase.from('work_orders').select('work_order_number, assigned_to, status')
+      .eq('organization_id', orgId).eq('profiles.organization_id', orgId).is('clock_out', null).order('clock_in')),
+    readProductionRows(supabase.from('work_orders').select('work_order_number, assigned_to, status')
       .eq('organization_id', orgId).in('status', ['in_progress', 'traveling', 'on_site'])
-      .order('updated_at', { ascending: false }),
+      .order('updated_at', { ascending: false })),
     workOrders(today),
     workOrders(yesterday),
     supabase.from('service_requests').select('id, created_at, status, work_order_id', { count: 'exact' })
