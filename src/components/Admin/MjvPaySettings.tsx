@@ -12,6 +12,7 @@ interface ConnectStatus {
   ready?: boolean;
   details_submitted?: boolean;
   requirements_due?: boolean;
+  requirements_unavailable?: boolean;
   identity_document_due?: boolean;
   verification_pending?: boolean;
   restricted?: boolean;
@@ -47,6 +48,7 @@ function progress(state: ConnectStatus) {
   if (!state.connected) return 'Setup required';
   if (state.activated) return 'Sandbox active';
   if (state.ready) return 'Ready for sandbox activation';
+  if (state.requirements_unavailable && state.details_submitted) return 'Stripe status could not be confirmed';
   if (state.restricted || state.requirements_due) return 'Stripe needs more information';
   if (state.verification_pending) return 'Waiting for Stripe approval';
   if (!state.details_submitted) return 'Finish Stripe setup';
@@ -131,7 +133,8 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
     };
   }, [organizationId, run]);
 
-  const needsSetup = state && (!state.connected || (!state.ready &&
+  const statusUnconfirmed = state?.connected && state.details_submitted && state.requirements_unavailable;
+  const needsSetup = !statusUnconfirmed && state && (!state.connected || (!state.ready &&
     (state.requirements_due || state.restricted || (!state.details_submitted && !state.verification_pending))));
   const waitingForReview = state?.connected && state.verification_pending && !state.requirements_due && !state.restricted;
 
@@ -160,7 +163,10 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
           Stripe is reviewing your information. Refresh status to check for approval. Once approved, you can activate sandbox payments here.
         </p>
       )}
-      {state?.connected && !state.ready && (state.requirements_due || state.restricted) && (
+      {statusUnconfirmed && (
+        <p className="text-sm text-gray-600">Stripe did not return enough information to confirm setup. Refresh status to check again.</p>
+      )}
+      {state?.connected && !state.ready && !statusUnconfirmed && (state.requirements_due || state.restricted) && (
         <p className="text-sm text-gray-600">
           {state.identity_document_due
             ? 'Stripe needs an identity document. Choose Continue Stripe setup to submit it securely in Stripe.'
@@ -169,7 +175,7 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
       )}
       {state?.connected && (
         <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-          <div><dt className="font-medium">Business verification</dt><dd>{state.ready ? 'Verified' : state.restricted || state.requirements_due ? 'Check requirements in Stripe' : state.verification_pending ? 'Under review' : 'In progress'}</dd></div>
+          <div><dt className="font-medium">Business verification</dt><dd>{state.ready ? 'Verified' : statusUnconfirmed ? 'Status unavailable' : state.restricted || state.requirements_due ? 'Check requirements in Stripe' : state.verification_pending ? 'Under review' : 'In progress'}</dd></div>
           <div><dt className="font-medium">Bank setup and payouts</dt><dd>{state.payouts_enabled ? 'Payouts enabled in Stripe' : 'Payouts pending'}</dd></div>
           <div><dt className="font-medium">Card payments</dt><dd>{state.charges_enabled && state.card_active ? 'Available in Stripe sandbox' : 'Pending'}</dd></div>
           <div><dt className="font-medium">ACH payments</dt><dd>{state.charges_enabled && state.ach_active ? 'Available in Stripe sandbox' : waitingForReview ? 'Pending' : 'Unavailable'}</dd></div>
