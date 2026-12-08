@@ -43,7 +43,10 @@ begin
   select * into display from public.tv_displays where token_hash = credential_hash;
 
   if found and display.organization_id is not null then
-    if display.revoked_at is not null then return jsonb_build_object('state', 'invalid'); end if;
+    if display.revoked_at is not null
+      or coalesce(display.last_seen_at, display.paired_at) <= now() - interval '365 days' then
+      return jsonb_build_object('state', 'invalid');
+    end if;
     if not display.enabled then return jsonb_build_object('state', 'disabled'); end if;
 
     update public.tv_displays set last_seen_at = now()
@@ -168,8 +171,7 @@ begin
       raise exception 'Enter a display name, channel, and enabled setting' using errcode = '22023';
     end if;
     update public.tv_displays
-    set display_name = btrim(p_display_name), channel = p_channel, enabled = p_enabled,
-        last_seen_at = case when enabled <> p_enabled or channel <> p_channel then null else last_seen_at end
+    set display_name = btrim(p_display_name), channel = p_channel, enabled = p_enabled
     where id = p_id and organization_id = org and removed_at is null and revoked_at is null;
   elsif p_action in ('revoke', 'remove') then
     update public.tv_displays
