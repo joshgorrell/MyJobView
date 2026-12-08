@@ -1,7 +1,7 @@
 import { createOnboardingLink, validateOnboardingCallbacks } from './mjv-pay-onboarding.mjs';
 
 // Platform credentials remain server-only; this integration is sandbox-only.
-export async function readConnectAccount({secret,accountId,fetcher=fetch}) {
+export async function readConnectAccount({secret,accountId,fetcher=fetch,includeOnboardingDetails=false}) {
  if(typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)) throw new Error('Sandbox platform credential required');
  if(typeof accountId!=='string'||!/^acct_[A-Za-z0-9]+$/.test(accountId)) throw new Error('Invalid connected account');
  const response=await fetcher('https://api.stripe.com/v1/accounts/'+accountId,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
@@ -10,6 +10,10 @@ export async function readConnectAccount({secret,accountId,fetcher=fetch}) {
  if(account?.id!==accountId || account.object!=='account') throw new Error('Connected account mismatch');
  const requirements = account.requirements;
  return {
+  ...(includeOnboardingDetails ? {
+   identity_document_due: [requirements?.currently_due, requirements?.past_due].some(fields =>
+    Array.isArray(fields) && fields.some(field => typeof field === 'string' && /(?:^|\.)verification\.document(?:\.|$)/.test(field))),
+  } : {}),
   stripe_account_id: accountId,
   environment: 'sandbox',
   charges_enabled: account.charges_enabled === true,

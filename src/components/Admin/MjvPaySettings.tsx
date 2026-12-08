@@ -12,6 +12,7 @@ interface ConnectStatus {
   ready?: boolean;
   details_submitted?: boolean;
   requirements_due?: boolean;
+  identity_document_due?: boolean;
   verification_pending?: boolean;
   restricted?: boolean;
   payouts_enabled?: boolean;
@@ -148,13 +149,23 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
         <span>Use MJVPay for live payments <span className="text-xs">(coming later)</span></span>
       </label>
       {!organizationId && <p className="text-sm text-gray-600">A dealer administrator can manage setup.</p>}
+      {state && !state.connected && organizationId && (
+        <p className="text-sm text-gray-600">Start Stripe setup to enter your business and payout details. Stripe will return you here when you finish.</p>
+      )}
+      {state?.ready && !state.activated && (
+        <p className="text-sm text-gray-600">Stripe approved your setup. Activate sandbox when you're ready to test invoice payments.</p>
+      )}
       {waitingForReview && (
         <p className="text-sm text-gray-600">
           Stripe is reviewing your information. Refresh status to check for approval. Once approved, you can activate sandbox payments here.
         </p>
       )}
       {state?.connected && !state.ready && (state.requirements_due || state.restricted) && (
-        <p className="text-sm text-gray-600">Choose Continue Stripe setup to see what Stripe needs from you.</p>
+        <p className="text-sm text-gray-600">
+          {state.identity_document_due
+            ? 'Stripe needs an identity document. Choose Continue Stripe setup to submit it securely in Stripe.'
+            : 'Choose Continue Stripe setup to see what Stripe needs from you.'}
+        </p>
       )}
       {state?.connected && (
         <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
