@@ -1124,11 +1124,11 @@ function AppContent() {
               }} canViewLeads={checkModuleAccess('leads')} canViewProposals={checkModuleAccess('proposals')} canViewSalesOrders={checkModuleAccess('sales_orders')} /> }] : []),
               ...(checkModuleAccess('sales_dashboard') ? [{
                 key: 'sales_dashboard', label: 'Performance',
-                content: <SalesDashboard onProposalClick={(proposalId) => { setOpenProposalId(proposalId); setActiveTab('proposals'); }} onOpenRecord={openSalesDashboardRecord} onRepContextChange={setSalesRepAIContext} onNavigateToTab={navigateSalesDashboard} />
+                content: <SalesDashboard onProposalClick={(proposalId) => { setOpenProposalId(proposalId); setActiveTab('proposals'); }} onOpenRecord={openSalesDashboardRecord} onRepContextChange={setSalesRepAIContext} onNavigateToTab={navigateSalesDashboard} onOpenUnassignedLeads={checkModuleAccess('leads') || checkModuleAccess('fishbowl') ? () => setActiveTab('fishbowl') : undefined} />
               }] : []),
             ]} />
           )}
-          {((activeTab === 'leads' && checkModuleAccess('leads')) || (activeTab === 'fishbowl' && checkModuleAccess('fishbowl'))) && (
+          {((activeTab === 'leads' && checkModuleAccess('leads')) || (activeTab === 'fishbowl' && (checkModuleAccess('fishbowl') || checkModuleAccess('leads')))) && (
             <section className="min-w-0 space-y-3">
               {checkModuleAccess('pipeline_board') && (
                 <button type="button" className="text-sm text-blue-600 hover:underline" onClick={() => setActiveTab('pipeline_board')}>

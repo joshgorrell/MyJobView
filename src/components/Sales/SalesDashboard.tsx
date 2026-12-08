@@ -2541,7 +2541,7 @@ export function SalesDashboard({ onProposalClick, onRepContextChange }: SalesDas
               <Users className="w-6 h-6 opacity-80" />
               <span className="text-3xl font-bold">{fishbowlCount}</span>
             </div>
-            <div className="text-sm mb-2">Fishbowl Leads</div>
+            <div className="text-sm mb-2">Unassigned Leads</div>
             <button
               onClick={() => {
                 window.location.href = '?tab=fishbowl';
