@@ -81,8 +81,16 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
         <section className="grid h-[13.5vh] min-h-[132px] shrink-0 grid-cols-3 gap-[.65vw] p-[.65vw] pb-0">
           <TopKpi label={officeName ? 'Office Bookings · MTD' : 'Reported Sales · MTD'} value={hasLoaded ? compact(totals.month) : '—'} sub={!hasLoaded ? '' : totals.monthlyGoal > 0 ? `${pct(totals.monthProgress)} of ${compact(totals.monthlyGoal)} goal` : `${data.salesOrderCount} sales orders`} tone={totals.monthProgress >= expectedMonthPace ? 'green' : 'amber'} icon={<DollarSign />} />
           <TopKpi label={officeName ? 'Office Bookings · YTD' : 'Reported Sales · YTD'} value={hasLoaded ? compact(totals.ytd) : '—'} sub={!hasLoaded ? '' : totals.annualGoal > 0 ? `${pct(totals.annualProgress)} of annual goal` : 'Year to date'} tone="green" icon={<DollarSign />} />
-          <TopKpi label="Pipeline" value={hasLoaded ? compact(data.pipelineValue) : '—'} sub={hasLoaded ? `${data.proposalsOut} proposals out` : ''} tone="blue" icon={<Target />} />
+          <TopKpi label="Awaiting Approval" value={hasLoaded ? compact(data.pipelineValue) : '—'} sub={hasLoaded ? `${data.proposalsOut} active proposals` : ''} tone="blue" icon={<Target />} />
         </section>
+
+        {snapshot?.aging && (
+          <section aria-label="Proposal aging" className="grid shrink-0 grid-cols-3 gap-[.65vw] px-[.65vw] pt-[.65vw]">
+            <AgingStat label="Created to submitted · 90d" days={snapshot.aging.toSubmissionDays} />
+            <AgingStat label="Active since first submission" days={snapshot.aging.activeDays} />
+            <AgingStat label="Created to approved · 90d" days={snapshot.aging.toApprovalDays} />
+          </section>
+        )}
 
         <main className="grid min-h-0 flex-1 grid-cols-[1.25fr_1fr] grid-rows-1 gap-[.65vw] p-[.65vw]">
           <section className={tvPanelClass}>
@@ -121,6 +129,15 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
           </section>
         </main>
       </div>
+    </div>
+  );
+}
+
+function AgingStat({ label, days }: { label: string; days: number | null }) {
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 px-[.85vw] py-2">
+      <span className="text-[clamp(12px,.75vw,26px)] text-slate-300">Avg. {label.toLowerCase()}</span>
+      <strong className="whitespace-nowrap text-[clamp(14px,.95vw,34px)]">{days === null ? '—' : `${days.toFixed(1)} d`}</strong>
     </div>
   );
 }

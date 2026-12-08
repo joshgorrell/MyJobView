@@ -279,6 +279,62 @@ end;
 $$;
 
 
+-- Existing sent_at values can represent a resend or renewal. Record the original
+-- submission prospectively without fabricating history for existing proposals.
+alter table public.proposals add column first_customer_submitted_at timestamptz;
+
+create function public.track_first_customer_submission()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' then
+    new.first_customer_submitted_at := old.first_customer_submitted_at;
+    if old.first_customer_submitted_at is not null or old.sent_at is not null then return new; end if;
+  else
+    new.first_customer_submitted_at := null;
+  end if;
+  if new.status in ('sent', 'viewed', 'portal') and new.sent_at >= new.created_at
+    and new.last_renewed_at is null then
+    new.first_customer_submitted_at := new.sent_at;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger track_first_customer_submission before insert or update
+on public.proposals for each row execute function public.track_first_customer_submission();
+
+revoke execute on function public.track_first_customer_submission() from public, anon, authenticated;
+
+-- Invoker privileges retain the existing proposal access rules for employee viewers.
+create function public.tv_proposal_metrics(p_organization_id uuid, p_office_id uuid)
+returns jsonb language sql stable security invoker set search_path = '' as $$
+  with proposals as (
+    select p.*, coalesce(p.approved_at, p.approval_completed_at) as decision_approved_at,
+      p.status in ('sent', 'viewed', 'portal') and
+      (p.sent_at is not null or p.first_customer_submitted_at is not null) and
+      (p.expires_at is null or p.expires_at > now()) and
+      (p.valid_until is null or p.valid_until >= (now() at time zone 'UTC')::date) as awaiting
+    from public.proposals p
+    where p.organization_id = p_organization_id and (p_office_id is null or p.office_id = p_office_id)
+  )
+  select jsonb_build_object(
+    'pipelineValue', coalesce(sum(total) filter (where awaiting), 0),
+    'proposalsOut', count(*) filter (where awaiting),
+    'aging', jsonb_build_object(
+      'toSubmissionDays', avg(extract(epoch from (first_customer_submitted_at - created_at)) / 86400)
+        filter (where first_customer_submitted_at between now() - interval '90 days' and now()),
+      'activeDays', avg(extract(epoch from (now() - first_customer_submitted_at)) / 86400)
+        filter (where awaiting and first_customer_submitted_at <= now()),
+      'toApprovalDays', avg(extract(epoch from (decision_approved_at - created_at)) / 86400)
+        filter (where status in ('approved', 'accepted', 'approved_pending_action')
+          and decision_approved_at >= created_at and decision_approved_at between now() - interval '90 days' and now())
+    )
+  ) from proposals;
+$$;
+
+revoke execute on function public.tv_proposal_metrics(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.tv_proposal_metrics(uuid, uuid) to authenticated, service_role;
+
 -- Office bookings use the project office, falling back to the originating proposal office.
 -- Dealer-wide sales imports and employee quotas have no office attribution.
 create function public.tv_office_sales_snapshot(p_token text, p_timezone text)
@@ -315,20 +371,19 @@ begin
     select rep_id, sum(contract_total) as ytd, coalesce(sum(contract_total) filter (where booked_at >= month_start), 0) as mtd
     from orders where booked_at >= year_start and rep_id is not null group by rep_id
   ), pipeline as (
-    select coalesce(sum(total), 0) as value, count(*) filter (where status in ('sent', 'portal')) as out
-    from public.proposals where organization_id = org and office_id = office
-      and status in ('designing', 'ready_to_submit', 'sent', 'portal')
+    select public.tv_proposal_metrics(org, office) as metrics
   ), recent as (
     select a.*, p.full_name from orders a left join public.profiles p on p.id = a.rep_id and p.organization_id = org
     order by a.booked_at desc, a.id limit 7
   )
   select jsonb_build_object(
     'dealerName', o.name, 'dealerLogo', o.logo_url, 'officeName', c.office_name,
+    'aging', pipeline.metrics -> 'aging',
     'data', jsonb_build_object(
       'monthlyRevenue', (select coalesce(sum(contract_total), 0) from orders where booked_at >= month_start),
       'ytdTotal', (select coalesce(sum(contract_total), 0) from orders where booked_at >= year_start),
       'salesOrderCount', (select count(*) from orders where booked_at >= month_start),
-      'pipelineValue', pipeline.value, 'proposalsOut', pipeline.out),
+      'pipelineValue', pipeline.metrics -> 'pipelineValue', 'proposalsOut', pipeline.metrics -> 'proposalsOut'),
     'reps', coalesce((select jsonb_agg(jsonb_build_object('repId', t.rep_id, 'repName', coalesce(p.full_name, 'Sales team'),
       'annualQuota', 0, 'monthlyQuota', 0, 'quotaProgress', 0, 'ytdSales', t.ytd, 'thisMonthSales', t.mtd)
       order by t.ytd desc, t.rep_id)

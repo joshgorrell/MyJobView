@@ -16,6 +16,7 @@ const production = {
 };
 const sales = {
   dealerName: 'Electronic Life', dealerLogo: '', reps: [], recentSales: [],
+  aging: { toSubmissionDays: 5, activeDays: 15, toApprovalDays: 42 },
   data: { monthlyRevenue: 24000, ytdTotal: 400000, pipelineValue: 600000, proposalsOut: 12, salesOrderCount: 3 },
 };
 
@@ -95,6 +96,8 @@ try {
   await page.clock.fastForward(5000);
   await page.getByRole('heading', { name: 'Sales Scoreboard · Topeka' }).waitFor();
   await page.getByText('Office Bookings · MTD', { exact: true }).waitFor();
+  await page.getByText('Awaiting Approval', { exact: true }).waitFor();
+  await page.getByRole('region', { name: 'Proposal aging' }).getByText('42.0 d', { exact: true }).waitFor();
 
   status = { state: 'invalid' };
   const requestsBeforeRevocation = statusRequests;

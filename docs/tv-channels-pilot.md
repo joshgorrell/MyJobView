@@ -15,6 +15,12 @@ Electronic Life is the first dealer for the TV Channels pilot. The existing MyJo
 3. Publish the MyJobView project in Bolt. Open **All project settings → Domains & Hosting**, choose **Connect a domain you own**, and enter `tv.myjobview.com` on that project. In the authoritative DNS control panel for `myjobview.com`, create the explicit `tv` CNAME with the target Bolt displays and add any ownership TXT record Bolt requests. Keep the existing apex and dealer records. If the DNS provider asks for a proxy mode during verification, use DNS-only. Wait for Bolt to show the hostname as verified and confirm HTTPS serves the pairing page. [Bolt registrar setup](https://support.bolt.new/cloud/domains/third-party-guides)
 4. Open the existing employee Sales TV and Production TV routes from a dealer hostname. Verify both load with employee access. Open a known business-card link and a public proposal link on the same deployment to confirm those routes still resolve.
 
+## Sales TV proposal metrics
+
+Awaiting Approval uses one cohort for the value and count. Proposals must have reached the customer, remain pending, and be within the current validity window. Existing portal and viewed records use the same submission evidence as emailed or physical deliveries.
+
+Creation-to-submission and creation-to-approval average the events from the last 90 days. Active age runs from first submission through today for proposals still awaiting approval. Renewals extend the eligibility window. First submission is recorded prospectively, so older records without that timestamp can count as awaiting approval but are omitted from first-submission timing.
+
 ## Electronic Life acceptance
 
 - Open [tv.myjobview.com](https://tv.myjobview.com) in a compatible browser and pair from **Dealer Admin → Company & Branding → TV Channels → Add Display**. Confirm the code is six digits, expires in about 10 minutes, and can be redeemed once. A display that has been inactive for 365 days needs a new pairing code.

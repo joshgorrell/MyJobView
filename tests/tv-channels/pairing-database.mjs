@@ -78,7 +78,9 @@ try {
     alter table service_requests add column project_id uuid;
     alter table punchlist_tasks add column work_order_id uuid;
     alter table profiles add column full_name text;
-    create table proposals(id uuid primary key default gen_random_uuid(), organization_id uuid, office_id uuid, status text, total numeric);
+    create table proposals(id uuid primary key default gen_random_uuid(), organization_id uuid, office_id uuid, status text, total numeric,
+      created_at timestamptz default now(), sent_at timestamptz, expires_at timestamptz, valid_until date,
+      last_renewed_at timestamptz, approved_at timestamptz, approval_completed_at timestamptz);
     create table sales_orders(id uuid primary key default gen_random_uuid(), organization_id uuid, project_id uuid, proposal_id uuid,
       sales_rep_id uuid, created_by uuid, created_by_name text, status text, contract_total numeric, booked_at timestamptz default now());
     insert into company_offices values ('${officeA}', '${dealerA}', 'Topeka'),
@@ -88,12 +90,21 @@ try {
     update daily_clock_entries set office_id = '${officeA}';
     update service_requests set work_order_id = (select id from work_orders where work_order_number = 'WO-1')
       where customer_name = 'Customer A';
-    insert into proposals(organization_id, office_id, status, total) values
-      ('${dealerA}', '${officeA}', 'sent', 6500), ('${dealerA}', '${otherOffice}', 'sent', 4000);
+    insert into proposals(organization_id, office_id, status, total, sent_at) values
+      ('${dealerA}', '${officeA}', 'sent', 6500, now()), ('${dealerA}', '${otherOffice}', 'sent', 4000, now());
     insert into sales_orders(organization_id, proposal_id, sales_rep_id, status, contract_total)
       select '${dealerA}', id, '${employee}', 'active', total from proposals;
   `);
   await db.exec(officeMigration);
+  await db.exec(`
+    insert into proposals(organization_id, office_id, status, total, created_at, sent_at, expires_at, approved_at) values
+      ('${dealerA}', '${officeA}', 'designing', 200000, now() - interval '2 days', null, null, null),
+      ('${dealerA}', '${officeA}', 'sent', 100000, now() - interval '30 days', now() - interval '20 days', now() - interval '1 day', null),
+      ('${dealerA}', '${officeA}', 'viewed', 3500, now() - interval '20 days', now() - interval '15 days', now() + interval '10 days', null),
+      ('${dealerA}', '${officeA}', 'approved', 60000, now() - interval '150 days', now() - interval '140 days', null, now() - interval '1 day');
+    update proposals set sent_at = now(), last_renewed_at = now() where status = 'viewed';
+    update proposals set approval_completed_at = approved_at, approved_at = null where status = 'approved';
+  `);
 
   const token = 'a'.repeat(64);
   const status = (credential = token) => value('select tv_display_status($1) as value', [credential]);
@@ -195,7 +206,11 @@ try {
   const scopedSales = await officeSales();
   assert.equal(scopedSales.officeName, 'Topeka');
   assert.equal(scopedSales.data.ytdTotal, 6500);
-  assert.equal(scopedSales.data.pipelineValue, 6500);
+  assert.equal(scopedSales.data.pipelineValue, 10000);
+  assert.equal(scopedSales.data.proposalsOut, 2);
+  assert.ok(Math.abs(scopedSales.aging.activeDays - 15) < 0.001);
+  assert.ok(Math.abs(scopedSales.aging.toSubmissionDays - 7.5) < 0.001);
+  assert.ok(Math.abs(scopedSales.aging.toApprovalDays - 149) < 0.001);
   assert.equal(scopedSales.reps[0].annualQuota, 0);
   assert.equal(scopedSales.recentSales.length, 1);
   await role('service_role');
