@@ -242,3 +242,9 @@ await executeMjvPayQboExport({...executionInput,realm:'900',db:{rpc:async(name,a
  return {data:name.startsWith('reserve')?exported.requestId:true};
 }}});
 assert.deepEqual(pinnedCalls.map(call=>call.args.p_realm),['900','900']);
+
+import {matchMjvPayAccountingPayment} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.equal(matchMjvPayAccountingPayment(recoverablePayment,exportInput),'123');
+assert.equal(matchMjvPayAccountingPayment({...recoverablePayment,TxnDate:'2026-12-07'},exportInput),null);
+assert.equal(matchMjvPayAccountingPayment({...recoverablePayment,TxnDate:undefined},exportInput),null);
+assert.match(exportRoute,/claim_sandbox_mjv_pay_qbo_export_check[\s\S]*?if \(claimed !== true\)[\s\S]*?continue;[\s\S]*?await exportMjvPayReceipt/);
