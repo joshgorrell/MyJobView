@@ -17,6 +17,9 @@ const fixture=`export const useAuth=()=>({profile:{organization_id:'org',role:'a
   if(action==='start_onboarding'||action==='refresh')return {data:{url:'https://connect.stripe.com/setup/'+action},error:null};
   if(action==='activate')sessionStorage.setItem('fixture-activated','true');
   if(action==='deactivate')sessionStorage.removeItem('fixture-activated');
+  const verification=sessionStorage.getItem('fixture-verification');
+  if(verification)return {data:{connected:true,details_submitted:true,
+    verification_pending:true,requirements_due:verification==='action'},error:null};
   const ready=sessionStorage.getItem('fixture-ready')==='true';
   return {data:ready
     ?{connected:true,ready:true,details_submitted:true,payouts_enabled:true,card_active:true,charges_enabled:true,activated:sessionStorage.getItem('fixture-activated')==='true'}
@@ -93,10 +96,25 @@ try {
  await mjvPay.getByText('Ready for sandbox activation').waitFor();
  const healthPanels=mjvPay.getByRole('region',{name:'Payment health'});
  assert.equal(await healthPanels.count(),1);
+ const healthSummary=healthPanels.getByText('Payment health',{exact:true});
+ const refreshHealth=healthPanels.getByRole('button',{name:'Refresh health'});
+ assert.equal(await refreshHealth.isVisible(),false);
+ await healthSummary.click();
+ await refreshHealth.waitFor();
+ await healthSummary.click();
+ assert.equal(await refreshHealth.isVisible(),false);
  await mjvPay.getByRole('button',{name:'Refresh status'}).click();
  await page.waitForFunction(()=>window.mjvPayActions?.length===4 &&
   [...document.querySelectorAll('section[aria-label="MJV Pay"] button')].some(button=>button.textContent==='Refresh status'&&!button.disabled));
  assert.equal(await healthPanels.count(),1);
  assert.deepEqual(await page.evaluate(()=>window.mjvPayActions),['status','activate','deactivate','status']);
+ await page.evaluate(()=>sessionStorage.setItem('fixture-verification','pending'));
+ await mjvPay.getByRole('button',{name:'Refresh status'}).click();
+ await mjvPay.getByText('Waiting for Stripe approval',{exact:true}).waitFor();
+ assert.equal(await mjvPay.getByRole('button',{name:'Continue Stripe setup'}).count(),0);
+ await page.evaluate(()=>sessionStorage.setItem('fixture-verification','action'));
+ await mjvPay.getByRole('button',{name:'Refresh status'}).click();
+ await mjvPay.getByText('Stripe needs more information',{exact:true}).waitFor();
+ await mjvPay.getByRole('button',{name:'Continue Stripe setup'}).waitFor();
  assert.deepEqual(errors,[]);
 } finally {await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}
