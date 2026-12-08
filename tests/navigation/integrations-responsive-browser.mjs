@@ -9,6 +9,7 @@ const directory=await mkdtemp(join(tmpdir(),'mjv-integrations-'));
 const fixture=`export const useAuth=()=>({profile:{organization_id:'org',role:'admin',is_active:true}});export const supabase={from(table){const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>Promise.resolve({data:table==='company_settings'?{has_openai_api_key:true,from_email:'support@example.com',google_maps_api_key:'configured',has_twilio_auth_token:true,twilio_account_sid:'configured',twilio_phone_number:'configured'}:table==='organizations'?{id:'org',payment_processor:'quickbooks'}:{is_connected:true,payments_enabled:true},error:null}).then(a,b);return()=>q;}});return q;},functions:{invoke:async name=>{
   if(!name.startsWith('mjv-pay-connect-status?'))return {data:{connections:[{status:'connected'}]},error:null};
   const action=new URLSearchParams(name.split('?')[1]).get('action');
+  if(action==='pricing')return {data:{pricing:{card_basis_points:290,card_fixed_cents:30,ach_basis_points:80,ach_fixed_cents:0,ach_cap_cents:500,effective_at:'2026-01-01T00:00:00Z'},applied:false},error:null};
   if(action==='health')return {data:{active_authorizations:0,payment_attempts_needing_review:0,expiration:{},failures:{},card_updates:{}},error:null};
   if(action==='dispute_activity')return {data:{affected_payments:0},error:null};
   window.mjvPayActions??=[];
@@ -69,6 +70,7 @@ try {
  await mjvPay.getByText('Stripe account status updated.').waitFor();
  assert.equal(new URL(page.url()).searchParams.has('mjvPay'),false);
  assert.equal(new URL(page.url()).searchParams.get('integration'),'payment_processor');
+ await mjvPay.getByText('Estimated card fee: $3.20 · ACH: $0.80',{exact:true}).waitFor();
  assert.deepEqual(await page.evaluate(()=>window.mjvPayActions),['status']);
  await mjvPay.getByRole('button',{name:'Activate sandbox'}).click();
  await mjvPay.getByText('Sandbox active',{exact:true}).waitFor();

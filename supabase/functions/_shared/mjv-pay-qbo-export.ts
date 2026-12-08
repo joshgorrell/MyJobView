@@ -18,6 +18,19 @@ async function loadReceipt(supabase:ReturnType<typeof getSupabaseAdmin>,organiza
 export async function exportMjvPayReceipt(supabase:ReturnType<typeof getSupabaseAdmin>,connection:QBOConnection,organizationId:string,paymentId:unknown){
  if(connection.environment!=='sandbox')throw Error('Sandbox accounting connection unavailable');
  const receipt=await loadReceipt(supabase,organizationId,paymentId);
+ if(connection.organization_id!==organizationId)throw Error('Accounting tenant mismatch');
+ const {data:existing,error}=await supabase.from('mjv_pay_qbo_exports').select('state,sandbox_realm_id,qbo_payment_id').eq('organization_id',organizationId).eq('payment_id',receipt.paymentId).maybeSingle();
+ if(error)throw error;
+ if(existing){
+  if(existing.sandbox_realm_id===null)return {status:'manual_review'};
+  if(existing.sandbox_realm_id!==connection.realm_id)throw Error('Export belongs to another QuickBooks company');
+  if(existing.state==='confirmed'){
+   if(!existing.qbo_payment_id||String(existing.qbo_payment_id)!==String(receipt.existingQboId))throw Error('Accounting payment binding requires review');
+   return {status:'confirmed'};
+  }
+  return recoverMjvPayQboExport(supabase,connection,organizationId,receipt.paymentId);
+ }
+ if(receipt.existingQboId!=null)throw Error('Accounting payment binding requires review');
  const remote=await qboRequest(supabase,connection,'GET','invoice/'+encodeURIComponent(receipt.invoiceId));
  if(!remote.ok)throw Error('QuickBooks invoice unavailable');
  assertMjvPayQboInvoiceCapacity(remote.data?.Invoice,receipt);
@@ -45,8 +58,11 @@ export async function runScheduledQboExports(db:ReturnType<typeof getSupabaseAdm
  }
  for(const row of data??[]){
   if(Date.now()-started>12000)break;
-  processed++;
   try{
+   const claim=await db.rpc('claim_sandbox_mjv_pay_qbo_export_check',{p_org:row.organization_id,p_payment:row.payment_id});
+   if(claim.error)throw claim.error;
+   if(claim.data!==true)continue;
+   processed++;
    const connection=await getConnection(db,row.organization_id);
    if(!connection||connection.environment!=='sandbox')throw Error('Sandbox accounting connection unavailable');
    const result=await exportMjvPayReceipt(db,connection,row.organization_id,row.payment_id);

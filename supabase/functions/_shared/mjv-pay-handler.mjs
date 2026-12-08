@@ -7,7 +7,7 @@ import {
 } from './mjv-pay-connect.mjs';
 import { validateOnboardingCallbacks } from './mjv-pay-onboarding.mjs';
 
-const actions = ['status', 'provision', 'start_onboarding', 'onboard', 'refresh', 'activate', 'deactivate', 'health', 'account_model', 'dispute_activity'];
+const actions = ['status', 'provision', 'start_onboarding', 'onboard', 'refresh', 'activate', 'deactivate', 'health', 'account_model', 'dispute_activity', 'pricing'];
 
 function publicStatus(row) {
   const ready = row.details_submitted && row.charges_enabled && row.payouts_enabled && row.card_active
@@ -81,6 +81,10 @@ export function createMjvPayHandler({ createClient, env, fetcher = fetch, defaul
         return reply(403, { error: 'admin_required' });
       }
       const organizationId = profile.organization_id;
+      if(action==='pricing'){
+        const {data,error}=await db.rpc('read_mjv_pay_dealer_pricing',{p_org:organizationId});
+        return error?reply(503,{error:'sandbox_pricing_unavailable'}):reply(200,{pricing:data??null,applied:false});
+      }
       if(action==='dispute_activity'){
         const {data,error}=await db.rpc('read_mjv_pay_dispute_activity',{p_org:organizationId});
         return error||!data?reply(503,{error:'sandbox_health_unavailable'}):reply(200,data);
