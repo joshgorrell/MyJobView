@@ -3,15 +3,17 @@ import { SalesCompensationFields, defaultSalesCompensation, validateSalesCompens
 import {
   UserNotifications,
   UserPickerEligibility,
+  AdditionalUserRoles,
   UserDataCard,
   setupSections,
   notificationDefaults,
   validateSetup,
 } from './UserSetup';
 import { useState, useEffect, useRef } from 'react';
-import { X, AtSign, Shield, Briefcase, Eye, EyeOff, UserCircle, DollarSign, Check, Building2 } from 'lucide-react';
+import { X, AtSign, Shield, Briefcase, Eye, EyeOff, UserCircle, DollarSign, Check } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { effectiveModuleAccess, isPermissionModule } from '../../lib/permissionCatalog';
+import { combineRolePageGrants, effectiveModuleAccess, isPermissionModule, type PermissionModule } from '../../lib/permissionCatalog';
+import { UserModuleAccess } from './UserModuleAccess';
 import { generateUsername } from '../../lib/username';
 import { CompanyOffice } from '../../lib/types';
 import { TimeClockAccess, defaultClockAccessForRole } from '../../lib/employeeTimePolicy';
@@ -39,7 +41,7 @@ export interface CreatedUserData {
   role: string;
   classification: 'employee' | 'non_employee';
   departmentNames: string[];
-  pending?: { message: string; section: 'profile' | 'pay' | 'notifications' };
+  pending?: { message: string; pageChanges?: [string, boolean][]; section: 'profile' | 'access' | 'pay' | 'notifications' };
 }
 
 const steps = [
@@ -85,6 +87,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
         classification,
         offices: selectedOffices,
         notifications,
+        pageChanges: [...pageChanges],
       }),
     );
     setDraftMessage('Draft saved for this browser session. Password must be re-entered.');
@@ -106,6 +109,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
     username: '',
     role: 'sales' as 'admin' | 'finance' | 'manager' | 'sales' | 'tech' | 'service_manager',
     role_id: '' as string,
+    additional_role_ids: [] as string[],
     email_leads: false,
     is_sales_rep: false,
     is_technician: false,
@@ -139,7 +143,8 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
   const [paySchedules, setPaySchedules] = useState<PaySchedule[]>([]);
   const [classification, setClassification] = useState<'employee' | 'non_employee' | ''>('');
   const [departments, setDepartments] = useState<Department[]>([]);
-  const [roleDeptAccess, setRoleDeptAccess] = useState<Map<string, boolean>>(new Map());
+  const [pages, setPages] = useState<{ roleSet: string; modules: PermissionModule[]; grants: Map<string, boolean> }>();
+  const [pageChanges, setPageChanges] = useState(new Map<string, boolean | null>());
   const [salesCompensation, setSalesCompensation] = useState<SalesCompensationValues>(defaultSalesCompensation);
   const [employeeForm, setEmployeeForm] = useState({
     hire_date: new Date().toISOString().split('T')[0],
@@ -175,6 +180,11 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
           setClassification(d.classification || '');
           setSelectedOffices(d.offices || []);
           setNotifications(notificationDefaults(d.notifications));
+          if (Array.isArray(d.pageChanges)) {
+            setPageChanges(new Map(d.pageChanges.filter(entry =>
+              Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'boolean',
+            )));
+          }
           setDraftMessage('Saved draft restored. Complete required fields and re-enter the password.');
         } catch {
           sessionStorage.removeItem(key);
@@ -188,9 +198,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
 
   useEffect(() => {
     if (formData.role_id) {
-      loadRoleDeptAccess(formData.role_id);
+      loadRoleDeptAccess(formData.role_id, formData.additional_role_ids);
     }
-  }, [formData.role_id]);
+  }, [formData.role_id, formData.additional_role_ids]);
 
   async function loadRoles() {
     try {
@@ -258,23 +268,21 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
     }
   }
 
-  async function loadRoleDeptAccess(roleId: string) {
+  async function loadRoleDeptAccess(roleId: string, additionalRoles: string[]) {
     const request = ++roleAccessRequest.current;
     try {
       const [modulesResult, grantsResult] = await Promise.all([
         supabase.from('department_modules').select('*').eq('is_active', true),
-        supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId),
+        additionalRoles.length
+          ? supabase.from('role_module_access').select('module_id, has_access, roles!inner(is_active)').in('role_id', [roleId, ...additionalRoles]).eq('roles.is_active', true)
+          : supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId),
       ]);
       if (request !== roleAccessRequest.current) return;
       if (modulesResult.error) throw modulesResult.error;
       if (grantsResult.error) throw grantsResult.error;
       const modules = (modulesResult.data || []).filter(isPermissionModule);
-      const grants = new Map<string, boolean>((grantsResult.data || []).map(g => [g.module_id, g.has_access]));
-      const accessMap = new Map<string, boolean>();
-      for (const module of modules) {
-        if (effectiveModuleAccess(module.module_key, modules, grants, new Map(), formData.role)) accessMap.set(module.department_id, true);
-      }
-      setRoleDeptAccess(accessMap);
+      const grants = combineRolePageGrants(grantsResult.data || []);
+      setPages({ roleSet: [roleId, ...additionalRoles].join(','), modules, grants });
     } catch (error) {
       if (request !== roleAccessRequest.current) return;
       setDataLoadFailed(true);
@@ -283,8 +291,22 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
     }
   }
 
+  const activeDepartmentIds = new Set(departments.map(department => department.id));
+  const availablePages = pages?.roleSet === [formData.role_id, ...formData.additional_role_ids].join(',')
+    ? pages.modules.filter(module => activeDepartmentIds.has(module.department_id))
+    : [];
+  const effectivePageChanges = new Map(availablePages.flatMap(module => {
+    const value = pageChanges.get(module.module_key);
+    return value == null ? [] : [[module.id, value] as const];
+  }));
+
+  function getEffectivePageAccess(key: string): boolean {
+    if (key === 'my_time_off' && classification !== 'employee') return false;
+    return effectiveModuleAccess(key, availablePages, pages?.grants || new Map(), effectivePageChanges, formData.role);
+  }
+
   function getEffectiveDeptAccess(deptId: string): boolean {
-    return roleDeptAccess.get(deptId) ?? false;
+    return availablePages.some(module => module.department_id === deptId && getEffectivePageAccess(module.module_key));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -330,6 +352,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
       return;
     }
     let createdUser: CreatedUserData | undefined;
+    const pendingPages = new Map([...pageChanges].filter((entry): entry is [string, boolean] =>
+      typeof entry[1] === 'boolean' && (entry[0] !== 'my_time_off' || classification === 'employee') && formData.role !== 'admin',
+    ));
     let pendingSection: NonNullable<CreatedUserData['pending']>['section'] = 'notifications';
     try {
       // Check if username is already taken
@@ -368,6 +393,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
           username: username,
           role: formData.role,
           role_id: formData.role_id,
+          additional_role_ids: formData.additional_role_ids,
           email_leads: formData.email_leads,
           is_sales_rep: formData.is_sales_rep,
           is_technician: formData.is_technician,
@@ -492,13 +518,26 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
         if (compensationError) throw new Error('Sales compensation setup failed: ' + compensationError.message);
       }
 
+      pendingSection = 'access';
+      if (formData.role !== 'admin') {
+        for (const value of [false, true]) {
+          const keys = [...pendingPages].filter(([, change]) => change === value).map(([key]) => key);
+          if (!keys.length) continue;
+          const { error: pageError } = await supabase.rpc('set_user_page_permissions', {
+            p_user_id: newUserId, p_module_keys: keys, p_has_access: value,
+          });
+          if (pageError) throw new Error(`Page permissions could not be saved: ${pageError.message}`);
+          for (const key of keys) pendingPages.delete(key);
+        }
+      }
+
       sessionStorage.removeItem(draftKey);
       onSuccess(createdUser);
     } catch (err: any) {
       const message = err.message || 'User setup failed.';
       if (createdUser) {
         sessionStorage.removeItem(draftKey);
-        onSuccess({ ...createdUser, pending: { message, section: pendingSection } });
+        onSuccess({ ...createdUser, pending: { message, section: pendingSection, pageChanges: [...pendingPages] } });
       } else {
         setError(message);
       }
@@ -680,8 +719,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
           {activeTab === 'access' && (
             <div className="space-y-5">
               <div>
-                <label className="block text-sm font-medium text-secondary mb-1">Role *</label>
+                <label className="block text-sm font-medium text-secondary mb-1">Roles</label>
                 <select
+                  aria-label="Primary role"
                   value={formData.role_id}
                   onChange={(e) => {
                     const selectedRole = roles.find((r) => r.id === e.target.value);
@@ -691,6 +731,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                     setFormData({
                       ...formData,
                       role_id: e.target.value,
+                        additional_role_ids: formData.additional_role_ids.filter(id => id !== e.target.value),
                       role: roleKey,
                       can_create_proposals: ['admin', 'manager', 'sales'].includes(roleKey),
                       can_create_work_orders: ['admin', 'manager'].includes(roleKey),
@@ -724,6 +765,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                     </option>
                   ))}
                 </select>
+                  <AdditionalUserRoles roles={roles} primaryRoleId={formData.role_id} value={formData.additional_role_ids}
+                    onChange={additional_role_ids => setFormData(previous => ({ ...previous, additional_role_ids }))} />
+
                 {formData.role_id && roles.length > 0 && (
                   <p className="text-xs text-muted mt-1">
                     {roles.find((r) => r.id === formData.role_id)?.description}
@@ -994,66 +1038,20 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                   with Flow access. Customer conversations follow their assigned access.
                 </p>
               </div>
-              <div className="bg-surface border border-cyan-500/30 rounded-lg p-4 space-y-4">
-                <div className="flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-cyan-400" />
-                  <span className="text-sm font-medium text-primary">Department Access *</span>
-                </div>
-                <p className="text-xs text-muted">
-                  Page access comes from the selected role. After creating the user, use Manage Page Access to customize individual pages.
-                </p>
-                <div className="space-y-2">
-                  {departments.map((dept) => {
-                    const hasAccess = getEffectiveDeptAccess(dept.id);
-                    const isOverridden = false;
-                    const roleHas = roleDeptAccess.get(dept.id) ?? false;
-                    return (
-                      <div
-                        key={dept.id}
-                        className={`p-3 rounded-lg border transition-all ${
-                          hasAccess ? 'border-cyan-500/40 bg-cyan-500/10' : 'border-subtle bg-surface/30'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <div
-                              className="w-8 h-8 rounded-lg flex items-center justify-center text-primary text-sm font-bold"
-                              style={{ backgroundColor: dept.color }}
-                            >
-                              {dept.display_name.charAt(0)}
-                            </div>
-                            <div>
-                              <span className="text-sm font-medium text-primary">{dept.display_name}</span>
-                              {isOverridden ? (
-                                <span className="ml-2 px-1.5 py-0.5 bg-yellow-500/20 text-yellow-400 text-xs rounded">
-                                  Override
-                                </span>
-                              ) : (
-                                <span className="ml-2 text-xs text-gray-500">
-                                  Role default: {roleHas ? 'Has access' : 'No access'}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <span
-                            aria-label={`${dept.display_name} role default`}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                              hasAccess
-                                ? 'bg-cyan-500 text-primary hover:bg-cyan-600'
-                                : 'bg-gray-600 text-secondary hover:bg-gray-500'
-                            }`}
-                          >
-                            {hasAccess ? 'Enabled' : 'Disabled'}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <UserModuleAccess inline userName={formData.full_name} userRoleId={formData.role_id || null} additionalRoles={formData.additional_role_ids.map(id => ({ id, name: roles.find(role => role.id === id)?.display_name || 'Unavailable role' }))}
+                previewRole={formData.role} roleName={roles.find(role => role.id === formData.role_id)?.display_name}
+                previewClassification={classification} stagedChanges={pageChanges} onStage={(keys, value) => {
+                  setPageChanges(previous => {
+                    const next = new Map(previous);
+                    for (const key of keys) {
+                      if (value === null) next.delete(key);
+                      else next.set(key, value);
+                    }
+                    return next;
+                  });
+                }} onClose={() => {}} />
             </div>
           )}
-
           {activeTab === 'pay' && (
             <div className="space-y-4">
               <div className="flex items-center gap-2">
@@ -1490,12 +1488,19 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
               classification={classification}
               employee={employeeForm}
               offices={offices.filter((o) => selectedOffices.includes(o.id)).map((o) => o.office_name)}
-              roleName={roles.find((r) => r.id === formData.role_id)?.display_name}
+              roleName={[formData.role_id, ...formData.additional_role_ids]
+                  .map(id => roles.find(role => role.id === id)?.display_name)
+                  .filter(Boolean).join(', ')}
               paySchedule={paySchedules.find((p) => p.id === employeeForm.pay_schedule_id)?.name}
               access={departments.map((d) => ({
                 name: d.display_name,
                 enabled: getEffectiveDeptAccess(d.id),
                 custom: false,
+                modules: availablePages.filter(module => module.department_id === d.id).map(module => ({
+                  name: module.display_name || module.module_key,
+                  enabled: getEffectivePageAccess(module.module_key),
+                  custom: effectivePageChanges.has(module.id),
+                })),
               }))}
             />
           )}

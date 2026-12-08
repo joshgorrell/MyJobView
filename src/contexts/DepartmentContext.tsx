@@ -1,7 +1,7 @@
 import { showWorkspaceMenu, workspaceMenuLabel } from '../lib/workspaceNavigation';
 import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { supabase } from '../lib/supabase';
-import { effectiveModuleAccess, isNavigationModule, isPermissionModule, isPreferredNavigationCopy, permissionLabel } from '../lib/permissionCatalog';
+import { combineRolePageGrants, effectiveModuleAccess, isNavigationModule, isPermissionModule, isPreferredNavigationCopy, permissionLabel } from '../lib/permissionCatalog';
 import { useAuth } from './AuthContext';
 
 // Personal preferences live behind the avatar; Messages lives inside Flow.
@@ -109,7 +109,8 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
 
       if (!profile) return;
 
-      const roleId = (profile as any).role_id;
+      const roleId = profile.role_id;
+      const additionalRoles = profile.additional_role_ids || [];
 
       // Batch all queries in parallel for faster loading - INCLUDING starred modules
       const [
@@ -122,7 +123,9 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
       ] = await Promise.all([
         supabase.from('departments').select('*').eq('is_active', true).order('sort_order'),
         supabase.from('department_modules').select('*').eq('is_active', true).order('sort_order'),
-        roleId ? supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId) : Promise.resolve({ data: null, error: null }),
+        roleId && additionalRoles.length
+          ? supabase.from('role_module_access').select('module_id, has_access, roles!inner(is_active)').in('role_id', [roleId, ...additionalRoles]).eq('roles.is_active', true)
+          : roleId ? supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId) : Promise.resolve({ data: null, error: null }),
         supabase.from('user_permission_overrides').select('module_id, override_type').eq('user_id', profile.id),
         // Load starred modules in parallel
         supabase
@@ -192,10 +195,7 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
       setModules(mods);
 
       // Build role-based module access map keyed by module_id
-      const roleModAccessMap = new Map<string, boolean>();
-      roleModAccessResult.data?.forEach(item => {
-        roleModAccessMap.set(item.module_id, item.has_access);
-      });
+      const roleModAccessMap = combineRolePageGrants(roleModAccessResult.data || []);
       setModuleRoleAccess(roleModAccessMap);
 
       // Build user-specific permission overrides map keyed by module_id

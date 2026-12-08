@@ -61,6 +61,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
   const [directUser, setDirectUser] = useState<{ id: string; profile: Profile | null; error: boolean }>();
   const [recordRetry, setRecordRetry] = useState(0);
   const [createdUserData, setCreatedUserData] = useState<CreatedUserData | null>(null);
+  const [pendingUserSetup, setPendingUserSetup] = useState<CreatedUserData['pending']>();
   const request = useRef(0);
   const directoryRef = useRef<HTMLDivElement>(null);
   const scrollTarget = useRef<HTMLElement | Window>(window);
@@ -165,15 +166,18 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
   function closeRecord() {
     changeRecord(null);
     setDirectUser(undefined);
+    setPendingUserSetup(undefined);
     focusFrame.current = requestAnimationFrame(() => {
       scrollTarget.current.scrollTo({ top: savedScroll.current });
       returnFocus.current?.focus({ preventScroll: true });
     });
   }
 
-  function roleFor(user: Profile) {
-    const roleId = (user as Profile & { role_id?: string }).role_id;
-    return { id: roleId || user.role, name: (roleId && metadata?.roles.get(roleId)) || formatRoleName(user.role) };
+  function rolesFor(user: Profile) {
+    return [
+      { id: user.role_id || user.role, name: (user.role_id && metadata?.roles.get(user.role_id)) || formatRoleName(user.role) },
+      ...(user.additional_role_ids || []).map(id => ({ id, name: metadata?.roles.get(id) || 'Role information unavailable' })),
+    ];
   }
 
   function officesFor(user: Profile) {
@@ -181,7 +185,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
   }
 
   function setupFor(user: Profile): SetupAction[] {
-    const classification = (user as Profile & { employment_classification?: string }).employment_classification;
+    const classification = user.employment_classification;
     const account = metadata?.accounts?.get(user.id);
     const actions: SetupAction[] = [];
     if (!classification || classification === 'unreviewed') actions.push('classification');
@@ -194,13 +198,13 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
   }
 
   function setupUnavailable(user: Profile) {
-    return !metadata?.accounts || ((user as Profile & { employment_classification?: string }).employment_classification === 'employee' && !metadata?.payroll);
+    return !metadata?.accounts || (user.employment_classification === 'employee' && !metadata?.payroll);
   }
 
   const visibleUsers = users.filter(user => {
     const query = filters.search.trim().toLowerCase();
     return (!query || [user.full_name, user.email, user.username].some(value => value?.toLowerCase().includes(query))) &&
-      (!filters.role || roleFor(user).id === filters.role) &&
+      (!filters.role || rolesFor(user).some(role => role.id === filters.role)) &&
       (!filters.office || officesFor(user).includes(filters.office)) &&
       (!filters.signIn || (filters.signIn === 'active') === user.is_active) &&
       (!filters.setup || (filters.setup === 'attention' ? setupFor(user).length > 0 :
@@ -293,6 +297,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
     if (!createdUserData) return;
     const id = createdUserData.userId;
     setCreatedUserData(null);
+    setPendingUserSetup(createdUserData.pending);
     openRecord(id, createdUserData.pending?.section || 'review');
   };
 
@@ -336,7 +341,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
               <label className="text-sm">Role
                 <select aria-label="Role" className={control} value={filters.role} onChange={event => setFilter('role', event.target.value)}>
                   <option value="">All roles</option>
-                  {[...new Map(users.map(user => { const role = roleFor(user); return [role.id, role.name]; })).entries()]
+                  {[...new Map(users.flatMap(user => rolesFor(user).map(role => [role.id, role.name] as const))).entries()]
                     .sort((a, b) => a[1].localeCompare(b[1]))
                     .map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                 </select>
@@ -366,7 +371,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
               <p role="status" className="px-4 py-2 text-sm text-muted">{visibleUsers.length} of {users.length} users</p>
               <table className="mjv-user-table w-full text-left text-sm">
                 <thead className="border-y border-subtle bg-surface text-xs text-muted">
-                  <tr><th scope="col">User</th><th scope="col">Role and office</th><th scope="col">Sign-in status</th><th scope="col">Next setup action</th><th scope="col">Actions</th></tr>
+                  <tr><th scope="col">User</th><th scope="col">Roles and office</th><th scope="col">Sign-in status</th><th scope="col">Next setup action</th><th scope="col">Actions</th></tr>
                 </thead>
                 <tbody>
                   {visibleUsers.map(user => {
@@ -377,7 +382,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
                         <button className="text-left font-semibold hover:underline" type="button" onClick={() => openRecord(user.id, 'review')}>{user.full_name}</button>
                         <div className="text-xs text-muted">{user.email}</div>
                       </td>
-                      <td><span>{roleFor(user).name}</span><div className="text-xs text-muted">{!metadata?.offices || !metadata?.memberships ? 'Office information unavailable' : officeNames.join(', ') || 'No office assigned'}</div></td>
+                      <td><span>{rolesFor(user).map(role => role.name).join(', ')}</span><div className="text-xs text-muted">{!metadata?.offices || !metadata?.memberships ? 'Office information unavailable' : officeNames.join(', ') || 'No office assigned'}</div></td>
                       <td><span className="inline-flex items-center gap-2"><span className={`size-2 rounded-full ${user.is_active ? 'bg-emerald-500' : 'bg-slate-400'}`} aria-hidden />{user.is_active ? 'Sign-in enabled' : 'Sign-in suspended'}</span></td>
                       <td>{next ? <button type="button" className="text-left underline underline-offset-2" onClick={() => openRecord(user.id, setupActions[next].section)}>{setupActions[next].title}</button> :
                         <span className="text-muted">{setupUnavailable(user) ? 'Setup information unavailable' : 'No action needed'}</span>}</td>
@@ -411,6 +416,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
         key={editingUser.id}
         user={editingUser}
         section={record.section}
+        initialPageChanges={pendingUserSetup?.pageChanges}
         onSectionChange={section => changeRecord({ id: editingUser.id, section })}
         onClose={closeRecord}
         onSuccess={() => { toast.success('User changes saved'); void loadUsers(); }}
@@ -440,6 +446,12 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
           </section>
           <section className="rounded-xl border border-subtle bg-surface p-4">
             <h3 className="font-semibold">Setup</h3>
+            <p className="mt-3 text-sm">
+              <span className="text-muted">Employment classification </span>
+              {editingUser.employment_classification === 'employee' ? 'Employee' :
+                editingUser.employment_classification === 'non_employee' ? 'Non-employee' :
+                editingUser.employment_classification === 'unreviewed' ? 'Unreviewed' : 'Unavailable'}
+            </p>
             <ul className="mt-3 space-y-2 text-sm">
               {setupFor(editingUser).filter(action => setupActions[action].section !== 'review').map(action => <li key={action}>
                 <button type="button" className="underline" onClick={() => changeRecord({ id: editingUser.id, section: setupActions[action].section })}>{setupActions[action].title}</button>

@@ -1,10 +1,11 @@
 import { formatBirthDate, parseBirthDate, displayBirthDate } from '../../utils/birthDate';
 import { SalesCompensationFields, defaultSalesCompensation, validateSalesCompensation, type SalesCompensationValues } from './SalesCompensationFields';
 import { UserModuleAccess } from './UserModuleAccess';
-import { notifyPermissionsChanged, effectiveModuleAccess, isPermissionModule, permissionLabel, permissionOverridesMap } from '../../lib/permissionCatalog';
+import { notifyPermissionsChanged, combineRolePageGrants, effectiveModuleAccess, isPermissionModule, permissionLabel, permissionOverridesMap } from '../../lib/permissionCatalog';
 import {
   UserNotifications,
   UserPickerEligibility,
+  AdditionalUserRoles,
   UserDataCard,
   notificationDefaults,
 } from './UserSetup';
@@ -118,24 +119,20 @@ interface ModuleOverride {
   override_type: 'grant' | 'revoke';
 }
 
-interface RoleModuleAccess {
-  module_id: string;
-  has_access: boolean;
-}
-
 interface EditUserFormProps {
   user: Profile;
   section: UserSection;
   onSectionChange: (section: UserSection) => void;
   overview: ReactNode;
   accountActions: ReactNode;
+  initialPageChanges?: [string, boolean][];
   onClose: () => void;
   onSuccess: () => void;
   onNavigate?: (tab: string) => void;
 }
 
-export function EditUserForm({ user, section: activeTab, onSectionChange, overview, accountActions, onClose, onSuccess, onNavigate }: EditUserFormProps) {
-  const [pageChanges, setPageChanges] = useState(new Map<string, boolean | null>());
+export function EditUserForm({ user, section: activeTab, onSectionChange, overview, accountActions, initialPageChanges, onClose, onSuccess, onNavigate }: EditUserFormProps) {
+  const [pageChanges, setPageChanges] = useState(() => new Map<string, boolean | null>(initialPageChanges));
   const [dataLoadFailed, setDataLoadFailed] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const contentRef = useRef<HTMLFormElement>(null);
@@ -164,12 +161,14 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
     first_name: (user as any).first_name || '',
     last_name: (user as any).last_name || '',
     birth_date: '',
+    avatar_url: user.avatar_url || '',
     birthday_visible: (user as any).birthday_visible ?? true,
     username: user.username,
     email: user.email,
     customer_contact_phone: (user as any).customer_contact_phone || '',
     role: user.role,
-    role_id: (user as any).role_id || '',
+    role_id: user.role_id || '',
+    additional_role_ids: user.additional_role_ids || [],
     email_leads: user.email_leads,
     is_sales_rep: (user as any).is_sales_rep ?? false,
     is_technician: user.is_technician ?? false,
@@ -290,7 +289,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
       loadDepartments();
       loadModules();
     }
-  }, [formData.role_id]);
+  }, [formData.role_id, formData.additional_role_ids]);
 
   useEffect(() => {
     if (roles.length > 0 && !formData.role_id && formData.role) {
@@ -555,15 +554,11 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
 
       if (formData.role_id || (user as Profile & { role_id?: string }).role_id) {
         const roleId = formData.role_id || (user as Profile & { role_id?: string }).role_id;
-        const { data: roleAccessData, error: roleError } = await supabase
-          .from('role_module_access')
-          .select('module_id, has_access')
-          .eq('role_id', roleId);
+        const { data: roleAccessData, error: roleError } = await (formData.additional_role_ids.length
+          ? supabase.from('role_module_access').select('module_id, has_access, roles!inner(is_active)').in('role_id', [roleId, ...formData.additional_role_ids]).eq('roles.is_active', true)
+          : supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId));
         if (roleError) throw roleError;
-        const accessMap = new Map<string, boolean>();
-        (roleAccessData || []).forEach((item: RoleModuleAccess) => {
-          accessMap.set(item.module_id, item.has_access);
-        });
+        const accessMap = combineRolePageGrants(roleAccessData || []);
         if (request !== moduleRequest.current) return;
         setModRoleAccess(accessMap);
       }
@@ -705,6 +700,15 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
 
       if (currentProfile?.role !== 'admin') throw new Error('Only admins can edit users');
 
+      const photoUrl = formData.avatar_url.trim();
+      if (photoUrl !== (user.avatar_url || '') && photoUrl) {
+        try {
+          if (new URL(photoUrl).protocol !== 'https:') throw new Error();
+        } catch {
+          onSectionChange('profile');
+          throw new Error('Enter an HTTPS link for the profile photo.');
+        }
+      }
       const parsedBirthDate = parseBirthDate(formData.birth_date);
       const birthDateChanged = formData.birth_date !== savedBirthDate.current;
       if ((showEmployeeSetup || (birthDateChanged && (isEmployee || formData.birth_date))) && !parsedBirthDate) {
@@ -734,6 +738,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
       const updateData = {
         ...notifications,
         full_name: formData.full_name,
+        ...(photoUrl !== (user.avatar_url || '') ? { avatar_url: photoUrl || null } : {}),
         customer_contact_phone: formData.customer_contact_phone.trim() || null,
         first_name: formData.first_name || null,
         last_name: formData.last_name || null,
@@ -741,6 +746,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
         username: formData.username,
         role: formData.role,
         role_id: formData.role_id || null,
+        additional_role_ids: formData.additional_role_ids,
         email_leads: formData.email_leads,
         is_sales_rep: formData.is_sales_rep,
         is_technician: formData.is_technician,
@@ -780,22 +786,6 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
       if (updateError) throw new Error(`Database error: ${updateError.message} (${updateError.code})`);
       if (!updatedProfile) throw new Error('Update succeeded but no data returned.');
       saved.push('profile and action permissions');
-      for (const value of [null, false, true]) {
-        const keys = [...pageChanges].filter(([, change]) => change === value).map(([key]) => key);
-        if (!keys.length) continue;
-        const { error: pageError } = await supabase.rpc('set_user_page_permissions', {
-          p_user_id: user.id, p_module_keys: keys, p_has_access: value,
-        });
-        if (pageError) throw new Error(`Page permissions could not be saved: ${pageError.message}`);
-        saved.push(value === null ? 'page defaults' : value ? 'page allows' : 'page denies');
-        setPageChanges(previous => {
-          const remaining = new Map(previous);
-          for (const key of keys) remaining.delete(key);
-          return remaining;
-        });
-        notifyPermissionsChanged();
-        void loadModules();
-      }
       if (birthDateChanged) {
         const { error: birthDateError } = await supabase.rpc('set_employee_birth_date', { p_user_id: user.id, p_birth_date: parsedBirthDate });
         if (birthDateError) throw new Error(`Birthday could not be saved: ${birthDateError.message}`);
@@ -937,11 +927,28 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
         if (saveError) throw saveError;
       }
 
+      for (const value of [null, false, true]) {
+        const keys = [...pageChanges].filter(([, change]) => change === value).map(([key]) => key);
+        if (!keys.length) continue;
+        const { error: pageError } = await supabase.rpc('set_user_page_permissions', {
+          p_user_id: user.id, p_module_keys: keys, p_has_access: value,
+        });
+        if (pageError) throw new Error(`Page permissions could not be saved: ${pageError.message}`);
+        saved.push(value === null ? 'page defaults' : value ? 'page allows' : 'page denies');
+        setPageChanges(previous => {
+          const remaining = new Map(previous);
+          for (const key of keys) remaining.delete(key);
+          return remaining;
+        });
+        void loadModules();
+      }
+      notifyPermissionsChanged();
       onSuccess();
       onClose();
     } catch (err: any) {
       console.error('Error during update:', err);
       const detail = err.message || 'Failed to update user';
+      if (saved.includes('profile and action permissions')) notifyPermissionsChanged();
       setError(saved.length
         ? `Saved ${saved.join(', ')}. The remaining setup did not finish. ${detail}`
         : `Changes were not saved. ${detail}`);
@@ -961,22 +968,22 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
   }, [dataLoading, draft]);
 
   function hasUnsavedChanges() {
-    return baseline.current !== undefined && baseline.current !== draft;
+    return !!initialPageChanges?.length || (baseline.current !== undefined && baseline.current !== draft);
   }
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (baseline.current === undefined || baseline.current === draft) return;
+      if (!initialPageChanges?.length && (baseline.current === undefined || baseline.current === draft)) return;
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', beforeUnload);
     return () => window.removeEventListener('beforeunload', beforeUnload);
-  }, [draft]);
+  }, [draft, initialPageChanges]);
 
   async function leaveWorkspace() {
     if (loading) return;
-    if (hasUnsavedChanges() && !(await requestConfirmation('Discard unsaved changes to this user?'))) return;
+    if (hasUnsavedChanges() && !(await requestConfirmation('Discard unsaved changes to this user?', { title: 'Discard user changes?', confirmLabel: 'Discard changes' }))) return;
     onClose();
     return true;
   }
@@ -1053,7 +1060,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
           onSubmit={handleSubmit}
           className="w-full"
         >
-          <div className="p-4 sm:p-6 space-y-5">
+          <fieldset disabled={loading || dataLoading} className="min-w-0 p-4 sm:p-6 space-y-5">
             {activeTab === 'notifications' && (
               <UserNotifications
                 value={{
@@ -1085,7 +1092,9 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                 classification={isEmployee ? 'employee' : showNonEmployeeConfirm ? 'non_employee' : classification}
                 employee={employeeForm}
                 offices={offices.filter((o) => selectedOffices.includes(o.id)).map((o) => o.office_name)}
-                roleName={roles.find((r) => r.id === formData.role_id)?.display_name}
+                roleName={[formData.role_id, ...formData.additional_role_ids]
+                  .map(id => roles.find(role => role.id === id)?.display_name)
+                  .filter(Boolean).join(', ')}
                 paySchedule={paySchedules.find((p) => p.id === employeeForm.pay_schedule_id)?.name}
                 access={departments.map((d) => ({
                   name: d.display_name,
@@ -1102,6 +1111,15 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
             {/* ===== USER DETAILS TAB ===== */}
             {activeTab === 'profile' && (
               <div className="space-y-5">
+                <div className="space-y-2">
+                  <label htmlFor="managed-user-photo" className="block text-sm font-medium">Profile photo link</label>
+                  <input id="managed-user-photo" type="url" inputMode="url" autoComplete="off"
+                    value={formData.avatar_url} onChange={event => setFormData(previous => ({ ...previous, avatar_url: event.target.value }))}
+                    className={inputClass} placeholder="https://" />
+                  {formData.avatar_url && <button type="button" className="min-h-11 text-sm underline"
+                    onClick={() => setFormData(previous => ({ ...previous, avatar_url: '' }))}>Remove profile photo</button>}
+                </div>
+
                 <div>
                   <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Identity</h3>
                   <div className="space-y-4">
@@ -1225,14 +1243,16 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
             {activeTab === 'access' && (
               <div className="space-y-5">
                 <div>
-                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Role</h3>
+                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Roles</h3>
                   <select
-                    value={formData.role_id}
+                    aria-label="Primary role"
+                  value={formData.role_id}
                     onChange={(e) => {
                       const selectedRole = roles.find((r) => r.id === e.target.value);
                       setFormData({
                         ...formData,
                         role_id: e.target.value,
+                        additional_role_ids: formData.additional_role_ids.filter(id => id !== e.target.value),
                         role: (selectedRole?.role_key as any) || 'sales',
                       });
                     }}
@@ -1246,6 +1266,9 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                       </option>
                     ))}
                   </select>
+                  <AdditionalUserRoles roles={roles} primaryRoleId={formData.role_id} value={formData.additional_role_ids}
+                    onChange={additional_role_ids => setFormData(previous => ({ ...previous, additional_role_ids }))} />
+
                   {formData.role_id && roles.length > 0 && (
                     <p className="text-xs text-muted mt-1">
                       {roles.find((r) => r.id === formData.role_id)?.description}
@@ -1258,7 +1281,8 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
               </div>
             )}
             {activeTab === 'access' && (
-              <UserModuleAccess inline userId={user.id} userName={user.full_name} userRoleId={formData.role_id || null} previewRole={formData.role} roleName={roles.find(role => role.id === formData.role_id)?.display_name}
+              <UserModuleAccess inline userId={user.id} userName={user.full_name} userRoleId={formData.role_id || null} additionalRoles={formData.additional_role_ids.map(id => ({ id, name: roles.find(role => role.id === id)?.display_name || 'Unavailable role' }))} previewRole={formData.role} roleName={roles.find(role => role.id === formData.role_id)?.display_name}
+                previewClassification={isEmployee ? 'employee' : classification} signInEnabled={user.is_active}
                 stagedChanges={pageChanges} onStage={(keys, value) => {
                   setPageChanges(previous => {
                     const next = new Map(previous);
@@ -2020,7 +2044,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                 )}
               </div>
             )}
-          </div>
+          </fieldset>
         </form>
 
         {/* Footer buttons */}

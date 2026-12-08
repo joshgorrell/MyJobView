@@ -52,6 +52,34 @@ export function notificationDefaults(profile: Record<string, unknown> = {}) {
     ]),
   ) as Record<keyof typeof notificationLabels, boolean>;
 }
+export function AdditionalUserRoles({ roles, primaryRoleId, value, onChange }: {
+  roles: { id: string; role_key: string; display_name: string }[];
+  primaryRoleId: string;
+  value: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const available = roles.filter(role => role.role_key !== 'admin' && role.id !== primaryRoleId && !value.includes(role.id));
+  return (
+    <div className="space-y-2">
+      {value.length > 0 && <ul aria-label="Additional roles" className="flex flex-wrap gap-2">
+        {value.map(id => {
+          const name = roles.find(role => role.id === id)?.display_name || 'Unavailable role';
+          return <li key={id} className="flex max-w-full items-center gap-2 rounded-lg border border-subtle bg-surface pl-3 text-sm">
+            <span className="min-w-0">{name}</span>
+            <button type="button" aria-label={`Remove ${name}`} className="size-11 shrink-0 rounded-lg text-lg" onClick={() => onChange(value.filter(roleId => roleId !== id))}>×</button>
+          </li>;
+        })}
+      </ul>}
+      {available.length > 0 && <select aria-label="Add role" value="" className="mjv-user-control w-full rounded-lg border border-subtle bg-canvas px-3 text-sm"
+        onChange={event => { if (event.target.value) onChange([...value, event.target.value]); }}>
+        <option value="">Add role</option>
+        {available.map(role => <option key={role.id} value={role.id}>{role.display_name}</option>)}
+      </select>}
+      <p className="text-xs text-muted">Page permissions combine across roles. The primary role continues to set role-specific workflow defaults.</p>
+    </div>
+  );
+}
+
 export function UserPickerEligibility({ value, onChange }: {
   value: { is_technician: boolean; is_sales_rep: boolean };
   onChange: (key: 'is_technician' | 'is_sales_rep', enabled: boolean) => void;
@@ -327,7 +355,7 @@ export function UserDataCard({
                 ['Last name', profile.last_name],
                 ['Email', profile.email],
                 ['Username', profile.username],
-                ['Role', roleName || profile.role],
+                ['Roles', roleName || profile.role],
                 ['Technician', profile.is_technician],
                 ['Office access', offices.length ? offices.join(', ') : 'All offices'],
                 ['Account', profile.is_active === false ? 'Inactive' : 'Active'],

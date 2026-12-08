@@ -13,9 +13,23 @@ const profile={id:'employee',organization_id:'org',role:'sales',role_id:'role',e
 const config={id:'config',effective_from:'2026-01-01',effective_to:null,compensation_type:'hourly',requires_daily_clock:true,requires_time_allocation:true,payroll_time_basis:'daily_clock',expected_weekly_hours:40,standard_start_time:'08:00:00',standard_end_time:'17:00:00',work_days:['monday','tuesday','wednesday','thursday','friday'],overtime_eligible:true,pto_eligible:true,pay_schedule_id:'schedule',reviewed_at:'2026-01-01'};
 const departments=Array.from({length:5},(_,i)=>({id:'dept'+i,display_name:['Pipeline','Production','Dispatch','Finance','Admin'][i],name:'dept'+i,color:'#0088cc',is_active:true}));
 const modules=departments.flatMap(d=>Array.from({length:8},(_,i)=>({id:d.id+'module'+i,department_id:d.id,display_name:d.display_name+' Module '+(i+1),module_key:'module'+i,is_active:true})));
-const records={roles:[{id:'role',role_key:'sales',display_name:'Sales',description:'Sales role'},{id:'adminrole',role_key:'admin',display_name:'Administrator',description:'Admin role'}],company_offices:[{id:'office',office_name:'Topeka'}],departments,role_department_access:departments.map(d=>({department_id:d.id,has_access:true})),department_modules:modules,role_module_access:modules.map(m=>({module_id:m.id,has_access:true})),pay_schedules:[{id:'schedule',name:'Weekly',frequency:'weekly',is_active:true}],profiles:[profile],employees:[{id:'emp',user_id:'employee',hire_date:'2026-01-01',employment_status:'active',termination_date:null,employee_number:'100'}],employee_payroll_configs:[config],user_account_email_status:[{user_id:'employee',welcome_sent_at:'2026-01-01',activated_at:'2026-01-02'}],user_offices:[{user_id:'employee',office_id:'office'}],user_setup_reviews:[{user_id:'employee',reviewed_sections:['profile','access','permissions','notifications','pay','sales']}]};
+const records={roles:[{id:'role',role_key:'sales',display_name:'Sales',description:'Sales role'},{id:'adminrole',role_key:'admin',display_name:'Administrator',description:'Admin role'},{id:'pm',role_key:'project_manager',display_name:'Project Manager'},{id:'tech',role_key:'tech',display_name:'Technician'}],company_offices:[{id:'office',office_name:'Topeka'}],departments,role_department_access:departments.map(d=>({department_id:d.id,has_access:true})),department_modules:modules,role_module_access:modules.flatMap((m,i)=>(
+  [{role_id:'role',module_id:m.id,has_access:true},{role_id:'pm',module_id:m.id,has_access:i%8===0},{role_id:'tech',module_id:m.id,has_access:i%8<=1}]
+)),pay_schedules:[{id:'schedule',name:'Weekly',frequency:'weekly',is_active:true}],profiles:[profile],employees:[{id:'emp',user_id:'employee',hire_date:'2026-01-01',employment_status:'active',termination_date:null,employee_number:'100'}],employee_payroll_configs:[config],user_account_email_status:[{user_id:'employee',welcome_sent_at:'2026-01-01',activated_at:'2026-01-02'}],user_offices:[{user_id:'employee',office_id:'office'}],user_setup_reviews:[{user_id:'employee',reviewed_sections:['profile','access','permissions','notifications','pay','sales']}]};
 if(location.search.includes('unreviewed')){profile.employment_classification='unreviewed';records.employees=[];records.employee_payroll_configs=[];}
-export const supabase={channel(){return {on(){return this},subscribe(){return this}}},removeChannel(){},from(table){let one=false;let operation='select';let input;let columns='*';const filters=[];const result=()=>{let data=records[table]||[];if(table==='profiles'&&filters.some(f=>f[0]==='id'&&f[1]==='admin'))data=[{id:'admin',role:'admin'}];if(operation!=='select')window.calls.push({table,operation,input});if(operation==='update'&&table==='profiles'&&window.fixtureUpdateError)return Promise.resolve({data:null,error:{message:'Fixture update rejected',code:'TEST'}});if(window.fixtureFail===table)return Promise.resolve({data:null,error:{message:'Fixture failure'}});if(operation==='upsert'&&table==='user_setup_reviews')records[table]=[input];return Promise.resolve({data:one?(data[0]||null):data,error:null});};const q=new Proxy({},{get(_,k){if(k==='then')return (done,fail)=>result().then(done,fail);if(k==='single'||k==='maybeSingle')return ()=>{one=true;return result()};if(k==='select')return c=>{columns=c;return q};if(k==='eq')return (k,v)=>{filters.push([k,v]);return q};if(['update','insert','delete','upsert'].includes(k))return v=>{operation=k;input=v;return q};return()=>q}});return q},auth:{getUser:async()=>({data:{user:{id:'admin'}}}),getSession:async()=>({data:{session:{access_token:'fixture'}}})},rpc:async(name,input)=>{window.calls.push({rpc:name,input});return {error:window.fixtureRpcError===name?{message:'Fixture setup rejected'}:null}}};
+export function provision(input) {
+  records.profiles.push({...input,id:'newuser',is_active:true,organization_id:'org',employment_classification:'unreviewed'});
+  return {ok:true,json:async()=>({user:{id:'newuser'}})};
+}
+export const supabase={functions:{async invoke(name,{body}) {
+  window.calls.push({function:name,body});
+  if(window.calls.filter(call=>call.function===name).length===1)return {data:{success:false,error:'Fixture mail transport failure'}};
+  return {data:{success:true}};
+}},channel(){return {on(){return this},subscribe(){return this}}},removeChannel(){},from(table){let one=false;let operation='select';let input;let columns='*';const filters=[];const result=()=>{let data=records[table]||[];if(table==='profiles'){
+  const id=filters.find(f=>f[0]==='id')?.[1];
+  if(id) data=id==='admin'?[{id:'admin',role:'admin'}]:data.filter(row=>row.id===id);
+}if(table==='role_module_access') { const roles=filters.find(f=>f[0]==='role_id')?.[1]; if(roles) data=data.filter(row=>[].concat(roles).includes(row.role_id)); }
+if(operation!=='select')window.calls.push({table,operation,input});if(operation==='update'&&table==='profiles'&&window.fixtureUpdateError)return Promise.resolve({data:null,error:{message:'Fixture update rejected',code:'TEST'}});if(window.fixtureFail===table)return Promise.resolve({data:null,error:{message:'Fixture failure'}});if(operation==='upsert'&&table==='user_setup_reviews')records[table]=[input];return Promise.resolve({data:one?(data[0]||null):data,error:null});};const q=new Proxy({},{get(_,k){if(k==='then')return (done,fail)=>result().then(done,fail);if(k==='single'||k==='maybeSingle')return ()=>{one=true;return result()};if(k==='select')return c=>{columns=c;return q};if(k==='eq'||k==='in')return (k,v)=>{filters.push([k,v]);return q};if(['update','insert','delete','upsert'].includes(k))return v=>{operation=k;input=v;return q};return()=>q}});return q},auth:{getUser:async()=>({data:{user:{id:'admin'}}}),getSession:async()=>({data:{session:{access_token:'fixture'}}})},rpc:async(name,input)=>{window.calls.push({rpc:name,input});return {error:window.fixtureRpcError===name?{message:'Fixture setup rejected'}:null}}};
 export {profile};`;
 const source = `
 import React, { useState } from 'react';
@@ -24,14 +38,16 @@ import { AddUserForm } from './src/components/Admin/AddUserForm';
 import { EditUserForm } from './src/components/Admin/EditUserForm';
 import { UserManagement } from './src/components/Admin/UserManagement';
 import { ToastProvider } from './src/components/Shared/Toast';
-import { profile } from 'fixture';
+import { FeedbackHost } from './src/components/Shared/FeedbackHost';
+import { profile, provision } from 'fixture';
 window.fetch=async(url,options)=>{
-  window.calls.push({create:true,input:JSON.parse(options.body)});
-  return {ok:true,json:async()=>({user:{id:'newuser'}})};
+  const input=JSON.parse(options.body);
+  window.calls.push({create:true,input});
+  return provision(input);
 };
 function App() {
   const [section, setSection] = useState('profile');
-  if (location.search.includes('directory')) return <ToastProvider><UserManagement /></ToastProvider>;
+  if (location.search.includes('directory')) return <ToastProvider><UserManagement /><FeedbackHost /></ToastProvider>;
   if (location.search.includes('edit')) return <EditUserForm user={profile} section={section} onSectionChange={setSection} onClose={()=>{window.formClosed=true}} onSuccess={()=>{window.saved=true}}/>;
   return <AddUserForm onClose={()=>{}} onSuccess={data=>{window.created=data}}/>;
 }
@@ -171,6 +187,51 @@ try {
     await page.evaluate(() => window.calls.some((c) => c.table === 'profiles' && c.input?.notify_on_mention === false)),
   );
   assert.ok(await page.evaluate(() => window.calls.some(c => c.create && c.input.is_technician === true && c.input.is_sales_rep === true)));
+  await page.goto(url + '/?directory');
+  await page.getByRole('button', { name: 'Add User', exact: true }).click();
+  await page.getByPlaceholder('John Doe').fill('New Contractor');
+  await page.getByPlaceholder('john@example.com').fill('contractor@example.com');
+  await page.getByPlaceholder('Minimum 6 characters').fill('NeverPrintThis');
+  await page.getByRole('button', { name: 'Access', exact: true }).click();
+  await page.getByLabel('Primary role', { exact: true }).selectOption('pm');
+  await page.getByLabel('Add role', { exact: true }).selectOption('tech');
+  await page.getByRole('button', { name: /^Pipeline · / }).click();
+  await page.getByText(/Granted by Project Manager, Technician/).first().waitFor();
+  await page.getByLabel('Individual access for Pipeline Module 1', { exact: true }).selectOption('deny');
+  await page.getByRole('button', { name: 'Employment & Pay', exact: true }).click();
+  await page.getByRole('button', { name: /^Non-Employee.*No payroll/ }).click();
+  await page.getByRole('button', { name: 'Review & create', exact: true }).click();
+  await page.evaluate(() => { window.fixtureRpcError = 'set_user_page_permissions'; });
+  await page.getByRole('button', { name: 'Create User', exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: 'User created' });
+  await confirmation.getByText(/The account exists/).waitFor();
+  assert.ok(await page.evaluate(() => window.calls.some(c => c.rpc === 'classify_as_non_employee')));
+  await confirmation.getByRole('button', { name: 'Send welcome email', exact: true }).click();
+  await confirmation.getByText('Fixture mail transport failure').waitFor();
+  await confirmation.getByRole('button', { name: 'Retry welcome email', exact: true }).click();
+  await confirmation.getByText(/provider accepted/).waitFor();
+  await confirmation.getByRole('button', { name: 'Open user', exact: true }).click();
+  await page.getByRole('heading', { name: 'New Contractor', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('managedUser'), 'newuser');
+  assert.equal(new URL(page.url()).searchParams.get('userSection'), 'access');
+  await page.getByRole('button', { name: /^Pipeline · / }).click();
+  assert.equal(await page.getByLabel('Individual access for Pipeline Module 1', { exact: true }).inputValue(), 'deny');
+  await page.evaluate(() => { window.fixtureRpcError = undefined; });
+  await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Search users' }).waitFor();
+  assert.equal(await page.evaluate(() => window.calls.filter(c => c.create).length), 1);
+  assert.ok(await page.evaluate(() => window.calls.some(c => c.create && c.input.role_id === 'pm' && c.input.additional_role_ids.includes('tech'))));
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByLabel('Role', { exact: true }).selectOption('tech');
+  await page.getByRole('button', { name: 'New Contractor', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Test Employee', exact: true }).count(), 0);
+  await page.goto(url + '/?directory&managedUser=employee&userSection=access');
+  await page.getByRole('button', { name: /^Pipeline · / }).click();
+  await page.getByLabel('Individual access for Pipeline Module 1', { exact: true }).selectOption('deny');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Discard user changes?' }).getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Search users' }).waitFor();
+  assert.equal(await page.evaluate(() => window.calls.some(c => c.rpc === 'set_user_page_permissions')), false);
   await page.goto(url + '/?edit');
   await selectEditorSection('Access', 'access');
   await page.getByLabel('Can be assigned as a technician', { exact: true }).check();
