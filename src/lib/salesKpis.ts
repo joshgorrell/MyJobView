@@ -240,7 +240,7 @@ export async function fetchAllRepGoalProgress(orgId: string): Promise<RepGoalPro
     if (proposal.created_by) contributorIds.add(proposal.created_by);
   }
 
-  for (const rep of reps.filter(rep => contributorIds.has(rep.id))) {
+  for (const rep of reps.filter(rep => contributorIds.has(rep.id) || Number(rep.current_annual_quota || 0) > 0 || Number(rep.monthly_sales_target || 0) > 0)) {
     const annualQuota = parseFloat(String(rep.current_annual_quota || 0));
     const legacyMonthly = parseFloat(String(rep.monthly_sales_target || 0)) * 12;
     const effectiveQuota = annualQuota > 0 ? annualQuota : legacyMonthly;
@@ -309,6 +309,7 @@ export async function fetchAllRepGoalProgress(orgId: string): Promise<RepGoalPro
       const { data: monthApprovedProposals, error: monthApprovedProposalsError } = await supabase
         .from('proposals')
         .select('total')
+        .eq('organization_id', orgId)
         .eq('created_by', rep.id)
         .in('status', ['approved', 'approved_pending_action'])
         .gte('created_at', monthStartIso)
