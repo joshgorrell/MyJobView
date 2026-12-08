@@ -333,7 +333,7 @@ export async function fetchTvDashboardData(orgId: string): Promise<TvDashboardDa
   // A failed source must not silently become zero revenue on the TV.
   // Propagate both PostgREST errors and rejected requests to the dashboard's
   // existing DATA ERROR state; its last successful snapshot stays visible.
-  const safe = async <T>(q: Parameters<typeof readAllRows<T>>[0]) => ({ data: await readAllRows(q), error: null });
+  const safe = async <T>(q: Parameters<typeof readAllRows<T>>[0]) => ({ data: await readAllRows<T>(q), error: null });
 
   const companyKpisPromise = fetchSalesKpis({ type: 'company', orgId }, 'this_month')
     .then((data): { data: SalesKpis | null; error: null } => ({ data, error: null }));
