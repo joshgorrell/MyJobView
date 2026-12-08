@@ -430,3 +430,9 @@ html {
     font-size: max(16px, 1em);
   }
 }
+
+/* Keep Product Details controls distinguishable from the surrounding cards. */
+.catalog-product-detail :is(input:not([type='checkbox']):not([type='radio']):not([type='file']), select, textarea):not(:disabled) {
+  background-color: rgb(var(--surface));
+  border-color: rgb(var(--border-strong));
+}

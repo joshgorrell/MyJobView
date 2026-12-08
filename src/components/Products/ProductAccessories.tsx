@@ -4,8 +4,8 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { accessoryPricing } from '../../lib/accessoryPricing';
 const money = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-export default function ProductAccessories({ productId, readOnly = false, summaryOnly = false, parentQuantity = 1, baseMaterial = 0, baseLabor = 0 }: {
-  productId: string; readOnly?: boolean; summaryOnly?: boolean; parentQuantity?: number; baseMaterial?: number; baseLabor?: number;
+export default function ProductAccessories({ productId, readOnly = false, summaryOnly = false, showPricing = true, onSaved, parentQuantity = 1, baseMaterial = 0, baseLabor = 0 }: {
+  productId: string; readOnly?: boolean; summaryOnly?: boolean; showPricing?: boolean; onSaved?: () => void; parentQuantity?: number; baseMaterial?: number; baseLabor?: number;
 }) {
   const { profile } = useAuth();
   const [rows, setRows] = useState<any[]>([]);
@@ -26,8 +26,9 @@ export default function ProductAccessories({ productId, readOnly = false, summar
   }
   useEffect(() => {
     void load();
+    if (summaryOnly) return;
     supabase.from('product_package_items').select('package:product_packages(id,package_name)').eq('product_id', productId).then(({ data }) => setPackages((data || []).map((item: any) => item.package).filter(Boolean)));
-  }, [productId]);
+  }, [productId, summaryOnly]);
   useEffect(() => {
     if (!adding || !canEdit) return;
     let cancelled = false;
@@ -45,14 +46,14 @@ export default function ProductAccessories({ productId, readOnly = false, summar
     let query = patch ? supabase.from('product_accessories').update(patch) : supabase.from('product_accessories').delete();
     const { data, error } = await query.eq('id', id).eq('parent_product_id', productId).eq('organization_id', profile!.organization_id).select('id').single();
     if (error || !data) setError(error?.message || 'This accessory could not be saved.');
-    else { setDrafts(current => { const next = { ...current }; delete next[id]; return next; }); await load(); }
+    else { setDrafts(current => { const next = { ...current }; delete next[id]; return next; }); await load(); onSaved?.(); }
     setSaving(null);
   }
   async function add(id: string) {
     if (!canEdit || saving || rows.some(row => row.accessory_product_id === id)) return;
     setSaving(id); setError('');
     const { error } = await supabase.from('product_accessories').insert({ parent_product_id: productId, accessory_product_id: id, organization_id: profile!.organization_id, quantity: 1, is_default_selected: false, sort_order: rows.length });
-    if (error) setError(error.message); else { setAdding(false); setSearch(''); await load(); }
+    if (error) setError(error.message); else { setAdding(false); setSearch(''); await load(); onSaved?.(); }
     setSaving(null);
   }
   function save(row: any) {
@@ -73,15 +74,33 @@ export default function ProductAccessories({ productId, readOnly = false, summar
   const all = priced.reduce((sum, item) => sum + item.price.total, base);
   const defaults = priced.filter(item => savedOrDraft(item.row).is_default_selected).reduce((sum, item) => sum + item.price.total, base);
   return <section className="space-y-3" aria-label="Accessories and installed totals">
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    {loading ? <p className="text-sm text-gray-500">Loading accessories…</p> : <>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg bg-blue-50 p-3 text-sm">
-        <div>Item + labor<strong className="block">{money(base)}</strong></div>
-        <div>With default accessories<strong className="block">{money(defaults)}</strong></div>
-        <div>With all accessories<strong className="block">{money(all)}</strong></div>
+    {showPricing && (
+      <div className="rounded-lg border border-subtle bg-surface px-3 py-2 text-primary" aria-label="Pricing summary">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <h3 className="text-sm font-semibold">Pricing summary</h3>
+          <p className="text-xs text-muted">Qty {parentQuantity} · Before tax and proposal adjustments</p>
+        </div>
+        <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-xs sm:grid-cols-4">
+          <div className="min-w-0"><dt className="text-muted">Material</dt><dd className="font-medium tabular-nums">{money(baseMaterial)}</dd></div>
+          <div className="min-w-0"><dt className="text-muted">Labor</dt><dd className="font-medium tabular-nums">{money(baseLabor)}</dd></div>
+          <div className="col-span-2 flex flex-wrap items-baseline justify-between gap-x-2 rounded-md bg-elevated px-2 py-0.5 sm:block">
+            <dt className="font-medium">Total installed price</dt><dd className="text-base font-semibold tabular-nums">{money(base)}</dd>
+          </div>
+        </dl>
+        {priced.length > 0 && !loading && !error && (
+          <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 border-t border-subtle pt-1 text-xs">
+            {priced.some(({ row }) => savedOrDraft(row).is_default_selected) && (
+              <div className="flex gap-2"><dt className="text-muted">With default accessories</dt><dd className="font-medium tabular-nums">{money(defaults)}</dd></div>
+            )}
+            <div className="flex gap-2"><dt className="text-muted">With all accessories</dt><dd className="font-medium tabular-nums">{money(all)}</dd></div>
+          </dl>
+        )}
+        {error && summaryOnly && <p role="status" className="mt-1 text-xs text-muted">Accessory totals unavailable.</p>}
       </div>
-      <p className="text-xs text-gray-500">For {parentQuantity} parent item{parentQuantity === 1 ? '' : 's'}. Includes accessory labor; excludes tax and proposal modifiers.</p>
-      {!summaryOnly && <>
+    )}
+    {!summaryOnly && <>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {loading ? <p className="text-xs text-gray-500">Loading accessories…</p> : <>
         <div className="flex justify-between gap-2"><h3 className="font-semibold">Accessories</h3>{canEdit && <button type="button" onClick={() => setAdding(!adding)} className="text-sm text-blue-700">Add accessory</button>}</div>
         {adding && canEdit && <div className="border rounded-lg p-3 space-y-2"><input aria-label="Search accessories" placeholder="Search accessories" value={search} onChange={e => setSearch(e.target.value)} className="w-full border rounded p-2 text-sm" />{products.filter(product => !rows.some(row => row.accessory_product_id === product.id)).map(product => <button type="button" key={product.id} disabled={!!saving} onClick={() => void add(product.id)} className="block text-left text-sm text-blue-700 p-2">{product.name || product.manufacturer_model_number} · {money(Number(product.our_price || 0))}</button>)}</div>}
         {packages.length > 0 && <p className="text-xs text-gray-600">Used in packages: {packages.map(item => item.package_name).join(', ')}</p>}

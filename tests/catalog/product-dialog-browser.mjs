@@ -20,8 +20,9 @@ try {
 // Catalog modal: long content remains readable at phone, tablet and desktop widths.
 const productContext=await browser.newContext();
 const productDescription='(2025) 85" QLED 4K TV Supreme UHD Dimming Quantum HDR+\n'+ 'A complete product description with installation details. '.repeat(30)+'DESCRIPTION END';
+let shortProduct = false;
 await productContext.route('https://security-test.supabase.co/**',async route=>{
- if(route.request().url().includes('/rest/v1/products'))return route.fulfill({json:{id:'product-fixture',name:'QN85Q8F',manufacturer_model_number:'QN85Q8F',manufacturers:{name:'Samsung'},catalog_category:{name:"TV's"},default_vendor:{vendor_name:'Pioneer Music with a longer vendor name'},description:productDescription,inventory_type:'Non-Inventory',cost:1235.28,our_price:1999.81,default_labor_hours:2,labor_phases:{name:'Trim',default_price:135},created_at:'2026-10-01',updated_at:'2026-10-01'}});
+ if(route.request().url().includes('/rest/v1/products'))return route.fulfill({json:{id:'product-fixture',name:'QN85Q8F',manufacturer_model_number:'QN85Q8F',manufacturers:{name:'Samsung'},catalog_category:{name:"TV's"},default_vendor:{vendor_name:'Pioneer Music with a longer vendor name'},description:shortProduct ? 'Ceiling speaker with a paintable grille.' : productDescription,inventory_type:'Non-Inventory',cost:1235.28,our_price:1999.81,default_labor_hours:2,labor_phases:{name:'Trim',default_price:135},created_at:'2026-10-01',updated_at:'2026-10-01'}});
  return route.fulfill({json:[]});
 });
 const productPage=await productContext.newPage();
@@ -37,6 +38,11 @@ for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],
  await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?product');
  await productPage.getByRole('heading',{name:'QN85Q8F',exact:true}).waitFor();
  const dialog=productPage.getByRole('dialog',{name:'QN85Q8F'});
+ const pricing = dialog.getByLabel('Pricing summary', { exact: true });
+ assert.ok((await pricing.innerText()).includes('$2,269.81'), 'Installed price includes two labor hours at $135');
+ const pricesBox = await pricing.boundingBox();
+ assert.ok(pricesBox && pricesBox.y + pricesBox.height <= height, `Installed pricing stays visible at ${width}px`);
+ assert.ok(await pricing.evaluate(el => el.scrollWidth <= el.clientWidth), `Pricing summary fits at ${width}px`);
  const geometry=async()=>Promise.all([dialog.boundingBox(),dialog.getByRole('heading',{name:'QN85Q8F',exact:true}).boundingBox(),dialog.getByRole('button',{name:'Overview',exact:true}).locator('..').boundingBox(),dialog.getByRole('button',{name:'Close',exact:true}).boundingBox(),dialog.locator('[data-product-tab-content]').boundingBox()]);
  const initial=await geometry();
  overviewByWidth.set(width, await overviewGeometry(dialog));
@@ -50,7 +56,7 @@ for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],
  assert.equal(await description.evaluate(el=>getComputedStyle(el).webkitLineClamp),'none','Overview displays the full-width, unclamped description');
  assert.ok((await description.innerText()).endsWith('DESCRIPTION END'),'Overview retains the entire description');
  assert.ok(await productPage.getByRole('heading',{name:'Product information'}).isVisible(),'Product identity is displayed beside the photo');
- assert.ok(await productPage.getByRole('heading',{name:'Pricing'}).isVisible(),'Pricing card is visible');
+ assert.ok(await productPage.getByRole('heading',{name:'Pricing',exact:true}).isVisible(),'Pricing card is visible');
  await productPage.getByRole('button',{name:'Details',exact:true}).click();
  await productPage.getByRole('heading',{name:'Sales description',exact:true}).waitFor();
  assert.equal(await description.evaluate(el=>getComputedStyle(el).webkitLineClamp),'none','Details exposes the full description');
@@ -60,6 +66,14 @@ for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],
  const rect=await close.boundingBox();assert.ok(rect.y+rect.height<=height,'Close stays inside visible viewport');
  await close.click();assert.equal(await productPage.title(),'Product closed');
 }
+
+shortProduct = true;
+await productPage.setViewportSize({width: 1366, height: 768});
+await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?product');
+await productPage.getByText('Ceiling speaker with a paintable grille.').waitFor();
+assert.ok(await productPage.locator('[data-product-tab-content]').evaluate(el => el.scrollHeight <= el.clientHeight + 1),
+  'Typical desktop Overview fits without a nested scrollbar');
+shortProduct = false;
 
 for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],[1024,768],[1366,768],[1920,1080]]) {
  await productPage.setViewportSize({width,height});
