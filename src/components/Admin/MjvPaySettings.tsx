@@ -173,8 +173,8 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
         </div>
       )}
       {(busy || message) && <p role="status" className="text-sm text-gray-600">{busy ? 'Checking MJV Pay…' : message}</p>}
-      {organizationId && state?.connected && <MjvPayHealth key={organizationId} organizationId={organizationId} />}
-      {organizationId && state?.connected && <MjvPayPricing key={organizationId} organizationId={organizationId} />}
+      {organizationId && state?.connected && <MjvPayHealth key={'health-' + organizationId} organizationId={organizationId} />}
+      {organizationId && state?.connected && <MjvPayPricing key={'pricing-' + organizationId} organizationId={organizationId} />}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </section>
   );
