@@ -1,3 +1,5 @@
+import { useDuplicateContactReview } from '../../hooks/useDuplicateContactReview';
+import { DuplicateContactDetails, DuplicateContactWarning } from '../Contacts/DuplicateContactReview';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { X, AlertCircle, Clock, Users, Check, Calendar, ChevronDown, ChevronUp, Zap } from 'lucide-react';
@@ -26,7 +28,7 @@ export function ConvertLeadToProspectModal({ lead, onClose, onSuccess }: Convert
   const [showNewCompetitor, setShowNewCompetitor] = useState(false);
   const [electricianName, setElectricianName] = useState('');
   const [electricianNotes, setElectricianNotes] = useState('');
-  const [duplicateContact, setDuplicateContact] = useState<any>(null);
+  const review = useDuplicateContactReview({ contact_name: lead.contact_name, company_name: lead.company_name, email: lead.email, phone: lead.phone }, true, '', true);
   const [confirmed, setConfirmed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -39,7 +41,6 @@ export function ConvertLeadToProspectModal({ lead, onClose, onSuccess }: Convert
 
   useEffect(() => {
     loadCompetitors();
-    checkForDuplicates();
   }, []);
 
   async function loadCompetitors() {
@@ -53,25 +54,6 @@ export function ConvertLeadToProspectModal({ lead, onClose, onSuccess }: Convert
       if (data) setCompetitors(data);
     } catch (error) {
       console.error('Error loading competitors:', error);
-    }
-  }
-
-  async function checkForDuplicates() {
-    if (!lead.email && !lead.phone) return;
-
-    try {
-      const { data } = await supabase
-        .from('contacts')
-        .select('*')
-        .or(`email.ilike.${lead.email},phone.eq.${lead.phone}`)
-        .limit(1)
-        .maybeSingle();
-
-      if (data) {
-        setDuplicateContact(data);
-      }
-    } catch (error) {
-      console.error('Error checking duplicates:', error);
     }
   }
 
@@ -165,14 +147,19 @@ export function ConvertLeadToProspectModal({ lead, onClose, onSuccess }: Convert
         <div className="sticky top-0 bg-white border-b px-6 py-4 flex justify-between items-center z-10">
           <div className="flex items-center gap-2">
             <Clock className="w-6 h-6 text-blue-600" />
-            <h2 className="text-xl font-semibold">Downgrade Lead to Prospect</h2>
+            <h2 className="text-xl font-semibold">{review.selected ? "Review existing record" : "Downgrade Lead to Prospect"}</h2>
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
+          <button onClick={review.selected ? review.close : onClose} className="text-gray-400 hover:text-gray-600">
             <X className="w-6 h-6" />
           </button>
         </div>
 
-        <div className="p-6 space-y-6">
+        <div role={review.selected ? "dialog" : undefined} aria-label="Review existing record" onKeyDown={event => {
+          if (review.selected && event.key === 'Escape') { event.stopPropagation(); review.close(); }
+        }}>
+          <DuplicateContactDetails review={review} />
+        </div>
+        <div hidden={Boolean(review.selected)} className="p-6 space-y-6">
           {/* Explanation Callout */}
           <div className="bg-blue-50 border-l-4 border-blue-500 rounded-lg p-4">
             <h3 className="font-semibold text-blue-900 mb-2 flex items-center gap-2">
@@ -203,23 +190,7 @@ export function ConvertLeadToProspectModal({ lead, onClose, onSuccess }: Convert
             </div>
           </div>
 
-          {/* Duplicate Warning */}
-          {duplicateContact && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
-                <div>
-                  <h3 className="font-medium text-amber-900 mb-1">Duplicate Contact Detected</h3>
-                  <p className="text-sm text-amber-800">
-                    A contact with matching email or phone already exists: <span className="font-medium">{duplicateContact.full_name}</span>
-                  </p>
-                  <p className="text-sm text-amber-800 mt-1">
-                    The lead data will be merged into this existing contact record.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
+          <DuplicateContactWarning review={review} disabled={loading} continueLabel="Continue with conversion" />
 
           {/* Competitor Selection */}
           <div>

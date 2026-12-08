@@ -150,14 +150,15 @@ Deno.serve(async (req: Request) => {
     } catch (_) {}
 
     return new Response(
-      JSON.stringify({ success: true, leadId: newLead.id, contactId }),
+      JSON.stringify({ success: true, leadId: newLead.id }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
 
   } catch (error: any) {
+    console.error("Kiosk submission failed:", error);
     console.error("Kiosk submission error:", error);
     return new Response(
-      JSON.stringify({ error: error.message || "Submission failed" }),
+      JSON.stringify({ error: "Submission failed" }),
       { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

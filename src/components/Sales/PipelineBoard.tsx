@@ -99,29 +99,15 @@ export function PipelineBoard({ tabList, onNavigate, onOpenRecord, canViewLeads 
         </div>
       )}
       {showContactForm && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-full sm:max-w-4xl max-h-[90vh] overflow-y-auto">
-            <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between z-10">
-              <h2 className="text-xl font-bold text-gray-900">New Prospect</h2>
-              <button
-                onClick={() => setShowContactForm(false)}
-                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
-            </div>
-            <div className="p-6">
-              <ContactForm
-                initialSalesStatus="prospect"
-                onClose={() => setShowContactForm(false)}
-                onSuccess={() => {
-                  setShowContactForm(false);
-                  refreshProspects();
-                }}
-              />
-            </div>
-          </div>
-        </div>
+        <ContactForm
+          initialSalesStatus="prospect"
+          onUseExisting={handleContactClick}
+          onClose={() => setShowContactForm(false)}
+          onSuccess={() => {
+            setShowContactForm(false);
+            refreshProspects();
+          }}
+        />
       )}
     </div>
   );

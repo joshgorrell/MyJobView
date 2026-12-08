@@ -768,7 +768,7 @@ export default function ApprovalActionModal({ proposal, contact, onClose, onComp
                                 Cannot accept PO - missing required fields: {poValidation.missingFields.join(', ')}
                               </p>
                               <a
-                                href={`#contact/${contact.id}`}
+                                href={`?tab=contacts&contactId=${encodeURIComponent(contact.id)}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onClose();
