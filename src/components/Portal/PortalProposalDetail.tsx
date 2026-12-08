@@ -187,8 +187,6 @@ interface PortalInvoice {
   due_date: string | null;
   status: string;
   subtotal: number;
-  customer_notes?: string | null;
-  acceptance_methods?: string[] | null;
   tax: number;
   total: number;
   amount_paid: number;
@@ -540,8 +538,12 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
     loadProposalDetails(); // Reload to show updated status
   }
 
+  function isApprovalDeposit(invoice: PortalInvoice) {
+    return invoice.id === proposal?.deposit_invoice_id || invoice.invoice_type === 'deposit';
+  }
+
   async function handleInvoicePayment(invoice: PortalInvoice) {
-    if (previewMode) return;
+    if (previewMode || (proposal && isApprovalDeposit(invoice) && isProposalExpired(proposal))) return;
     if (!invoice.qbo_invoice_id) {
       setPaymentUnavailableInvoice(invoice);
       return;
@@ -1455,7 +1457,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                         </div>
 
                         <div className="flex gap-2">
-                          {!isPaid && (
+                          {!isPaid && !(expired && isApprovalDeposit(inv)) && (
                             <button
                               data-engagement-action="payment_clicked"
                               onClick={() => handleInvoicePayment(inv)}

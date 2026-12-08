@@ -51,6 +51,7 @@ try {
  await page.goto('http://127.0.0.1:'+server.address().port+'?expired');await page.getByRole('button',{name:'Request Reactivation',exact:true}).waitFor();assert.ok(await page.getByRole('button',{name:'Request Reactivation',exact:true}).isDisabled());await page.getByText('Expired on October 7, 2020').waitFor();
  assert.equal(await page.getByRole('button',{name:'Approve Proposal',exact:true}).count(),0);
  await page.getByRole('link',{name:'Call my Rep'}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Pay Now',exact:true}).count(),0);
  assert.deepEqual(await page.evaluate(()=>window.writes),[]);assert.deepEqual(errors,[]);console.log('Expired preview: reactivation blocked; no browser errors');
  await page.goto('http://127.0.0.1:'+server.address().port+'?live&status=portal');
  await page.bringToFront();
