@@ -11,6 +11,7 @@ interface RecentSale {
 }
 
 export interface SalesTvSnapshot {
+  officeName?: string;
   dealerName: string;
   dealerLogo: string;
   data: Pick<TvDashboardData, 'monthlyRevenue' | 'ytdTotal' | 'pipelineValue' | 'proposalsOut' | 'salesOrderCount'>;

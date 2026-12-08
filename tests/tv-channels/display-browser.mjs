@@ -46,9 +46,10 @@ try {
       return route.fulfill({ json: status, headers });
     }
     if (breakSnapshot) return route.fulfill({ status: 503, json: {}, headers });
-    const expected = status.channel === 'production' ? 'tv_production_snapshot' : 'tv-sales-snapshot';
+    const expected = status.channel === 'production' ? 'tv_production_snapshot' : status.officeId ? 'tv_office_sales_snapshot' : 'tv-sales-snapshot';
     assert.ok(url.pathname.endsWith(expected), url.pathname);
-    return route.fulfill({ json: status.channel === 'production' ? production : sales, headers });
+    const snapshot = status.channel === 'production' ? production : sales;
+    return route.fulfill({ json: status.officeId ? { ...snapshot, officeName: 'Topeka' } : snapshot, headers });
   });
 
   await page.clock.install({ time: new Date('2026-12-08T17:00:00Z') });
@@ -88,6 +89,12 @@ try {
   breakSnapshot = false;
   await page.clock.fastForward(5000);
   await page.getByRole('alert').waitFor({ state: 'hidden' });
+
+  await page.getByText('LIVE', { exact: false }).waitFor();
+  status = { ...status, officeId: 'office-a' };
+  await page.clock.fastForward(5000);
+  await page.getByRole('heading', { name: 'Sales Scoreboard · Topeka' }).waitFor();
+  await page.getByText('Office Bookings · MTD', { exact: true }).waitFor();
 
   status = { state: 'invalid' };
   const requestsBeforeRevocation = statusRequests;

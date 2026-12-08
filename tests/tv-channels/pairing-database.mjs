@@ -5,7 +5,11 @@ import { PGlite } from '@electric-sql/pglite';
 const migration = await readFile(new URL('../../supabase/migrations/20261208170000_tv_display_pairing.sql', import.meta.url), 'utf8');
 const productionMigration = await readFile(new URL('../../supabase/migrations/20261208171000_tv_production_snapshot.sql', import.meta.url), 'utf8');
 const salesScopeMigration = await readFile(new URL('../../supabase/migrations/20261208171500_tv_sales_snapshot_scope.sql', import.meta.url), 'utf8');
+const officeMigration = await readFile(new URL('../../supabase/migrations/20261208190000_tv_display_offices.sql', import.meta.url), 'utf8');
 const db = new PGlite();
+const officeA = '00000000-0000-0000-0000-000000000010';
+const otherOffice = '00000000-0000-0000-0000-000000000011';
+const officeB = '00000000-0000-0000-0000-000000000012';
 const dealerA = '00000000-0000-0000-0000-000000000001';
 const dealerB = '00000000-0000-0000-0000-000000000002';
 const adminA = '00000000-0000-0000-0000-000000000003';
@@ -66,6 +70,30 @@ try {
   await db.exec(migration);
   await db.exec(productionMigration);
   await db.exec(salesScopeMigration);
+  await db.exec(`
+    create table company_offices(id uuid primary key, organization_id uuid, office_name text);
+    alter table work_orders add column office_id uuid, add column project_id uuid;
+    alter table daily_clock_entries add column office_id uuid;
+    alter table projects add column office_id uuid;
+    alter table service_requests add column project_id uuid;
+    alter table punchlist_tasks add column work_order_id uuid;
+    alter table profiles add column full_name text;
+    create table proposals(id uuid primary key default gen_random_uuid(), organization_id uuid, office_id uuid, status text, total numeric);
+    create table sales_orders(id uuid primary key default gen_random_uuid(), organization_id uuid, project_id uuid, proposal_id uuid,
+      sales_rep_id uuid, created_by uuid, created_by_name text, status text, contract_total numeric, booked_at timestamptz default now());
+    insert into company_offices values ('${officeA}', '${dealerA}', 'Topeka'),
+      ('${otherOffice}', '${dealerA}', 'Manhattan'), ('${officeB}', '${dealerB}', 'Other dealer office');
+    update work_orders set office_id = '${officeA}' where work_order_number = 'WO-1';
+    update work_orders set office_id = '${otherOffice}' where work_order_number = 'WO-2';
+    update daily_clock_entries set office_id = '${officeA}';
+    update service_requests set work_order_id = (select id from work_orders where work_order_number = 'WO-1')
+      where customer_name = 'Customer A';
+    insert into proposals(organization_id, office_id, status, total) values
+      ('${dealerA}', '${officeA}', 'sent', 6500), ('${dealerA}', '${otherOffice}', 'sent', 4000);
+    insert into sales_orders(organization_id, proposal_id, sales_rep_id, status, contract_total)
+      select '${dealerA}', id, '${employee}', 'active', total from proposals;
+  `);
+  await db.exec(officeMigration);
 
   const token = 'a'.repeat(64);
   const status = (credential = token) => value('select tv_display_status($1) as value', [credential]);
@@ -142,6 +170,41 @@ try {
   await assert.rejects(snapshot(), /Display unavailable/);
   await role('service_role');
   assert.equal(await salesScope(), dealerA);
+  const scopeDisplay = (channel, office) => db.query(
+    "select tv_manage_display($1, 'configure', 'Lobby', $2, true, $3)", [display.id, channel, office],
+  );
+  const officeSales = () => value("select tv_office_sales_snapshot($1, 'UTC') as value", [token]);
+  await role('anon');
+  await assert.rejects(officeSales(), /Display unavailable/);
+  await role('authenticated', adminA);
+  await assert.rejects(scopeDisplay('production', officeB), /Office unavailable/);
+  await scopeDisplay('production', officeA);
+  const settings = await value('select tv_display_offices() as value');
+  assert.deepEqual(settings.offices.map(office => office.name), ['Manhattan', 'Topeka']);
+  assert.equal(settings.assignments[display.id], officeA);
+  await role('anon');
+  assert.equal((await status()).officeId, officeA);
+  const officeProduction = await snapshot();
+  assert.equal(officeProduction.officeName, 'Topeka');
+  assert.equal(officeProduction.currentCount, 1);
+  assert.equal(officeProduction.previousCount, 0);
+  assert.equal(officeProduction.serviceCount, 1);
+  await role('authenticated', adminA);
+  await scopeDisplay('sales', officeA);
+  await role('anon');
+  const scopedSales = await officeSales();
+  assert.equal(scopedSales.officeName, 'Topeka');
+  assert.equal(scopedSales.data.ytdTotal, 6500);
+  assert.equal(scopedSales.data.pipelineValue, 6500);
+  assert.equal(scopedSales.reps[0].annualQuota, 0);
+  assert.equal(scopedSales.recentSales.length, 1);
+  await role('service_role');
+  assert.equal(await salesScope(), null);
+  await role('authenticated', adminA);
+  await scopeDisplay('sales', null);
+  await role('service_role');
+  assert.equal(await salesScope(), dealerA);
+
   await role('authenticated', adminA);
   await manage(display.id, 'revoke');
   await role('service_role');

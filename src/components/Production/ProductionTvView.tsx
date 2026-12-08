@@ -31,6 +31,7 @@ export interface ServiceRequest extends QueueItem {
 }
 
 export interface ProductionTvSnapshot {
+  officeName?: string | null;
   dealerName: string;
   dealerLogo: string;
   techs: Tech[];
@@ -77,11 +78,12 @@ function formatScheduleWait(minutes: number | null) {
   return `${Math.floor(rounded / 1440)}d ${Math.floor((rounded % 1440) / 60)}h`;
 }
 
-export function ProductionTvView({ data, refreshedAt, failed, realtime = false }: {
+export function ProductionTvView({ data, refreshedAt, failed, realtime = false, dedicated = false }: {
   data: ProductionTvSnapshot | null;
   refreshedAt: Date | null;
   failed: boolean;
   realtime?: boolean;
+  dedicated?: boolean;
 }) {
   const [now, setNow] = useState(new Date());
   useEffect(() => {
@@ -95,11 +97,11 @@ export function ProductionTvView({ data, refreshedAt, failed, realtime = false }
     <div data-type-scale="display" className="fixed inset-0 overflow-hidden bg-slate-950 text-white">
       <div className="mx-auto flex h-full w-full max-w-[3840px] flex-col">
         <TvChannelHeader
-          title="Production"
+          title={data?.officeName ? `Production · ${data.officeName}` : 'Production'}
           dealerName={data?.dealerName || ''}
           dealerLogo={data?.dealerLogo || ''}
           now={now}
-          status={failed || data?.partialFailure || stale ? 'DATA ERROR' : !data ? 'LOADING' : realtime ? 'LIVE' : 'POLLING'}
+          status={failed || data?.partialFailure || stale ? 'DATA ERROR' : !data ? 'LOADING' : (realtime || dedicated) ? 'LIVE' : 'POLLING'}
           refreshAge={refreshedAt ? age(refreshedAt.toISOString()) : '—'}
         />
         {data && (failed || data.partialFailure || stale) && <div role="alert" className="shrink-0 bg-amber-950 px-4 py-2 text-center text-amber-200">Some production data is unavailable or outdated. Retrying automatically.</div>}

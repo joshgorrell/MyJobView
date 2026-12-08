@@ -1,10 +1,10 @@
 # TV Channels pilot
 
-Electronic Life is the first dealer for the TV Channels pilot. The existing MyJobView Bolt deployment and Supabase project host the feature. Both channels use All Offices. Sales and Production sections use different office relationships, so individual offices require a separate data audit before being offered.
+Electronic Life is the first dealer for the TV Channels pilot. The existing MyJobView Bolt deployment and Supabase project host the feature. Choose All Offices or a specific office per display. Office Sales shows attributed bookings and proposals. Company-wide sales imports and goals are available under All Offices. Office Production includes activity tied to that office through work orders, projects, or clock entries.
 
 ## Deploy in order
 
-1. Apply `20261208170000_tv_display_pairing.sql`, `20261208171000_tv_production_snapshot.sql`, and `20261208171500_tv_sales_snapshot_scope.sql` through the existing migration procedure. The pairing migration uses Supabase's existing pgcrypto extension.
+1. Apply `20261208170000_tv_display_pairing.sql`, `20261208171000_tv_production_snapshot.sql`,, `20261208171500_tv_sales_snapshot_scope.sql`, and `20261208190000_tv_display_offices.sql` through the existing migration procedure. The pairing migration uses Supabase's existing pgcrypto extension.
 2. Deploy the Sales snapshot function from the repo root to the existing project.
 
    ```sh
