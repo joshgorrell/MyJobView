@@ -1,3 +1,4 @@
+import AdditionalLaborPhases, { additionalLaborPerUnit, snapshotAdditionalLabor, validAdditionalLaborPhases, type AdditionalLaborPhase } from '../Products/AdditionalLaborPhases';
 import { notify } from '../../lib/feedback';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import { useState, useEffect, useRef } from 'react';
@@ -243,9 +244,12 @@ export default function AddItemToAreasModal({
 
   const filteredPackages = selectedCategory || selectedSubcategory || selectedVendor ? [] : packages.filter(pkg => matchesPackageSearch(pkg, searchQuery));
 
+  const [additionalLabor, setAdditionalLabor] = useState<AdditionalLaborPhase[]>([]);
+
   function handleProductSelect(product: Product) {
     setSelectedPackage(null);
     setSelectedProduct(product);
+    setAdditionalLabor(product.additional_labor_phases || []);
     const basePrice = product.unit_price || (product as any).our_price || 0;
     const phase = product.labor_phase_id
       ? laborPhases.find(p => p.id === product.labor_phase_id)
@@ -412,6 +416,10 @@ export default function AddItemToAreasModal({
     itemSaveLock.current = true;
     setSaving(true);
     try {
+      if (!validAdditionalLaborPhases(additionalLabor, form.labor_phase_id)) {
+        throw new Error('Select distinct labor phases and enter positive hours for each additional phase.');
+      }
+      const phaseLines = snapshotAdditionalLabor(additionalLabor, laborPhases, form.quantity);
       const effPrice = form.is_customer_supplied ? 0 : form.unit_price;
       const effCost = form.is_customer_supplied ? 0 : form.cost;
       const effLaborHrs = form.labor_hours;
@@ -451,6 +459,29 @@ export default function AddItemToAreasModal({
           sort_order: 9999,
         };
         rows.push(mainItem);
+        // Standard labor lines carry the phase and rate through the existing
+        // proposal approval and project workflow.
+        rows.push(...phaseLines.map((phase, index) => ({
+          proposal_id: proposalId,
+          room_id: roomId,
+          description: `${form.description || selectedProduct.name || selectedProduct.sku} — ${phase.name}`,
+          quantity: form.quantity,
+          unit: form.unit,
+          unit_price: 0,
+          cost: 0,
+          line_total: 0,
+          class_id: form.class_id || null,
+          labor_phase_id: phase.phase_id,
+          labor_hours: phase.hours,
+          labor_rate: phase.rate,
+          labor_total: phase.total,
+          item_type: 'labor',
+          is_taxable: form.is_taxable,
+          is_hidden: form.is_hidden,
+          is_custom: true,
+          sort_order: 9999 + index + 1,
+        })));
+
         if (pendingAccessories.length > 0) {
           const accItems = pendingAccessories.map((a, i) => ({
             proposal_id: proposalId,
@@ -500,7 +531,7 @@ export default function AddItemToAreasModal({
 
   // Live financials
   const lineTotal = form.is_customer_supplied ? 0 : form.quantity * form.unit_price;
-  const laborTotalCalc = (form.labor_hours || 0) * form.quantity * (form.labor_rate || 0);
+  const laborTotalCalc = ((form.labor_hours || 0) * (form.labor_rate || 0) + additionalLaborPerUnit(additionalLabor, laborPhases)) * form.quantity;
   const totalRevenue = lineTotal + laborTotalCalc;
   const accessoriesTotal = pendingAccessories.reduce((s, a) => s + a.quantity * a.unit_price, 0);
 
@@ -762,6 +793,12 @@ export default function AddItemToAreasModal({
               )}
 
               {/* Customer Supplied Banner */}
+              {selectedProduct && additionalLabor.length > 0 && (
+                <section className="rounded-lg border border-gray-200 bg-white p-3" aria-label="Additional labor phases">
+                  <h3 className="mb-2 text-sm font-semibold">Additional labor phases</h3>
+                  <AdditionalLaborPhases rows={additionalLabor} phases={laborPhases} primaryPhase={form.labor_phase_id} onChange={setAdditionalLabor} />
+                </section>
+              )}
               {selectedProduct && form.is_customer_supplied && (
                 <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
                   <Package className="w-4 h-4 text-amber-500 flex-shrink-0" />

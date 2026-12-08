@@ -1,3 +1,4 @@
+import AdditionalLaborPhases, { validAdditionalLaborPhases, type AdditionalLaborPhase } from './AdditionalLaborPhases';
 import { ProductOverviewCard, ProductOverviewIdentity, ProductOverviewMetrics, ProductOverviewPhoto, ProductOverviewValue } from './ProductOverviewLayout';
 import { notify } from '../../lib/feedback';
 import ProductAccessories from './ProductAccessories';
@@ -185,6 +186,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
     is_taxable: true,
     default_vendor_id: '',
     labor_phase_id: '',
+    additional_labor_phases: [] as AdditionalLaborPhase[],
     default_labor_hours: 0,
     labor_cost: 0,
 
@@ -543,6 +545,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         is_taxable,
         default_vendor_id,
         labor_phase_id,
+        additional_labor_phases,
         default_labor_hours,
         sales_description,
         purchase_description,
@@ -583,6 +586,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           cable_prefix: data.cable_prefix || '',
           default_vendor_id: data.default_vendor_id || '',
           labor_phase_id: data.labor_phase_id || '',
+          additional_labor_phases: data.additional_labor_phases || [],
           default_labor_hours: data.default_labor_hours || 0,
           labor_cost: 0,
           sales_description: data.sales_description || '',
@@ -631,6 +635,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         is_taxable,
         default_vendor_id,
         labor_phase_id,
+        additional_labor_phases,
         default_labor_hours,
         sales_description,
         purchase_description,
@@ -686,6 +691,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           cable_prefix: data.cable_prefix || '',
           default_vendor_id: data.default_vendor_id || '',
           labor_phase_id: data.labor_phase_id || '',
+          additional_labor_phases: data.additional_labor_phases || [],
           default_labor_hours: data.default_labor_hours || 0,
           labor_cost: 0,
           sales_description: data.sales_description || '',
@@ -932,6 +938,9 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
     if (!formData.manufacturer_model_number) newErrors.model = 'Model number is required';
     if (!formData.sku) newErrors.sku = 'SKU is required';
     if (!formData.category_id) newErrors.category = 'Category is required';
+    if ((!duplicateFromId || copyOptions.labor) && !validAdditionalLaborPhases(formData.additional_labor_phases || [], formData.labor_phase_id)) {
+      newErrors.labor = 'Select distinct phases and enter positive hours for each additional phase.';
+    }
     if (formData.cost < 0) newErrors.cost = 'Cost must be positive';
     if (formData.our_price < 0) newErrors.price = 'Price must be positive';
 
@@ -945,7 +954,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       // Fields are split across tabs: reveal the invalid section before
       // attempting to focus or scroll to its first error.
       const firstError = Object.keys(newErrors)[0];
-      const errorTab = firstError === 'cost' || firstError === 'price' ? 'pricing' : 'overview';
+      const errorTab = firstError === 'cost' || firstError === 'price' || firstError === 'labor' ? 'pricing' : 'overview';
       selectEditorTab(errorTab);
       setTimeout(() => {
         const firstErrorEl = scrollContainerRef.current?.querySelector('[data-error-field]');
@@ -1006,6 +1015,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         cable_prefix: formData.cable_prefix || null,
         default_vendor_id: formData.default_vendor_id || null,
         labor_phase_id: formData.labor_phase_id || null,
+        additional_labor_phases: formData.additional_labor_phases || [],
         default_labor_hours: formData.default_labor_hours,
         sales_description: formData.sales_description || null,
         purchase_description: formData.purchase_description || null,
@@ -1025,7 +1035,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       if(duplicateFromId){
         if(!copyOptions.image)productData.image_url=null;
         if(!copyOptions.descriptions){productData.sales_description=null;productData.purchase_description=null;productData.description=null;}
-        if(!copyOptions.labor){productData.default_labor_hours=0;productData.labor_phase_id=null;}
+        if(!copyOptions.labor){productData.default_labor_hours=0;productData.labor_phase_id=null;productData.additional_labor_phases=[];}
         if(!copyOptions.instructions){productData.default_install_task=null;productData.installation_video_url=null;}
       }
       console.log('=== SAVING PRODUCT ===');
@@ -2070,6 +2080,9 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
             <ProductOverviewValue label="Rate / hour">{laborPhases.find(phase => phase.id === formData.labor_phase_id)?.default_price?.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}</ProductOverviewValue>
             <ProductOverviewValue label="Labor total">{formData.labor_cost.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}</ProductOverviewValue>
+            <AdditionalLaborPhases rows={formData.additional_labor_phases || []} phases={laborPhases} primaryPhase={formData.labor_phase_id}
+              onChange={readOnly ? undefined : rows => setFormData(prev => ({ ...prev, additional_labor_phases: rows }))} />
+            {errors.labor && <p data-error-field="labor" role="alert" className="text-xs text-red-600">{errors.labor}</p>}
           </ProductOverviewCard>
           </ProductOverviewMetrics>
           </div>)}

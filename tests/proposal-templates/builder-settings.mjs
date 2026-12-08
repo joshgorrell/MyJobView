@@ -141,16 +141,20 @@ console.log('Unified search package name, SKU, description and usable component 
 // Exercise actual add-item save handler without a live database.
 const addSource = await readFile('src/components/Proposals/AddItemToAreasModal.tsx', 'utf8');
 const addAst = ts.createSourceFile('add.tsx', addSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-async function addCase(rooms, fail = false) {
+const phaseSource = await readFile('src/components/Products/AdditionalLaborPhases.tsx', 'utf8');
+const phaseAst = ts.createSourceFile('phases.tsx', phaseSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const phaseHandlers = handler('validAdditionalLaborPhases', phaseAst) + handler('snapshotAdditionalLabor', phaseAst);
+async function addCase(rooms, fail = false, additionalLabor = []) {
   const writes = [], messages = []; let saved = false, added = false, sequence = 0;
   const context = vm.createContext({
+    additionalLabor, laborPhases: [{id:'programming', name:'Programming', default_price:125}],
     selectedProduct: {id:'product'}, saving:false, saved:false, itemSaveLock:{current:false}, proposalId:'proposal', selectedRooms:new Set(rooms),
     form:{description:'Speaker',quantity:2,unit:'ea',unit_price:100,cost:50,class_id:'class',labor_hours:1,labor_rate:75,labor_phase_id:'phase',item_type:'material',display_mode:'bundle',is_taxable:true},
     pendingAccessories:[{product:{id:'accessory',unit:'ea'},quantity:3,unit_price:10,cost:5,description:'Mount'}],
     crypto:{randomUUID:()=> 'parent-'+(++sequence)}, supabase:{from(table){return {async insert(rows,options){writes.push({table,rows,options});return {error:fail?{message:'test failure'}:null}}}}},
     setSaving(){},setSaved(value){saved=value},notify(message){messages.push(message)},setTimeout(fn){fn()},onItemsAdded(){added=true},
   });
-  await vm.runInContext(handler('handleSave',addAst)+'; Promise.all([handleSave(), handleSave()])',context);
+  await vm.runInContext(phaseHandlers + handler('handleSave',addAst)+'; Promise.all([handleSave(), handleSave()])',context);
   return {writes,messages,saved,added};
 }
 for (const rooms of [[],['living','patio']]) {
@@ -162,6 +166,23 @@ for (const rooms of [[],['living','patio']]) {
 }
 const failedAdd=await addCase(['living','patio'],true);assert.equal(failedAdd.writes.length,1);assert.equal(failedAdd.saved,false);assert.equal(failedAdd.added,false);assert.match(failedAdd.messages[0],/test failure/);
 console.log('Multi-room item and accessory save uses a single batch, preserves totals and reports failure without success callback.');
+const phased = await addCase(['living', 'patio'], false, [{phase_id:'programming',hours:3}]);
+assert.equal(phased.saved, true);
+assert.equal(phased.writes.length, 1);
+assert.equal(phased.writes[0].rows.length, 6);
+for (const room of ['living', 'patio']) {
+  const phase = phased.writes[0].rows.find(row => row.room_id === room && row.labor_phase_id === 'programming');
+  assert.equal(phase.item_type, 'labor');
+  assert.equal(phase.quantity * phase.labor_hours, 6);
+  assert.equal(phase.labor_rate, 125);
+  assert.equal(phase.labor_total, 750);
+  assert.equal(phase.line_total, 0);
+}
+const invalidPhase = await addCase(['living'], false, [{phase_id:'programming',hours:0}]);
+assert.equal(invalidPhase.writes.length, 0);
+assert.equal(invalidPhase.saved, false);
+assert.match(invalidPhase.messages[0], /positive hours/);
+
 
 const packagePriceSource = await readFile('src/components/Products/packagePricing.ts','utf8');
 const packagePriceAst = ts.createSourceFile('packagePricing.ts',packagePriceSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
