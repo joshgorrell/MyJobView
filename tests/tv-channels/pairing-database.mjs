@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
 const migration = await readFile(new URL('../../supabase/migrations/20261208170000_tv_display_pairing.sql', import.meta.url), 'utf8');
+const productionMigration = await readFile(new URL('../../supabase/migrations/20261208171000_tv_production_snapshot.sql', import.meta.url), 'utf8');
+const salesScopeMigration = await readFile(new URL('../../supabase/migrations/20261208171500_tv_sales_snapshot_scope.sql', import.meta.url), 'utf8');
 const db = new PGlite();
 const dealerA = '00000000-0000-0000-0000-000000000001';
 const dealerB = '00000000-0000-0000-0000-000000000002';
@@ -23,6 +25,7 @@ try {
   await db.exec(`
     create role anon;
     create role authenticated;
+    create role service_role;
     create schema auth;
     create schema extensions;
     create function auth.uid() returns uuid language sql as
@@ -30,18 +33,45 @@ try {
     -- PGlite omits pgcrypto. Substitute a test-only source of random bytes.
     create function extensions.gen_random_bytes(integer) returns bytea language sql volatile as
       $$ select substr(uuid_send(gen_random_uuid()), 1, $1) $$;
-    create table organizations(id uuid primary key);
-    create table profiles(id uuid primary key, organization_id uuid, is_active boolean, contact_id uuid, role text);
-    insert into organizations values ('${dealerA}'), ('${dealerB}');
+    create table organizations(id uuid primary key, name text, logo_url text);
+    create table profiles(id uuid primary key, organization_id uuid, is_active boolean, contact_id uuid, role text, first_name text, last_name text);
+    insert into organizations values ('${dealerA}', 'Dealer A', null), ('${dealerB}', 'Dealer B', null);
     insert into profiles values
-      ('${adminA}', '${dealerA}', true, null, 'admin'),
-      ('${adminB}', '${dealerB}', true, null, 'admin'),
-      ('${employee}', '${dealerA}', true, null, 'manager');
+      ('${adminA}', '${dealerA}', true, null, 'admin', null, null),
+      ('${adminB}', '${dealerB}', true, null, 'admin', null, null),
+      ('${employee}', '${dealerA}', true, null, 'manager', 'Some', 'Employee');
+    create table work_orders(id uuid default gen_random_uuid(), organization_id uuid, work_order_number text,
+      status text, assigned_to_name text, needs_info boolean, start_date date, scheduled_date date, assigned_to uuid, updated_at timestamptz default now());
+    create table daily_clock_entries(id uuid default gen_random_uuid(), organization_id uuid, technician_id uuid, clock_in timestamptz, clock_out timestamptz);
+    create table service_requests(id uuid default gen_random_uuid(), organization_id uuid,
+      created_at timestamptz default now(), updated_at timestamptz default now(), status text, work_order_id uuid,
+      customer_name text, job_description text, request_type text, first_scheduled_at timestamptz);
+    create table punchlist_tasks(id uuid default gen_random_uuid(), organization_id uuid, status text, created_at timestamptz);
+    create table contacts(id uuid, organization_id uuid);
+    create table projects(id uuid, organization_id uuid, contact_id uuid, project_number text, substantial_completion_date date);
+    create table project_tasks(id uuid default gen_random_uuid(), organization_id uuid, project_id uuid,
+      is_test_and_tune boolean, customer_draft_removed_at timestamptz, source text, status text, created_at timestamptz);
+    create table project_punchlist_requests(organization_id uuid, task_id uuid, request_id uuid);
+    insert into daily_clock_entries(organization_id, technician_id, clock_in) values ('${dealerA}', '${employee}', now());
+    insert into work_orders(organization_id, work_order_number, status, start_date, assigned_to) values
+      ('${dealerA}', 'WO-1', 'traveling', current_date, '${employee}'),
+      ('${dealerB}', 'Dealer B work', 'in_progress', current_date, '${employee}'),
+      ('${dealerA}', 'WO-2', 'completed', current_date - 1, null),
+      ('${dealerA}', 'WO-3', 'pending', current_date - 1, null);
+    update work_orders set start_date = current_date - 4, scheduled_date = current_date where work_order_number = 'WO-1';
+    insert into service_requests(organization_id, status, customer_name, job_description, created_at, first_scheduled_at) values
+      ('${dealerA}', 'open', 'Customer A', 'TV keeps losing signal', now() - interval '2 hours', now() - interval '1 hour'),
+      ('${dealerB}', 'open', 'Customer B', 'Dealer B request', now() - interval '9 hours', now() - interval '2 hours');
   `);
   await db.exec(migration);
+  await db.exec(productionMigration);
+  await db.exec(salesScopeMigration);
 
   const token = 'a'.repeat(64);
   const status = (credential = token) => value('select tv_display_status($1) as value', [credential]);
+  const snapshot = (credential = token, day = 'current_date') =>
+    value(`select tv_production_snapshot($1, ${day}) as value`, [credential]);
+  const salesScope = () => value('select tv_sales_snapshot_scope($1) as value', [token]);
   const pair = code => value("select tv_pair_display($1, 'Warehouse', 'production') as value", [code]);
   const list = () => value("select coalesce(json_agg(d), '[]') as value from tv_list_displays() d");
   const manage = (id, action, enabled = true) => db.query(
@@ -56,6 +86,7 @@ try {
   assert.equal(pending.state, 'pairing');
   assert.match(pending.code, /^[0-9]{6}$/);
   assert.deepEqual(await status(), pending);
+  await assert.rejects(snapshot(), /Display unavailable/);
 
   const expired = await status('b'.repeat(64));
   await db.exec('reset role');
@@ -75,7 +106,26 @@ try {
 
   await role('anon');
   assert.deepEqual(await status(), { state: 'paired', channel: 'production', name: 'Warehouse' });
+  const production = await snapshot();
+  assert.equal(production.dealerName, 'Dealer A');
+  assert.equal(production.currentCount, 1);
+  assert.equal(production.today[0].work_order_number, 'WO-1');
+  assert.equal(production.techs[0].status, 'traveling');
+  assert.equal(production.previousCount, 2);
+  assert.equal(production.yesterday[0].work_order_number, 'WO-3');
+  assert.equal(production.incompleteYesterday, 1);
+  assert.equal(production.serviceCount, 1);
+  assert.equal(production.service[0].customer_name, 'Customer A');
+  assert.equal(production.service[0].job_description, 'TV keeps losing signal');
+  assert.equal(Number(production.averageWait), 60);
+  await assert.rejects(salesScope(), /permission denied/);
+  assert.ok(!JSON.stringify(production).includes('Dealer B'));
+  assert.ok(!Object.hasOwn(production, 'organization_id'));
+  await assert.rejects(snapshot(token, 'current_date - 9'), /outside the supported range/);
+  await assert.rejects(snapshot('b'.repeat(64)), /Display unavailable/);
   assert.equal((await status('b'.repeat(64))).state, 'pairing');
+  await role('service_role');
+  assert.equal(await salesScope(), null);
   await role('authenticated', adminB);
   assert.deepEqual(await list(), []);
   await assert.rejects(manage(display.id, 'remove'), /Display unavailable/);
@@ -84,24 +134,42 @@ try {
   await manage(display.id, 'configure', false);
   await role('anon');
   assert.deepEqual(await status(), { state: 'disabled' });
+  await assert.rejects(snapshot(), /Display unavailable/);
   await role('authenticated', adminA);
   await manage(display.id, 'configure');
   await role('anon');
   assert.deepEqual(await status(), { state: 'paired', channel: 'sales', name: 'Lobby' });
+  await assert.rejects(snapshot(), /Display unavailable/);
+  await role('service_role');
+  assert.equal(await salesScope(), dealerA);
   await role('authenticated', adminA);
   await manage(display.id, 'revoke');
+  await role('service_role');
+  assert.equal(await salesScope(), null);
+  await role('authenticated', adminA);
   await assert.rejects(manage(display.id, 'configure'), /Display unavailable/);
   await manage(display.id, 'remove');
   assert.deepEqual(await list(), []);
   await role('anon');
   assert.deepEqual(await status(), { state: 'invalid' });
+  await assert.rejects(snapshot(), /Display unavailable/);
+
+  const inactiveToken = 'b'.repeat(64);
+  const inactive = await status(inactiveToken);
+  await role('authenticated', adminB);
+  assert.equal(await pair(inactive.code), 'paired');
+  await db.exec('reset role');
+  await db.query("update tv_displays set paired_at = now() - interval '366 days' where token_hash = sha256(convert_to($1, 'UTF8'))", [inactiveToken]);
+  await role('anon');
+  assert.deepEqual(await status(inactiveToken), { state: 'invalid' });
+  await assert.rejects(snapshot(inactiveToken), /Display unavailable/);
 
   await role('authenticated', adminA);
   for (let attempt = 0; attempt < 6; attempt++) assert.equal(await pair(pending.code), 'unavailable');
   assert.equal(await pair(pending.code), 'rate_limited');
   await role('authenticated', adminB);
   assert.equal(await pair(pending.code), 'unavailable');
-  console.log('TV pairing, expiration, tenant isolation, heartbeat, management, and rate limit passed');
+  console.log('TV pairing, tenant isolation, management, rate limit, Production snapshot, and Sales scope passed');
 } finally {
   await db.close();
 }

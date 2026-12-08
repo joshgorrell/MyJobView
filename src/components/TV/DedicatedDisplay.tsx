@@ -1,4 +1,12 @@
 import { useEffect, useState } from 'react';
+import { ProductionTvView, type ProductionTvSnapshot } from '../Production/ProductionTvView';
+import { SalesTvView } from '../Sales/SalesTvView';
+import type { SalesTvSnapshot } from '../../../supabase/functions/_shared/tv-sales-snapshot';
+
+type Snapshot = (
+  | { channel: 'production'; data: ProductionTvSnapshot }
+  | { channel: 'sales'; data: SalesTvSnapshot }
+) & { refreshedAt: Date };
 
 type DisplayStatus =
   | { state: 'pairing'; code: string }
@@ -17,11 +25,32 @@ function newToken() {
 export default function DedicatedDisplay() {
   const [status, setStatus] = useState<DisplayStatus | null>(null);
   const [offline, setOffline] = useState(false);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
 
   useEffect(() => {
     let stopped = false;
     let pending = false;
     let token = '';
+    let nextSnapshotAt = 0;
+    let assignedChannel: 'sales' | 'production' | null = null;
+
+    function displayTimeZone() {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      } catch {
+        return 'UTC';
+      }
+    }
+
+    function post(path: string, body: Record<string, string>, signal?: AbortSignal) {
+      return fetch(`${endpoint}${path}`, {
+        method: 'POST',
+        headers: { apikey: publicKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal,
+      });
+    }
+
     async function refresh() {
       if (stopped || pending) return;
       pending = true;
@@ -34,17 +63,31 @@ export default function DedicatedDisplay() {
         }
         const controller = typeof AbortController === 'undefined' ? undefined : new AbortController();
         if (controller) timeout = window.setTimeout(() => controller.abort(), 10000);
-        const response = await fetch(`${endpoint}/rest/v1/rpc/tv_display_status`, {
-          method: 'POST',
-          headers: { apikey: publicKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ p_token: token }),
-          signal: controller?.signal,
-        });
+        const response = await post('/rest/v1/rpc/tv_display_status', { p_token: token }, controller?.signal);
         if (!response.ok) throw new Error('Display status unavailable');
         const next: DisplayStatus = await response.json();
         if (stopped) return;
-        setOffline(false);
         setStatus(next);
+        const channel = next.state === 'paired' ? next.channel : null;
+        if (channel !== assignedChannel) {
+          assignedChannel = channel;
+          setSnapshot(null);
+          nextSnapshotAt = 0;
+        }
+        if (channel && Date.now() >= nextSnapshotAt) {
+          const now = new Date();
+          const day = `${now.getFullYear()}-${('0' + (now.getMonth() + 1)).slice(-2)}-${('0' + now.getDate()).slice(-2)}`;
+          const result = channel === 'production'
+            ? await post('/rest/v1/rpc/tv_production_snapshot', { p_token: token, p_day: day }, controller?.signal)
+            : await post('/functions/v1/tv-sales-snapshot', { p_token: token, timeZone: displayTimeZone() }, controller?.signal);
+          if ((result.status === 401 || result.status === 403) && !stopped) setSnapshot(null);
+          if (!result.ok) throw new Error('Dashboard data unavailable');
+          const data = await result.json();
+          if (stopped) return;
+          setSnapshot({ channel, data, refreshedAt: new Date() });
+          nextSnapshotAt = Date.now() + 30000;
+        }
+        setOffline(false);
         if (next.state === 'invalid') {
           token = newToken();
           try { localStorage.setItem(STORAGE_KEY, token); } catch { /* keep the credential in memory */ }
@@ -66,6 +109,16 @@ export default function DedicatedDisplay() {
     };
   }, []);
 
+  if (status?.state === 'paired') {
+    if (status.channel === 'production') {
+      const current = snapshot?.channel === 'production' ? snapshot : null;
+      return <ProductionTvView data={current?.data ?? null} refreshedAt={current?.refreshedAt ?? null} failed={offline} />;
+    }
+    const current = snapshot?.channel === 'sales' ? snapshot : null;
+    return <SalesTvView snapshot={current?.data ?? null} lastUpdate={current?.refreshedAt ?? null}
+      loadError={offline ? 'Connection interrupted. Retrying automatically.' : null} />;
+  }
+
   return (
     <main className="grid min-h-screen place-items-center bg-slate-950 p-8 text-center text-white">
       <div className="space-y-6">
@@ -76,11 +129,6 @@ export default function DedicatedDisplay() {
             <p className="text-[clamp(16px,1.5vw,54px)]">Enter this code in Admin → TV Channels → Add Display.</p>
             <p aria-label="Pairing code" className="font-mono text-[clamp(48px,9vw,320px)] tracking-widest">{status.code}</p>
             <p>The code refreshes automatically after 10 minutes.</p>
-          </>
-        ) : status?.state === 'paired' ? (
-          <>
-            <h1 className="text-4xl font-bold">{status.name}</h1>
-            <p>{status.channel === 'sales' ? 'Sales TV' : 'Production TV'} is paired. Dashboard streaming is pending.</p>
           </>
         ) : (
           <h1 className="text-3xl font-bold">
