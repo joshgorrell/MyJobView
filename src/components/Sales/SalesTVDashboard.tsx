@@ -49,6 +49,11 @@ const formatSalesTvError = (error: unknown): string => {
 
 export default function SalesTVDashboard() {
   const { profile } = useAuth();
+  return <SalesTVForDealer key={profile?.organization_id ?? 'none'} />;
+}
+
+function SalesTVForDealer() {
+  const { profile } = useAuth();
   const [data, setData] = useState<TvDashboardData>(EMPTY);
   const [reps, setReps] = useState<RepGoalProgress[]>([]);
   const [recentSales, setRecentSales] = useState<RecentSale[]>([]);
@@ -61,6 +66,8 @@ export default function SalesTVDashboard() {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const loadingRef = useRef(false);
+  const pendingRef = useRef(false);
+  const activeRef = useRef(false);
   const [lastUpdate, setLastUpdate] = useState(new Date());
   const [now, setNow] = useState(new Date());
   const [leaderboardPage, setLeaderboardPage] = useState(0);
@@ -99,7 +106,8 @@ export default function SalesTVDashboard() {
   }, []);
 
   const load = useCallback(async () => {
-    if (!profile?.organization_id || loadingRef.current) return;
+    if (!profile?.organization_id || !activeRef.current) return;
+    if (loadingRef.current) { pendingRef.current = true; return; }
     loadingRef.current = true;
     try {
       const orgId = profile.organization_id;
@@ -109,6 +117,7 @@ export default function SalesTVDashboard() {
         fetchAllRepGoalProgress(orgId).catch(error => { throw new Error(`Leaderboard query: ${formatSalesTvError(error)}`); }),
         loadRecentSales(orgId).catch(error => { throw new Error(`Recent bookings query: ${formatSalesTvError(error)}`); }),
       ]);
+      if (!activeRef.current) return;
       if (orgError) throw new Error(`Organization query: ${formatSalesTvError(orgError)}`);
       // Publish one complete refresh only after every source succeeds.
       // A failed query must not mix fresh lists with stale KPI/leaderboard data.
@@ -123,16 +132,19 @@ export default function SalesTVDashboard() {
       setLastUpdate(new Date());
     } catch (error) {
       console.error('Sales TV refresh failed:', error);
+      if (!activeRef.current) return;
       setLoadError(formatSalesTvError(error));
       setConnected(false);
     } finally {
       loadingRef.current = false;
+      if (pendingRef.current && activeRef.current) { pendingRef.current = false; void load(); }
     }
   }, [loadRecentSales, profile?.organization_id]);
 
   useEffect(() => {
     const orgId = profile?.organization_id;
     if (!orgId) return;
+    activeRef.current = true;
     let pending: ReturnType<typeof setTimeout> | undefined;
     const refreshSoon = () => {
       if (pending) clearTimeout(pending);
@@ -145,6 +157,7 @@ export default function SalesTVDashboard() {
       channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `organization_id=eq.${orgId}` }, refreshSoon);
     }
     channel.subscribe(status => {
+      if (!activeRef.current) return;
       const active = status === 'SUBSCRIBED';
       setRealtimeConnected(active);
       if (active) refreshSoon();
@@ -155,6 +168,8 @@ export default function SalesTVDashboard() {
     window.addEventListener('online', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      activeRef.current = false;
+      pendingRef.current = false;
       window.clearInterval(interval);
       if (pending) clearTimeout(pending);
       window.removeEventListener('focus', onFocus);
@@ -209,8 +224,8 @@ export default function SalesTVDashboard() {
           dealerName={orgName}
           dealerLogo={orgLogo}
           now={now}
-          status={!hasLoaded ? 'LOADING' : !connected ? 'DATA ERROR' : realtimeConnected ? 'LIVE' : 'POLLING'}
-          refreshAge={`${Math.max(0, Math.floor((Date.now() - lastUpdate.getTime()) / 1000))}s`}
+          status={loadError || (hasLoaded && (!connected || now.getTime() - lastUpdate.getTime() > 90000)) ? 'DATA ERROR' : !hasLoaded ? 'LOADING' : realtimeConnected ? 'LIVE' : 'POLLING'}
+          refreshAge={hasLoaded ? `${Math.max(0, Math.floor((Date.now() - lastUpdate.getTime()) / 1000))}s` : '—'}
           actions={
             <div className="relative">
               <button type="button" aria-label="Sales TV settings" title="Sales TV settings"
@@ -258,7 +273,7 @@ export default function SalesTVDashboard() {
                   <div className="min-w-0"><div className="truncate font-black">{rep.repName}</div><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-800"><div className={`h-full rounded-full ${onMonthPace ? 'bg-emerald-400' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, monthPct)}%` }} /></div></div>
                   <b className={onMonthPace ? 'text-emerald-400' : 'text-amber-400'}>{rep.monthlyQuota > 0 ? pct(monthPct) : '—'}</b><b className={onAnnualPace ? 'text-emerald-400' : 'text-amber-400'}>{rep.annualQuota > 0 ? pct(rep.quotaProgress) : '—'}</b>
                 </div>;
-              }) : <Empty text="No sales reps with goals configured" />}
+              }) : <Empty text={hasLoaded ? "No sales contributors or goals configured" : "Waiting for sales data"} />}
             </div>
           </section>
 
