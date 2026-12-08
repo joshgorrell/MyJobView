@@ -105,12 +105,19 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
   const visibleSettings = adminItems.filter(item => item.visible !== false && (settingsSearch.trim()
     ? `${item.label} ${adminGroups.find(group => group.id === item.group)?.label || ''}`.toLowerCase().includes(settingsSearch.trim().toLowerCase())
     : item.group === selectedGroup));
-  const setActiveTab = useCallback((tab: SettingsTab) => {
+  const setActiveTab = useCallback((tab: SettingsTab, managedUser?: string) => {
     setActiveTabState(tab);
     setSelectedGroup(groupForTab(tab));
     const url = new URL(window.location.href);
     if (tab === 'users') url.searchParams.delete('settingsTab');
     else url.searchParams.set('settingsTab', tab);
+    if (managedUser) {
+      url.searchParams.set('managedUser', managedUser);
+      url.searchParams.set('userSection', 'access');
+    } else if (tab !== 'users') {
+      url.searchParams.delete('managedUser');
+      url.searchParams.delete('userSection');
+    }
     window.history.pushState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
@@ -170,7 +177,7 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
             {activeTab === 'users' && <UserManagement onNavigate={onNavigate} />}
             {activeTab === 'sessions' && <UserSessionsViewerEnhanced />}
             {activeTab === 'roles' && <RolePermissionManagement />}
-            {activeTab === 'permissions' && <PermissionsManagement />}
+            {activeTab === 'permissions' && <PermissionsManagement onManageAccess={id => setActiveTab('users', id)} />}
             {activeTab === 'cards' && <BusinessCardManager />}
             {activeTab === 'company' && <CompanySettings />}
             {activeTab === 'billing' && <CompanySettings section="billing" />}

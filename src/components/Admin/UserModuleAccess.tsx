@@ -17,7 +17,10 @@ interface Props {
   onClose: () => void;
   inline?: boolean;
   previewRole?: string;
+  roleName?: string;
   onChanged?: () => void;
+  stagedChanges?: ReadonlyMap<string, boolean | null>;
+  onStage?: (keys: string[], value: boolean | null) => void;
 }
 interface Module {
   id: string;
@@ -43,6 +46,10 @@ export function UserModuleAccess({
   onClose,
   inline = false,
   onChanged,
+  previewRole,
+  roleName,
+  stagedChanges,
+  onStage,
 }: Props) {
   const [modules, setModules] = useState<Module[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -122,6 +129,13 @@ export function UserModuleAccess({
   }, [userId, userRoleId, reload]);
 
   const overrideMap = permissionOverridesMap(overrides);
+  for (const { id, module_key } of modules) {
+    if (!stagedChanges?.has(module_key)) continue;
+    const value = stagedChanges.get(module_key);
+    if (value == null) overrideMap.delete(id);
+    else overrideMap.set(id, value);
+  }
+  const effectiveRole = previewRole || role;
   const pages = uniquePermissionModules(modules);
   const access = (key: string, inherited = false) => {
     if (key === "my_time_off" && classification !== "employee") return false;
@@ -130,19 +144,26 @@ export function UserModuleAccess({
       modules,
       roleAccess,
       inherited ? new Map() : overrideMap,
-      role,
+      effectiveRole,
     );
   };
-  const hasOverride = (key: string) =>
-    modules.some((m) => m.module_key === key && overrideMap.has(m.id));
+  const individualAccess = (key: string) => {
+    const values = modules.filter(module => module.module_key === key).map(module => overrideMap.get(module.id));
+    return values.includes(false) ? 'deny' : values.includes(true) ? 'allow' : 'default';
+  };
+  const hasOverride = (key: string) => individualAccess(key) !== "default";
   const locked = (key: string) =>
-    role === "admin" ||
+    effectiveRole === "admin" ||
     key === "settings" ||
     key === "feature_suggestions" ||
     (key === "my_time_off" && classification !== "employee");
 
   async function change(keys: string[], value: boolean | null) {
     if (loading || saving || loadedFor !== identity) return;
+    if (onStage) {
+      onStage(keys.filter((key) => !locked(key)), value);
+      return;
+    }
     setSaving(true);
     setError("");
     setMessage("");
@@ -180,6 +201,17 @@ export function UserModuleAccess({
   async function applyReviewed() {
     if (!dialog || saving || loading || loadedFor !== identity) return;
     const mode = dialog;
+    if (onStage) {
+      if (mode === "bulk") {
+        onStage(selectedKeys, true);
+        onStage(eligibleKeys.filter((key) => !selection.has(key)), false);
+      } else {
+        onStage(eligibleKeys, mode === "role" ? null : false);
+      }
+      setDialog(null);
+      setBulkEditing(false);
+      return;
+    }
     setSaving(true);
     setError("");
     setMessage("");
@@ -234,16 +266,15 @@ export function UserModuleAccess({
       <p className="text-sm text-secondary flex gap-2">
         <Shield className="w-5 h-5 shrink-0" />
         <span>
-          Pages inherit the saved user role. Individual exceptions survive role
-          changes. Individual page changes save immediately; bulk changes
-          require confirmation. Other action permissions use Save Changes.
+          Pages inherit role defaults. Individual exceptions survive role changes.
+          {onStage ? " Review the effective access below, then select Save Changes." : " Individual page changes save immediately. Bulk changes require confirmation."}
         </span>
       </p>
-      {role !== "admin" && !loading && loadedFor === identity && (
+      {effectiveRole !== "admin" && !loading && loadedFor === identity && (
         <div className="rounded-lg border border-subtle p-3 space-y-3">
           <div>
             <p className="font-semibold text-primary">Page Permissions</p>
-            <p className="text-xs text-secondary">Individual pages save immediately. Bulk actions require confirmation. Separate action permissions are unaffected.</p>
+            <p className="text-xs text-secondary">{onStage ? "Bulk actions require review before they are staged." : "Individual page changes save immediately. Bulk actions require confirmation."}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={saving || !eligibleKeys.length} onClick={() => setDialog("revoke")}
@@ -293,7 +324,7 @@ export function UserModuleAccess({
           </div>
         </div>
       )}
-      {role === "admin" && (
+      {effectiveRole === "admin" && (
         <p className="p-3 rounded bg-amber-500/10 text-sm">
           Administrators have full system access. Use a limited role to restrict
           this user.
@@ -363,17 +394,18 @@ export function UserModuleAccess({
                             ? "Employees only."
                             : m.module_key === "settings"
                               ? "Administrator role required."
-                              : `Role default: ${access(m.module_key, true) ? "Allowed" : "Not allowed"}`}
+                              : `${roleName || "Role"} default: ${access(m.module_key, true) ? "Allowed" : "Denied"}`}
+                          {onStage && ` · Effective: ${access(m.module_key) ? "Allowed" : "Denied"}`}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        {!bulkEditing && hasOverride(m.module_key) && !locked(m.module_key) && (
+                        {!onStage && !bulkEditing && hasOverride(m.module_key) && !locked(m.module_key) && (
                           <button
                             type="button"
                             onClick={() => change([m.module_key], null)}
                             className="min-h-11 text-xs px-2 underline"
                           >
-                            Use Role Default
+                            Reset to role defaults
                           </button>
                         )}
                         {bulkEditing && !locked(m.module_key) ? (
@@ -383,6 +415,15 @@ export function UserModuleAccess({
                               if (e.target.checked) next.add(m.module_key); else next.delete(m.module_key);
                               return next;
                             })} className="h-5 w-5" />
+                        ) : onStage && !locked(m.module_key) ? (
+                          <select aria-label={`Individual access for ${permissionLabel(m.module_key, m.display_name)}`}
+                            value={individualAccess(m.module_key)}
+                            onChange={event => void change([m.module_key], event.target.value === "default" ? null : event.target.value === "allow")}
+                            className="min-h-11 max-w-full rounded-lg border border-subtle bg-canvas px-2 text-sm">
+                            <option value="default">Use role defaults</option>
+                            <option value="allow">Allow</option>
+                            <option value="deny">Deny</option>
+                          </select>
                         ) : <button
                           type="button"
                           aria-label={`Access ${permissionLabel(m.module_key, m.display_name)}`}
