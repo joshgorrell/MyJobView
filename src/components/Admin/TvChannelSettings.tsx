@@ -21,6 +21,7 @@ const primary = 'rounded bg-blue-600 px-3 py-2 font-semibold text-white disabled
 
 export default function TvChannelSettings() {
   const [displays, setDisplays] = useState<Display[] | null>(null);
+  const [showHelp, setShowHelp] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [error, setError] = useState('');
   const [listError, setListError] = useState('');
@@ -88,9 +89,11 @@ export default function TvChannelSettings() {
   return (
     <section className="space-y-4 text-primary">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="flex items-center gap-2">
           <h3 className="text-lg font-semibold">TV Channels</h3>
-          <p className="text-sm text-muted">Open tv.myjobview.com on a TV to get a pairing code.</p>
+          <button type="button" aria-label="TV setup instructions" aria-haspopup="dialog" title="TV setup instructions"
+            className="grid h-8 w-8 place-items-center rounded-full text-sm font-semibold text-muted hover:bg-surface-secondary"
+            onClick={() => setShowHelp(true)}>?</button>
         </div>
         <button type="button" className={primary} onClick={() => openEditor()}>Add Display</button>
       </div>
@@ -119,6 +122,21 @@ export default function TvChannelSettings() {
             </tbody>
           </table>
         </div>
+      )}
+      {showHelp && (
+        <DisplayDialog titleId="tv-help-title" onClose={() => setShowHelp(false)}>
+          <div className="space-y-4">
+            <h4 id="tv-help-title" className="text-lg font-semibold">Pair a TV</h4>
+            <ol className="list-decimal space-y-2 pl-5 text-sm">
+              <li>Open <a className="underline" href="https://tv.myjobview.com">tv.myjobview.com</a> in the TV’s browser.</li>
+              <li>Click <strong>Add Display</strong> in MyJobView and enter the six-digit code shown on the TV. The code expires after 10 minutes.</li>
+              <li>Name the display, choose <strong>Sales TV</strong> or <strong>Production TV</strong>, and click <strong>Pair display</strong>. The channel loads automatically.</li>
+            </ol>
+            <div className="flex justify-end">
+              <button type="button" className={button} onClick={() => setShowHelp(false)}>Close</button>
+            </div>
+          </div>
+        </DisplayDialog>
       )}
       {editor && (
         <DisplayDialog onClose={() => { if (!busy) setEditor(null); }}>
@@ -172,10 +190,10 @@ export default function TvChannelSettings() {
   );
 }
 
-function DisplayDialog({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+function DisplayDialog({ children, onClose, titleId = 'tv-editor-title' }: { children: React.ReactNode; onClose: () => void; titleId?: string }) {
   return (
     <dialog ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }}
-      aria-labelledby="tv-editor-title" onCancel={event => { event.preventDefault(); onClose(); }}
+      aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose(); }}
       className="w-[min(92vw,32rem)] rounded-lg border border-subtle bg-canvas p-5 text-primary backdrop:bg-black/60">
       {children}
     </dialog>
