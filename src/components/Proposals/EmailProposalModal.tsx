@@ -88,8 +88,6 @@ export function EmailProposalModal({
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState<'idle' | 'loading_docs' | 'sending'>('idle');
   const [error, setError] = useState('');
-  const [includePromisePage, setIncludePromisePage] = useState(true);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [showAttachments, setShowAttachments] = useState(true);
   const [previewMode, setPreviewMode] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
@@ -105,19 +103,10 @@ export function EmailProposalModal({
     financing: false,
   });
 
-  // Load template defaults
   useEffect(() => {
     loadDefaults();
     loadDocumentAvailability();
-    void loadSavedTemplate();
   }, []);
-
-  async function loadSavedTemplate() {
-    const {data, error} = await supabase.from('proposals').select('report_template_id,include_promise_page').eq('id', proposalId).maybeSingle();
-    if (error) { setError('Unable to load saved proposal template.'); return; }
-    setSelectedTemplateId(data?.report_template_id || null);
-    setIncludePromisePage(data?.include_promise_page ?? true);
-  }
 
   async function loadDefaults() {
     const { data: settings } = await supabase
@@ -199,7 +188,7 @@ export function EmailProposalModal({
 
       // Attach the actual document; generation failures stop the send.
       if (attachments.proposal) {
-        const document = await loadProposalDocument(proposalId, proposalNumber, includePromisePage, selectedTemplateId);
+        const document = await loadProposalDocument(proposalId, proposalNumber);
         emailAttachments.push({ filename: document.filename, content: document.content });
         sentAttachmentsRecord.proposal = true;
       }
@@ -436,7 +425,6 @@ export function EmailProposalModal({
                   onChange={(val) => setAttachments(prev => ({ ...prev, proposal: val }))}
                 />
 
-                {attachments.proposal && <label className="flex items-start gap-3 rounded-lg border border-sky-700/50 bg-sky-900/20 p-3 text-sm text-gray-200"><input type="checkbox" checked={includePromisePage} onChange={e => setIncludePromisePage(e.target.checked)} className="mt-1" /><span><span className="block font-medium">Include Our Promise to You</span><span className="block text-xs text-gray-400">Include Electronic Life’s promise as a separate page in the printable proposal.</span></span></label>}
                 <AttachmentToggle
                   label="Terms & Conditions"
                   description="Contract terms attached to this proposal"

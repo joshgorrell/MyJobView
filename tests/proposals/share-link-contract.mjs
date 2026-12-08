@@ -8,7 +8,7 @@ const settings = read('src/components/Proposals/ProposalSettings.tsx');
 const modal = read('src/components/Proposals/PreSendValidationModal.tsx');
 assert.match(viewer, /proposal\.expires_at/);
 assert.match(viewer, /!proposal\.expires_at/);
-assert.match(viewer, /Date\.now\(\)\s*>=\s*Date\.parse\(proposal\.expires_at\)/);
+assert.match(viewer, /proposalDeadline\(proposal\)/);
 assert.match(viewer, /proposal\.sent_at/);
 assert.match(viewer, /revoked_at/);
 assert.match(manager, /onConflict:\s*'proposal_id'/);

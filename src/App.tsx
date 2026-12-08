@@ -817,7 +817,7 @@ function AppContent() {
     );
   }
 
-  if (currentPath === '/proposals-fullscreen') {
+  if (currentPath.replace(/\/$/, '') === '/proposals-fullscreen') {
     if (!user || !profile) {
       return <LoginForm />;
     }

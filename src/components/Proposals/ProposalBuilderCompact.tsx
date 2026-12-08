@@ -5,7 +5,6 @@ import { ProposalActivityDialog } from './ProposalActivityDialog';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import LaborRemovalChoice, { itemHasLabor } from './LaborRemovalChoice';
 import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { createWorkspacePortal as createPortal } from '../ui/workspacePortal';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { ProposalRoom, ProposalLineItem, Product } from '../../lib/types';
@@ -46,7 +45,6 @@ const ProposalTasksPanel = lazy(() => import('./ProposalTasksPanel'));
 const UnlockProposalModal = lazy(() => import('./UnlockProposalModal').then(m => ({ default: m.UnlockProposalModal })));
 const PromoteRevisionModal = lazy(() => import('./PromoteRevisionModal').then(m => ({ default: m.PromoteRevisionModal })));
 const PortalVersionHistoryModal = lazy(() => import('./PortalVersionHistoryModal').then(m => ({ default: m.PortalVersionHistoryModal })));
-const PortalProposalDetail = lazy(() => import('../Portal/PortalProposalDetail').then(m => ({ default: m.PortalProposalDetail })));
 const EmailProposalModal = lazy(() => import('./EmailProposalModal').then(m => ({ default: m.EmailProposalModal })));
 import { checkProposalReadiness, type ValidationSection } from '../../lib/proposalValidation';
 import { getTaxApplicability, computeTaxTotals, calculateTaxJarTax, type TaxEnvironment, type TaxProjectType } from '../../lib/taxCalculations';
@@ -642,9 +640,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [sending, setSending] = useState(false);
   const [_recalling, _setRecalling] = useState(false);
   const [_showPortalDropdown, _setShowPortalDropdown] = useState(false);
-  const [previewHideCosts, setPreviewHideCosts] = useState(false);
-  const [showPortalPreview, setShowPortalPreview] = useState(false);
-  const [draftPreviewTemplateId, setDraftPreviewTemplateId] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<'portal' | 'print' | null>(null);
   const [showMoreOptionsMenu, setShowMoreOptionsMenu] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showUnlockWarningModal, setShowUnlockWarningModal] = useState(false);
@@ -3168,7 +3164,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <span className="hidden sm:inline">Add</span>
             </button>}
 
-            {proposal && <button type="button" onClick={() => { setDraftPreviewTemplateId(null); setPreviewHideCosts(false); setShowPortalPreview(true); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
+            {proposal && <button type="button" onClick={() => { setPreviewMode('portal'); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
               <Eye className="w-4 h-4" /><span className="hidden sm:inline">Preview</span>
             </button>}
             {proposal && !presentation.locked && <button type="button" onClick={() => { void loadPdfTemplates(); setShowPdfModal(true); }} className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors" title="Report Template & PDF" aria-label="Report Template & PDF">
@@ -5748,7 +5744,6 @@ lineTotal: (
 
                 {/* Primary Actions */}
                 <div className="flex flex-wrap items-center gap-2">
-                  {!presentation.locked && selectedTemplateId && <button type="button" onClick={() => { setDraftPreviewTemplateId(selectedTemplateId); setPreviewHideCosts(false); setShowPortalPreview(true); }} className="px-3 py-2 rounded-lg border border-strong text-primary text-sm">Preview Saved Template</button>}
                   <button
                     onClick={() => setShowPdfModal(false)}
                     className="flex-1 sm:flex-initial flex items-center justify-center px-4 py-2 bg-elevated text-primary rounded-lg hover:bg-strong/25 transition-colors text-sm font-medium"
@@ -6417,15 +6412,11 @@ lineTotal: (
           customerName={proposal.contacts?.company_name || proposal.contacts?.full_name || proposal.contacts?.contact_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ')}
           proposalTitle={proposal.title || proposal.proposal_name || ''}
           organizationId={proposal.organization_id}
+          presentationLocked={presentation.locked}
           initialPortalVisibility={['sent', 'portal', 'approved', 'accepted', 'approved_pending_action'].includes(proposal.status) ? Boolean(proposal.is_portal_visible) : true}
           onEmailProposal={() => {
             setShowSubmissionModal(false);
             setShowEmailProposalModal(true);
-          }}
-          onPrintProposal={() => {
-            void loadPdfTemplates();
-            setShowSubmissionModal(false);
-            setShowPdfModal(true);
           }}
           onCopyLink={handleCopyProposalLink}
           copyingLink={copyingShareLink}
@@ -6450,7 +6441,7 @@ lineTotal: (
           onClose={() => setShowReactivateModal(false)}
           proposalTitle={proposal.title || proposal.proposal_name || ''}
           customerName={proposal.contacts?.company_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ') || ''}
-          onDownloadPdf={() => { setShowReactivateModal(false); void loadPdfTemplates(); setShowPdfModal(true); }}
+          onDownloadPdf={() => { setShowReactivateModal(false); setPreviewMode('print'); }}
           onSuccess={async () => { await loadData(); }}
         /></Suspense>
       )}
@@ -6524,60 +6515,14 @@ lineTotal: (
 
       {showActivityModal && proposal && <ProposalActivityDialog proposalId={proposalId} onClose={() => setShowActivityModal(false)} />}
 
-      {/* Portal Preview — full-screen overlay rendered to document.body */}
-      {showPortalPreview && createPortal(
-        <div className="fixed inset-0 z-[9999] flex flex-col bg-gray-950">
-          <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 bg-canvas border-b border-subtle shrink-0 flex-wrap">
-            <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <Eye className={`w-4 h-4 ${proposal?.is_portal_visible ? 'text-green-400' : 'text-blue-400'}`} />
-              <span className="text-sm font-semibold text-primary">{draftPreviewTemplateId ? "Draft template preview" : "Customer Preview"}</span>
-              {draftPreviewTemplateId && <span className="text-xs text-muted">Saved template only — unsaved report options not applied</span>}
-              <span className="text-xs text-muted">Read only — customer actions disabled</span>
-            </div>
-            <span className={`text-xs font-medium px-2.5 py-1 rounded-md border ${presentation.expired ? 'text-orange-400 border-orange-500/30 bg-orange-500/10' : 'text-secondary border-subtle bg-elevated'}`}>
-              {presentation.portalLabel}
-            </span>
-            <div className="flex-1" />
-            <button
-              onClick={() => setPreviewHideCosts(!previewHideCosts)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border transition-all ${
-                previewHideCosts
-                  ? 'bg-blue-600 text-white border-blue-500 hover:bg-blue-700'
-                  : 'text-secondary hover:text-primary hover:bg-elevated border-strong hover:border-gray-500'
-              }`}
-              title={previewHideCosts ? 'Show prices in preview' : 'Hide prices in preview'}
-            >
-              {previewHideCosts ? (
-                <>
-                  <Eye className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Show Prices</span>
-                </>
-              ) : (
-                <>
-                  <EyeOff className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Hide Prices</span>
-                </>
-              )}
-            </button>
-            <button
-              onClick={() => setShowPortalPreview(false)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-muted hover:text-primary hover:bg-elevated border border-strong hover:border-gray-500 rounded-lg transition-all"
-            >
-              <X className="w-3.5 h-3.5" />
-              Close Preview
-            </button>
-          </div>
-          <div data-theme-fixed data-theme="light" className="flex-1 overflow-y-auto bg-gray-50">
-            <Suspense fallback={null}><PortalProposalDetail
-              proposalId={proposalId}
-              onBack={() => setShowPortalPreview(false)}
-              previewMode={true}
-              templateOverrideId={draftPreviewTemplateId && !presentation.locked ? draftPreviewTemplateId : proposal?.report_template_id ?? null}
-              hideCostsOverride={previewHideCosts}
-            /></Suspense>
-          </div>
-        </div>,
-        document.body
+      {previewMode && proposal && (
+        <Suspense fallback={null}>
+          <PreSendValidationModal previewOnly proposalId={proposalId} proposalNumber={proposal.proposal_number}
+            proposalTitle={proposal.title} statusLabel={presentation.expired ? 'Proposal Expired' : proposalStatusLabel(proposal.status)}
+            initialPreviewMode={previewMode} presentationLocked={presentation.locked || ['sent', 'viewed', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status)}
+            onClose={() => setPreviewMode(null)} onPresentationSaved={() => { void loadData(false); }}
+            onSend={async () => {}} onNavigateToSettings={() => {}} />
+        </Suspense>
       )}
       {showQA && (
         <Suspense fallback={null}><ProposalQA

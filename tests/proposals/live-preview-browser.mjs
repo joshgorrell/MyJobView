@@ -12,28 +12,73 @@ export const markAllSectionsReviewed=async()=>{};
 export const loadProposalDocument=async(id,num,promise,template,options)=>{window.renders.push({promise,template,options});return {content:btoa('<html><body>Proposal fixture</body></html>'),mimeType:'text/html'}};
 export const downloadProposalDocument=()=>{};
 export const EmailProposalModal=()=>null;
-export const supabase={from(table){let write=false;const result=()=>Promise.resolve({error:null,data:table==='organizations'?{proposal_approval_days:30}:table==='proposals'?{report_template_id:'t',include_promise_page:true,report_display_overrides:{}}:[{id:'t',name:'Standard',is_default:true,show_quantity:true}]});const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>result().then(a,b);if(key==='update')return(data)=>{window.writes.push(data);return q};return()=>q}});return q}};`;
-const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PreSendValidationModal} from './src/components/Proposals/PreSendValidationModal';window.renders=[];window.writes=[];window.submissions=[];createRoot(document.getElementById('root')).render(<PreSendValidationModal proposalId="p" proposalNumber="P-1" customerName="Test Customer" proposalTitle="Test Proposal" organizationId="org" onClose={()=>{}} onSend={async(...args)=>{window.submissions.push(args)}} onCopyLink={()=>{}} onNavigateToSettings={()=>{}}/>);`;
+const proposal={id:'p',title:'Test Proposal',proposal_number:'P-1',status:'designing',expires_at:null,total:250,tax_amount:0,report_template_id:'t',include_promise_page:true,report_display_overrides:{}};
+const templates=[{id:'t',name:'Standard',is_default:true,show_quantity:true},{id:'t2',name:'Summary',show_quantity:false}];
+const items=[{id:'item',description:'Ceiling speaker',quantity:3,line_total:250,unit_price:50}];
+export const supabase={
+ rpc:async(name,args)=>({data:name==='get_proposal_display_template'?{template:templates.find(t=>t.id===args.p_template_id)}:null}),
+ from(table){
+   let one=false;
+   const result=()=>Promise.resolve({error:null,data:table==='organizations'?{proposal_approval_days:30}:table==='proposals'?proposal:table==='proposal_report_templates'?templates:table==='proposal_line_items'?items:one?null:[]});
+   const q=new Proxy({},{get(_,key){
+     if(key==='then')return(a,b)=>result().then(a,b);
+     if(key==='single'||key==='maybeSingle')return()=>{one=true;return q};
+     if(key==='update')return(data)=>{window.writes.push(data);Object.assign(proposal,data);return q};
+     return()=>q;
+   }});
+   return q;
+ }
+};`;
+const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PreSendValidationModal} from './src/components/Proposals/PreSendValidationModal';window.renders=[];window.writes=[];window.submissions=[];createRoot(document.getElementById('root')).render(<PreSendValidationModal proposalId="p" proposalNumber="P-1" customerName="Test Customer" proposalTitle="Test Proposal" organizationId="org" previewOnly={location.search.includes("preview-only")} onClose={()=>{}} onSend={async(...args)=>{window.submissions.push(args)}} onCopyLink={()=>{}} onNavigateToSettings={()=>{}}/>);`;
 let browser,server;
 try {
 await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'fixture',setup(b){b.onResolve({filter:/(?:^|\/)(?:supabase|proposalValidation|proposalDocument|AuthContext|EmailProposalModal)(?:\.tsx?)?$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
 const css=(await readdir('dist/assets')).find(x=>x.startsWith('index-')&&x.endsWith('.css'));
 server=createServer(async(req,res)=>{try{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(await readFile(join(dir,'app.js')));}else if(req.url==='/style.css'){res.setHeader('Content-Type','text/css');res.end(await readFile('dist/assets/'+css));}else{res.setHeader('Content-Type','text/html');res.end('<html><head><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>');}}catch{res.statusCode=500;res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
-browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,args:['--no-sandbox']});
 const page=await browser.newPage();await page.goto('http://127.0.0.1:'+server.address().port);
 const popupPromise=page.waitForEvent('popup');await page.getByRole('button',{name:'Preview Proposal'}).click();const popup=await popupPromise;
-await popup.getByTitle('Proposal document preview').waitFor();
+await popup.getByText('Ceiling speaker',{exact:true}).waitFor();
+assert.equal(await popup.getByRole('button',{name:'Customer Portal'}).getAttribute('aria-pressed'),'true');
+assert.equal(await popup.getByRole('button',{name:'Approve Proposal',exact:true}).isDisabled(),true);
 assert.equal(await popup.getByRole('button',{name:'Email',exact:true}).isDisabled(),true);
-assert.equal(await popup.getByRole('button',{name:'Copy Portal Link'}).count(),0);
+await popup.getByRole('button',{name:'Customize'}).click();
+const select = popup.getByRole('dialog',{name:'Proposal Preview'}).getByRole('combobox',{name:'Proposal template'});
+await select.selectOption('t2');
+await popup.getByText('Ceiling speaker',{exact:true}).waitFor();
+assert.equal(await popup.getByRole('columnheader',{name:'Qty'}).count(),0);
+await select.selectOption('t');
+await popup.getByRole('columnheader',{name:'Qty'}).waitFor();
 await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
+assert.equal(await popup.getByRole('columnheader',{name:'Qty'}).count(),0);
+await popup.getByRole('button',{name:'Discard changes'}).click();
+await popup.getByRole('columnheader',{name:'Qty'}).waitFor();
+await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
+await popup.getByRole('button',{name:'Print / PDF',exact:true}).click();
+await popup.getByTitle('Proposal document preview').waitFor();
 await page.waitForFunction(()=>window.renders.some(r=>r.options.showQuantity===false));
-for(const width of [390,768,1280]){await popup.setViewportSize({width,height:900});assert.equal(await popup.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.ok(await popup.getByTitle('Proposal document preview').isVisible());}
+for(const width of [320,390,768,1024,1440,1920]){
+  await popup.setViewportSize({width,height:900});
+  assert.equal(await popup.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  assert.ok(await popup.getByTitle('Proposal document preview').isVisible());
+}
+await popup.getByRole('button',{name:'Customer Portal'}).click();
+await popup.getByText('Ceiling speaker',{exact:true}).waitFor();
+assert.equal(await popup.getByRole('columnheader',{name:'Qty'}).count(),0);
 await popup.getByRole('button',{name:'Submit Proposal',exact:true}).click();
 await popup.getByRole('button',{name:'Copy Portal Link'}).waitFor();
 assert.equal(await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).isDisabled(),true);
-assert.equal(await popup.getByRole('button',{name:'Discard changes'}).isDisabled(),true);
 assert.equal(await page.evaluate(()=>window.writes[0].report_display_overrides.show_quantity),false);
 assert.deepEqual(await page.evaluate(()=>window.submissions),[[30,true]]);
+await popup.close();
+
+await page.goto('http://127.0.0.1:'+server.address().port+'?preview-only');
+await page.getByText('Ceiling speaker',{exact:true}).waitFor();
+await page.getByRole('button',{name:'Customize'}).click();
+await page.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
+await page.getByRole('button',{name:'Save to Proposal'}).click();
+await page.waitForFunction(()=>window.writes[0]?.report_display_overrides.show_quantity===false);
+assert.deepEqual(await page.evaluate(()=>window.submissions),[]);
 console.log('Live preview popup: responsive layout, customization, submission and delivery gating passed with mocked backend');
 }finally{await browser?.close();server?.close();await rm(dir,{recursive:true,force:true});}

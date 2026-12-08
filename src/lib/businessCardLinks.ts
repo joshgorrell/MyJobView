@@ -23,6 +23,7 @@ export function getBusinessCardSlugFromLocation(pathname: string, hostname: stri
     '/sales-tv-dashboard',
     '/tv-dashboard',
     '/sales-order-fullscreen',
+    '/proposals-fullscreen',
     '/assist',
     '/kiosk',
     '/privacy-policy',

@@ -50,6 +50,17 @@ await db.exec(await read('supabase/rollouts/customer-proposals/20261022190730_cu
 await db.exec(await read('supabase/migrations/20261023103044_customer_representative_office_contact.sql'));
 await db.exec(await read('supabase/migrations/20261023103445_customer_proposal_account_organization.sql'));
 await db.exec('CREATE TRIGGER approval BEFORE UPDATE ON proposals FOR EACH ROW EXECUTE FUNCTION handle_unified_proposal_approval(); CREATE TRIGGER pending AFTER UPDATE ON proposals FOR EACH ROW EXECUTE FUNCTION notify_pending_deposit(); CREATE TRIGGER deposit AFTER UPDATE ON proposals FOR EACH ROW EXECUTE FUNCTION notify_deposit_completed();');
+// Install the same presentation and validity stack applied in production.
+await db.exec("ALTER TABLE organizations ADD COLUMN phone text; CREATE TABLE contracts(id uuid, organization_id uuid, name text, content text);");
+await db.exec("ALTER TABLE proposals ADD COLUMN IF NOT EXISTS valid_until date; ALTER TABLE proposals ADD COLUMN IF NOT EXISTS include_promise_page boolean DEFAULT true; ALTER TABLE proposal_settings ADD COLUMN IF NOT EXISTS contract_id uuid;");
+const originalValidity = await read('supabase/migrations/20251122042119_add_proposal_expiration_and_renewal.sql');
+await db.exec(originalValidity.slice(originalValidity.indexOf('CREATE OR REPLACE FUNCTION sync_valid_until'), originalValidity.indexOf('-- Update existing sent proposals')));
+for (const file of [
+  '20261201160000_proposal_representative_direct_phone.sql',
+  '20261201201000_proposal_specific_display_overrides.sql',
+  '20261201201200_expand_proposal_display_overrides.sql',
+  '20261208163000_align_proposal_validity_and_presentation.sql',
+]) await db.exec(await read('supabase/migrations/' + file));
 const scalar=async(q,p=[])=>Object.values((await db.query(q,p)).rows[0])[0];
 const as=async actor=>db.exec(`RESET ROLE;SELECT set_config('test.uid','${actor??''}',false);SET ROLE authenticated`);
 const denied=async(q,p=[])=>assert.rejects(()=>db.query(q,p));
@@ -101,6 +112,29 @@ await denied('insert into contacts(contact_name,username,office_id,organization_
 proposal=await seed(104,{expires_at:'2020-01-01'});await assert.rejects(()=>decide(proposal,'approve',{method:'payment'}));
 proposal=await seed(105,{is_active_revision:false});await assert.rejects(()=>decide(proposal,'approve',{method:'payment'}));
 proposal=await seed(106);await as(creator);await scalar('select record_proposal_decline($1,\'other\',\'Manual assessment\',\'staff_assessment\')',[proposal]);
+await db.exec('RESET ROLE');
+const mismatched = await seed(108, { valid_until: '2020-10-07' });
+await assert.rejects(() => decide(mismatched, 'approve', { method: 'payment' }), /no longer available/);
+await db.exec('RESET ROLE');
+assert.equal(await scalar("select (expires_at at time zone 'UTC')::date::text from proposals where id=$1", [mismatched]), '2020-10-07');
+await assert.rejects(() => db.query("insert into invoices (proposal_id, invoice_type) values ($1, 'deposit')", [mismatched]), /Renew the expired proposal/);
+await assert.rejects(() => db.query("update proposals set status='approved' where id=$1", [mismatched]), /Renew the expired proposal before approval/);
+await db.query("update proposals set expires_at='2099-10-07T16:00:00Z' where id=$1", [mismatched]);
+await as(portal);
+assert.equal((await decide(mismatched, 'approve', { method: 'payment' })).status, 'approved');
+
+await db.exec('RESET ROLE');
+await db.query("update profiles set customer_contact_phone='785-555-0101' where id=$1", [rep]);
+await as(portal);
+assert.equal((await scalar('select get_customer_proposal_representative($1)', [mismatched])).rep_phone, '785-555-0101');
+await as(stranger);
+await denied('select get_customer_proposal_representative($1)', [mismatched]);
+
+const draft = await seed(109, { status: 'designing' });
+await as(creator);
+await db.query("update proposals set report_display_overrides='{\"show_product_images\":false}' where id=$1", [draft]);
+assert.equal(await scalar("select get_proposal_display_template($1,null)->'template'->'show_product_images'", [draft]), false);
+await denied('update proposals set include_promise_page=false where id=$1', [mismatched]);
 await db.exec('RESET ROLE');
 // Leave a clean sent proposal for separate PostgreSQL concurrency sessions.
 await seed(107);await db.exec('RESET ROLE');

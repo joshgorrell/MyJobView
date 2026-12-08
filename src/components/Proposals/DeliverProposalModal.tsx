@@ -18,6 +18,7 @@ interface ProposalInfo {
   is_portal_visible: boolean | null;
   sent_at: string | null;
   status: string;
+  is_locked?: boolean;
   tax_override: boolean | null;
   report_template_id: string | null;
   include_promise_page?: boolean | null;
@@ -78,6 +79,8 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<string[]>([]);
+  const canPublish = !!proposal && !['approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status);
+  const presentationLocked = !!proposal && (proposal.is_locked || ['sent', 'portal', 'viewed', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status));
 
   useEffect(() => {
     let alive = true;
@@ -85,7 +88,7 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
       try {
         setLoading(true);
         const [{ data: p, error: pError }, { data: settings }, { data: availableTemplates, error: templateError }] = await Promise.all([
-          supabase.from('proposals').select('id,proposal_number,is_portal_visible,sent_at,status,tax_override,report_template_id,include_promise_page,portal_customer_message,tax_calculation_status,contacts:contacts!proposals_contact_id_fkey(full_name,email)').eq('id', proposalId).maybeSingle(),
+          supabase.from('proposals').select('id,proposal_number,is_portal_visible,sent_at,status,is_locked,tax_override,report_template_id,include_promise_page,portal_customer_message,tax_calculation_status,contacts:contacts!proposals_contact_id_fkey(full_name,email)').eq('id', proposalId).maybeSingle(),
           supabase.from('company_settings').select('company_name').eq('organization_id', profile?.organization_id).maybeSingle(),
           supabase.from('proposal_report_templates').select('id,name,is_default,is_personal').or(`is_personal.eq.false,created_by.eq.${profile?.id}`).order('name'),
         ]);
@@ -100,16 +103,14 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
         setProposal(info);
         const available = availableTemplates || [];
         setTemplates(available);
-        const saved = templateId || info.report_template_id;
-        const preferred = available.find(t => t.id === saved) || available.find(t => t.id === profile?.default_proposal_report_template_id) || available.find(t => t.is_default && !t.is_personal) || available[0];
-        setSelectedTemplateId(preferred?.id || '');
+        setSelectedTemplateId(info.report_template_id || (!info.is_locked && !info.sent_at ? templateId : null) || '');
         setIncludePromisePage(info.include_promise_page ?? true);
         setPortalMessage(defaultMessage);
         setEmailMessage(defaultMessage);
         setToEmail(info.contacts?.email || '');
         setCompanyName(co);
         setSubject(`Proposal #${info.proposal_number} from ${co}`);
-        setPortal(!!info.is_portal_visible);
+        setPortal(!!info.is_portal_visible && !['approved', 'accepted', 'approved_pending_action', 'declined'].includes(info.status));
       } catch (e: unknown) {
         setError(e instanceof Error ? e.message : 'Unable to load proposal delivery options.');
       } finally {
@@ -197,6 +198,12 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
     setWorking(true); setError(''); setResult([]);
     const completed: string[] = [];
     try {
+      if (pdf && !portal && !email) {
+        await downloadPdf();
+        setResult(['Printable proposal downloaded']);
+        return;
+      }
+      const templateChanged = (proposal.report_template_id || '') !== selectedTemplateId;
       let deliveryDocs = docs;
       if (proposal.status === 'draft' && !proposal.tax_override) {
         const quote = await calculateTaxJarTax('proposal', proposalId);
@@ -234,7 +241,8 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
         const { error: portalError } = await supabase.from('proposals').update({
           status: 'sent', sent_at: now.toISOString(), expires_at: expiresAt.toISOString(), is_portal_visible: true,
           is_locked: true, locked_at: now.toISOString(), locked_by: profile?.id || null,
-          report_template_id: selectedTemplateId || null, include_promise_page: includePromisePage, portal_customer_message: portalMessage.trim() || null,
+          report_template_id: selectedTemplateId || null, include_promise_page: includePromisePage,
+          ...(templateChanged ? { report_display_overrides: {} } : {}), portal_customer_message: portalMessage.trim() || null,
         }).eq('id', proposalId);
         if (portalError) throw portalError;
         completed.push('Published to Customer Portal');
@@ -264,6 +272,7 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
       if (!proposal.sent_at && !portal) { lockUpdates.sent_at = now.toISOString(); lockUpdates.status = 'sent'; }
       lockUpdates.report_template_id = selectedTemplateId || null;
       lockUpdates.include_promise_page = includePromisePage;
+      if (templateChanged && !portal) lockUpdates.report_display_overrides = {};
       const { error: lockError } = await supabase.from('proposals').update(lockUpdates).eq('id', proposalId);
       if (lockError) throw lockError;
       setResult(completed);
@@ -289,16 +298,17 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
 
             <section className="rounded-xl border border-gray-700 p-3 sm:p-4">
               <label htmlFor="delivery-template" className="mb-2 block text-xs font-bold uppercase tracking-wide text-gray-400">Proposal template</label>
-              <select id="delivery-template" value={selectedTemplateId} onChange={e => setSelectedTemplateId(e.target.value)} className="h-11 w-full rounded-lg border border-gray-600 bg-gray-700 px-3 text-sm text-white" disabled={!templates.length}>
-                {!templates.length && <option value="">Standard layout</option>}
+              <select id="delivery-template" value={selectedTemplateId} onChange={e => setSelectedTemplateId(e.target.value)} className="h-11 w-full rounded-lg border border-gray-600 bg-gray-700 px-3 text-sm text-white" disabled={presentationLocked || !templates.length}>
+                {!proposal?.report_template_id && <option value="">Dealer default</option>}
+                {selectedTemplateId && !templates.some(t => t.id === selectedTemplateId) && <option value={selectedTemplateId}>Assigned template</option>}
                 {templates.map(t => <option key={t.id} value={t.id}>{t.name}{t.is_default ? ' (Company default)' : t.is_personal ? ' (Personal)' : ''}</option>)}
               </select>
-              <label className="mt-3 flex items-center gap-2 text-sm text-gray-200"><input type="checkbox" checked={includePromisePage} onChange={e => setIncludePromisePage(e.target.checked)} /> Include Our Promise page</label>
+              <label className="mt-3 flex items-center gap-2 text-sm text-gray-200"><input type="checkbox" disabled={presentationLocked} checked={includePromisePage} onChange={e => setIncludePromisePage(e.target.checked)} /> Include Our Promise page</label>
               <button type="button" onClick={() => void previewProposal()} disabled={previewing} className="mt-3 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-blue-500/60 px-3 text-sm font-semibold text-blue-300 hover:bg-blue-500/10 disabled:opacity-50"><Eye className="h-4 w-4" />{previewing ? 'Generating preview…' : 'Preview customer proposal'}</button>
               <p className="mt-2 text-xs text-gray-400">Preview uses the selected template and Promise-page setting. Review before sending or downloading.</p>
             </section>
             <section><h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-400">Delivery Methods</h3><div className="grid gap-2 sm:grid-cols-3">
-              <Choice checked={portal} onClick={() => setPortal(v => !v)} icon={<Globe2 className="h-5 w-5" />} title="Customer Portal" description={proposal?.is_portal_visible ? 'Currently live. Publish/refresh this version.' : 'Publish this proposal to the customer portal.'} />
+              {canPublish && <Choice checked={portal} onClick={() => setPortal(v => !v)} icon={<Globe2 className="h-5 w-5" />} title="Customer Portal" description={proposal?.is_portal_visible ? 'Currently live. Publish/refresh this version.' : 'Publish this proposal to the customer portal.'} />}
               <Choice checked={email} onClick={() => setEmail(v => !v)} icon={<Mail className="h-5 w-5" />} title="Email Customer" description="Send a personalized email with the secure proposal link." />
               <Choice checked={pdf} onClick={() => setPdf(v => !v)} icon={<Download className="h-5 w-5" />} title="Print / PDF" description="Download a printable proposal to open, print, or save as PDF." />
             </div></section>

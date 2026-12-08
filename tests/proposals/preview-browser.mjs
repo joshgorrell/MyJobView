@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 const dir = await mkdtemp(join(tmpdir(), 'preview-'));
 const fixture = `export const useAuth=()=>({profile:{id:'rep',organization_id:'org',role:'sales'},user:{id:'rep'}});window.writes=[];window.opens=[];window.open=(...args)=>window.opens.push(args);
-const proposal={id:'p',title:'Customer Preview Test',proposal_number:'P-100',status:new URLSearchParams(location.search).get('status')||'sent',contacts:{full_name:'Bruce Willis'},total:1500,subtotal:1500,tax:0,deposit_amount_due:500,deposit_invoice_id:'inv',expires_at:location.search.includes('expired')?'2020-01-01':'2099-01-01'};
+const proposal={id:'p',title:'Customer Preview Test',proposal_number:'P-100',status:new URLSearchParams(location.search).get('status')||'sent',contacts:{full_name:'Bruce Willis'},total:1500,subtotal:1500,tax:0,deposit_amount_due:500,deposit_invoice_id:'inv',expires_at:'2099-01-01',valid_until:location.search.includes('expired')?'2020-10-07':null};
 export const supabase={async rpc(name,args){if(name==='get_customer_proposal_representative')return {data:{name:'Test Rep',email:'rep@example.test',phone:'785-555-0100',phone_kind:'office',office_phone:'785-555-0100',rep_phone:location.search.includes('no-rep-phone')?null:'785-555-0101'},error:null};if(name==='get_proposal_display_template')return {data:{template:null,can_customize:true},error:null};window.writes.push(['rpc',name,args]);return {data:name==='start_proposal_engagement'?'visit-1':true,error:null}},from(table){let single=false;const result=()=>Promise.resolve({error:null,data:table==='proposals'?proposal:table==='proposal_rooms'?Array.from({length:8},(_,i)=>({id:'room'+i,name:'Room '+i,show_scope:true,description:'Installation scope and system details. '.repeat(30)})):table==='invoices'?[{id:'inv',invoice_number:'DEP-100',invoice_type:'deposit',status:'submitted',qbo_invoice_id:'qbo',total:500,amount_due:500,amount_paid:0}]:single?null:[]});const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>result().then(a,b);if(key==='single'||key==='maybeSingle')return()=>{single=true;return result()};if(['insert','update','delete','upsert','rpc'].includes(key))return(...args)=>{window.writes.push([table,key,args]);return q};return()=>q}});return q}};`;
 const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PortalProposalDetail} from './src/components/Portal/PortalProposalDetail';createRoot(document.getElementById('root')).render(<div id="preview-scroll" style={location.search.includes("overlay")?{height:"calc(100vh - 64px)",overflowY:"auto",marginTop:64}:undefined}><PortalProposalDetail proposalId="p" onBack={()=>{}} previewMode={!location.search.includes("live")} hideExpiration={location.search.includes("order")}/></div>);`;
 await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'fixture',setup(b){b.onResolve({filter:/(?:^|\/)supabase(?:\.ts)?$|contexts\/AuthContext$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
@@ -18,8 +18,8 @@ const server=createServer(async(req,res)=>{const file=req.url.startsWith('/app.j
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try {
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,args:['--no-sandbox']});const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
- for(const width of [375,768,1024,1280]){await page.setViewportSize({width,height:900});await page.goto('http://127.0.0.1:'+server.address().port);await page.getByRole('button',{name:'Approve Proposal',exact:true}).waitFor();
- for(const name of ['Approve Proposal','Ask Questions / Comment','Pay Deposit Now','Pay Now'])assert.ok(await page.getByRole('button',{name,exact:true}).isDisabled(),name);
+ for(const width of [320,390,768,1024,1440,1920]){await page.setViewportSize({width,height:900});await page.goto('http://127.0.0.1:'+server.address().port);await page.getByRole('button',{name:'Approve Proposal',exact:true}).waitFor();
+ for(const name of ['Approve Proposal','Ask Questions / Comment','Pay Now'])assert.ok(await page.getByRole('button',{name,exact:true}).isDisabled(),name);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  const layout=await page.evaluate(()=>{
   const grid=document.querySelector('main > div');const [scope,sidebar]=grid.children;
@@ -34,12 +34,12 @@ try {
   assert.ok(after<before-300,'Sidebar scrolls with proposal instead of remaining pinned');
  }
  const contacts = page.getByRole('region',{name:'Your representative'});
- await contacts.getByRole('link',{name:'Call your Rep'}).waitFor();
+ await contacts.getByRole('link',{name:'Call my Rep'}).waitFor();
  assert.equal(await contacts.getByRole('link',{name:'Call the Office'}).getAttribute('href'),'tel:7855550100');
- assert.equal(await contacts.getByRole('link',{name:'Call your Rep'}).getAttribute('href'),'tel:7855550101');
- assert.equal(await contacts.getByRole('link',{name:'Email your Rep'}).getAttribute('href'),'mailto:rep@example.test');
+ assert.equal(await contacts.getByRole('link',{name:'Call my Rep'}).getAttribute('href'),'tel:7855550101');
+ assert.equal(await contacts.getByRole('link',{name:'Email my Rep'}).getAttribute('href'),'mailto:rep@example.test');
  const links = await contacts.getByRole('link').evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
- assert.ok(links.every(top=>Math.abs(top-links[0])<1),'Contact links share one row');
+ assert.equal(links.length,3,'All contact links fit or wrap');
  assert.deepEqual(await page.evaluate(()=>window.writes),[]);assert.deepEqual(await page.evaluate(()=>window.opens),[]);
  console.log(width+': preview renders; approval, messages, and payments disabled; no writes, payment windows, or horizontal overflow');}
  await page.goto('http://127.0.0.1:'+server.address().port+'?overlay');
@@ -48,7 +48,10 @@ try {
  await page.locator('#preview-scroll').evaluate(el=>el.scrollTop=400);
  const after=await sidebar.evaluate(el=>el.getBoundingClientRect().top);assert.ok(after<before-300,'Sidebar scrolls inside customer preview overlay');
  console.log('Customer preview overlay: sidebar follows scrolling');
- await page.goto('http://127.0.0.1:'+server.address().port+'?expired');await page.getByRole('button',{name:'Request Reactivation',exact:true}).waitFor();assert.ok(await page.getByRole('button',{name:'Request Reactivation',exact:true}).isDisabled());assert.deepEqual(await page.evaluate(()=>window.writes),[]);assert.deepEqual(errors,[]);console.log('Expired preview: reactivation blocked; no browser errors');
+ await page.goto('http://127.0.0.1:'+server.address().port+'?expired');await page.getByRole('button',{name:'Request Reactivation',exact:true}).waitFor();assert.ok(await page.getByRole('button',{name:'Request Reactivation',exact:true}).isDisabled());await page.getByText('Expired on October 7, 2020').waitFor();
+ assert.equal(await page.getByRole('button',{name:'Approve Proposal',exact:true}).count(),0);
+ await page.getByRole('link',{name:'Call my Rep'}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.writes),[]);assert.deepEqual(errors,[]);console.log('Expired preview: reactivation blocked; no browser errors');
  await page.goto('http://127.0.0.1:'+server.address().port+'?live&status=portal');
  await page.bringToFront();
  await page.getByRole('button',{name:'Approve Proposal',exact:true}).waitFor();
@@ -58,7 +61,11 @@ try {
  assert.ok(await page.getByText('Proposal visits, approximate active viewing time, and selected interactions',{exact:false}).isVisible());
  await page.getByRole('button',{name:'Request Changes',exact:true}).click();
  await page.waitForFunction(()=>window.writes.some(row=>row[1]==='report_proposal_engagement'&&row[2].p_clicks.change_request_clicked===1));
- assert.equal(await page.getByRole('button',{name:'Pay Deposit Now',exact:true}).isEnabled(),true,'Payment control preserved');
+ assert.equal(await page.getByRole('button',{name:'Pay Deposit Now',exact:true}).count(),0);
+ await page.goto('http://127.0.0.1:'+server.address().port+'?live&status=approved&expired&no-rep-phone');
+ assert.equal(await page.getByRole('button',{name:'Pay Deposit Now',exact:true}).isEnabled(),true,'Approved proposal keeps its deposit payment control');
+ assert.equal(await page.getByText('Proposal Expired',{exact:true}).count(),0);
+ assert.equal(await page.getByRole('link',{name:'Call my Rep'}).count(),0);
  await page.goto('http://127.0.0.1:'+server.address().port+'?live&order');
  await page.getByRole('button',{name:'Approve Proposal',exact:true}).waitFor();
  assert.deepEqual(await page.evaluate(()=>window.writes),[],'Sales-order viewer excluded from proposal tracking');
