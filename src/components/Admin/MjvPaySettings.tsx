@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 
@@ -138,6 +139,36 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
     (state.requirements_due || state.restricted || (!state.details_submitted && !state.verification_pending))));
   const waitingForReview = state?.connected && state.verification_pending && !state.requirements_due && !state.restricted;
 
+  const businessVerified = state?.ready || (state?.details_submitted
+    && state.requirements_due === false && state.verification_pending === false
+    && state.restricted === false && !state.requirements_unavailable);
+  const cardAvailable = state?.charges_enabled && state.card_active;
+  const achAvailable = state?.charges_enabled && state.ach_active;
+  const setupStatuses = [
+    {
+      label: 'Business verification',
+      complete: businessVerified,
+      description: businessVerified ? 'Verified' : statusUnconfirmed ? 'Status unavailable'
+        : state?.restricted || state?.requirements_due ? 'Check requirements in Stripe'
+        : state?.verification_pending ? 'Under review' : 'In progress',
+    },
+    {
+      label: 'Bank setup and payouts',
+      complete: state?.payouts_enabled,
+      description: state?.payouts_enabled ? 'Payouts enabled in Stripe' : 'Payouts pending',
+    },
+    {
+      label: 'Card payments',
+      complete: cardAvailable,
+      description: cardAvailable ? 'Available in Stripe sandbox' : 'Pending',
+    },
+    {
+      label: 'ACH payments',
+      complete: achAvailable,
+      description: achAvailable ? 'Available in Stripe sandbox' : waitingForReview ? 'Pending' : 'Unavailable',
+    },
+  ];
+
   return (
     <section aria-label="MJV Pay" className="space-y-3 rounded-lg border border-blue-300 p-4 sm:p-5">
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-4">
@@ -175,10 +206,15 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
       )}
       {state?.connected && (
         <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-          <div><dt className="font-medium">Business verification</dt><dd>{state.ready ? 'Verified' : statusUnconfirmed ? 'Status unavailable' : state.restricted || state.requirements_due ? 'Check requirements in Stripe' : state.verification_pending ? 'Under review' : 'In progress'}</dd></div>
-          <div><dt className="font-medium">Bank setup and payouts</dt><dd>{state.payouts_enabled ? 'Payouts enabled in Stripe' : 'Payouts pending'}</dd></div>
-          <div><dt className="font-medium">Card payments</dt><dd>{state.charges_enabled && state.card_active ? 'Available in Stripe sandbox' : 'Pending'}</dd></div>
-          <div><dt className="font-medium">ACH payments</dt><dd>{state.charges_enabled && state.ach_active ? 'Available in Stripe sandbox' : waitingForReview ? 'Pending' : 'Unavailable'}</dd></div>
+          {setupStatuses.map(({ label, complete, description }) => (
+            <div key={label}>
+              <dt className="flex items-center gap-1.5 font-medium">
+                {label}
+                {complete && <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-green-600 dark:text-green-400" />}
+              </dt>
+              <dd>{description}</dd>
+            </div>
+          ))}
         </dl>
       )}
       {organizationId && (
