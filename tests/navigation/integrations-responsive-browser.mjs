@@ -76,6 +76,12 @@ try {
  await mjvPay.getByText('Sandbox active',{exact:true}).waitFor();
  await mjvPay.getByRole('button',{name:'Deactivate sandbox'}).click();
  await mjvPay.getByText('Ready for sandbox activation').waitFor();
- assert.deepEqual(await page.evaluate(()=>window.mjvPayActions),['status','activate','deactivate']);
+ const healthPanels=mjvPay.getByRole('region',{name:'Payment health'});
+ assert.equal(await healthPanels.count(),1);
+ await mjvPay.getByRole('button',{name:'Refresh status'}).click();
+ await page.waitForFunction(()=>window.mjvPayActions?.length===4 &&
+  [...document.querySelectorAll('section[aria-label="MJV Pay"] button')].some(button=>button.textContent==='Refresh status'&&!button.disabled));
+ assert.equal(await healthPanels.count(),1);
+ assert.deepEqual(await page.evaluate(()=>window.mjvPayActions),['status','activate','deactivate','status']);
  assert.deepEqual(errors,[]);
 } finally {await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}
