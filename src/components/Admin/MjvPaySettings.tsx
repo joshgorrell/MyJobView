@@ -133,14 +133,18 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
   const needsSetup = state && (!state.ready || !state.connected);
 
   return (
-    <section aria-label="MJV Pay" className="space-y-3 rounded-lg border border-gray-200 p-4">
+    <section aria-label="MJV Pay" className="space-y-3 rounded-lg border border-blue-300 p-4 sm:p-5">
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-4">
         <img src="/mjv-pay-logo.webp" alt="MJV Pay" width={768} height={256} className="h-auto w-40 max-w-full rounded" />
         <div>
-          <p className="font-medium text-gray-900">{state ? progress(state) : 'Sandbox setup'}</p>
-          <p className="text-sm text-gray-600">Sandbox setup and testing. Customer invoices continue to use the saved processor above.</p>
+          <p className="font-medium text-gray-900">Recommended payment processor</p>
+          <p className="text-sm text-gray-600">{state ? progress(state) : 'Sandbox setup'}</p>
         </div>
       </div>
+      <label className="flex items-center gap-2 text-sm text-gray-600">
+        <input type="radio" name="invoice-payment-processor" disabled />
+        <span>Use MJVPay for live payments <span className="text-xs">(coming later)</span></span>
+      </label>
       {!organizationId && <p className="text-sm text-gray-600">A dealer administrator can manage setup.</p>}
       {state?.connected && (
         <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
