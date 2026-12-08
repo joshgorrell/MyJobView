@@ -79,7 +79,8 @@ try {
  const healthPanels=mjvPay.getByRole('region',{name:'Payment health'});
  assert.equal(await healthPanels.count(),1);
  await mjvPay.getByRole('button',{name:'Refresh status'}).click();
- await mjvPay.getByRole('button',{name:'Refresh status'}).isEnabled();
+ await page.waitForFunction(()=>window.mjvPayActions?.length===4 &&
+  [...document.querySelectorAll('section[aria-label="MJV Pay"] button')].some(button=>button.textContent==='Refresh status'&&!button.disabled));
  assert.equal(await healthPanels.count(),1);
  assert.deepEqual(await page.evaluate(()=>window.mjvPayActions),['status','activate','deactivate','status']);
  assert.deepEqual(errors,[]);
