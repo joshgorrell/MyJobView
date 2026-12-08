@@ -138,7 +138,7 @@ export function MjvPaySettings({ organizationId }: { organizationId?: string }) 
         <img src="/mjv-pay-logo.webp" alt="MJV Pay" width={768} height={256} className="h-auto w-40 max-w-full rounded" />
         <div>
           <p className="font-medium text-gray-900">{state ? progress(state) : 'Sandbox setup'}</p>
-          <p className="text-sm text-gray-600">Recommended for new dealers. Live payments through MJV Pay are pending rollout.</p>
+          <p className="text-sm text-gray-600">Sandbox setup and testing. Customer invoices continue to use the saved processor above.</p>
         </div>
       </div>
       {!organizationId && <p className="text-sm text-gray-600">A dealer administrator can manage setup.</p>}
