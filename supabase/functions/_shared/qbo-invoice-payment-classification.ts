@@ -205,7 +205,7 @@ type MjvPayAccountingPayment = Payment & {
 
 export function matchMjvPayAccountingPayment(remote:MjvPayAccountingPayment|null|undefined,receipt:MjvPayExportReceipt):string|null {
  if(!remote||typeof remote.Id!=='string'||!/^\d+$/.test(remote.Id)
-   ||remote.PaymentRefNum!==receipt.intent||String(remote.CustomerRef?.value)!==receipt.customerId||remote.ProcessPayment===true) return null;
+   ||remote.TxnDate!==receipt.date||remote.PaymentRefNum!==receipt.intent||String(remote.CustomerRef?.value)!==receipt.customerId||remote.ProcessPayment===true) return null;
  const classified=classifyInvoiceOnlyQboPayment(remote);
  const gross=cents(receipt.amount),fee=cents(receipt.fee);
  if(gross===null||fee===null||!classified.ok||classified.allocations.length!==1
@@ -223,7 +223,7 @@ export async function findMjvPayAccountingPayment(input:{
  const query="SELECT * FROM Payment WHERE PaymentRefNum = '"+receipt.intent+"' MAXRESULTS 2";
  const result=await input.request('query?query='+encodeURIComponent(query));
  const rows=result.ok?readQboPaymentQuery(result.data):null;
- if(!rows||rows.length!==1||rows[0].TxnDate!==receipt.date)return null;
+ if(!rows||rows.length!==1)return null;
  return matchMjvPayAccountingPayment(rows[0],receipt);
 }
 
