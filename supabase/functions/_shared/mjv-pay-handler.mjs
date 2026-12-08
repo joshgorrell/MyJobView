@@ -152,7 +152,7 @@ export function createMjvPayHandler({ createClient, env, fetcher = fetch, defaul
         return reply(200, { ...link, expires_at: link.expiresAt, enabled: false });
       }
 
-      const { identity_document_due, ...state } = await readConnectAccount({
+      const { identity_document_due, requirements_unavailable, ...state } = await readConnectAccount({
         secret, accountId, fetcher, includeOnboardingDetails: true,
       });
       const eligible = publicStatus(state).ready;
@@ -163,7 +163,7 @@ export function createMjvPayHandler({ createClient, env, fetcher = fetch, defaul
       const { data, error } = await scopedUpdate({ ...state, activated_at: activatedAt, checked_at: checkedAt });
       if (error) throw error;
       if (!data) return reply(409, { error: 'status_changed' });
-      return reply(200, { ...publicStatus(data), identity_document_due });
+      return reply(200, { ...publicStatus(data), identity_document_due, requirements_unavailable });
     } catch {
       return reply(503, { error: 'sandbox_connect_unavailable' });
     }

@@ -4,13 +4,33 @@ import { createOnboardingLink, validateOnboardingCallbacks } from './mjv-pay-onb
 export async function readConnectAccount({secret,accountId,fetcher=fetch,includeOnboardingDetails=false}) {
  if(typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)) throw new Error('Sandbox platform credential required');
  if(typeof accountId!=='string'||!/^acct_[A-Za-z0-9]+$/.test(accountId)) throw new Error('Invalid connected account');
- const response=await fetcher('https://api.stripe.com/v1/accounts/'+accountId,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+secret}});
- if(!response.ok) throw new Error('Connected account verification failed');
- const account=await response.json();
- if(account?.id!==accountId || account.object!=='account') throw new Error('Connected account mismatch');
+ const read = async (version) => {
+  const headers = {Authorization:'Bearer '+secret};
+  if (version) headers['Stripe-Version'] = version;
+  const response = await fetcher('https://api.stripe.com/v1/accounts/'+accountId,{
+   method:'GET',redirect:'error',signal:AbortSignal.timeout(5000),headers,
+  });
+  if (!response.ok) throw new Error('Connected account verification failed');
+  const account = await response.json();
+  if (account?.id !== accountId || account.object !== 'account') throw new Error('Connected account mismatch');
+  return account;
+ };
+ const hasRequirements = ({requirements}) =>
+  Array.isArray(requirements?.currently_due) && Array.isArray(requirements?.past_due);
+ let account = await read();
+ if (account.details_submitted === true && account.charges_enabled === true && account.payouts_enabled === true
+   && !hasRequirements(account) && !account.requirements?.disabled_reason &&
+   !account.requirements?.currently_due?.length && !account.requirements?.past_due?.length &&
+   !account.requirements?.pending_verification?.length) {
+  // Retry incomplete account metadata against a known Accounts v1 response version.
+  try { account = await read('2026-09-30.endive'); } catch { /* Activation remains blocked. */ }
+ }
  const requirements = account.requirements;
  return {
   ...(includeOnboardingDetails ? {
+   requirements_unavailable: !hasRequirements(account) && !requirements?.disabled_reason
+    && !requirements?.currently_due?.length && !requirements?.past_due?.length
+    && !requirements?.pending_verification?.length,
    identity_document_due: [requirements?.currently_due, requirements?.past_due].some(fields =>
     Array.isArray(fields) && fields.some(field => typeof field === 'string' && /(?:^|\.)verification\.document(?:\.|$)/.test(field))),
   } : {}),
