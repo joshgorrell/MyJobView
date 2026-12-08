@@ -26,6 +26,8 @@ interface QueueItem {
 }
 
 interface ServiceRequest extends QueueItem {
+  customer_name: string | null;
+  job_description: string | null;
   status: string;
   work_order_id: string | null;
 }
@@ -95,7 +97,7 @@ async function loadProductionSnapshot(orgId: string) {
       .order('updated_at', { ascending: false })),
     workOrders(today),
     workOrders(yesterday),
-    supabase.from('service_requests').select('id, created_at, status, work_order_id', { count: 'exact' })
+    supabase.from('service_requests').select('id, created_at, status, work_order_id, customer_name, job_description', { count: 'exact' })
       .eq('organization_id', orgId).in('status', Object.keys(SERVICE_STAGES))
       .order('updated_at', { ascending: false }).order('id').limit(7),
     supabase.from('punchlist_tasks').select('id, created_at', { count: 'exact' })
@@ -317,11 +319,19 @@ function QueueList({ label, items, total, warnAfterDays }: { label: string; item
 
 function ServiceList({ items, total }: { items: ServiceRequest[]; total: number }) {
   if (!items.length) return <Empty text="No active service requests" />;
-  return <div>
-    {items.map(item => <div key={item.id} className={`${row} grid-cols-[1fr_1.35fr_auto] gap-2`}>
-      <b className="truncate font-mono text-sky-300">{item.id.slice(0, 8).toUpperCase()}</b>
-      <span className="truncate">{item.status === 'open' && item.work_order_id ? 'Work order linked' : SERVICE_STAGES[item.status]}</span>
-      <span className="whitespace-nowrap text-slate-400">{age(item.created_at)} old</span>
+  const columns = 'grid-cols-[minmax(0,25fr)_minmax(0,45fr)_minmax(0,20fr)_minmax(0,10fr)] gap-2';
+  return <div role="table" aria-label="Service requests">
+    <div role="row" className={`${row} ${columns} text-slate-400`}>
+      <span role="columnheader">Customer</span>
+      <span role="columnheader">Description</span>
+      <span role="columnheader">Status</span>
+      <span role="columnheader">Age</span>
+    </div>
+    {items.map(item => <div role="row" key={item.id} className={`${row} ${columns}`}>
+      <b role="cell" className="truncate text-sky-300">{item.customer_name?.trim() || item.id.slice(0, 8).toUpperCase()}</b>
+      <span role="cell" className="truncate">{item.job_description?.replace(/\s+/g, ' ').trim() || '—'}</span>
+      <span role="cell" className="truncate">{item.status === 'open' && item.work_order_id ? 'Work order linked' : SERVICE_STAGES[item.status]}</span>
+      <span role="cell" className="truncate text-slate-400">{age(item.created_at)}</span>
     </div>)}
     {total > items.length && <More n={total - items.length} />}
   </div>;

@@ -1,5 +1,5 @@
 export const RESERVED_SUBDOMAINS = [
-  'www', 'api', 'admin', 'mail', 'app', 'portal', 'support', 'help',
+  'www', 'tv', 'api', 'admin', 'mail', 'app', 'portal', 'support', 'help',
   'staging', 'dev', 'test', 'myjobview', 'bolt', 'mjjv', 'mjv', 'auth',
   'cdn', 'ns1', 'ns2', 'ftp', 'smtp', 'pop', 'imap', 'webmail',
   'dashboard', 'manage', 'panel', 'console', 'billing', 'payments',

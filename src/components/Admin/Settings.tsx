@@ -30,6 +30,7 @@ const ClassManager = lazy(() => import('../Proposals/ClassManager'));
 const OrphanedRecordsManager = lazy(() => import('./OrphanedRecordsManager'));
 const CatalogManagement = lazy(() => import('./CatalogManagement'));
 const SalesTargetManagement = lazy(() => import('./SalesTargetManagement').then(m => ({ default: m.SalesTargetManagement })));
+const TvChannelSettings = lazy(() => import('./TvChannelSettings'));
 const KioskSettings = lazy(() => import('./KioskSettings').then(m => ({ default: m.KioskSettings })));
 const ContactCSVImport = lazy(() => import('./ContactCSVImport').then(m => ({ default: m.ContactCSVImport })));
 
@@ -45,8 +46,8 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
   const { companySettings, profile } = useAuth();
   const jobModuleEnabled = companySettings?.job_module_enabled ?? false;
   const isAdminOrManager = profile?.role === 'admin' || profile?.role === 'manager';
-  type SettingsTab = 'cable_tracker' | 'messages' | 'users' | 'sessions' | 'permissions' | 'roles' | 'cards' | 'company' | 'departments' | 'integrations' | 'salestax' | 'salestargets' | 'suggestions' | 'products' | 'catalog' | 'rewards' | 'priorities' | 'emails' | 'travel' | 'contracts' | 'timeclock' | 'proposals' | 'labor' | 'classes' | 'orphaned' | 'kiosk' | 'contact_import' | 'work_orders' | 'portal' | 'billing' | 'automation' | 'email_config';
-  const validTabs: SettingsTab[] = ['cable_tracker', 'messages', 'users', 'sessions', 'permissions', 'roles', 'cards', 'company', 'departments', 'integrations', 'salestax', 'salestargets', 'suggestions', 'products', 'catalog', 'rewards', 'priorities', 'emails', 'travel', 'contracts', 'timeclock', 'proposals', 'labor', 'classes', 'orphaned', 'kiosk', 'contact_import', 'work_orders', 'portal', 'billing', 'automation', 'email_config'];
+  type SettingsTab = 'tv_channels' | 'cable_tracker' | 'messages' | 'users' | 'sessions' | 'permissions' | 'roles' | 'cards' | 'company' | 'departments' | 'integrations' | 'salestax' | 'salestargets' | 'suggestions' | 'products' | 'catalog' | 'rewards' | 'priorities' | 'emails' | 'travel' | 'contracts' | 'timeclock' | 'proposals' | 'labor' | 'classes' | 'orphaned' | 'kiosk' | 'contact_import' | 'work_orders' | 'portal' | 'billing' | 'automation' | 'email_config';
+  const validTabs: SettingsTab[] = ['tv_channels', 'cable_tracker', 'messages', 'users', 'sessions', 'permissions', 'roles', 'cards', 'company', 'departments', 'integrations', 'salestax', 'salestargets', 'suggestions', 'products', 'catalog', 'rewards', 'priorities', 'emails', 'travel', 'contracts', 'timeclock', 'proposals', 'labor', 'classes', 'orphaned', 'kiosk', 'contact_import', 'work_orders', 'portal', 'billing', 'automation', 'email_config'];
   const adminGroups = [
     { id: 'company', label: 'Company & Branding', description: 'Identity, offices, portal' },
     { id: 'people', label: 'People & Access', description: 'Team, roles, security' },
@@ -58,6 +59,7 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
   const adminItems: { id: SettingsTab; label: string; group: typeof adminGroups[number]['id']; visible?: boolean }[] = [
     { id: 'company', label: 'Company Settings', group: 'company' },
     { id: 'cards', label: 'Business Cards', group: 'company' },
+    { id: 'tv_channels', label: 'TV Channels', group: 'company' },
     { id: 'portal', label: 'Customer Portal', group: 'company' },
     { id: 'billing', label: 'Billing & Payments', group: 'sales' },
     { id: 'automation', label: 'Automation', group: 'operations' },
@@ -163,6 +165,7 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
 
         <div className="min-w-0 p-2 sm:p-6 bg-canvas">
           <Suspense fallback={<SettingsLoadingFallback />}>
+            {activeTab === 'tv_channels' && <TvChannelSettings />}
             {activeTab === 'work_orders' && <WorkOrderSettings />}
             {activeTab === 'users' && <UserManagement onNavigate={onNavigate} />}
             {activeTab === 'sessions' && <UserSessionsViewerEnhanced />}
