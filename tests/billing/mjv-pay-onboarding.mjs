@@ -24,3 +24,21 @@ test('rejects expired, spoofed and malformed provider links',async()=>{
  }
  await assert.rejects(createOnboardingLink({...args,fetcher:async()=>({ok:false})}));
 });
+
+import { isMyJobViewOrigin, resolveDealerOrigin } from '../../supabase/functions/_shared/mjv-pay-onboarding.mjs';
+
+test('only the signed-in dealer or shared portal is accepted after preflight', () => {
+  for (const subdomain of ['elife', 'summit-av']) {
+    const origin = 'https://' + subdomain + '.myjobview.com';
+    assert.equal(isMyJobViewOrigin(origin), true);
+    assert.equal(resolveDealerOrigin(origin, subdomain), origin);
+    assert.equal(resolveDealerOrigin(null, subdomain), origin);
+    assert.equal(resolveDealerOrigin('https://other.myjobview.com', subdomain), null);
+  }
+  assert.equal(resolveDealerOrigin('https://myjobview.com', null), 'https://myjobview.com');
+  assert.equal(resolveDealerOrigin(null, null), 'https://myjobview.com');
+  for (const origin of ['null', 'http://elife.myjobview.com', 'https://elife.myjobview.com:444', 'https://elife.myjobview.com.evil.test', 'https://elife.myjobview.com/portal']) {
+    assert.equal(isMyJobViewOrigin(origin), false);
+    assert.equal(resolveDealerOrigin(origin, 'elife'), null);
+  }
+});
