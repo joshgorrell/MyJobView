@@ -71,7 +71,17 @@ Deno.serve(async (req: Request) => {
         const started=Date.now();
         for(const id of data??[]){
           if(Date.now()-started>15000)break;
-          try{outcomes.push({paymentId:id,...await exportMjvPayReceipt(supabase,connection,profile.organization_id,id)});}
+          try {
+            const { data: claimed, error: claimError } = await supabase.rpc('claim_sandbox_mjv_pay_qbo_export_check', {
+              p_org: profile.organization_id, p_payment: id,
+            });
+            if (claimError) throw claimError;
+            if (claimed !== true) {
+              outcomes.push({ paymentId: id, status: 'already_reserved' });
+              continue;
+            }
+            outcomes.push({paymentId:id,...await exportMjvPayReceipt(supabase,connection,profile.organization_id,id)});
+          }
           catch{outcomes.push({paymentId:id,status:'review_required'});}
         }
         return jsonResponse({outcomes,remaining:(data??[]).length-outcomes.length});
