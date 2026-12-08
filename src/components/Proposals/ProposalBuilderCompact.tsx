@@ -600,7 +600,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [showPdfModal, setShowPdfModal] = useState(false);
   const [pdfTemplates, setPdfTemplates] = useState<any[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
-  const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [showReportPreview, setShowReportPreview] = useState(false);
   const [showSaveTemplateModal, setShowSaveTemplateModal] = useState(false);
   const [editingReportTemplateId, setEditingReportTemplateId] = useState<string | null>(null);
   const [showEditCustomerModal, setShowEditCustomerModal] = useState(false);
@@ -1164,117 +1164,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     } catch (error) {
       console.error('Error deleting template:', error);
       notify('Failed to delete template', { theme: 'violet', tone: 'error' });
-    }
-  }
-
-  async function handleGeneratePdf() {
-    if (!selectedTemplateId) {
-      notify('Please select a template', { theme: 'violet', tone: 'warning' });
-      return;
-    }
-
-    console.log('=== GENERATING PDF REPORT ===');
-    console.log('Proposal ID:', proposalId);
-    console.log('Template ID:', selectedTemplateId);
-    console.log('Display Options:', pdfDisplayOptions);
-
-    setGeneratingPdf(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        throw new Error('Not authenticated - please log in again');
-      }
-
-      console.log('Calling PDF generation edge function...');
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-proposal-pdf`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            proposalId,
-            templateId: selectedTemplateId,
-            displayOptions: { ...pdfDisplayOptions, includePromisePage },
-            coverPageImage: coverPageImage || undefined
-          })
-        }
-      );
-
-      console.log('Response status:', response.status);
-      console.log('Response OK:', response.ok);
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error('PDF generation failed. Response:', errorText);
-        let errorMessage = 'Failed to generate PDF report';
-        let errorDetails = '';
-        try {
-          const errorJson = JSON.parse(errorText);
-          errorMessage = errorJson.error || errorMessage;
-          errorDetails = errorJson.details || '';
-          console.error('Error details:', errorJson);
-        } catch (e) {
-          errorMessage = errorText || errorMessage;
-        }
-        const fullError = errorDetails ? `${errorMessage}\n\nDetails: ${errorDetails}` : errorMessage;
-        throw new Error(fullError);
-      }
-
-      const html = await response.text();
-      console.log('PDF HTML generated successfully, length:', html.length);
-      console.log('HTML preview:', html.substring(0, 200));
-
-      if (!html || html.length < 100) {
-        throw new Error('Generated HTML is empty or too short. The edge function may have returned an error.');
-      }
-
-      // Open in new window for printing/saving
-      console.log('Opening new window...');
-      const windowName = `proposal_pdf_${proposalId}_${Date.now()}`;
-      const printWindow = window.open('', windowName);
-
-      console.log('Window opened, reference:', printWindow);
-
-      if (!printWindow) {
-        throw new Error('Could not open new window. Please check your popup blocker settings.');
-      }
-
-      try {
-        console.log('Writing HTML to window...');
-        printWindow.document.write(html);
-        printWindow.document.close();
-        console.log('PDF report opened successfully');
-      } catch (writeError: any) {
-        printWindow.close();
-        throw new Error(`Failed to write content to window: ${writeError.message}`);
-      }
-
-      setShowPdfModal(false);
-    } catch (error: any) {
-      console.error('=== PDF GENERATION ERROR ===');
-      console.error('Error:', error);
-      console.error('Error message:', error.message);
-      console.error('Error stack:', error.stack);
-
-      // Show detailed error in a more readable format
-      const errorDiv = document.createElement('div');
-      errorDiv.style.cssText = 'position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; padding: 24px; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); z-index: 10000; max-width: 90%; max-height: 80%; overflow: auto;';
-      errorDiv.innerHTML = `
-        <div style="font-family: system-ui, -apple-system, sans-serif;">
-          <h3 style="color: #dc2626; margin: 0 0 12px 0;">PDF Generation Failed</h3>
-          <div style="background: #fef2f2; border: 1px solid #fecaca; padding: 12px; border-radius: 4px; margin-bottom: 12px;">
-            <pre style="white-space: pre-wrap; word-wrap: break-word; margin: 0; font-size: 13px; color: #991b1b;">${error.message}</pre>
-          </div>
-          <button onclick="this.parentElement.parentElement.remove()" style="background: #3b82f6; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; width: 100%;">Close</button>
-        </div>
-      `;
-      document.body.appendChild(errorDiv);
-    } finally {
-      setGeneratingPdf(false);
     }
   }
 
@@ -5751,12 +5640,12 @@ lineTotal: (
                     Cancel
                   </button>
                   <button
-                    onClick={handleGeneratePdf}
-                    disabled={!selectedTemplateId || generatingPdf || pdfTemplates.length === 0}
+                    onClick={() => setShowReportPreview(true)}
+                    disabled={!selectedTemplateId || pdfTemplates.length === 0}
                     className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium"
                   >
                     <Download className="w-4 h-4" />
-                    {generatingPdf ? 'Generating...' : 'Generate Report'}
+                    Preview Report
                   </button>
                 </div>
               </div>
@@ -6514,6 +6403,20 @@ lineTotal: (
       )}
 
       {showActivityModal && proposal && <ProposalActivityDialog proposalId={proposalId} onClose={() => setShowActivityModal(false)} />}
+
+      {showReportPreview && selectedTemplateId && proposal && (
+        <Suspense fallback={null}>
+          <PreSendValidationModal previewOnly proposalId={proposalId} proposalNumber={proposal.proposal_number}
+            proposalTitle={proposal.title} reportDraft={{
+              templateId: selectedTemplateId,
+              templateName: pdfTemplates.find(template => template.id === selectedTemplateId)?.name,
+              displayOptions: pdfDisplayOptions,
+              includePromisePage,
+              coverPageImage: coverPageImage || undefined,
+            }}
+            onClose={() => setShowReportPreview(false)} onSend={async () => {}} onNavigateToSettings={() => {}} />
+        </Suspense>
+      )}
 
       {previewMode && proposal && (
         <Suspense fallback={null}>
