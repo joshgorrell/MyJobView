@@ -538,17 +538,19 @@ export function IntegrationsSettings() {
               Payment Processor
             </h4>
             <p className="text-sm text-gray-600">
-              Select the payment processor used for credit card and ACH payments on invoices. Only one processor can be active at a time.
+              Choose one processor for customer invoice payments.
             </p>
           </div>
 
-          <MjvPaySettings
-            key={profile?.role === 'admin' && profile.is_active ? profile.organization_id : 'restricted'}
-            organizationId={profile?.role === 'admin' && profile.is_active ? profile.organization_id ?? undefined : undefined}
-          />
-
-          {/* Processor Selection Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <fieldset className="space-y-3">
+            <legend className="font-medium text-gray-900">Invoice payment processor</legend>
+            <p className="text-sm text-gray-600">
+              Current: {originalPaymentSettings.payment_processor === 'quickbooks' ? 'QuickBooks Payments'
+                : originalPaymentSettings.payment_processor === 'stripe' ? 'Stripe'
+                : originalPaymentSettings.payment_processor === 'bill_com' ? 'Bill.com'
+                : 'No online payments'}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
               { value: null, label: 'None', description: 'No online payments', icon: null },
               { value: 'quickbooks', label: 'QuickBooks', description: 'Use QuickBooks Payments', icon: <DollarSign className="w-5 h-5 text-green-600" /> },
@@ -557,18 +559,23 @@ export function IntegrationsSettings() {
             ].map((option) => {
               const isSelected = paymentSettings.payment_processor === option.value;
               return (
-                <button
+                <label
                   key={String(option.value)}
-                  type="button"
-                  onClick={() => setPaymentSettings({ ...paymentSettings, payment_processor: option.value as OrgPaymentSettings['payment_processor'] })}
-                  className={`relative flex flex-col items-start gap-2 p-4 rounded-lg border-2 text-left transition-all ${
+                  className={`relative flex cursor-pointer flex-col items-start gap-2 rounded-lg border-2 p-4 text-left transition-all focus-within:ring-2 focus-within:ring-blue-600 ${
                     isSelected
                       ? 'border-blue-600 bg-blue-50'
                       : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50'
                   }`}
                 >
+                  <input
+                    type="radio"
+                    className="sr-only"
+                    name="invoice-payment-processor"
+                    checked={isSelected}
+                    onChange={() => setPaymentSettings({ ...paymentSettings, payment_processor: option.value as OrgPaymentSettings['payment_processor'] })}
+                  />
                   {isSelected && (
-                    <span className="absolute top-2 right-2">
+                    <span aria-hidden="true" className="absolute top-2 right-2">
                       <Check className="w-4 h-4 text-blue-600" />
                     </span>
                   )}
@@ -577,10 +584,11 @@ export function IntegrationsSettings() {
                     <span className="font-medium text-sm text-gray-900">{option.label}</span>
                   </div>
                   <p className="text-xs text-gray-500">{option.description}</p>
-                </button>
+                </label>
               );
             })}
-          </div>
+            </div>
+          </fieldset>
 
           {/* QuickBooks: info panel */}
           {paymentSettings.payment_processor === 'quickbooks' && (
@@ -768,6 +776,11 @@ export function IntegrationsSettings() {
               </span>
             )}
           </div>
+
+          <MjvPaySettings
+            key={profile?.role === 'admin' && profile.is_active ? profile.organization_id : 'restricted'}
+            organizationId={profile?.role === 'admin' && profile.is_active ? profile.organization_id ?? undefined : undefined}
+          />
         </div>
       )}
 

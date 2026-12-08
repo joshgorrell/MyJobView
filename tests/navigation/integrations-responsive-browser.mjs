@@ -74,6 +74,15 @@ try {
  assert.deepEqual(await page.evaluate(()=>window.mjvPayActions),['status']);
  await mjvPay.getByRole('button',{name:'Activate sandbox'}).click();
  await mjvPay.getByText('Sandbox active',{exact:true}).waitFor();
+ const processors=page.getByRole('group',{name:'Invoice payment processor'});
+ assert.equal(await processors.locator('input[type="radio"]:checked').count(),1);
+ await processors.getByText('QuickBooks',{exact:true}).click();
+ assert.equal(await processors.getByRole('radio',{name:/QuickBooks/}).isChecked(),true);
+ assert.equal(await processors.locator('input[type="radio"]:checked').count(),1);
+ await processors.getByText('Stripe',{exact:true}).click();
+ assert.equal(await processors.getByRole('radio',{name:/Stripe/}).isChecked(),true);
+ assert.equal(await processors.getByRole('radio',{name:/QuickBooks/}).isChecked(),false);
+ assert.equal(await processors.locator('input[type="radio"]:checked').count(),1);
  await mjvPay.getByRole('button',{name:'Deactivate sandbox'}).click();
  await mjvPay.getByText('Ready for sandbox activation').waitFor();
  const healthPanels=mjvPay.getByRole('region',{name:'Payment health'});
