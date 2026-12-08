@@ -47,11 +47,15 @@ try {
   assert.equal(await nav.evaluate(el=>getComputedStyle(el).overflowX),'auto');
   const selected=await nav.locator('[aria-current="page"]').boundingBox();const bounds=await nav.boundingBox();assert.ok(selected.x>=bounds.x-1&&selected.x+selected.width<=bounds.x+bounds.width+1,`${width}: deep-linked tab visible`);
   await nav.getByRole('button',{name:'Assist',exact:true}).click();assert.equal(await nav.getByRole('button',{name:'Assist',exact:true}).getAttribute('aria-current'),'page');
-  await nav.getByRole('button',{name:/Payment Processor/}).click();await page.getByText('Use Stripe for payments').waitFor();
+  await nav.getByRole('button',{name:/Payment Processor/}).click();
   const mjvPay=page.getByRole('region',{name:'MJV Pay'});
   await mjvPay.getByRole('button',{name:'Start Stripe setup'}).waitFor();
   await page.waitForFunction(()=>document.querySelector('img[alt="MJV Pay"]')?.naturalWidth>0);
   assert.equal(await mjvPay.getByRole('button',{name:'Activate sandbox'}).count(),0);
+  assert.equal(await mjvPay.getByRole('radio',{name:/Use MJVPay for live payments/}).isDisabled(),true);
+  assert.equal(await page.getByText('Use Stripe for payments').isVisible(),false);
+  await page.getByText('Other payment options',{exact:true}).click();
+  await page.getByText('Use Stripe for payments').waitFor();
   assert.equal(await page.evaluate(()=>document.querySelector('main').scrollWidth>document.querySelector('main').clientWidth),false,`${width}: payment cards overflow`);
   console.log(`${width}x${height}: contained integration panels, scrollable tabs and deep links pass`);
  }
@@ -75,6 +79,8 @@ try {
  await mjvPay.getByRole('button',{name:'Activate sandbox'}).click();
  await mjvPay.getByText('Sandbox active',{exact:true}).waitFor();
  const processors=page.getByRole('group',{name:'Invoice payment processor'});
+ assert.equal(await processors.getByText('Use Stripe for payments').isVisible(),false);
+ await processors.getByText('Other payment options',{exact:true}).click();
  assert.equal(await processors.locator('input[type="radio"]:checked').count(),1);
  await processors.getByText('QuickBooks',{exact:true}).click();
  assert.equal(await processors.getByRole('radio',{name:/QuickBooks/}).isChecked(),true);
