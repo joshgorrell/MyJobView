@@ -1,3 +1,5 @@
+import './UserManagement.css';
+import { PermissionStatus } from './PermissionStatus';
 import { useEffect, useState } from "react";
 import { X, Shield } from "lucide-react";
 import { supabase } from "../../lib/supabase";
@@ -258,7 +260,7 @@ export function UserModuleAccess({
   }
 
   const content = (
-    <div className="space-y-3 min-w-0">
+    <div className="space-y-3 min-w-0 mjv-permission-grid">
       {!inline && (
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -368,7 +370,7 @@ export function UserModuleAccess({
               key={d.id}
               className="rounded-lg border border-subtle overflow-hidden"
             >
-              <div className="p-3 flex flex-wrap items-center justify-between gap-2 bg-elevated">
+              <div className="bg-elevated px-3">
                 <button
                   type="button"
                   aria-expanded={expanded.has(d.id)}
@@ -379,7 +381,7 @@ export function UserModuleAccess({
                       return next;
                     })
                   }
-                  className="min-h-11 font-semibold text-left"
+                  className="min-h-11 w-full text-left text-sm font-semibold"
                 >
                   {d.display_name} ·{" "}
                   {list.filter((m) => access(m.module_key)).length}/
@@ -389,12 +391,15 @@ export function UserModuleAccess({
               </div>
               {expanded.has(d.id) && (
                 <div className="divide-y divide-subtle">
+                  <div aria-hidden className="mjv-permission-grid-heading gap-2 px-3 py-2 text-xs font-medium text-secondary">
+                    <span>Page</span><span>Role default</span><span>Effective</span><span>{bulkEditing ? 'Select page' : 'Individual access'}</span>
+                  </div>
                   {list.map((m) => (
                     <div
                       key={m.id}
-                      className="p-3 flex flex-wrap items-center justify-between gap-2"
+                      className="mjv-permission-grid-row grid items-center gap-2 px-3 py-2"
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="mjv-permission-grid-wide min-w-0">
                         <p className="text-sm font-medium">
                           {permissionLabel(m.module_key, m.display_name)}
                           {hasOverride(m.module_key) && (
@@ -411,11 +416,18 @@ export function UserModuleAccess({
                               ? "Administrator role required."
                               : onStage && grantingRoles(m.module_key).length
                                 ? `Granted by ${grantingRoles(m.module_key).join(", ")}`
-                                : `Role defaults: ${access(m.module_key, true) ? "Allowed" : "Denied"}`}
-                          {onStage && ` · Effective: ${access(m.module_key) ? "Allowed" : "Denied"}`}
+                                : null}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="mjv-permission-grid-label text-xs text-muted">Role default</span>
+                        <PermissionStatus allowed={access(m.module_key, true)} label={access(m.module_key, true) ? 'Role default allows access' : 'Role default denies access'} />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="mjv-permission-grid-label text-xs text-muted">Effective</span>
+                        <PermissionStatus allowed={access(m.module_key)} label={access(m.module_key) ? 'Effective access: Allowed' : 'Effective access: Denied'} />
+                      </div>
+                      <div className="mjv-permission-grid-wide flex min-w-0 items-center gap-2">
                         {!onStage && !bulkEditing && hasOverride(m.module_key) && !locked(m.module_key) && (
                           <button
                             type="button"
@@ -436,8 +448,8 @@ export function UserModuleAccess({
                           <select aria-label={`Individual access for ${permissionLabel(m.module_key, m.display_name)}`}
                             value={individualAccess(m.module_key)}
                             onChange={event => void change([m.module_key], event.target.value === "default" ? null : event.target.value === "allow")}
-                            className="min-h-11 max-w-full rounded-lg border border-subtle bg-canvas px-2 text-sm">
-                            <option value="default">Use role defaults</option>
+                            className="min-h-10 w-full min-w-0 rounded-lg border border-subtle bg-surface px-2 text-xs">
+                            <option value="default">Role default · {access(m.module_key, true) ? 'Allow' : 'Deny'}</option>
                             <option value="allow">Allow</option>
                             <option value="deny">Deny</option>
                           </select>
