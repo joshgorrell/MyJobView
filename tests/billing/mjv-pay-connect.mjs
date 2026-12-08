@@ -63,3 +63,20 @@ assert.equal(await createSandboxConnectAccount(provision),'acct_test');
 await assert.rejects(createSandboxConnectAccount({...provision,secret:'sk_live_fixture'}));
 assert.deepEqual(calls,Array(2).fill('mjv-connect-sandbox-v1-'+dealer));
 await assert.rejects(createSandboxConnectAccount({...provision,fetcher:async()=>Response.json({object:'account',id:'acct_test',metadata:{mjv_organization_id:'other'}})}),/Invalid sandbox account/);
+
+test('returns a safe identity document hint only when onboarding details are requested', async () => {
+ const requirement='person_example.verification.document';
+ const fetcher=async()=>Response.json({object:'account',id:accountId,requirements:{
+  currently_due:[requirement,'person_example.id_number'],past_due:[],pending_verification:[],
+ }});
+ const standard=await readConnectAccount({secret,accountId,fetcher});
+ assert.equal('identity_document_due' in standard,false);
+ const onboarding=await readConnectAccount({secret,accountId,fetcher,includeOnboardingDetails:true});
+ assert.equal(onboarding.identity_document_due,true);
+ assert.equal(JSON.stringify(onboarding).includes('person_example'),false);
+ const pending=await readConnectAccount({secret,accountId,includeOnboardingDetails:true,fetcher:async()=>Response.json({
+  object:'account',id:accountId,requirements:{currently_due:[],past_due:[],pending_verification:[requirement]},
+ })});
+ assert.equal(pending.identity_document_due,false);
+ assert.equal(pending.verification_pending,true);
+});
