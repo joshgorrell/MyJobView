@@ -237,6 +237,7 @@ export async function resumeOrExportMjvPayReceipt(input: {
  receipt: MjvPayExportReceipt;
  realm: string;
  existing: QboExportRecord | null;
+ reloadQboPaymentId: () => Promise<unknown>;
  readInvoice: () => Promise<Parameters<typeof assertMjvPayQboInvoiceCapacity>[0]>;
  recover: () => Promise<{status:string}>;
  create: () => Promise<string>;
@@ -248,7 +249,9 @@ export async function resumeOrExportMjvPayReceipt(input: {
   }
   if(existing.sandbox_realm_id===null) return {status:'manual_review'};
   if(existing.state==='confirmed') {
-   if(!existing.qbo_payment_id || existing.qbo_payment_id!==receipt.existingQboId) {
+   // Confirmation can commit between the receipt and export-record reads.
+   const boundId=receipt.existingQboId ?? await input.reloadQboPaymentId();
+   if(!existing.qbo_payment_id || existing.qbo_payment_id!==boundId) {
     throw Error('Accounting payment binding requires review');
    }
    return {status:'confirmed'};

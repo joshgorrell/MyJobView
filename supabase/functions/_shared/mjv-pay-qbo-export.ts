@@ -24,6 +24,12 @@ export async function exportMjvPayReceipt(supabase:ReturnType<typeof getSupabase
  if(error)throw error;
  return resumeOrExportMjvPayReceipt({
   receipt,realm:connection.realm_id,existing,
+  reloadQboPaymentId:async()=>{
+   const {data:payment,error:readError}=await supabase.from('payments').select('qbo_payment_id')
+    .eq('id',receipt.paymentId).eq('organization_id',organizationId).maybeSingle();
+   if(readError)throw readError;
+   return payment?.qbo_payment_id;
+  },
   readInvoice:async()=>{
    const remote=await qboRequest(supabase,connection,'GET','invoice/'+encodeURIComponent(receipt.invoiceId));
    if(!remote.ok)throw Error('QuickBooks invoice unavailable');

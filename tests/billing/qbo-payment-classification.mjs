@@ -250,13 +250,22 @@ const boundReceipt={...exportInput,existingQboId:'123'};
 const confirmedExport={state:'confirmed',sandbox_realm_id:'900',qbo_payment_id:'123'};
 const unexpectedCall=async()=>assert.fail('Unexpected provider request');
 const retry={receipt:boundReceipt,realm:'900',existing:confirmedExport,
- readInvoice:unexpectedCall,recover:unexpectedCall,create:unexpectedCall};
+ reloadQboPaymentId:unexpectedCall,readInvoice:unexpectedCall,recover:unexpectedCall,create:unexpectedCall};
 
 test('An already posted receipt replays without requiring an open QuickBooks balance',async()=>{
  assert.deepEqual(await resumeOrExportMjvPayReceipt(retry),{status:'confirmed'});
  await assert.rejects(resumeOrExportMjvPayReceipt({...retry,realm:'901'}),/another QuickBooks company/);
- await assert.rejects(resumeOrExportMjvPayReceipt({...retry,receipt:exportInput}),/binding requires review/);
+ await assert.rejects(resumeOrExportMjvPayReceipt({...retry,receipt:exportInput,
+  reloadQboPaymentId:async()=>null}),/binding requires review/);
  assert.deepEqual(await resumeOrExportMjvPayReceipt({...retry,existing:{...confirmedExport,sandbox_realm_id:null}}),{status:'manual_review'});
+});
+
+test('Confirmation between reads reloads the local binding without contacting QuickBooks',async()=>{
+ const concurrentRetry={...retry,receipt:exportInput};
+ assert.deepEqual(await resumeOrExportMjvPayReceipt({...concurrentRetry,
+  reloadQboPaymentId:async()=>'123'}),{status:'confirmed'});
+ await assert.rejects(resumeOrExportMjvPayReceipt({...concurrentRetry,
+  reloadQboPaymentId:async()=>'456'}),/binding requires review/);
 });
 
 test('An uncertain export uses read-only recovery, even when the invoice is fully paid',async()=>{
