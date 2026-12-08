@@ -16,7 +16,7 @@ export const supabase={rpc:async(name,args)=>{window.calls.push([name,args]);if(
 from(table){let mutation;const q={select:()=>q,eq:()=>q,order:()=>q,in:()=>q,insert:(data)=>{mutation=data;return q;},update:(data)=>{mutation=data;return q;},then(resolve){if(mutation){window.calls.push(['write',table,mutation]);staffTasks.push({...mutation,id:'new',progress_status:'pending'});}return Promise.resolve({data:table==='project_tasks'?staffTasks:[],error:null}).then(resolve);}};return q;},
 storage:{from:()=>({upload:async(path)=>{window.calls.push(['upload',path]);return{error:null};},createSignedUrls:async()=>({data:[],error:null})})}};
 `;
-const source=`import React from 'react';import{createRoot}from'react-dom/client';import{PortalPunchlist}from'./src/components/Portal/PortalPunchlist';import ProjectTasksList from './src/components/Projects/ProjectTasksList';createRoot(document.getElementById('root')).render(<main className="p-4">{location.search.includes('staff')?<ProjectTasksList projectId="project" canEdit/>:<PortalPunchlist isEmbedded/>}</main>);`;
+const source=`import React from 'react';import{createRoot}from'react-dom/client';import{PortalPunchlist}from'./src/components/Portal/PortalPunchlist';import ProjectTasksList from './src/components/Projects/ProjectTasksList';createRoot(document.getElementById('root')).render(<main className="p-4">{location.search.includes('staff')?<ProjectTasksList projectId="project" canEdit/>:<PortalPunchlist isEmbedded showProjects={!location.search.includes('service-only')} showServiceRequests={!location.search.includes('project-only')}/>}</main>);`;
 let browser;
 const server=createServer(async(req,res)=>{const name=req.url.includes('app.js')?'app.js':req.url.includes('style.css')?'style.css':'index.html';res.setHeader('Content-Type',name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,name)));});
 try{
@@ -35,15 +35,20 @@ try{
   await page.getByRole('button',{name:'Request Service (1)',exact:true}).click();await page.getByRole('status').filter({hasText:'Service requested'}).waitFor();
   assert.equal((await page.evaluate(()=>window.calls)).filter(call=>call[0]==='request_project_punchlist_visit').length,1);
   await page.screenshot({path:'/tmp/project-punchlist-'+width+'.png',fullPage:true});
-  await page.getByRole('button',{name:'Service Requests',exact:true}).click();
+  await page.getByRole('button',{name:'VIP Service Requests',exact:true}).click();
   await page.getByRole('textbox',{name:'Describe the issues you want us to address'}).fill('Wi-Fi drops upstairs\nDoorbell camera is offline');
   await page.getByRole('textbox',{name:'Service address',exact:true}).fill('123 Main Street');
   await page.getByRole('button',{name:'Submit Service Request',exact:true}).click();await page.getByRole('status').filter({hasText:'Service request submitted'}).waitFor();
   assert.equal((await page.evaluate(()=>window.calls)).filter(call=>call[0]==='submit_vip_service_request').length,1);
  }
  await page.goto(url+'?last-day');await page.getByRole('heading',{name:'Test & Tune · Ends today',exact:true}).waitFor();await page.goto(url+'?one-day');await page.getByRole('heading',{name:'Test & Tune · 1 day remaining',exact:true}).waitFor();
- await page.goto(url+'?expired');await page.getByRole('heading',{name:'Test & Tune · Ended',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Add Item',exact:true}).count(),0);await page.getByRole('button',{name:'Service Requests',exact:true}).click();await page.getByRole('button',{name:'Submit Service Request',exact:true}).waitFor();
- await page.goto(url+'?expired&no-vip');await page.getByRole('button',{name:'Service Requests',exact:true}).click();await page.getByText('An active paid or complimentary VIP plan is required',{exact:false}).waitFor();assert.equal(await page.getByRole('button',{name:'Submit Service Request',exact:true}).count(),0);await page.getByText('Network troubleshooting',{exact:true}).waitFor();
+ await page.goto(url+'?expired');await page.getByRole('heading',{name:'Test & Tune · Ended',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Add Item',exact:true}).count(),0);await page.getByRole('button',{name:'VIP Service Requests',exact:true}).click();await page.getByRole('button',{name:'Submit Service Request',exact:true}).waitFor();
+ await page.goto(url+'?expired&no-vip');await page.getByRole('button',{name:'VIP Service Requests',exact:true}).click();await page.getByText('An active paid or complimentary VIP plan is required',{exact:false}).waitFor();assert.equal(await page.getByRole('button',{name:'Submit Service Request',exact:true}).count(),0);await page.getByText('Network troubleshooting',{exact:true}).waitFor();
+ await page.goto(url+'?project-only&tab=service-requests');await page.getByRole('heading',{name:'Add Punchlist Item',exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:/VIP Service Requests|View Service Request Access/}).count(),0);
+ await page.goto(url+'?service-only');await page.getByRole('heading',{name:'VIP Service Requests',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Submit Service Request',exact:true}).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'Add Punchlist Item',exact:true}).count(),0);
  await page.goto(url+'?staff');await page.getByRole('button',{name:'Add Punchlist Item',exact:true}).click();await page.getByLabel('Internal title',{exact:true}).fill('Staff-only follow-up');await page.getByLabel('Internal instructions / notes',{exact:true}).fill('Do not show this to customer');
  assert.equal(await page.getByRole('combobox',{name:'Visibility',exact:true}).inputValue(),'internal');assert.equal(await page.getByLabel('Customer description',{exact:false}).count(),0);
  await page.getByRole('button',{name:'Save',exact:true}).click();await page.locator('summary').filter({hasText:'Staff-only follow-up'}).waitFor();let writes=(await page.evaluate(()=>window.calls)).filter(c=>c[0]==='write');assert.equal(writes[0][2].visibility,'internal');assert.equal(writes[0][2].customer_description,null);
