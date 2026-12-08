@@ -122,7 +122,7 @@ export default function DedicatedDisplay() {
   return (
     <main className="grid min-h-screen place-items-center bg-slate-950 p-8 text-center text-white">
       <div className="space-y-6">
-        <img alt="MyJobView" src="/icon.webp" className="mx-auto w-[clamp(72px,8vw,200px)]" />
+        <img alt="MyJobView" src="/MJV_icon.PNG" width={598} height={562} className="mx-auto w-[clamp(72px,8vw,200px)]" />
         {status?.state === 'pairing' ? (
           <>
             <h1 className="text-[clamp(24px,3vw,96px)] font-bold">Pair this display</h1>
