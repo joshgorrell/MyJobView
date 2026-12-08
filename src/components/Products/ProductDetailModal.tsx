@@ -1,3 +1,4 @@
+import AdditionalLaborPhases, { additionalLaborPerUnit, validAdditionalLaborPhases, type AdditionalLaborPhase, type LaborPhaseOption } from './AdditionalLaborPhases';
 import CatalogProductOverview from './CatalogProductOverview';
 import ProductAccessories from './ProductAccessories';
 import { useState, useEffect, useRef } from 'react';
@@ -37,7 +38,18 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
   const [cablePrefixes,setCablePrefixes]=useState<{prefix:string;description:string;active:boolean}[]>([]);
   const [prefixError,setPrefixError]=useState('');
   useEffect(()=>{let active=true;setCablePrefixes([]);setPrefixError('');if(profile?.organization_id)void supabase.rpc('list_cable_prefixes').then(({data,error})=>{if(active){if(error)setPrefixError(error.message);else setCablePrefixes(data||[]);}});return()=>{active=false;};},[profile?.organization_id]);
-  const startEditing = () => { if (!canEdit || !panelData) return; setDraft({ ...panelData }); setCableEnabled(!!savedCablePrefix); setDraftCablePrefix(savedCablePrefix); setDraftNotes({ purchase: catalogNotes.purchase || '', specifications: catalogNotes.specifications || '', instructions: catalogNotes.instructions || '' }); setEditError(''); setIsEditing(true); };
+  const [laborPhases, setLaborPhases] = useState<LaborPhaseOption[]>([]);
+  const [savedAdditionalLabor, setSavedAdditionalLabor] = useState<AdditionalLaborPhase[]>([]);
+  const [draftAdditionalLabor, setDraftAdditionalLabor] = useState<AdditionalLaborPhase[]>([]);
+  useEffect(() => {
+    let active = true;
+    if (profile?.organization_id) {
+      void supabase.from('labor_phases').select('id,name,default_price').eq('organization_id', profile.organization_id).eq('is_active', true)
+        .then(({ data }) => { if (active) setLaborPhases(data || []); });
+    }
+    return () => { active = false; };
+  }, [profile?.organization_id]);
+  const startEditing = () => { if (!canEdit || !panelData) return; setDraft({ ...panelData }); setDraftAdditionalLabor(savedAdditionalLabor); setCableEnabled(!!savedCablePrefix); setDraftCablePrefix(savedCablePrefix); setDraftNotes({ purchase: catalogNotes.purchase || '', specifications: catalogNotes.specifications || '', instructions: catalogNotes.instructions || '' }); setEditError(''); setIsEditing(true); };
   const cancelEditing = () => { if (savingEdits) return; setIsEditing(false); setDraft(null); setEditError(''); };
   const changeField = (key: 'modelNumber' | 'sku' | 'itemColor' | 'unitPrice' | 'cost' | 'quantity' | 'unit' | 'laborHours' | 'description', value: string) => {
     setDraft(prev => prev ? { ...prev, [key]: ['unitPrice','cost','quantity','laborHours'].includes(key) ? Number(value) : value } : prev);
@@ -46,6 +58,10 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
     if (!draft || savingEdits || !canEdit || !profile?.organization_id) return;
     if (!Number.isFinite(draft.unitPrice) || !Number.isFinite(draft.cost) || !Number.isFinite(draft.quantity) || !Number.isFinite(draft.laborHours) || draft.unitPrice < 0 || draft.cost < 0 || draft.quantity <= 0 || draft.laborHours < 0) {
       setEditError('Enter valid pricing, a quantity greater than zero, and nonnegative labor hours.');
+      return;
+    }
+    if (!validAdditionalLaborPhases(draftAdditionalLabor, draft.laborPhaseId)) {
+      setEditError('Select distinct phases and enter positive hours for each additional phase.');
       return;
     }
     if(cableEnabled && (!draftCablePrefix || (draftCablePrefix!==savedCablePrefix && !cablePrefixes.some(p=>p.active&&p.prefix===draftCablePrefix)))){setEditError('Select an active cable prefix.');return;}
@@ -59,7 +75,8 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         our_price: draft.unitPrice, unit_price: draft.unitPrice, cost: draft.cost,
         margin_percent: draft.unitPrice > 0 ? (draft.unitPrice - draft.cost) / draft.unitPrice * 100 : 0,
         default_qty: draft.quantity,
-        unit: draft.unit, default_labor_hours: draft.laborHours,
+        unit: draft.unit, default_labor_hours: draft.laborHours, labor_phase_id: draft.laborPhaseId,
+        additional_labor_phases: draftAdditionalLabor,
         sales_description: draft.description || null, description: draft.description || null,
         purchase_description: draftNotes.purchase || null,
         specifications: draftNotes.specifications || null, default_install_task: draftNotes.instructions || null,
@@ -217,6 +234,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
       setProductStatus({ is_active: p.is_active, is_discontinued: p.is_discontinued });
       setManufacturerId(p.manufacturer_id || null);
       setModel(p.manufacturer_model_number || '');
+      setSavedAdditionalLabor(p.additional_labor_phases || []);
       setPanelData({
         productId: p.id,
         productName: p.name || p.manufacturer_model_number || '',
@@ -278,10 +296,11 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
 
   if (!panelData) return null;
   const displayProduct = (isEditing && draft) || panelData;
+  const displayAdditionalLabor = isEditing ? draftAdditionalLabor : savedAdditionalLabor;
   const pricing = {
     parentQuantity: displayProduct.quantity,
     baseMaterial: displayProduct.unitPrice * displayProduct.quantity,
-    baseLabor: displayProduct.laborHours * displayProduct.laborRate * displayProduct.quantity,
+    baseLabor: (displayProduct.laborHours * displayProduct.laborRate + additionalLaborPerUnit(displayAdditionalLabor, laborPhases)) * displayProduct.quantity,
   };
 
 
@@ -319,7 +338,23 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         <div key={activeTab} data-product-tab-content className="flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] p-2 sm:p-3 bg-gray-50/50">
           {activeTab === 'overview' ? (
             <>
-              <CatalogProductOverview data={isEditing && draft ? draft : panelData} editing={isEditing} onFieldChange={changeField} />
+              <CatalogProductOverview data={isEditing && draft ? draft : panelData} editing={isEditing} onFieldChange={changeField}
+                primaryPhaseControl={isEditing && draft ? (
+                  <label className="flex items-center justify-between gap-2 py-1 text-xs text-gray-500">
+                    Phase
+                    <select value={draft.laborPhaseId || ''} className="min-h-8 min-w-0 rounded border bg-gray-50 px-2"
+                      onChange={event => {
+                        const phase = laborPhases.find(option => option.id === event.target.value);
+                        setDraft(prev => prev ? { ...prev, laborPhaseId: phase?.id || null, laborPhaseName: phase?.name || null, laborRate: phase?.default_price ?? 0 } : prev);
+                      }}>
+                      <option value="">Select phase</option>
+                      {draft.laborPhaseId && !laborPhases.some(phase => phase.id === draft.laborPhaseId) && <option value={draft.laborPhaseId}>{draft.laborPhaseName || 'Unavailable phase'}</option>}
+                      {laborPhases.map(phase => <option key={phase.id} value={phase.id}>{phase.name}</option>)}
+                    </select>
+                  </label>
+                ) : undefined}
+                additionalLabor={<AdditionalLaborPhases rows={displayAdditionalLabor}
+                  phases={laborPhases} primaryPhase={(isEditing && draft ? draft : panelData).laborPhaseId} onChange={isEditing ? setDraftAdditionalLabor : undefined} />} />
               <section aria-label="Cable Tracker" className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-white px-3 py-2 text-xs">
                 {isEditing ? <><label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={cableEnabled} onChange={e=>{setCableEnabled(e.target.checked);if(!e.target.checked)setDraftCablePrefix('');}}/>Cable Tracker</label>{cableEnabled&&<><select aria-label="Cable prefix" value={draftCablePrefix} onChange={e=>setDraftCablePrefix(e.target.value)} className="rounded border bg-white px-2 py-1"><option value="">Select prefix</option>{Array.from(new Set([...cablePrefixes.filter(p=>p.active).map(p=>p.prefix),...(savedCablePrefix?[savedCablePrefix]:[])])).map(prefix=><option key={prefix} value={prefix}>{prefix} {cablePrefixes.find(p=>p.prefix===prefix)?.description}</option>)}</select>{draftCablePrefix&&<span>{draftCablePrefix}-001</span>}</>}{prefixError&&<span role="alert">{prefixError}</span>}</>:<><span className="font-medium">Cable Tracker</span><span>{savedCablePrefix ? savedCablePrefix+' · '+savedCablePrefix+'-001' : 'Not tracked'}</span></>}
               </section>

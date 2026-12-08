@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ProductOverviewCard, ProductOverviewIdentity, ProductOverviewMetrics, ProductOverviewPhoto, ProductOverviewValue } from './ProductOverviewLayout';
 import type { ProductDetailPanelData } from './ProductDetailPanel';
 const money = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
@@ -5,9 +6,11 @@ type EditableOverviewField = 'modelNumber' | 'sku' | 'itemColor' | 'unitPrice' |
 type OverviewProps = {
   data: ProductDetailPanelData;
   editing?: boolean;
+  additionalLabor?: ReactNode;
+  primaryPhaseControl?: ReactNode;
   onFieldChange?: (field: EditableOverviewField, value: string) => void;
 };
-export default function CatalogProductOverview({ data, editing = false, onFieldChange }: OverviewProps) {
+export default function CatalogProductOverview({ data, editing = false, additionalLabor, primaryPhaseControl, onFieldChange }: OverviewProps) {
   const field = (key: EditableOverviewField, label: string, value: string | number | null | undefined, numeric = false) =>
     editing ? <label className="flex items-center justify-between gap-2 text-xs py-0.5" key={key}>
       <span className="text-gray-500 shrink-0">{label}</span>
@@ -40,10 +43,11 @@ export default function CatalogProductOverview({ data, editing = false, onFieldC
         {field('unit', 'Unit', data.unit)}
       </ProductOverviewCard>
       <ProductOverviewCard title="Labor">
-        {row('Phase', data.laborPhaseName)}
+        {primaryPhaseControl ?? row('Phase', data.laborPhaseName)}
         {field('laborHours', 'Hours / unit', data.laborHours, true)}
         {row('Rate / hour', money(data.laborRate))}
         {row('Labor total', money(data.laborHours * data.laborRate * data.quantity))}
+        {additionalLabor}
       </ProductOverviewCard>
     </ProductOverviewMetrics>
     <ProductOverviewCard title="Sales description">

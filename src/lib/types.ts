@@ -410,6 +410,7 @@ export interface Product {
   image_url?: string | null;
   product_link?: string | null;
   default_labor_hours?: number | null;
+  additional_labor_phases?: { phase_id: string; hours: number }[];
   labor_phase_id?: string | null;
   portal_io_product_id: string | null;
   portal_io_data: Record<string, any> | null;
