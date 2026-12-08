@@ -25,6 +25,13 @@ await productContext.route('https://security-test.supabase.co/**',async route=>{
  return route.fulfill({json:[]});
 });
 const productPage=await productContext.newPage();
+const overviewHeadings = ['Product information', 'Pricing', 'Inventory', 'Labor', 'Sales description'];
+const overviewGeometry = async dialog => {
+ const cards = await Promise.all(overviewHeadings.map(name =>
+   dialog.getByRole('heading', { name, exact: true }).locator('xpath=ancestor::section[1]').boundingBox()));
+ return cards.map(card => [card.x - cards[0].x, card.width]);
+};
+const overviewByWidth = new Map();
 for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],[1024,768],[1366,768],[1920,1080]]) {
  await productPage.setViewportSize({width,height});
  await productPage.goto('http://127.0.0.1:5173/tests/catalog/product-dialog.html?product');
@@ -32,6 +39,7 @@ for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],
  const dialog=productPage.getByRole('dialog',{name:'QN85Q8F'});
  const geometry=async()=>Promise.all([dialog.boundingBox(),dialog.getByRole('heading',{name:'QN85Q8F',exact:true}).boundingBox(),dialog.getByRole('button',{name:'Overview',exact:true}).locator('..').boundingBox(),dialog.getByRole('button',{name:'Close',exact:true}).boundingBox(),dialog.locator('[data-product-tab-content]').boundingBox()]);
  const initial=await geometry();
+ overviewByWidth.set(width, await overviewGeometry(dialog));
  assert.ok(await dialog.getByRole('button',{name:'Overview',exact:true}).locator('..').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Detail tabs fit without horizontal scrolling');
  for(const tab of ['Details','Instructions & Tasks','Accessories','History','Overview']){
   await dialog.getByRole('button',{name:tab==='Accessories'?/^Accessories/:tab,exact:tab!=='Accessories'}).click();
@@ -61,6 +69,13 @@ for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],
  const editorNav=editor.getByRole('navigation',{name:'Product editor sections'});
  const editorGeometry=async()=>Promise.all([editor.boundingBox(),editorNav.boundingBox(),editor.getByRole('button',{name:'Save Product',exact:true}).boundingBox()]);
  const editorInitial=await editorGeometry();
+ const editorCards = await overviewGeometry(editor);
+ const detailCards = overviewByWidth.get(width);
+ for (let card = 0; card < editorCards.length; card++) {
+  for (let metric = 0; metric < 2; metric++) {
+   assert.ok(Math.abs(editorCards[card][metric] - detailCards[card][metric]) <= 2, `Shared overview card alignment at ${width}px: ${overviewHeadings[card]}`);
+  }
+ }
  assert.ok(await editorNav.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Editor tabs fit without horizontal scrolling');
  for(const tab of await editorNav.getByRole('button').all()){
   await tab.click();
@@ -130,6 +145,10 @@ for (const [width,height] of [[390,844],[1366,768]]) {
   await url.waitFor({state:'hidden'});
   assert.equal(await assistant.getAttribute('aria-expanded'),'false','Assistant collapses after import');
   await productPage.waitForFunction(()=>document.querySelector('input[placeholder="Enter model number"]')?.value==='AI-100');
+  const photo = productPage.getByRole('button', { name: /Add photo/, exact: true });
+  assert.equal(await photo.getAttribute('aria-expanded'), 'false');
+  assert.ok((await photo.getAttribute('class')).includes('ring-amber-400'));
+  await photo.click();
   const image = productPage.getByPlaceholder('Or paste image URL here');
   assert.ok((await image.getAttribute('class')).includes('ring-amber-400'));
   await image.fill('https://example.com/photo.jpg');
