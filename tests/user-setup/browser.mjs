@@ -130,6 +130,15 @@ try {
     await page.getByRole('button', { name: 'Filters', exact: true }).click();
     await page.getByLabel('Role', { exact: true }).selectOption('role');
     await page.getByRole('button', { name: 'Test Employee', exact: true }).waitFor();
+    if (width >= 768) {
+      const toolbarCenters = await page.locator('.mjv-user-directory header').locator('input, button').evaluateAll(
+        controls => controls.map(control => {
+          const { top, height } = control.closest('label, button').getBoundingClientRect();
+          return top + height / 2;
+        }),
+      );
+      assert.ok(Math.max(...toolbarCenters) - Math.min(...toolbarCenters) < 2, 'Directory controls share one row');
+    }
     await capture('directory-' + width);
     await page.getByRole('button', { name: 'Test Employee', exact: true }).click();
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();

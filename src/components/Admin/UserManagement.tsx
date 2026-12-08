@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Plus, Search, SlidersHorizontal, Users } from 'lucide-react';
+import { AlertCircle, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import type { Profile } from '../../lib/types';
 import { formatRoleName } from '../../lib/utils';
@@ -303,29 +303,23 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
 
   return (
     <>
-      <div ref={directoryRef} hidden={!!record} className="mjv-user-directory space-y-4 text-primary">
-        <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-subtle bg-canvas p-4 sm:p-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="rounded-xl border border-subtle bg-surface p-3"><Users className="size-5" aria-hidden /></div>
-            <div>
-              <h2 className="text-xl font-semibold">Users</h2>
-              {!loading && !loadError && <p className="text-sm text-muted">{users.length} {users.length === 1 ? 'user' : 'users'}</p>}
-            </div>
+      <div ref={directoryRef} hidden={!!record} className="mjv-user-directory space-y-2 text-primary">
+        <header className="flex flex-wrap items-center gap-2 rounded-xl border border-subtle bg-canvas p-2.5">
+          <div className="flex shrink-0 items-center gap-2 px-1">
+            <h2 className="text-base font-semibold">Users</h2>
+            {!loading && !loadError && <p role="status" aria-label={`${visibleUsers.length} of ${users.length} users`} className="text-sm tabular-nums text-muted">
+              {visibleUsers.length === users.length ? users.length : `${visibleUsers.length} of ${users.length}`}
+            </p>}
           </div>
-          <button type="button" className={primary} onClick={() => setShowAddForm(true)}><Plus className="size-4" aria-hidden /> Add User</button>
-        </header>
-
-        {loading ? <p role="status" className="p-6 text-muted">Loading users…</p> :
-          loadError ? <div role="alert" className="rounded-xl border border-subtle bg-canvas p-6">
-            <p>Users could not be loaded.</p>
-            <button type="button" className={control + ' mt-3'} onClick={() => void loadUsers(true)}>Retry</button>
-          </div> : <>
-            <div className="flex flex-wrap gap-2">
-              <label className={control + ' flex min-w-0 flex-[1_1_14rem] items-center gap-2'}>
-                <Search className="size-4 shrink-0 text-muted" aria-hidden />
-                <span className="sr-only">Search users</span>
-                <input className="w-full min-w-0 bg-transparent" value={filters.search} type="search" placeholder="Search name, email, or username" onChange={event => setFilter('search', event.target.value)} />
-              </label>
+          {!loading && !loadError && (
+            <label className={control + ' flex min-w-0 flex-[1_1_12rem] items-center gap-2'}>
+              <Search className="size-4 shrink-0 text-muted" aria-hidden />
+              <span className="sr-only">Search users</span>
+              <input className="w-full min-w-0 bg-transparent" value={filters.search} type="search" placeholder="Search name, email, or username" onChange={event => setFilter('search', event.target.value)} />
+            </label>
+          )}
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {!loading && !loadError && <>
               <button type="button" className={control + ' inline-flex items-center gap-2'} aria-expanded={showFilters} aria-controls="user-directory-filters" onClick={() => setShowFilters(value => !value)}>
                 <SlidersHorizontal className="size-4" aria-hidden /> Filters
               </button>
@@ -335,8 +329,16 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
               }}>
                 <AlertCircle className="size-4 text-amber-600" aria-hidden /> Needs attention ({attentionCount})
               </button>}
-            </div>
+            </>}
+            <button type="button" className={primary} onClick={() => setShowAddForm(true)}><Plus className="size-4" aria-hidden /> Add User</button>
+          </div>
+        </header>
 
+        {loading ? <p role="status" className="p-6 text-muted">Loading users…</p> :
+          loadError ? <div role="alert" className="rounded-xl border border-subtle bg-canvas p-6">
+            <p>Users could not be loaded.</p>
+            <button type="button" className={control + ' mt-3'} onClick={() => void loadUsers(true)}>Retry</button>
+          </div> : <>
             {showFilters && <div id="user-directory-filters" className="mjv-user-filters rounded-xl border border-subtle bg-canvas p-4">
               <label className="text-sm">Role
                 <select aria-label="Role" className={control} value={filters.role} onChange={event => setFilter('role', event.target.value)}>
@@ -368,9 +370,8 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
             </div>}
 
             {visibleUsers.length ? <div className="rounded-xl border border-subtle bg-canvas">
-              <p role="status" className="px-4 py-2 text-sm text-muted">{visibleUsers.length} of {users.length} users</p>
-              <table className="mjv-user-table w-full text-left text-sm">
-                <thead className="border-y border-subtle bg-surface text-xs text-muted">
+              <table className="mjv-user-table w-full text-left text-sm [&_th:first-child]:rounded-tl-xl [&_th:last-child]:rounded-tr-xl">
+                <thead className="border-b border-subtle bg-surface text-xs text-muted">
                   <tr><th scope="col">User</th><th scope="col">Roles and office</th><th scope="col">Sign-in status</th><th scope="col">Next setup action</th><th scope="col">Actions</th></tr>
                 </thead>
                 <tbody>
