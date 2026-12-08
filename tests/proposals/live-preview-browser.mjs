@@ -45,10 +45,14 @@ assert.equal(await popup.getByRole('button',{name:'Approve Proposal',exact:true}
 assert.equal(await popup.getByRole('button',{name:'Email',exact:true}).isDisabled(),true);
 await popup.getByRole('button',{name:'Customize'}).click();
 const select = popup.getByRole('dialog',{name:'Proposal Preview'}).getByRole('combobox',{name:'Proposal template'});
-await select.selectOption('t2');
+const quantity = popup.getByRole('checkbox',{name:'Show quantities',exact:true});
+assert.equal(await quantity.isChecked(),true);
+await select.press('End');
+await popup.waitForFunction(() => document.querySelector('select[aria-label="Proposal template"]').value === 't2');
 await popup.getByText('Ceiling speaker',{exact:true}).waitFor();
-assert.equal(await popup.getByRole('columnheader',{name:'Qty'}).count(),0);
-await select.selectOption('t');
+await popup.getByRole('columnheader',{name:'Qty'}).waitFor({state:'hidden'});
+assert.equal(await quantity.isChecked(),false);
+await select.press('Home');
 await popup.getByRole('columnheader',{name:'Qty'}).waitFor();
 await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
 assert.equal(await popup.getByRole('columnheader',{name:'Qty'}).count(),0);
