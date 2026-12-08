@@ -14,10 +14,8 @@ Set these values in the existing MyJobView project's Edge Function secrets. Stri
 | --- | --- |
 | `MJV_PAY_STRIPE_SANDBOX_SECRET` | Secret key for the Stripe Connect sandbox, beginning with `sk_test_`. |
 | `MJV_PAY_CONNECT_SANDBOX_PROJECT_URL` | Exact `SUPABASE_URL` of the existing MyJobView project. |
-| `MJV_PAY_CONNECT_RETURN_URL` | Sandbox app URL ending in `/settings/integrations`, over HTTPS. |
-| `MJV_PAY_CONNECT_REFRESH_URL` | Same sandbox origin and Integrations route, over HTTPS. |
 
-The Edge Function adds its own return or refresh marker. Both URLs must use the same origin as the browser that requests a hosted link. The previous `MJV_PAY_ONBOARDING_RETURN_URL` and `MJV_PAY_ONBOARDING_REFRESH_URL` settings are supported as fallbacks.
+The Edge Function builds both Stripe callback URLs from the signed-in dealer’s registered MyJobView subdomain, or the shared `https://myjobview.com` app when setup starts there. Each callback returns to `/settings/integrations` with its own return or refresh marker. No dealer-specific callback secrets are required.
 
 ## Provisioning recovery
 
