@@ -1,13 +1,15 @@
+import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App.tsx';
-import { CustomerZipPrompt } from './components/Shared/CustomerZipPrompt';
-import { FeedbackHost } from './components/Shared/FeedbackHost';
-import { PortalProposalEngagement } from './components/Portal/PortalProposalEngagement';
 import './index.css';
 import './proposal-workflow.css';
 import './responsive-modals.css';
 
-if ('serviceWorker' in navigator) {
+const isDedicatedDisplay = window.location.hostname === 'tv.myjobview.com';
+const Entry = lazy(() => isDedicatedDisplay
+  ? import('./components/TV/DedicatedDisplay')
+  : import('./EmployeeApp'));
+
+if (!isDedicatedDisplay && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js')
       .then(() => {
@@ -25,10 +27,5 @@ if ('serviceWorker' in navigator) {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <>
-    <App />
-    <FeedbackHost />
-    <CustomerZipPrompt />
-    <PortalProposalEngagement />
-  </>
+  <Suspense fallback={null}><Entry /></Suspense>,
 );
