@@ -10,7 +10,7 @@ export function SalesResultsSummary({ lists, onSelect, allSales = false }: { all
   return <section className="mb-4 space-y-2">
     <h2 className="text-sm font-semibold text-primary">{allSales ? 'Sales Results & Activity' : 'My Results & Activity'}</h2>
     <div className="grid gap-2 lg:grid-cols-[3fr_2fr]">
-      {[{ title: 'Reporting period', items: cards.slice(0, 6) }, { title: 'Follow-up queues', items: cards.slice(6) }].map(({ title, items }) => (
+      {[{ title: 'Period results', items: cards.slice(0, 6) }, { title: 'Follow-up queues', items: cards.slice(6) }].map(({ title, items }) => (
         <section key={title} aria-label={title} className="rounded-xl border border-subtle bg-canvas p-2">
           <h3 className="px-2 pb-1 text-xs font-medium text-muted">{title}</h3>
           <div className={`grid grid-cols-2 gap-px ${items.length === 6 ? 'xl:grid-cols-3' : ''}`}>
