@@ -5,7 +5,7 @@ import {
   readSandboxPlatformId,
   readStripeManagedAccountModel,
 } from './mjv-pay-connect.mjs';
-import { validateOnboardingCallbacks } from './mjv-pay-onboarding.mjs';
+import { buildDealerOnboardingCallbacks } from './mjv-pay-onboarding.mjs';
 
 const actions = ['status', 'provision', 'start_onboarding', 'onboard', 'refresh', 'activate', 'deactivate', 'health', 'account_model', 'dispute_activity', 'pricing'];
 
@@ -28,17 +28,6 @@ function publicStatus(row) {
     ach_active: row.ach_active,
     checked_at: row.checked_at,
   };
-}
-
-function callbackUrls(returnUrl, refreshUrl) {
-  const urls = [returnUrl, refreshUrl].map(value => new URL(value));
-  validateOnboardingCallbacks(returnUrl, refreshUrl);
-  return urls.map((url, index) => {
-    url.searchParams.set('settingsTab', 'integrations');
-    url.searchParams.set('integration', 'payment_processor');
-    url.searchParams.set('mjvPay', index === 0 ? 'return' : 'refresh');
-    return url.href;
-  });
 }
 
 export function createMjvPayHandler({ createClient, env, fetcher = fetch, defaultAction = 'status' }) {
@@ -105,11 +94,11 @@ export function createMjvPayHandler({ createClient, env, fetcher = fetch, defaul
       const linkAction = ['start_onboarding', 'onboard', 'refresh'].includes(action);
       let redirects;
       if (linkAction) {
-        redirects = callbackUrls(
-          env('MJV_PAY_CONNECT_RETURN_URL') || env('MJV_PAY_ONBOARDING_RETURN_URL'),
-          env('MJV_PAY_CONNECT_REFRESH_URL') || env('MJV_PAY_ONBOARDING_REFRESH_URL'),
-        );
-        if (origin && origin !== new URL(redirects[0]).origin) {
+        const { data: organization, error } = await db.from('organizations')
+          .select('subdomain').eq('id', organizationId).maybeSingle();
+        if (error) throw error;
+        redirects = organization && buildDealerOnboardingCallbacks(origin, organization.subdomain);
+        if (!redirects) {
           return reply(403, { error: 'onboarding_origin_mismatch' });
         }
       }
