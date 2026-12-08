@@ -93,6 +93,13 @@ try {
  await mjvPay.getByText('Ready for sandbox activation').waitFor();
  const healthPanels=mjvPay.getByRole('region',{name:'Payment health'});
  assert.equal(await healthPanels.count(),1);
+ const healthSummary=healthPanels.getByText('Payment health',{exact:true});
+ const refreshHealth=healthPanels.getByRole('button',{name:'Refresh health'});
+ assert.equal(await refreshHealth.isVisible(),false);
+ await healthSummary.click();
+ await refreshHealth.waitFor();
+ await healthSummary.click();
+ assert.equal(await refreshHealth.isVisible(),false);
  await mjvPay.getByRole('button',{name:'Refresh status'}).click();
  await page.waitForFunction(()=>window.mjvPayActions?.length===4 &&
   [...document.querySelectorAll('section[aria-label="MJV Pay"] button')].some(button=>button.textContent==='Refresh status'&&!button.disabled));
