@@ -45,6 +45,7 @@ interface PortalModuleSettings {
   portal_messages_enabled: boolean;
   portal_vip_services_enabled: boolean;
   portal_tasks_enabled: boolean;
+  portal_vip_service_requests_enabled: boolean | null;
   portal_sales_orders_enabled: boolean;
 }
 
@@ -101,6 +102,7 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
     portal_messages_enabled: false,
     portal_vip_services_enabled: false,
     portal_tasks_enabled: true,
+    portal_vip_service_requests_enabled: null,
     portal_sales_orders_enabled: false,
   });
 
@@ -193,7 +195,7 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
 
       const { data: portalSettings } = await supabase
         .from('company_settings')
-        .select('portal_proposals_enabled, portal_projects_enabled, portal_appointments_enabled, portal_invoices_enabled, portal_messages_enabled, portal_vip_services_enabled, portal_tasks_enabled, portal_sales_orders_enabled')
+        .select('portal_proposals_enabled, portal_projects_enabled, portal_appointments_enabled, portal_invoices_enabled, portal_messages_enabled, portal_vip_services_enabled, portal_tasks_enabled, portal_sales_orders_enabled, portal_vip_service_requests_enabled')
         .limit(1)
         .maybeSingle();
 
@@ -408,7 +410,12 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
     </>
   );
 
-  if (currentView !== 'dashboard') {
+  const showPunchlist = moduleSettings.portal_tasks_enabled;
+  const showServiceRequests = moduleSettings.portal_vip_service_requests_enabled ?? showPunchlist;
+  const showSupportView = currentView === 'punchlist' ? showPunchlist
+    : currentView === 'service-requests' ? showServiceRequests : true;
+
+  if (currentView !== 'dashboard' && showSupportView) {
     return (
       <div className="min-h-screen bg-gray-50">
         <PortalHeader showBack />
@@ -419,8 +426,8 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
           {currentView === 'invoices' && <PortalInvoices isEmbedded />}
           {currentView === 'messages' && <PortalMessages />}
           {currentView === 'vip' && <PortalVIPServices isEmbedded />}
-          {currentView === 'punchlist' && <PortalPunchlist key="projects" isEmbedded />}
-          {currentView === 'service-requests' && <PortalPunchlist key="service" isEmbedded initialView="service" />}
+          {currentView === 'punchlist' && <PortalPunchlist key="projects" isEmbedded showProjects={showPunchlist} showServiceRequests={showServiceRequests} />}
+          {currentView === 'service-requests' && <PortalPunchlist key="service" isEmbedded initialView="service" showProjects={showPunchlist} showServiceRequests={showServiceRequests} />}
           {currentView === 'sales-orders' && <PortalSalesOrders isEmbedded />}
         </main>
       </div>
@@ -442,6 +449,7 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
               daysRemaining={trialAccess.daysRemaining}
               expirationDate={trialAccess.expirationDate}
               showDetails={true}
+              showPunchlist={showPunchlist}
               compact={false}
             />
           </div>
@@ -535,9 +543,9 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
             />
           )}
 
-          {moduleSettings.portal_tasks_enabled && <DashboardTile icon={<ClipboardList className="w-5 h-5"/>} title="Service Requests" count={stats.serviceRequests} description="Online requests for active paid or comped VIP plans" color="navy" onClick={()=>setCurrentView('service-requests')}/>}
+          {showServiceRequests && <DashboardTile icon={<ClipboardList className="w-5 h-5"/>} title="VIP Service Requests" count={stats.serviceRequests} description="Online requests for active paid or comped VIP plans" color="navy" onClick={()=>setCurrentView('service-requests')}/>}
 
-          {moduleSettings.portal_tasks_enabled && (
+          {showPunchlist && (
             <DashboardTile
               icon={<ClipboardList className="w-5 h-5" />}
               title="Project Punchlist"

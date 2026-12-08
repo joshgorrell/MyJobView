@@ -13,8 +13,15 @@ const portalOptions = [
     "defaultValue": true
   },
   {
-    "label": "Tasks",
+    "label": "Project Punchlist",
+    "description": "Shows shared project items and lets eligible customers request 90-Day Test & Tune adjustments.",
     "key": "portal_tasks_enabled",
+    "defaultValue": true
+  },
+  {
+    "label": "VIP Service Requests",
+    "description": "Shows online service requests for customers with an active paid or complimentary VIP plan.",
+    "key": "portal_vip_service_requests_enabled",
     "defaultValue": true
   },
   {
@@ -74,6 +81,7 @@ export function CustomerPortalSettings() {
       if (!data?.id) throw new Error('Company settings could not be loaded. No changes have been made.');
       const next = {} as PortalValues;
       for (const option of portalOptions) next[option.key] = data[option.key] ?? option.defaultValue;
+      next.portal_vip_service_requests_enabled = data.portal_vip_service_requests_enabled ?? next.portal_tasks_enabled;
       setRecordId(data.id);
       setValues(next);
     } catch (cause) {
@@ -116,7 +124,10 @@ export function CustomerPortalSettings() {
                 <input type="checkbox" checked={values[option.key]}
                   onChange={event => { setNotice(''); setValues(current => current ? { ...current, [option.key]: event.target.checked } : current); }}
                   className="h-5 w-5 rounded" />
-                <span className="text-sm font-medium">{option.label}</span>
+                <span>
+                  <span className="block text-sm font-medium">{option.label}</span>
+                  {'description' in option && <span className="mt-1 block text-xs text-muted">{option.description}</span>}
+                </span>
               </label>
             ))}
           </div>

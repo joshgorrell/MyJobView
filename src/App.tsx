@@ -192,6 +192,40 @@ function PortalModuleGuard({ moduleKey, children }: { moduleKey: string; childre
   return <>{children}</>;
 }
 
+function PortalSupportRoute() {
+  const { profile } = useAuth();
+  const organizationId = profile?.organization_id;
+  const [settings, setSettings] = useState<{ organizationId: string; projects: boolean; service: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!organizationId) return;
+    let active = true;
+    void (async () => {
+      const { data, error } = await supabase.from('company_settings')
+        .select('portal_tasks_enabled, portal_vip_service_requests_enabled')
+        .eq('organization_id', organizationId)
+        .maybeSingle();
+      if (!active) return;
+      const projects = !error && data?.portal_tasks_enabled === true;
+      setSettings({
+        organizationId, projects,
+        service: !error && (data?.portal_vip_service_requests_enabled ?? projects),
+      });
+    })();
+    return () => { active = false; };
+  }, [organizationId]);
+
+  const serviceRequested = new URLSearchParams(window.location.search).get('tab') === 'service-requests';
+  const current = settings?.organizationId === organizationId ? settings : null;
+  const allowed = current && (serviceRequested ? current.service : current.projects);
+  useEffect(() => {
+    if (current && !allowed) window.location.replace('/portal');
+  }, [current, allowed]);
+
+  if (!current || !allowed) return <LoadingFallback />;
+  return <PortalPunchlist showProjects={current.projects} showServiceRequests={current.service} />;
+}
+
 function AppContent() {
   const { user, profile, loading, isPasswordRecovery, isPortalUser, signOut } = useAuth();
   const [assistGuestCode, setAssistGuestCode] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('code'));
@@ -641,9 +675,7 @@ function AppContent() {
   if (currentPath === '/punchlist' || currentPath === '/portal/punchlist') {
     return (
       <Suspense fallback={<LoadingFallback />}>
-        <PortalModuleGuard moduleKey="portal_tasks_enabled">
-          <PortalPunchlist />
-        </PortalModuleGuard>
+        <PortalSupportRoute />
       </Suspense>
     );
   }
