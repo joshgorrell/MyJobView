@@ -86,6 +86,10 @@ export function uniquePermissionModules<T extends PermissionModule>(
   return [...result.values()];
 }
 
+export function combineRolePageGrants(rows: { module_id: string; has_access: boolean }[]) {
+  return new Map(rows.filter(row => row.has_access).map(row => [row.module_id, true] as const));
+}
+
 export const permissionOverridesMap = (
   rows: { module_id: string; override_type: string }[],
 ) => new Map(rows.map((row) => [row.module_id, row.override_type === "grant"]));

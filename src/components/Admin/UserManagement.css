@@ -1,0 +1,114 @@
+.mjv-user-directory {
+  container: user-directory / inline-size;
+}
+
+.mjv-user-control {
+  min-height: 44px;
+  max-width: 100%;
+}
+
+.mjv-user-directory :focus-visible,
+.mjv-user-workspace :focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+.mjv-user-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+}
+
+.mjv-user-filters select {
+  width: 100%;
+  display: block;
+  margin-top: 0.25rem;
+}
+
+.mjv-user-table {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+.mjv-user-table :is(th, td) {
+  padding: 0.65rem 0.9rem;
+}
+.mjv-user-table th:first-child { width: 26%; }
+.mjv-user-table th:last-child { width: 7.5rem; }
+
+.mjv-user-actions,
+.mjv-user-account-actions {
+  position: absolute;
+  inset-inline-end: 0;
+  margin-top: 0.25rem;
+}
+.mjv-user-actions button,
+.mjv-user-account-actions button {
+  display: block;
+  min-height: 44px;
+  width: 100%;
+  text-align: start;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.375rem;
+}
+.mjv-user-actions button:hover,
+.mjv-user-account-actions button:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.mjv-user-account-actions button:disabled { opacity: 0.5; }
+
+@container user-directory (width < 760px) {
+  .mjv-user-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .mjv-user-table :is(table, tbody, tr, td) { display: block; }
+  .mjv-user-table tr { padding: 0.65rem 0.9rem; }
+  .mjv-user-table td { padding: 0.2rem 0; }
+  .mjv-user-table td:last-child { margin-top: 0.35rem; }
+  .mjv-user-actions { position: static; box-shadow: none; }
+}
+
+.mjv-user-workspace input,
+.mjv-user-workspace select,
+.mjv-user-workspace textarea { min-width: 0; max-width: 100%; }
+.mjv-user-workspace { overflow-wrap: anywhere; }
+
+.mjv-user-workspace {
+  container: user-workspace / inline-size;
+}
+.mjv-user-section-nav { border-bottom-width: 1px; }
+.mjv-user-section-links { display: none; }
+@container user-workspace (width >= 760px) {
+  .mjv-user-workspace-layout { display: grid; grid-template-columns: 12rem minmax(0, 1fr); }
+  .mjv-user-section-nav { border-bottom: 0; border-inline-end-width: 1px; }
+  .mjv-user-section-links { display: block; position: sticky; top: 1rem; }
+  .mjv-user-section-picker { display: none; }
+}
+@container user-workspace (width < 500px) {
+  .mjv-user-workspace-layout form .grid-cols-2 { grid-template-columns: minmax(0, 1fr); }
+  .mjv-user-account-actions { inset-inline: 0 auto; }
+}
+
+@media (width < 640px) {
+  .mjv-user-record {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    overflow-y: auto;
+    border-radius: 0;
+  }
+  .mjv-user-record-header {
+    padding-top: max(1rem, env(safe-area-inset-top));
+  }
+}
+
+@container user-workspace (width >= 760px) {
+  .mjv-user-record-header {
+    position: sticky;
+    top: 0;
+    z-index: 15;
+  }
+  .mjv-user-section-links {
+    top: 10.5rem;
+  }
+  .mjv-user-workspace-layout :is(h3, [role="alert"]) {
+    scroll-margin-top: 10.5rem;
+  }
+}

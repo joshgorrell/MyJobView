@@ -3,6 +3,7 @@ import { X, Shield } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import {
   effectiveModuleAccess,
+  combineRolePageGrants,
   isPermissionModule,
   notifyPermissionsChanged,
   permissionLabel,
@@ -11,13 +12,19 @@ import {
 } from "../../lib/permissionCatalog";
 
 interface Props {
-  userId: string;
+  userId?: string;
   userName: string;
   userRoleId: string | null;
   onClose: () => void;
   inline?: boolean;
   previewRole?: string;
+  roleName?: string;
+  additionalRoles?: { id: string; name: string }[];
+  previewClassification?: string;
+  signInEnabled?: boolean;
   onChanged?: () => void;
+  stagedChanges?: ReadonlyMap<string, boolean | null>;
+  onStage?: (keys: string[], value: boolean | null) => void;
 }
 interface Module {
   id: string;
@@ -43,10 +50,18 @@ export function UserModuleAccess({
   onClose,
   inline = false,
   onChanged,
+  previewRole,
+  roleName,
+  additionalRoles = [],
+  previewClassification,
+  signInEnabled = true,
+  stagedChanges,
+  onStage,
 }: Props) {
   const [modules, setModules] = useState<Module[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [roleAccess, setRoleAccess] = useState<Map<string, boolean>>(new Map());
+  const [grantsByRole, setGrantsByRole] = useState<{ role_id: string; module_id: string; has_access: boolean }[]>([]);
   const [overrides, setOverrides] = useState<Override[]>([]);
   const [role, setRole] = useState("");
   const [classification, setClassification] = useState("");
@@ -60,7 +75,8 @@ export function UserModuleAccess({
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [loadedFor, setLoadedFor] = useState("");
-  const identity = `${userId}:${userRoleId || ""}`;
+  const roleSet = [userRoleId, ...additionalRoles.map(role => role.id)].filter(Boolean).join(",");
+  const identity = `${userId}:${roleSet}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -78,33 +94,28 @@ export function UserModuleAccess({
         .select("id,display_name")
         .eq("is_active", true)
         .order("sort_order"),
-      userRoleId
-        ? supabase
-            .from("role_module_access")
-            .select("module_id,has_access")
-            .eq("role_id", userRoleId)
+      roleSet.includes(",")
+        ? supabase.from("role_module_access").select("role_id,module_id,has_access,roles!inner(is_active)")
+            .in("role_id", roleSet.split(",")).eq("roles.is_active", true)
+        : userRoleId
+          ? supabase.from("role_module_access").select("role_id,module_id,has_access").eq("role_id", userRoleId)
+          : Promise.resolve({ data: [], error: null }),
+      userId
+        ? supabase.from("user_permission_overrides").select("module_id,override_type").eq("user_id", userId)
         : Promise.resolve({ data: [], error: null }),
-      supabase
-        .from("user_permission_overrides")
-        .select("module_id,override_type")
-        .eq("user_id", userId),
-      supabase
-        .from("profiles")
-        .select("role,employment_classification")
-        .eq("id", userId)
-        .single(),
+      userId
+        ? supabase.from("profiles").select("role,employment_classification").eq("id", userId).single()
+        : Promise.resolve({ data: null, error: null }),
     ])
       .then(([m, d, grants, exceptions, profile]) => {
         if (cancelled) return;
         for (const result of [m, d, grants, exceptions, profile])
           if (result.error) throw result.error;
-        setModules((m.data || []).filter(isPermissionModule));
+        const availableDepartments = new Set((d.data || []).map(department => department.id));
+        setModules((m.data || []).filter(module => availableDepartments.has(module.department_id) && isPermissionModule(module)));
         setDepartments(d.data || []);
-        setRoleAccess(
-          new Map(
-            (grants.data || []).map((row) => [row.module_id, row.has_access]),
-          ),
-        );
+        setRoleAccess(combineRolePageGrants(grants.data || []));
+        setGrantsByRole(grants.data || []);
         setOverrides(exceptions.data || []);
         setRole(profile.data?.role || "");
         setClassification(profile.data?.employment_classification || "");
@@ -119,30 +130,51 @@ export function UserModuleAccess({
     return () => {
       cancelled = true;
     };
-  }, [userId, userRoleId, reload]);
+  }, [userId, roleSet, reload]);
 
   const overrideMap = permissionOverridesMap(overrides);
+  for (const { id, module_key } of modules) {
+    if (!stagedChanges?.has(module_key)) continue;
+    const value = stagedChanges.get(module_key);
+    if (value == null) overrideMap.delete(id);
+    else overrideMap.set(id, value);
+  }
+  const effectiveRole = previewRole || role;
+  const effectiveClassification = previewClassification ?? classification;
   const pages = uniquePermissionModules(modules);
   const access = (key: string, inherited = false) => {
-    if (key === "my_time_off" && classification !== "employee") return false;
+    if (key === "my_time_off" && effectiveClassification !== "employee") return false;
     return effectiveModuleAccess(
       key,
       modules,
       roleAccess,
       inherited ? new Map() : overrideMap,
-      role,
+      effectiveRole,
     );
   };
-  const hasOverride = (key: string) =>
-    modules.some((m) => m.module_key === key && overrideMap.has(m.id));
+  const individualAccess = (key: string) => {
+    const values = modules.filter(module => module.module_key === key).map(module => overrideMap.get(module.id));
+    return values.includes(false) ? 'deny' : values.includes(true) ? 'allow' : 'default';
+  };
+  function grantingRoles(key: string) {
+    const ids = new Set(modules.filter(module => module.module_key === key).map(module => module.id));
+    const grantedBy = new Set(grantsByRole.filter(grant => grant.has_access && ids.has(grant.module_id)).map(grant => grant.role_id));
+    return [{ id: userRoleId, name: roleName }, ...additionalRoles].filter(role => role.id && grantedBy.has(role.id)).map(role => role.name).filter(Boolean);
+  }
+  const hasOverride = (key: string) => individualAccess(key) !== "default";
   const locked = (key: string) =>
-    role === "admin" ||
+    effectiveRole === "admin" ||
     key === "settings" ||
     key === "feature_suggestions" ||
-    (key === "my_time_off" && classification !== "employee");
+    (key === "my_time_off" && effectiveClassification !== "employee");
 
   async function change(keys: string[], value: boolean | null) {
     if (loading || saving || loadedFor !== identity) return;
+    if (onStage) {
+      onStage(keys.filter((key) => !locked(key)), value);
+      return;
+    }
+    if (!userId) return;
     setSaving(true);
     setError("");
     setMessage("");
@@ -180,6 +212,18 @@ export function UserModuleAccess({
   async function applyReviewed() {
     if (!dialog || saving || loading || loadedFor !== identity) return;
     const mode = dialog;
+    if (onStage) {
+      if (mode === "bulk") {
+        onStage(selectedKeys, true);
+        onStage(eligibleKeys.filter((key) => !selection.has(key)), false);
+      } else {
+        onStage(eligibleKeys, mode === "role" ? null : false);
+      }
+      setDialog(null);
+      setBulkEditing(false);
+      return;
+    }
+    if (!userId) return;
     setSaving(true);
     setError("");
     setMessage("");
@@ -234,16 +278,18 @@ export function UserModuleAccess({
       <p className="text-sm text-secondary flex gap-2">
         <Shield className="w-5 h-5 shrink-0" />
         <span>
-          Pages inherit the saved user role. Individual exceptions survive role
-          changes. Individual page changes save immediately; bulk changes
-          require confirmation. Other action permissions use Save Changes.
+          Pages inherit role defaults. Individual exceptions survive role changes.
+          {onStage ? " Review the effective access below, then select Save Changes." : " Individual page changes save immediately. Bulk changes require confirmation."}
         </span>
       </p>
-      {role !== "admin" && !loading && loadedFor === identity && (
+      {!signInEnabled && <p className="rounded-lg border border-subtle bg-surface p-3 text-sm text-secondary">
+        Sign-in is suspended. This preview shows the access that applies when sign-in is restored.
+      </p>}
+      {effectiveRole !== "admin" && !loading && loadedFor === identity && (
         <div className="rounded-lg border border-subtle p-3 space-y-3">
           <div>
             <p className="font-semibold text-primary">Page Permissions</p>
-            <p className="text-xs text-secondary">Individual pages save immediately. Bulk actions require confirmation. Separate action permissions are unaffected.</p>
+            <p className="text-xs text-secondary">{onStage ? "Bulk actions require review before they are staged." : "Individual page changes save immediately. Bulk actions require confirmation."}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={saving || !eligibleKeys.length} onClick={() => setDialog("revoke")}
@@ -293,7 +339,7 @@ export function UserModuleAccess({
           </div>
         </div>
       )}
-      {role === "admin" && (
+      {effectiveRole === "admin" && (
         <p className="p-3 rounded bg-amber-500/10 text-sm">
           Administrators have full system access. Use a limited role to restrict
           this user.
@@ -359,15 +405,18 @@ export function UserModuleAccess({
                         </p>
                         <p className="text-xs text-secondary">
                           {m.module_key === "my_time_off" &&
-                          classification !== "employee"
+                          effectiveClassification !== "employee"
                             ? "Employees only."
                             : m.module_key === "settings"
                               ? "Administrator role required."
-                              : `Role default: ${access(m.module_key, true) ? "Allowed" : "Not allowed"}`}
+                              : onStage && grantingRoles(m.module_key).length
+                                ? `Granted by ${grantingRoles(m.module_key).join(", ")}`
+                                : `Role defaults: ${access(m.module_key, true) ? "Allowed" : "Denied"}`}
+                          {onStage && ` · Effective: ${access(m.module_key) ? "Allowed" : "Denied"}`}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        {!bulkEditing && hasOverride(m.module_key) && !locked(m.module_key) && (
+                        {!onStage && !bulkEditing && hasOverride(m.module_key) && !locked(m.module_key) && (
                           <button
                             type="button"
                             onClick={() => change([m.module_key], null)}
@@ -383,6 +432,15 @@ export function UserModuleAccess({
                               if (e.target.checked) next.add(m.module_key); else next.delete(m.module_key);
                               return next;
                             })} className="h-5 w-5" />
+                        ) : onStage && !locked(m.module_key) ? (
+                          <select aria-label={`Individual access for ${permissionLabel(m.module_key, m.display_name)}`}
+                            value={individualAccess(m.module_key)}
+                            onChange={event => void change([m.module_key], event.target.value === "default" ? null : event.target.value === "allow")}
+                            className="min-h-11 max-w-full rounded-lg border border-subtle bg-canvas px-2 text-sm">
+                            <option value="default">Use role defaults</option>
+                            <option value="allow">Allow</option>
+                            <option value="deny">Deny</option>
+                          </select>
                         ) : <button
                           type="button"
                           aria-label={`Access ${permissionLabel(m.module_key, m.display_name)}`}

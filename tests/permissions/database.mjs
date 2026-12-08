@@ -475,6 +475,57 @@ assert.equal(
     .rows[0].allowed,
   true,
 );
+const accessBeforeRoleMigration = (await owner(`
+  SELECT p.id, m.module_key, private.can_access_page(p.id, m.module_key) allowed
+  FROM profiles p CROSS JOIN (SELECT DISTINCT module_key FROM department_modules) m
+  ORDER BY p.id, m.module_key
+`)).rows;
+await db.exec(await readFile("supabase/migrations/20261208184400_combine_user_role_page_permissions.sql", "utf8"));
+assert.deepEqual((await owner(`
+  SELECT p.id, m.module_key, private.can_access_page(p.id, m.module_key) allowed
+  FROM profiles p CROSS JOIN (SELECT DISTINCT module_key FROM department_modules) m
+  ORDER BY p.id, m.module_key
+`)).rows, accessBeforeRoleMigration, "Role migration preserves existing access");
+
+const combined = async (key) => (await as(112, "SELECT user_has_module_access($1,$2) allowed", [id(112), key])).rows[0].allowed;
+const setAdditional = (actor, roles) => as(actor, "UPDATE profiles SET additional_role_ids=$1::uuid[] WHERE id=$2", [roles.map(id), id(112)]);
+
+await assert.rejects(setAdditional(112, [14]), /Administrator access required/);
+await assert.rejects(setAdditional(121, [14]), /Administrator access required/);
+await assert.rejects(setAdditional(120, [14]), /Administrator access required/);
+await assert.rejects(setAdditional(110, [20]), /Choose distinct active roles/);
+await assert.rejects(setAdditional(110, [10]), /Administrator must be the primary role/);
+await assert.rejects(setAdditional(110, [12, 14]), /Choose distinct active roles/);
+
+await owner("UPDATE profiles SET is_active=true WHERE id=$1", [id(112)]);
+await as(110, "SELECT set_user_page_permissions($1,ARRAY['invoices'],null)", [id(112)]);
+await as(110, "SELECT save_role_page_permissions($1,$2,$3::jsonb)", [
+  id(11),
+  Number((await as(110, "SELECT permission_revision FROM roles WHERE id=$1", [id(11)])).rows[0].permission_revision),
+  JSON.stringify([{ module_key: "feed", has_access: true }]),
+]);
+await as(110, "SELECT save_role_page_permissions($1,$2,$3::jsonb)", [
+  id(14),
+  Number((await as(110, "SELECT permission_revision FROM roles WHERE id=$1", [id(14)])).rows[0].permission_revision),
+  JSON.stringify([{ module_key: "proposals", has_access: true }, { module_key: "feed", has_access: true }]),
+]);
+await setAdditional(110, [14]);
+assert.equal(await combined("proposals"), true);
+assert.equal(await combined("feed"), true);
+assert.equal(await combined("settings"), false);
+await as(110, "SELECT set_user_page_permissions($1,ARRAY['feed'],false)", [id(112)]);
+await as(110, "SELECT set_user_page_permissions($1,ARRAY['invoices'],true)", [id(112)]);
+await setAdditional(110, [14, 11]);
+assert.equal(await combined("feed"), false, "Individual deny survives role changes");
+await setAdditional(110, []);
+assert.equal(await combined("invoices"), true, "Individual allow survives role removal");
+assert.equal(await combined("proposals"), false, "Removing the only grant revokes access");
+await as(110, "SELECT set_user_page_permissions($1,ARRAY['feed','invoices'],null)", [id(112)]);
+await setAdditional(110, [14, 11]);
+assert.equal(await combined("feed"), true, "Reset restores role grants");
+await setAdditional(110, [14]);
+assert.equal(await combined("feed"), true, "Removing one of two roles preserves a shared grant");
+
 // The actual frontend evaluator must agree with the actual SQL capability
 // helper across all remaining active role/user fixtures, including conflicting
 // invoice copies and preserved overrides.
@@ -482,20 +533,16 @@ const compiled = await transform(
   await readFile("src/lib/permissionCatalog.ts", "utf8"),
   { loader: "ts", format: "esm" },
 );
-const { effectiveModuleAccess } = await import(
+const { effectiveModuleAccess, combineRolePageGrants } = await import(
   "data:text/javascript;base64," + Buffer.from(compiled.code).toString("base64")
 );
 const catalog = (await owner("SELECT * FROM department_modules")).rows;
 for (const profile of (await owner("SELECT * FROM profiles WHERE is_active"))
   .rows) {
-  const grants = new Map(
-    (
-      await owner(
-        "SELECT module_id,has_access FROM role_module_access WHERE role_id=$1",
-        [profile.role_id],
-      )
-    ).rows.map((r) => [r.module_id, r.has_access]),
-  );
+  const grants = combineRolePageGrants((await owner(
+    "SELECT module_id,has_access FROM role_module_access WHERE role_id=ANY($1::uuid[])",
+    [[profile.role_id, ...profile.additional_role_ids]],
+  )).rows);
   const overrides = new Map(
     (
       await owner(
@@ -534,5 +581,5 @@ for (const profile of (await owner("SELECT * FROM profiles WHERE is_active"))
 }
 await db.close();
 console.log(
-  "Permission transactions, revision conflicts, atomic rollback, tenant/admin guards, invoice conflict precedence, preserved exceptions, role cleanup, product editing, payroll grants, and task scope passed.",
+  "Permission transactions, revision conflicts, atomic rollback, tenant/admin guards, invoice conflict precedence, preserved exceptions, combined roles, role cleanup, product editing, payroll grants, and task scope passed.",
 );

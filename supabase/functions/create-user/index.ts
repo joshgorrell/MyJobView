@@ -43,6 +43,7 @@ serve(async (req) => {
       username,
       role,
       role_id,
+      additional_role_ids = [],
       email_leads,
       is_sales_rep,
       is_technician,
@@ -84,6 +85,20 @@ serve(async (req) => {
       .eq('is_active', true).eq('id', role_id).single();
     if (roleError || !selectedRole || selectedRole.role_key !== role) {
       throw new Error('Select an active role from your organization');
+    }
+
+    if (!Array.isArray(additional_role_ids) ||
+      additional_role_ids.some(id => typeof id !== 'string' || id === role_id) ||
+      new Set(additional_role_ids).size !== additional_role_ids.length) {
+      throw new Error('Choose distinct roles from your organization');
+    }
+    if (additional_role_ids.length) {
+      const { data: additionalRoles, error: additionalRoleError } = await supabaseClient.from('roles')
+        .select('id').eq('organization_id', requesterProfile.organization_id)
+        .eq('is_active', true).neq('role_key', 'admin').in('id', additional_role_ids);
+      if (additionalRoleError || additionalRoles?.length !== additional_role_ids.length) {
+        throw new Error('Choose active additional roles from your organization');
+      }
     }
 
     console.log("Creating user with email:", email);
@@ -146,6 +161,7 @@ serve(async (req) => {
       username: finalUsername,
       role: role || 'sales',
       role_id: role_id || null,
+      ...(additional_role_ids.length ? { additional_role_ids } : {}),
       is_active: true,
       email_leads: email_leads || false,
       is_sales_rep: is_sales_rep === true,

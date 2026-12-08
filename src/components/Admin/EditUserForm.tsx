@@ -1,18 +1,17 @@
 import { formatBirthDate, parseBirthDate, displayBirthDate } from '../../utils/birthDate';
 import { SalesCompensationFields, defaultSalesCompensation, validateSalesCompensation, type SalesCompensationValues } from './SalesCompensationFields';
 import { UserModuleAccess } from './UserModuleAccess';
-import { effectiveModuleAccess, isPermissionModule, permissionLabel, permissionOverridesMap } from '../../lib/permissionCatalog';
+import { notifyPermissionsChanged, combineRolePageGrants, effectiveModuleAccess, isPermissionModule, permissionLabel, permissionOverridesMap } from '../../lib/permissionCatalog';
 import {
-  UserSetupTabs,
   UserNotifications,
+  UserPickerEligibility,
+  AdditionalUserRoles,
   UserDataCard,
-  setupSections,
   notificationDefaults,
 } from './UserSetup';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import {
-  X,
-  Key,
+  ArrowLeft,
   AtSign,
   Briefcase,
   Shield,
@@ -28,7 +27,15 @@ import { requestConfirmation } from '../../lib/feedback';
 import { Profile, CompanyOffice } from '../../lib/types';
 import { TimeClockAccess, defaultClockAccessForRole } from '../../lib/employeeTimePolicy';
 
-type TabKey = (typeof setupSections)[number]['key'] | 'review';
+const userSections = [
+  { key: 'review', label: 'Overview' },
+  { key: 'profile', label: 'Profile' },
+  { key: 'access', label: 'Access' },
+  { key: 'pay', label: 'Employment & Pay' },
+  { key: 'notifications', label: 'Notifications' },
+] as const;
+
+export type UserSection = (typeof userSections)[number]['key'];
 
 interface PaySchedule {
   id: string;
@@ -112,26 +119,32 @@ interface ModuleOverride {
   override_type: 'grant' | 'revoke';
 }
 
-interface RoleModuleAccess {
-  module_id: string;
-  has_access: boolean;
-}
-
 interface EditUserFormProps {
   user: Profile;
+  section: UserSection;
+  onSectionChange: (section: UserSection) => void;
+  overview: ReactNode;
+  accountActions: ReactNode;
+  initialPageChanges?: [string, boolean][];
   onClose: () => void;
   onSuccess: () => void;
   onNavigate?: (tab: string) => void;
 }
 
-export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserFormProps) {
+export function EditUserForm({ user, section: activeTab, onSectionChange, overview, accountActions, initialPageChanges, onClose, onSuccess, onNavigate }: EditUserFormProps) {
+  const [pageChanges, setPageChanges] = useState(() => new Map<string, boolean | null>(initialPageChanges));
   const [dataLoadFailed, setDataLoadFailed] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const contentRef = useRef<HTMLFormElement>(null);
   const editorScrollRef = useRef<HTMLDivElement>(null);
   const moduleRequest = useRef(0);
   const departmentRequest = useRef(0);
-  const [activeTab, setActiveTab] = useState<TabKey>('profile');
+  const sectionHeading = useRef<HTMLHeadingElement>(null);
+  const errorSummary = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    sectionHeading.current?.focus();
+  }, [activeTab]);
 
   const [notifications, setNotifications] = useState(() =>
     notificationDefaults(user as unknown as Record<string, unknown>),
@@ -143,19 +156,19 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
   const [visibleOffices, setVisibleOffices] = useState<string[]>([]);
   const [visibilityScope, setVisibilityScope] = useState<'all_offices' | 'selected_offices' | 'own_only' | 'office_only'>('all_offices');
   const [visibilitySettingExists, setVisibilitySettingExists] = useState(false);
-  const [showPasswordReset, setShowPasswordReset] = useState(false);
-  const [newPassword, setNewPassword] = useState('');
   const [formData, setFormData] = useState({
     full_name: user.full_name,
     first_name: (user as any).first_name || '',
     last_name: (user as any).last_name || '',
     birth_date: '',
+    avatar_url: user.avatar_url || '',
     birthday_visible: (user as any).birthday_visible ?? true,
     username: user.username,
     email: user.email,
     customer_contact_phone: (user as any).customer_contact_phone || '',
     role: user.role,
-    role_id: (user as any).role_id || '',
+    role_id: user.role_id || '',
+    additional_role_ids: user.additional_role_ids || [],
     email_leads: user.email_leads,
     is_sales_rep: (user as any).is_sales_rep ?? false,
     is_technician: user.is_technician ?? false,
@@ -208,16 +221,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
   const [isEmployee, setIsEmployee] = useState(false);
   const [showEmployeeSetup, setShowEmployeeSetup] = useState(false);
   const [classification, setClassification] = useState<string>('unreviewed');
-  useEffect(() => {
-    let active = true;
-    supabase.rpc('get_employee_birth_date', { p_user_id: user.id })
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) console.error('Unable to load date of birth:', error);
-        else setFormData((prev) => ({ ...prev, birth_date: displayBirthDate(data as string | null) }));
-      });
-    return () => { active = false; };
-  }, [user.id]);
+  const savedBirthDate = useRef('');
 
   const [showNonEmployeeConfirm, setShowNonEmployeeConfirm] = useState(false);
   const [conversionDate, setConversionDate] = useState('');
@@ -245,11 +249,11 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
   });
 
   // Required setup indicators are derived from actual values, never from the manual review checklist.
-  const requiredSetupIssues: Partial<Record<TabKey, string>> = {
+  const requiredSetupIssues: Partial<Record<UserSection, string>> = {
     ...(!formData.full_name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email) || !formData.username.trim()
       ? { profile: 'Complete the name, username and valid email.' } : {}),
-    ...(!formData.role_id || (classification !== 'employee' && classification !== 'non_employee')
-      ? { access: 'Select a role and employment classification.' } : {}),
+    ...(!formData.role_id ? { access: 'Select a role.' } : {}),
+    ...(classification === 'unreviewed' ? { pay: 'Choose an employment classification.' } : {}),
     ...(isEmployee && (!employeeForm.hire_date || !employeeForm.pay_schedule_id)
       ? { pay: 'Enter the hire date and select a pay schedule.' } : {}),
   };
@@ -260,10 +264,13 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
   // --- Shared state ---
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  useEffect(() => {
+    if (error) errorSummary.current?.focus();
+  }, [error]);
 
   useEffect(() => {
     Promise.all([
+      loadBirthDate(),
       loadRoles(),
       loadOffices(),
       loadUserOffices(),
@@ -282,7 +289,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
       loadDepartments();
       loadModules();
     }
-  }, [formData.role_id]);
+  }, [formData.role_id, formData.additional_role_ids]);
 
   useEffect(() => {
     if (roles.length > 0 && !formData.role_id && formData.role) {
@@ -294,6 +301,16 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
   }, [roles]);
 
   // ===== Data loading =====
+
+  async function loadBirthDate() {
+    const { data, error } = await supabase.rpc('get_employee_birth_date', { p_user_id: user.id });
+    if (error) {
+      console.error('Unable to load date of birth:', error);
+      return;
+    }
+    savedBirthDate.current = displayBirthDate(data as string | null);
+    setFormData(previous => ({ ...previous, birth_date: savedBirthDate.current }));
+  }
 
   async function loadRoles() {
     try {
@@ -537,15 +554,11 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
 
       if (formData.role_id || (user as Profile & { role_id?: string }).role_id) {
         const roleId = formData.role_id || (user as Profile & { role_id?: string }).role_id;
-        const { data: roleAccessData, error: roleError } = await supabase
-          .from('role_module_access')
-          .select('module_id, has_access')
-          .eq('role_id', roleId);
+        const { data: roleAccessData, error: roleError } = await (formData.additional_role_ids.length
+          ? supabase.from('role_module_access').select('module_id, has_access, roles!inner(is_active)').in('role_id', [roleId, ...formData.additional_role_ids]).eq('roles.is_active', true)
+          : supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId));
         if (roleError) throw roleError;
-        const accessMap = new Map<string, boolean>();
-        (roleAccessData || []).forEach((item: RoleModuleAccess) => {
-          accessMap.set(item.module_id, item.has_access);
-        });
+        const accessMap = combineRolePageGrants(roleAccessData || []);
         if (request !== moduleRequest.current) return;
         setModRoleAccess(accessMap);
       }
@@ -572,7 +585,14 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
     const all = Object.values(modules).flat();
     const key = all.find(m => m.id === moduleId)?.module_key;
     if (!key || (key === 'my_time_off' && !isEmployee)) return false;
-    return effectiveModuleAccess(key, all, modRoleAccess, permissionOverridesMap([...modOverrides.values()]), formData.role);
+    const overrides = permissionOverridesMap([...modOverrides.values()]);
+    for (const module of all) {
+      if (!pageChanges.has(module.module_key)) continue;
+      const change = pageChanges.get(module.module_key);
+      if (change == null) overrides.delete(module.id);
+      else overrides.set(module.id, change);
+    }
+    return effectiveModuleAccess(key, all, modRoleAccess, overrides, formData.role);
   }
 
   function getDeptEffectiveAccess(deptId: string): boolean {
@@ -625,9 +645,8 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
 
     setLoading(true);
     setError(null);
-    setSuccessMessage(null);
 
-    let profileSaved = false;
+    const saved = [];
 
     try {
       if (!formData.full_name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email))
@@ -644,7 +663,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
           salesCompensation.baseFrequency !== savedSalesCompensation.baseFrequency
         ));
       if (salesArrangementChanged && validateSalesCompensation(salesCompensation)) {
-        setActiveTab('pay');
+        onSectionChange('pay');
         throw new Error(validateSalesCompensation(salesCompensation)!);
       }
       const payrollIncomplete = isEmployee && (!employeeForm.hire_date || !employeeForm.pay_schedule_id);
@@ -659,7 +678,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
         (!employeeRecord && showEmployeeSetup)
       );
       if (payrollIncomplete && payrollEdited) {
-        setActiveTab('pay');
+        onSectionChange('pay');
         throw new Error('Complete the hire date and pay schedule before saving payroll changes. Other user settings can be saved without changing payroll.');
       }
       if (isEmployee && employeeForm.expected_weekly_hours !== '' &&
@@ -681,6 +700,22 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
 
       if (currentProfile?.role !== 'admin') throw new Error('Only admins can edit users');
 
+      const photoUrl = formData.avatar_url.trim();
+      if (photoUrl !== (user.avatar_url || '') && photoUrl) {
+        try {
+          if (new URL(photoUrl).protocol !== 'https:') throw new Error();
+        } catch {
+          onSectionChange('profile');
+          throw new Error('Enter an HTTPS link for the profile photo.');
+        }
+      }
+      const parsedBirthDate = parseBirthDate(formData.birth_date);
+      const birthDateChanged = formData.birth_date !== savedBirthDate.current;
+      if ((showEmployeeSetup || (birthDateChanged && (isEmployee || formData.birth_date))) && !parsedBirthDate) {
+        onSectionChange('profile');
+        throw new Error('Enter a valid date of birth (MM/DD/YYYY).');
+      }
+
       if (formData.email !== user.email) {
         const {
           data: { session },
@@ -697,15 +732,13 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Failed to update email');
+        saved.push('email');
       }
 
-      const parsedBirthDate = parseBirthDate(formData.birth_date);
-      if ((classification === 'employee' || formData.birth_date) && !parsedBirthDate) {
-        throw new Error('Employees must have a valid date of birth (MM/DD/YYYY).');
-      }
       const updateData = {
         ...notifications,
         full_name: formData.full_name,
+        ...(photoUrl !== (user.avatar_url || '') ? { avatar_url: photoUrl || null } : {}),
         customer_contact_phone: formData.customer_contact_phone.trim() || null,
         first_name: formData.first_name || null,
         last_name: formData.last_name || null,
@@ -713,6 +746,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
         username: formData.username,
         role: formData.role,
         role_id: formData.role_id || null,
+        additional_role_ids: formData.additional_role_ids,
         email_leads: formData.email_leads,
         is_sales_rep: formData.is_sales_rep,
         is_technician: formData.is_technician,
@@ -751,9 +785,13 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
 
       if (updateError) throw new Error(`Database error: ${updateError.message} (${updateError.code})`);
       if (!updatedProfile) throw new Error('Update succeeded but no data returned.');
-      profileSaved = true;
-      const { error: birthDateError } = await supabase.rpc('set_employee_birth_date', { p_user_id: user.id, p_birth_date: parsedBirthDate });
-      if (birthDateError) throw new Error(`Birthday could not be saved: ${birthDateError.message}`);
+      saved.push('profile and action permissions');
+      if (birthDateChanged) {
+        const { error: birthDateError } = await supabase.rpc('set_employee_birth_date', { p_user_id: user.id, p_birth_date: parsedBirthDate });
+        if (birthDateError) throw new Error(`Birthday could not be saved: ${birthDateError.message}`);
+        savedBirthDate.current = formData.birth_date;
+        saved.push('date of birth');
+      }
 
       if (['sales', 'admin', 'manager', 'sales_manager'].includes(formData.role)) {
         await supabase.rpc('recalculate_sales_quota_for_user', {
@@ -813,6 +851,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
         setVisibilitySettingExists(true);
       }
 
+      saved.push('office access');
       const {
         data: { user: currentUser2 },
       } = await supabase.auth.getUser();
@@ -842,6 +881,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
           p_reviewed_by: currentUser2?.id,
         });
         if (rpcError) throw new Error(`Employee update failed: ${rpcError.message}`);
+        saved.push('employee and payroll settings');
       } else if (showEmployeeSetup && isEmployee && !employeeRecord) {
         const { error: rpcError } = await supabase.rpc('classify_as_employee', {
           p_user_id: user.id,
@@ -865,12 +905,14 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
           p_reviewed_by: currentUser2?.id,
         });
         if (rpcError) throw new Error(`Employee creation failed: ${rpcError.message}`);
+        saved.push('employee classification and payroll settings');
       } else if (showNonEmployeeConfirm) {
         const { error: rpcError } = await supabase.rpc('classify_as_non_employee', {
           p_user_id: user.id,
           p_reviewed_by: currentUser2?.id,
         });
         if (rpcError) throw new Error(`Non-employee classification failed: ${rpcError.message}`);
+        saved.push('non-employee classification');
       }
 
       if (salesArrangementChanged) {
@@ -885,109 +927,118 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
         if (saveError) throw saveError;
       }
 
-      setSuccessMessage('User updated successfully! Closing...');
+      for (const value of [null, false, true]) {
+        const keys = [...pageChanges].filter(([, change]) => change === value).map(([key]) => key);
+        if (!keys.length) continue;
+        const { error: pageError } = await supabase.rpc('set_user_page_permissions', {
+          p_user_id: user.id, p_module_keys: keys, p_has_access: value,
+        });
+        if (pageError) throw new Error(`Page permissions could not be saved: ${pageError.message}`);
+        saved.push(value === null ? 'page defaults' : value ? 'page allows' : 'page denies');
+        setPageChanges(previous => {
+          const remaining = new Map(previous);
+          for (const key of keys) remaining.delete(key);
+          return remaining;
+        });
+        void loadModules();
+      }
+      notifyPermissionsChanged();
       onSuccess();
       onClose();
     } catch (err: any) {
       console.error('Error during update:', err);
       const detail = err.message || 'Failed to update user';
-      setError(profileSaved
-        ? `The profile saved, but the remaining setup did not finish: ${detail}`
-        : `Changes were not saved: ${detail}`);
+      if (saved.includes('profile and action permissions')) notifyPermissionsChanged();
+      setError(saved.length
+        ? `Saved ${saved.join(', ')}. The remaining setup did not finish. ${detail}`
+        : `Changes were not saved. ${detail}`);
       editorScrollRef.current?.scrollTo({ top: 0 });
     } finally {
       setLoading(false);
     }
   }
 
-  async function handlePasswordReset(e: React.FormEvent) {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
-    setSuccessMessage(null);
+  const baseline = useRef<string>();
+  const draft = JSON.stringify({
+    formData, notifications, selectedOffices, visibleOffices, visibilityScope, pageChanges: [...pageChanges],
+    employeeForm, salesCompensation, effectiveDate, showNonEmployeeConfirm, showEmployeeSetup,
+  });
+  useEffect(() => {
+    if (!dataLoading && baseline.current === undefined) baseline.current = draft;
+  }, [dataLoading, draft]);
 
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) throw new Error('Not authenticated');
+  function hasUnsavedChanges() {
+    return !!initialPageChanges?.length || (baseline.current !== undefined && baseline.current !== draft);
+  }
 
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/reset-user-password`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ email: user.email, password: newPassword }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Failed to reset password');
+  useEffect(() => {
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!initialPageChanges?.length && (baseline.current === undefined || baseline.current === draft)) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => window.removeEventListener('beforeunload', beforeUnload);
+  }, [draft, initialPageChanges]);
 
-      setSuccessMessage('Password reset successfully');
-      setNewPassword('');
-      setShowPasswordReset(false);
-    } catch (err: any) {
-      console.error('Error resetting password:', err);
-      setError(err.message || 'Failed to reset password');
-    } finally {
-      setLoading(false);
-    }
+  async function leaveWorkspace() {
+    if (loading) return;
+    if (hasUnsavedChanges() && !(await requestConfirmation('Discard unsaved changes to this user?', { title: 'Discard user changes?', confirmLabel: 'Discard changes' }))) return;
+    onClose();
+    return true;
   }
 
   // ===== Shared styling =====
   const inputClass =
-    'w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent';
+    'w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent';
   const selectClass = inputClass;
   const checkboxClass =
-    'mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500';
+    'mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500';
 
   return (
-    <div ref={editorScrollRef} className="fixed inset-0 z-50 overflow-y-auto bg-black/70">
-      <div className="mx-auto min-h-screen w-full max-w-6xl bg-gray-900 shadow-2xl sm:min-h-screen sm:border-x sm:border-gray-700">
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 sm:p-6 border-b border-gray-700 flex-shrink-0">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-bold text-white">Edit User</h2>
-            <div className="flex items-center gap-3 mt-2">
-              {user.avatar_url && <img src={user.avatar_url} alt="" className="w-10 h-10 rounded-full object-cover" />}
-              <div>
-                <p className="text-white">{formData.full_name}</p>
-                <p className="text-sm text-gray-300">
-                  {roles.find((r) => r.id === formData.role_id)?.display_name || formData.role} ·{' '}
-                  {user.is_active ? 'Active' : 'Inactive'} ·{' '}
-                  {selectedOffices.length
-                    ? offices
-                        .filter((o) => selectedOffices.includes(o.id))
-                        .map((o) => o.office_name)
-                        .join(', ')
-                    : 'All offices'}
-                </p>
-              </div>
+    <div ref={editorScrollRef} className="mjv-user-workspace mjv-user-record rounded-xl border border-subtle bg-canvas text-primary">
+      <header className="mjv-user-record-header space-y-2 border-b border-subtle bg-surface p-4 sm:space-y-4 sm:p-6">
+        <button type="button" aria-label="Close Edit User" onClick={() => void leaveWorkspace()} className="mjv-user-control inline-flex items-center gap-2 text-sm font-medium">
+          <ArrowLeft className="size-4" aria-hidden /> Back to users
+        </button>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            {user.avatar_url ? <img src={user.avatar_url} alt="" className="size-12 shrink-0 rounded-full object-cover" /> :
+              <UserCircle className="size-12 shrink-0 text-muted" aria-hidden />}
+            <div className="min-w-0">
+              <h2 className="text-2xl font-semibold">{user.full_name}</h2>
+              <p className="text-sm text-muted">{user.email}</p>
             </div>
           </div>
-          <button
-            type="button"
-            aria-label="Close Edit User"
-            onClick={onClose}
-            className="p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {accountActions}
         </div>
-
-        <UserSetupTabs active={activeTab} onSelect={(tab) => { setActiveTab(tab); editorScrollRef.current?.scrollTo({ top: 0 }); }} reviewed={[]} requiredSections={isEmployee ? ['profile', 'access', 'pay'] : ['profile', 'access']} issues={requiredSetupIssues} />
+      </header>
+      <div className="mjv-user-workspace-layout">
+        <nav aria-label="User sections" className="mjv-user-section-nav border-subtle bg-canvas p-3">
+          <label className="mjv-user-section-picker text-sm">
+            <span className="sr-only">User section</span>
+            <select aria-label="User section" className="mjv-user-control w-full rounded-lg border border-subtle bg-canvas px-3" value={activeTab} onChange={event => onSectionChange(event.target.value as UserSection)}>
+              {userSections.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+          <div className="mjv-user-section-links space-y-1">
+            {userSections.map(({ key, label }) => <button
+              key={key} type="button" aria-current={activeTab === key ? 'page' : undefined}
+              className={`mjv-user-control w-full rounded-lg px-3 text-left text-sm font-medium ${activeTab === key ? 'bg-surface ring-1 ring-inset ring-blue-500' : ''}`}
+              onClick={() => onSectionChange(key)}
+            >{label}</button>)}
+          </div>
+        </nav>
+        <div className="min-w-0 max-w-4xl">
+          <h3 ref={sectionHeading} tabIndex={-1} className="px-4 pt-4 text-lg font-semibold sm:px-6">{userSections.find(item => item.key === activeTab)?.label}</h3>
+          {requiredSetupIssues[activeTab] && <p className="px-4 pt-2 text-sm text-muted sm:px-6">{requiredSetupIssues[activeTab]}</p>}
         {/* Messages */}
-        {(error || successMessage || accessMessage) && (
+        {(error || accessMessage) && (
           <div className="px-4 sm:px-6 pt-4 flex-shrink-0 space-y-2">
             {error && (
-              <div role="alert" className="p-3 bg-red-500/20 border border-red-500/50 rounded-lg text-red-300 text-sm">{error}</div>
+              <div ref={errorSummary} role="alert" tabIndex={-1} className="p-3 bg-rose-500/10 border border-rose-500/50 rounded-lg text-primary text-sm">{error}</div>
             )}
-            {successMessage && (
-              <div className="p-3 bg-green-500/20 border border-green-500/50 rounded-lg text-green-300 text-sm">
-                {successMessage}
-              </div>
-            )}
-            {accessMessage && activeTab === 'permissions' && (
+            {accessMessage && activeTab === 'access' && (
               <div
                 className={`p-3 rounded-lg text-sm ${
                   accessMessage.type === 'success'
@@ -1009,7 +1060,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
           onSubmit={handleSubmit}
           className="w-full"
         >
-          <div className="p-4 sm:p-6 space-y-5">
+          <fieldset disabled={loading || dataLoading} className="min-w-0 p-4 sm:p-6 space-y-5">
             {activeTab === 'notifications' && (
               <UserNotifications
                 value={{
@@ -1028,6 +1079,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                 canViewResponses={formData.can_view_lost_opportunity_submissions}
               />
             )}
+            {activeTab === 'review' && overview}
             {activeTab === 'review' && (
               <UserDataCard
                 profile={{
@@ -1040,7 +1092,9 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                 classification={isEmployee ? 'employee' : showNonEmployeeConfirm ? 'non_employee' : classification}
                 employee={employeeForm}
                 offices={offices.filter((o) => selectedOffices.includes(o.id)).map((o) => o.office_name)}
-                roleName={roles.find((r) => r.id === formData.role_id)?.display_name}
+                roleName={[formData.role_id, ...formData.additional_role_ids]
+                  .map(id => roles.find(role => role.id === id)?.display_name)
+                  .filter(Boolean).join(', ')}
                 paySchedule={paySchedules.find((p) => p.id === employeeForm.pay_schedule_id)?.name}
                 access={departments.map((d) => ({
                   name: d.display_name,
@@ -1057,11 +1111,20 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
             {/* ===== USER DETAILS TAB ===== */}
             {activeTab === 'profile' && (
               <div className="space-y-5">
+                <div className="space-y-2">
+                  <label htmlFor="managed-user-photo" className="block text-sm font-medium">Profile photo link</label>
+                  <input id="managed-user-photo" type="url" inputMode="url" autoComplete="off"
+                    value={formData.avatar_url} onChange={event => setFormData(previous => ({ ...previous, avatar_url: event.target.value }))}
+                    className={inputClass} placeholder="https://" />
+                  {formData.avatar_url && <button type="button" className="min-h-11 text-sm underline"
+                    onClick={() => setFormData(previous => ({ ...previous, avatar_url: '' }))}>Remove profile photo</button>}
+                </div>
+
                 <div>
-                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Identity</h3>
+                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Identity</h3>
                   <div className="space-y-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Full Name *</label>
+                      <label className="block text-sm font-medium text-secondary mb-1">Full Name *</label>
                       <input
                         type="text"
                         required
@@ -1078,7 +1141,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-1">First Name</label>
+                        <label className="block text-sm font-medium text-secondary mb-1">First Name</label>
                         <input
                           type="text"
                           value={formData.first_name}
@@ -1091,10 +1154,10 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                           className={inputClass}
                           placeholder="John"
                         />
-                        <p className="text-xs text-gray-500 mt-1">Optional - for QuickBooks payroll</p>
+                        <p className="text-xs text-muted mt-1">Optional - for QuickBooks payroll</p>
                       </div>
                       <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-1">Last Name</label>
+                        <label className="block text-sm font-medium text-secondary mb-1">Last Name</label>
                         <input
                           type="text"
                           value={formData.last_name}
@@ -1107,13 +1170,13 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                           className={inputClass}
                           placeholder="Doe"
                         />
-                        <p className="text-xs text-gray-500 mt-1">Optional - for QuickBooks payroll</p>
+                        <p className="text-xs text-muted mt-1">Optional - for QuickBooks payroll</p>
                       </div>
                     </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">Date of birth (MM/DD/YYYY)</label>
+                  <label className="block text-sm font-medium text-secondary mb-1">Date of birth (MM/DD/YYYY)</label>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -1121,23 +1184,23 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                     placeholder="MM/DD/YYYY"
                     value={formData.birth_date}
                     onChange={(e) => setFormData({ ...formData, birth_date: formatBirthDate(e.target.value) })}
-                    className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg"
+                    className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg"
                   />
-                  <p className="text-xs text-gray-500 mt-1">Required for employees. Birth year is never shown in greetings.</p>
+                  <p className="text-xs text-muted mt-1">Required for employees. Birth year is never shown in greetings.</p>
                 </div>
-                <label className="flex items-center gap-2 text-sm text-gray-300">
+                <label className="flex items-center gap-2 text-sm text-secondary">
                   <input type="checkbox" checked={formData.birthday_visible}
                     onChange={(e) => setFormData({ ...formData, birthday_visible: e.target.checked })} />
                   Show birthday in Company Messages
                 </label>
               </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">
+                      <label className="block text-sm font-medium text-secondary mb-1">
                         Username (@ mention name) *
                       </label>
                       <div className="relative">
                         <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-                          <AtSign className="w-4 h-4 text-gray-500" />
+                          <AtSign className="w-4 h-4 text-muted" />
                         </div>
                         <input
                           type="text"
@@ -1149,14 +1212,14 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                               username: e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ''),
                             })
                           }
-                          className="w-full pl-10 pr-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                          className="w-full pl-10 pr-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                         />
                       </div>
-                      <p className="text-xs text-gray-500 mt-1">Lowercase letters and numbers only</p>
+                      <p className="text-xs text-muted mt-1">Lowercase letters and numbers only</p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Email *</label>
+                      <label className="block text-sm font-medium text-secondary mb-1">Email *</label>
                       <input
                         type="email"
                         name="user-email"
@@ -1166,12 +1229,12 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                         onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                         className={inputClass}
                       />
-                      <p className="text-xs text-gray-500 mt-1">This will update the user's login email</p>
+                      <p className="text-xs text-muted mt-1">This will update the user's login email</p>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1" htmlFor="customer-contact-phone">Customer-facing direct phone</label>
+                      <label className="block text-sm font-medium text-secondary mb-1" htmlFor="customer-contact-phone">Customer-facing direct phone</label>
                       <input id="customer-contact-phone" type="tel" value={formData.customer_contact_phone} onChange={e => setFormData({ ...formData, customer_contact_phone: e.target.value })} className={inputClass} placeholder="Optional business number" />
-                      <p className="text-xs text-gray-500 mt-1">Shown to assigned customers on proposals as Call your Rep. Leave blank to hide this link.</p>
+                      <p className="text-xs text-muted mt-1">Shown to assigned customers on proposals as Call your Rep. Leave blank to hide this link.</p>
                     </div>
                   </div>
                 </div>
@@ -1180,18 +1243,20 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
             {activeTab === 'access' && (
               <div className="space-y-5">
                 <div>
-                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Role</h3>
+                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Roles</h3>
                   <select
-                    value={formData.role_id}
+                    aria-label="Primary role"
+                  value={formData.role_id}
                     onChange={(e) => {
                       const selectedRole = roles.find((r) => r.id === e.target.value);
                       setFormData({
                         ...formData,
                         role_id: e.target.value,
+                        additional_role_ids: formData.additional_role_ids.filter(id => id !== e.target.value),
                         role: (selectedRole?.role_key as any) || 'sales',
                       });
                     }}
-                    className={`w-full px-4 py-2 bg-gray-800 border ${formData.role_id ? 'border-gray-700' : 'border-orange-500'} text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent`}
+                    className={`w-full px-4 py-2 bg-surface border ${formData.role_id ? 'border-subtle' : 'border-orange-500'} text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent`}
                   >
                     {roles.length === 0 && <option value="">Loading roles...</option>}
                     {roles.length > 0 && !formData.role_id && <option value="">-- Select a Role --</option>}
@@ -1201,8 +1266,11 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                       </option>
                     ))}
                   </select>
+                  <AdditionalUserRoles roles={roles} primaryRoleId={formData.role_id} value={formData.additional_role_ids}
+                    onChange={additional_role_ids => setFormData(previous => ({ ...previous, additional_role_ids }))} />
+
                   {formData.role_id && roles.length > 0 && (
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-muted mt-1">
                       {roles.find((r) => r.id === formData.role_id)?.description}
                     </p>
                   )}
@@ -1210,111 +1278,24 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                     <p className="text-xs text-orange-400 mt-1">Please select a role to continue</p>
                   )}
                 </div>
-                {offices.length > 0 && (
-                  <div>
-                    <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">
-                      Office Assignments
-                    </h3>
-                    <div className="bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-2">
-                      <p className="text-xs text-gray-400 mb-3">
-                        Select the offices this user belongs to. These assignments do not by themselves restrict report visibility or grant module access.
-                      </p>
-                      {offices.map((office) => (
-                        <label key={office.id} className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={selectedOffices.includes(office.id)}
-                            onChange={(e) => {
-                              if (e.target.checked) setSelectedOffices([...selectedOffices, office.id]);
-                              else setSelectedOffices(selectedOffices.filter((id) => id !== office.id));
-                            }}
-                            className={checkboxClass}
-                          />
-                          <span className="text-sm text-white">{office.office_name}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                <div>
-                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Office Visibility</h3>
-                  <div className="bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-3">
-                    <p className="text-xs text-gray-400">Controls which offices this user can see in office-aware reports, independently of module permissions. Selected Offices uses the separate checkboxes below, not the employee's office assignments.</p>
-                    <select aria-label="Office Visibility" value={visibilityScope} onChange={(e) => setVisibilityScope(e.target.value as typeof visibilityScope)} className="w-full rounded-lg bg-gray-900 border border-gray-600 text-white p-2">
-                      <option value="all_offices">All Offices</option>
-                      <option value="selected_offices">Selected Offices</option>
-                      <option value="own_only">Own Records Only</option>
-                      <option value="office_only">Primary Office Only</option>
-                    </select>
-                    {visibilityScope === 'selected_offices' && <div className="space-y-2 pt-2 border-t border-gray-700">
-                      {offices.map((office) => <label key={office.id} className="flex items-center gap-2 text-sm text-white cursor-pointer">
-                        <input type="checkbox" className={checkboxClass} checked={visibleOffices.includes(office.id)}
-                          onChange={(e) => setVisibleOffices((prev) => e.target.checked ? [...prev, office.id] : prev.filter((id) => id !== office.id))} />
-                        {office.office_name}
-                      </label>)}
-                      {visibleOffices.length === 0 && <p className="text-xs text-orange-300">Select at least one visible office before saving.</p>}
-                    </div>}
-                    {visibilityScope === 'office_only' && <p className="text-xs text-gray-400">Primary Office is maintained separately from office memberships.</p>}
-                  </div>
-                </div>
-                <div>
-                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Password</h3>
-                  {!showPasswordReset ? (
-                    <button
-                      type="button"
-                      onClick={() => setShowPasswordReset(true)}
-                      className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-gray-300 rounded-lg hover:bg-gray-700 transition-colors font-medium flex items-center justify-center gap-2"
-                    >
-                      <Key className="w-4 h-4" />
-                      Reset Password
-                    </button>
-                  ) : (
-                    <div className="bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-3">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-1">New Password *</label>
-                        <input
-                          type="password"
-                          name="admin-reset-password"
-                          autoComplete="new-password"
-                          data-lpignore="true"
-                          data-form-type="other"
-                          required
-                          minLength={6}
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          className={inputClass}
-                          placeholder="Minimum 6 characters"
-                        />
-                      </div>
-                      <div className="flex gap-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowPasswordReset(false);
-                            setNewPassword('');
-                          }}
-                          className="flex-1 px-4 py-2 border border-gray-700 text-gray-300 rounded-lg hover:bg-gray-700 transition-colors font-medium text-sm"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handlePasswordReset}
-                          disabled={loading || dataLoading || dataLoadFailed}
-                          className="flex-1 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors font-medium disabled:opacity-50 text-sm"
-                        >
-                          {loading ? 'Resetting...' : 'Reset Password'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
               </div>
             )}
-            {activeTab === 'permissions' && (
-              <section aria-label="Feedback Access" className="rounded-xl border border-cyan-800 bg-gray-800/50 p-4 space-y-3">
-                <h3 className="text-lg font-semibold text-white">Feedback Access</h3>
-                <p className="text-sm text-gray-300">Choose what this user can view and send within Feedback. Also enable the Feedback module under department/module access below.</p>
+            {activeTab === 'access' && (
+              <UserModuleAccess inline userId={user.id} userName={user.full_name} userRoleId={formData.role_id || null} additionalRoles={formData.additional_role_ids.map(id => ({ id, name: roles.find(role => role.id === id)?.display_name || 'Unavailable role' }))} previewRole={formData.role} roleName={roles.find(role => role.id === formData.role_id)?.display_name}
+                previewClassification={isEmployee ? 'employee' : classification} signInEnabled={user.is_active}
+                stagedChanges={pageChanges} onStage={(keys, value) => {
+                  setPageChanges(previous => {
+                    const next = new Map(previous);
+                    for (const key of keys) next.set(key, value);
+                    return next;
+                  });
+                }} onClose={() => {}} />
+            )}
+
+            {activeTab === 'access' && (
+              <section aria-label="Feedback Access" className="rounded-xl border border-cyan-800 bg-surface/50 p-4 space-y-3">
+                <h3 className="text-lg font-semibold text-primary">Feedback Access</h3>
+                <p className="text-sm text-secondary">Choose what this user can view and send within Feedback. Also enable the Feedback module under department/module access below.</p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {[
                     ['can_request_google_reviews', 'Ask for Google Reviews', 'Send Google review requests.'],
@@ -1324,9 +1305,9 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                     ['can_view_lost_opportunity_submissions', 'View Lost Opportunity Responses', 'Read private responses and competing bids.'],
                     ['can_see_all_review_requests', 'See All Company Review Requests', 'View company-wide request history instead of only this user’s requests.'],
                   ].map(([key, label, description]) => (
-                    <label key={key} className="flex items-start gap-3 rounded-lg border border-gray-700 bg-gray-800 p-3 cursor-pointer">
+                    <label key={key} className="flex items-start gap-3 rounded-lg border border-subtle bg-surface p-3 cursor-pointer">
                       <input type="checkbox" className={checkboxClass} checked={Boolean((formData as any)[key])} onChange={e => setFormData({ ...formData, [key]: e.target.checked })} />
-                      <span><span className="block font-medium text-white">{label}</span><span className="block text-xs text-gray-400 mt-1">{description}</span></span>
+                      <span><span className="block font-medium text-primary">{label}</span><span className="block text-xs text-muted mt-1">{description}</span></span>
                     </label>
                   ))}
                 </div>
@@ -1334,14 +1315,10 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
               </section>
             )}
 
-            {activeTab === 'permissions' && (
+            {activeTab === 'access' && (
               <div className="space-y-5">
-                <p className="text-sm text-blue-200 bg-blue-500/10 border border-blue-500/30 rounded-lg p-3">
-                  Department and module access switches save immediately. Other permission checkboxes
-                  save when you select Save Changes.
-                </p>
                 <div>
-                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Permissions</h3>
+                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Permissions</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {[
                       {
@@ -1419,7 +1396,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                     ].map(({ key, icon: Icon, label, desc }) => (
                       <label
                         key={key}
-                        className="flex items-start gap-3 cursor-pointer bg-gray-800 border border-gray-700 rounded-lg p-3 hover:border-gray-600 transition-colors"
+                        className="flex items-start gap-3 cursor-pointer bg-surface border border-subtle rounded-lg p-3 hover:border-subtle transition-colors"
                       >
                         <input
                           type="checkbox"
@@ -1435,21 +1412,21 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                         <div className="flex-1">
                           <div className="flex items-center gap-2">
                             <Icon className="w-4 h-4 text-cyan-400 flex-shrink-0" />
-                            <span className="text-sm font-medium text-white">{label}</span>
+                            <span className="text-sm font-medium text-primary">{label}</span>
                           </div>
-                          <p className="text-xs text-gray-400 mt-1">{desc}</p>
+                          <p className="text-xs text-muted mt-1">{desc}</p>
                         </div>
                       </label>
                     ))}
                   </div>
                 </div>
                 <div>
-                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">
+                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
                     Visibility Scopes
                   </h3>
                   <div className="space-y-3">
-                    <div className="bg-gray-800 border border-gray-700 rounded-lg p-4">
-                      <label className="block text-sm font-medium text-white mb-2">Proposal Visibility Scope</label>
+                    <div className="bg-surface border border-subtle rounded-lg p-4">
+                      <label className="block text-sm font-medium text-primary mb-2">Proposal Visibility Scope</label>
                       <select
                         value={formData.proposal_visibility_scope}
                         onChange={(e) =>
@@ -1458,22 +1435,22 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                             proposal_visibility_scope: e.target.value as any,
                           })
                         }
-                        className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                        className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                       >
                         <option value="own">Only My Proposals</option>
                         <option value="office">My Office Proposals</option>
                         <option value="company">All Company Proposals</option>
                       </select>
-                      <p className="text-xs text-gray-400 mt-2">
+                      <p className="text-xs text-muted mt-2">
                         <span className="font-medium">Only My:</span> sees only proposals they created &middot;{' '}
                         <span className="font-medium">My Office:</span> sees proposals from assigned office(s) &middot;{' '}
                         <span className="font-medium">All Company:</span> sees all proposals
                       </p>
                     </div>
 
-                    <div className="bg-gray-800 border border-gray-700 rounded-lg p-4">
-                      <h4 className="text-sm font-medium text-white mb-2">Flow Message Visibility</h4>
-                      <p className="text-xs text-gray-400">
+                    <div className="bg-surface border border-subtle rounded-lg p-4">
+                      <h4 className="text-sm font-medium text-primary mb-2">Flow Message Visibility</h4>
+                      <p className="text-xs text-muted">
                         Direct messages are visible to their participants. Department messages are visible
                         to users with access to that department. Company messages are visible to users
                         with Flow access. Customer conversations follow their assigned access.
@@ -1484,145 +1461,65 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
               </div>
             )}
 
-            {activeTab === 'pay' && (
+            {activeTab === 'access' && (
               <div className="space-y-5">
-                <div>
-                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Travel Bonus</h3>
-                  <div className="bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-4">
-                    <label className="flex items-start gap-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.travel_bonus_enabled}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            travel_bonus_enabled: e.target.checked,
-                          })
-                        }
-                        className={checkboxClass}
-                      />
-                      <div className="flex-1">
-                        <span className="text-sm font-medium text-white">Enable Travel Bonus</span>
-                        <p className="text-xs text-gray-400 mt-1">
-                          GPS tracking with automatic travel bonus calculation
-                        </p>
-                      </div>
-                    </label>
-                    {formData.travel_bonus_enabled && (
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-1">Rate per Mile</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={formData.travel_bonus_rate}
-                            onChange={(e) =>
-                              setFormData({
-                                ...formData,
-                                travel_bonus_rate: e.target.value,
-                              })
-                            }
-                            className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-1">Method</label>
-                          <select
-                            value={formData.travel_bonus_method}
-                            onChange={(e) =>
-                              setFormData({
-                                ...formData,
-                                travel_bonus_method: e.target.value as any,
-                              })
-                            }
-                            className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-                          >
-                            <option value="round_trip">Round Trip</option>
-                            <option value="one_way">One Way</option>
-                          </select>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-            {activeTab === 'sales' && (
-              <div className="space-y-5">
-              <p className="text-sm text-gray-300">Choose where this user can be assigned. Only active users with the matching designation appear in assignment lists. These settings do not change roles or permissions.</p>
-              <label className="flex items-start gap-3 text-white">
-                <input type="checkbox" checked={formData.is_technician}
-                  onChange={(e) => setFormData({ ...formData, is_technician: e.target.checked })}
-                  className="mt-1 w-4 h-4" />
-                <span>Technician<span className="block text-xs text-gray-400 mt-1">Include in technician assignment and scheduling lists.</span></span>
-              </label>
-
-                <label className="flex gap-3 text-white">
-                  <input
-                    type="checkbox"
-                    checked={formData.is_sales_rep}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        is_sales_rep: e.target.checked,
-                      })
-                    }
-                  />
-                  Sales representative (business designation)
-                </label>
-                {formData.is_sales_rep && (
+                {offices.length > 0 && (
                   <div>
-                    <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">
-                      Sales Target Settings
+                    <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
+                      Office access
                     </h3>
-                    <div className="bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-3">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-1">Sales Start Date</label>
-                        <input
-                          type="date"
-                          value={formData.sales_rep_start_date}
-                          onChange={(e) =>
-                            setFormData({
-                              ...formData,
-                              sales_rep_start_date: e.target.value,
-                            })
-                          }
-                          className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-                        />
-                        <p className="text-xs text-gray-400 mt-1">
-                          Drives automatic annual quota calculation. For the full 30-year trajectory and growth rate
-                          overrides,{' '}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onNavigate?.('settings_salestargets');
-                              onClose();
+                    <div className="bg-surface border border-subtle rounded-lg p-4 space-y-2">
+                      <p className="text-xs text-muted mb-3">
+                        Select the offices this user belongs to. These assignments do not by themselves restrict report visibility or grant module access.
+                      </p>
+                      {offices.map((office) => (
+                        <label key={office.id} className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={selectedOffices.includes(office.id)}
+                            onChange={(e) => {
+                              if (e.target.checked) setSelectedOffices([...selectedOffices, office.id]);
+                              else setSelectedOffices(selectedOffices.filter((id) => id !== office.id));
                             }}
-                            className="text-cyan-400 font-medium hover:text-cyan-300 underline underline-offset-2 transition-colors"
-                          >
-                            go to Settings &rarr; Sales Targets
-                          </button>
-                          .
-                        </p>
-                      </div>
+                            className={checkboxClass}
+                          />
+                          <span className="text-sm text-primary">{office.office_name}</span>
+                        </label>
+                      ))}
                     </div>
                   </div>
                 )}
+                <div>
+                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Office Visibility</h3>
+                  <div className="bg-surface border border-subtle rounded-lg p-4 space-y-3">
+                    <p className="text-xs text-muted">Controls which offices this user can see in office-aware reports, independently of module permissions. Selected Offices uses the separate checkboxes below, not the employee's office assignments.</p>
+                    <select aria-label="Office Visibility" value={visibilityScope} onChange={(e) => setVisibilityScope(e.target.value as typeof visibilityScope)} className="w-full rounded-lg bg-canvas border border-subtle text-primary p-2">
+                      <option value="all_offices">All Offices</option>
+                      <option value="selected_offices">Selected Offices</option>
+                      <option value="own_only">Own Records Only</option>
+                      <option value="office_only">Primary Office Only</option>
+                    </select>
+                    {visibilityScope === 'selected_offices' && <div className="space-y-2 pt-2 border-t border-subtle">
+                      {offices.map((office) => <label key={office.id} className="flex items-center gap-2 text-sm text-primary cursor-pointer">
+                        <input type="checkbox" className={checkboxClass} checked={visibleOffices.includes(office.id)}
+                          onChange={(e) => setVisibleOffices((prev) => e.target.checked ? [...prev, office.id] : prev.filter((id) => id !== office.id))} />
+                        {office.office_name}
+                      </label>)}
+                      {visibleOffices.length === 0 && <p className="text-xs text-orange-300">Select at least one visible office before saving.</p>}
+                    </div>}
+                    {visibilityScope === 'office_only' && <p className="text-xs text-muted">Primary Office is maintained separately from office memberships.</p>}
+                  </div>
+                </div>
+
               </div>
             )}
-
-            {activeTab === 'permissions' && (
-              <UserModuleAccess inline userId={user.id} userName={user.full_name} userRoleId={formData.role_id || null} previewRole={formData.role} onClose={() => {}} onChanged={() => {
-                void loadModules();
-              }} />
-            )}
-
-            {/* ===== EMPLOYEE INFO TAB ===== */}
             {activeTab === 'access' && (
+              <UserPickerEligibility value={formData} onChange={(key, enabled) => setFormData(previous => ({ ...previous, [key]: enabled }))} />
+            )}
+            {activeTab === 'pay' && (
               <div className="space-y-5">
-                <div className="bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-4">
-                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <div className="bg-surface border border-subtle rounded-lg p-4 space-y-4">
+                  <h3 className="text-sm font-semibold text-primary flex items-center gap-2">
                     <UserCircle className="w-4 h-4 text-blue-400" />
                     Employment Classification
                   </h3>
@@ -1641,7 +1538,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                           <span>This legacy user has not been classified yet. Choose a classification below.</span>
                         </div>
                       )}
-                      <p className="text-xs text-gray-400">
+                      <p className="text-xs text-muted">
                         {employeeRecord && classification === 'non_employee'
                           ? 'Former employee. Historical payroll records are preserved. Technician permissions are managed separately.'
                           : classification === 'non_employee'
@@ -1655,7 +1552,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                           setShowEmployeeSetup(true);
                           setShowNonEmployeeConfirm(false);
                         }}
-                        className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium text-sm"
+                        className="w-full px-4 py-2 bg-blue-600 text-primary rounded-lg hover:bg-blue-700 transition-colors font-medium text-sm"
                       >
                         {classification === 'non_employee' ? 'Change to Employee' : 'Make this person an Employee'}
                       </button>}
@@ -1667,7 +1564,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                             setShowEmployeeSetup(false);
                           }}
                           aria-pressed={showNonEmployeeConfirm}
-                          className="w-full px-4 py-2 bg-gray-700 text-gray-200 rounded-lg hover:bg-gray-600 transition-colors font-medium text-sm border border-gray-600"
+                          className="w-full px-4 py-2 bg-surface text-gray-200 rounded-lg hover:bg-gray-600 transition-colors font-medium text-sm border border-subtle"
                         >
                           {showNonEmployeeConfirm ? 'Non-Employee Selected' : 'Confirm as Non-Employee User'}
                         </button>
@@ -1685,10 +1582,10 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                       {employeeRecord && (
                         <div className="space-y-2 rounded-lg border border-amber-600/50 p-3">
                           <p className="text-sm text-amber-200">Convert this employee to a subcontractor. Historical employee records will be retained.</p>
-                          <label className="block text-xs text-gray-300">Last day as employee</label>
+                          <label className="block text-xs text-secondary">Last day as employee</label>
                           <input type="date" value={conversionDate} onChange={e => setConversionDate(e.target.value)} className={inputClass} />
                           {conversionError && <p role="alert" className="text-xs text-red-400">{conversionError}</p>}
-                          <button type="button" disabled={!conversionDate || conversionBusy} className="px-3 py-2 rounded bg-amber-700 text-white disabled:opacity-50" onClick={async () => {
+                          <button type="button" disabled={!conversionDate || conversionBusy} className="px-3 py-2 rounded bg-amber-700 text-primary disabled:opacity-50" onClick={async () => {
                             if (!(await requestConfirmation('End employee payroll eligibility after ' + conversionDate + ' and retain historical records?', { theme: 'amber' }))) return;
                             setConversionBusy(true);
                             setConversionError('');
@@ -1708,7 +1605,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                             setShowEmployeeSetup(false);
                             setShowNonEmployeeConfirm(true);
                           }}
-                          className="w-full px-4 py-2 bg-gray-700 text-gray-200 rounded-lg hover:bg-gray-600 transition-colors font-medium text-sm border border-gray-600"
+                          className="w-full px-4 py-2 bg-surface text-gray-200 rounded-lg hover:bg-gray-600 transition-colors font-medium text-sm border border-subtle"
                         >
                           Select Non-Employee Instead
                         </button>
@@ -1723,7 +1620,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                       <SalesCompensationFields value={salesCompensation} onChange={setSalesCompensation} />
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-1">Hire Date *</label>
+                          <label className="block text-sm font-medium text-secondary mb-1">Hire Date *</label>
                           <input
                             type="date"
                             required={isEmployee}
@@ -1738,7 +1635,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                           />
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-1">Employee #</label>
+                          <label className="block text-sm font-medium text-secondary mb-1">Employee #</label>
                           <input
                             type="text"
                             value={employeeForm.employee_number}
@@ -1756,7 +1653,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-1">Employment Status</label>
+                          <label className="block text-sm font-medium text-secondary mb-1">Employment Status</label>
                           <select
                             value={employeeForm.employment_status}
                             onChange={(e) =>
@@ -1773,7 +1670,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                           </select>
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-1">Termination Date</label>
+                          <label className="block text-sm font-medium text-secondary mb-1">Termination Date</label>
                           <input
                             type="date"
                             value={employeeForm.termination_date}
@@ -1795,9 +1692,115 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
             )}
             {activeTab === 'pay' && (
               <div className="space-y-5">
+                <div>
+                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Travel Bonus</h3>
+                  <div className="bg-surface border border-subtle rounded-lg p-4 space-y-4">
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formData.travel_bonus_enabled}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            travel_bonus_enabled: e.target.checked,
+                          })
+                        }
+                        className={checkboxClass}
+                      />
+                      <div className="flex-1">
+                        <span className="text-sm font-medium text-primary">Enable Travel Bonus</span>
+                        <p className="text-xs text-muted mt-1">
+                          GPS tracking with automatic travel bonus calculation
+                        </p>
+                      </div>
+                    </label>
+                    {formData.travel_bonus_enabled && (
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-sm font-medium text-secondary mb-1">Rate per Mile</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={formData.travel_bonus_rate}
+                            onChange={(e) =>
+                              setFormData({
+                                ...formData,
+                                travel_bonus_rate: e.target.value,
+                              })
+                            }
+                            className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-secondary mb-1">Method</label>
+                          <select
+                            value={formData.travel_bonus_method}
+                            onChange={(e) =>
+                              setFormData({
+                                ...formData,
+                                travel_bonus_method: e.target.value as any,
+                              })
+                            }
+                            className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                          >
+                            <option value="round_trip">Round Trip</option>
+                            <option value="one_way">One Way</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+            {activeTab === 'pay' && (
+              <div className="space-y-5">
+                {formData.is_sales_rep && (
+                  <div>
+                    <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
+                      Sales Target Settings
+                    </h3>
+                    <div className="bg-surface border border-subtle rounded-lg p-4 space-y-3">
+                      <div>
+                        <label className="block text-sm font-medium text-secondary mb-1">Sales Start Date</label>
+                        <input
+                          type="date"
+                          value={formData.sales_rep_start_date}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              sales_rep_start_date: e.target.value,
+                            })
+                          }
+                          className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                        />
+                        <p className="text-xs text-muted mt-1">
+                          Drives automatic annual quota calculation. For the full 30-year trajectory and growth rate
+                          overrides,{' '}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void leaveWorkspace().then(closed => { if (closed) onNavigate?.('settings_salestargets'); });
+                            }}
+                            className="text-cyan-400 font-medium hover:text-cyan-300 underline underline-offset-2 transition-colors"
+                          >
+                            go to Settings &rarr; Sales Targets
+                          </button>
+                          .
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'pay' && (
+              <div className="space-y-5">
                 {isEmployee && (
-                  <div className="bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-4">
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <div className="bg-surface border border-subtle rounded-lg p-4 space-y-4">
+                    <h3 className="text-sm font-semibold text-primary flex items-center gap-2">
                       <Clock className="w-4 h-4 text-cyan-400" />
                       Timekeeping & Payroll
                     </h3>
@@ -1807,11 +1810,12 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                         <p className="text-sm text-blue-300 font-medium">When should this change take effect?</p>
                         <input
                           type="date"
+                          aria-label="Payroll effective date"
                           value={effectiveDate}
                           onChange={(e) => setEffectiveDate(e.target.value)}
                           className={inputClass}
                         />
-                        <p className="text-xs text-gray-400">
+                        <p className="text-xs text-muted">
                           The prior configuration will be preserved through the day before this date.
                         </p>
                       </div>
@@ -1819,7 +1823,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-1">Compensation Type</label>
+                        <label className="block text-sm font-medium text-secondary mb-1">Compensation Type</label>
                         <select
                           value={employeeForm.compensation_type}
                           onChange={(e) => {
@@ -1839,7 +1843,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                         </select>
                       </div>
                       <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-1">Pay Schedule</label>
+                        <label className="block text-sm font-medium text-secondary mb-1">Pay Schedule</label>
                         <select
                           value={employeeForm.pay_schedule_id}
                           onChange={(e) => {
@@ -1862,7 +1866,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">What determines payable time?</label>
+                      <label className="block text-sm font-medium text-secondary mb-1">What determines payable time?</label>
                       <select
                         value={employeeForm.payroll_time_basis}
                         onChange={(e) => {
@@ -1879,13 +1883,13 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                         <option value="daily_clock">Daily Clock / Hourly</option>
                         <option value="work_allocation">Job Time Only</option>
                       </select>
-                      <p className="text-xs text-gray-400 mt-1">
+                      <p className="text-xs text-muted mt-1">
                         {employeeForm.payroll_time_basis === 'work_allocation' ? 'No Daily Clock. Approved Work Order time determines pay. Manual Job Time and Shop/Training Time require permission and approval.' : employeeForm.payroll_time_basis === 'salary' ? 'Salary determines pay. Recorded time is used for job costing and operational reporting.' : 'Daily Clock determines paid hours. Job Time records where that labor went.'}
                       </p>
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Time Clock Access</label>
+                      <label className="block text-sm font-medium text-secondary mb-1">Time Clock Access</label>
                       <select
                         value={employeeForm.time_clock_access}
                         onChange={(e) => {
@@ -1901,7 +1905,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                         <option value="web">Web Only</option>
                         <option value="both">Web and Mobile App</option>
                       </select>
-                      <p className="text-xs text-gray-400 mt-1">
+                      <p className="text-xs text-muted mt-1">
                         {employeeForm.time_clock_access === 'mobile'
                           ? 'Clock in/out from the mobile app only. The website Time Clock icon directs them to the app for GPS, route tracking, and breadcrumbs.'
                           : employeeForm.time_clock_access === 'web'
@@ -1912,7 +1916,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Expected Weekly Hours</label>
+                      <label className="block text-sm font-medium text-secondary mb-1">Expected Weekly Hours</label>
                       <input
                         type="number"
                         step="0.5"
@@ -1929,7 +1933,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                       />
                     </div>
 
-                    <div className="space-y-2 border-t border-gray-700 pt-3">
+                    <div className="space-y-2 border-t border-subtle pt-3">
                       {[
                         {
                           key: 'requires_daily_clock',
@@ -1966,18 +1970,18 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                             className={checkboxClass}
                           />
                           <div className="flex-1">
-                            <span className="text-sm font-medium text-white">{label}</span>
-                            <p className="text-xs text-gray-400 mt-0.5">{desc}</p>
+                            <span className="text-sm font-medium text-primary">{label}</span>
+                            <p className="text-xs text-muted mt-0.5">{desc}</p>
                           </div>
                         </label>
                       ))}
                     </div>
 
                     {employeeForm.requires_daily_clock && (
-                      <div className="border-t border-gray-700 pt-3 space-y-3">
+                      <div className="border-t border-subtle pt-3 space-y-3">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
-                            <label className="block text-sm font-medium text-gray-300 mb-1">Standard Start Time</label>
+                            <label className="block text-sm font-medium text-secondary mb-1">Standard Start Time</label>
                             <input
                               type="time"
                               value={employeeForm.standard_start_time}
@@ -1992,7 +1996,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                             />
                           </div>
                           <div>
-                            <label className="block text-sm font-medium text-gray-300 mb-1">Standard End Time</label>
+                            <label className="block text-sm font-medium text-secondary mb-1">Standard End Time</label>
                             <input
                               type="time"
                               value={employeeForm.standard_end_time}
@@ -2008,7 +2012,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                           </div>
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-2">Work Days</label>
+                          <label className="block text-sm font-medium text-secondary mb-2">Work Days</label>
                           <div className="flex flex-wrap gap-2">
                             {['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map(
                               (day) => (
@@ -2028,7 +2032,7 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                                     }}
                                     className={checkboxClass}
                                   />
-                                  <span className="text-xs text-white capitalize">{day.slice(0, 3)}</span>
+                                  <span className="text-xs text-primary capitalize">{day.slice(0, 3)}</span>
                                 </label>
                               ),
                             )}
@@ -2040,22 +2044,22 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
                 )}
               </div>
             )}
-          </div>
+          </fieldset>
         </form>
 
         {/* Footer buttons */}
-        <div className="p-4 sm:p-6 border-t border-gray-700 flex-shrink-0">
+        <div className="sticky bottom-0 z-10 border-t border-subtle bg-canvas p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {(dataLoading || dataLoadFailed) && (
-            <p role="status" className="text-sm text-amber-200 mb-3">
+            <p role="status" className="mb-3 text-sm text-muted">
               {dataLoading ? 'Loading user setup before saving…'
-                : 'Saving is unavailable because setup data did not load. Access switches that showed a saved confirmation are already saved.'}
+                : 'Saving is unavailable because setup data did not load.'}
             </p>
           )}
           <div className="flex gap-3">
           <button
             type="button"
-            onClick={onClose}
-            className="flex-1 px-4 py-2 border border-gray-700 text-gray-300 rounded-lg hover:bg-gray-800 transition-colors font-medium"
+            onClick={() => void leaveWorkspace()}
+            className="mjv-user-control flex-1 whitespace-nowrap rounded-lg border border-subtle px-3 text-sm font-medium text-primary hover:bg-surface"
           >
             Cancel
           </button>
@@ -2063,11 +2067,12 @@ export function EditUserForm({ user, onClose, onSuccess, onNavigate }: EditUserF
             type="submit"
             form="edit-user-form"
             disabled={loading || dataLoading || dataLoadFailed}
-            className="flex-1 px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 text-white rounded-lg hover:shadow-lg hover:shadow-cyan-500/50 transition-all font-medium disabled:opacity-50"
+            className="mjv-user-control flex-1 whitespace-nowrap rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {loading ? 'Saving...' : 'Save Changes'}
           </button>
           </div>
+        </div>
         </div>
       </div>
     </div>

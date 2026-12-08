@@ -108,7 +108,7 @@ try {
       );
     assert.equal(
       await page
-        .getByRole("checkbox", { name: "System Administration" })
+        .getByRole("checkbox", { name: "Dealer Admin", exact: true })
         .isEnabled(),
       false,
     );
@@ -223,8 +223,8 @@ try {
   await page.goto(url + "/?user&nonemployee");
   await page.getByRole("button", { name: /Finance ·/ }).click();
   assert.equal(
-    await page.getByRole("button", { name: "Access My Time Off" }).isEnabled(),
-    false,
+    await page.getByRole("button", { name: "Access My Time Off" }).count(),
+    0,
   );
   assert.deepEqual(errors, []);
   console.log(

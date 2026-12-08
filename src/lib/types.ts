@@ -12,6 +12,9 @@ export interface Profile {
   last_name?: string;
   username: string;
   role: 'admin' | 'finance' | 'manager' | 'service_manager' | 'sales' | 'tech';
+  role_id?: string | null;
+  additional_role_ids?: string[];
+  employment_classification?: 'employee' | 'non_employee' | 'unreviewed' | null;
   is_active: boolean;
   avatar_url: string | null;
   email_leads: boolean;

@@ -1,17 +1,19 @@
 import { formatBirthDate, parseBirthDate } from '../../utils/birthDate';
 import { SalesCompensationFields, defaultSalesCompensation, validateSalesCompensation, type SalesCompensationValues } from './SalesCompensationFields';
 import {
-  UserSetupTabs,
   UserNotifications,
+  UserPickerEligibility,
+  AdditionalUserRoles,
   UserDataCard,
   setupSections,
   notificationDefaults,
   validateSetup,
 } from './UserSetup';
 import { useState, useEffect, useRef } from 'react';
-import { X, AtSign, Shield, Briefcase, Eye, EyeOff, UserCircle, DollarSign, Check, Building2 } from 'lucide-react';
+import { X, AtSign, Shield, Briefcase, Eye, EyeOff, UserCircle, DollarSign, Check } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { effectiveModuleAccess, isPermissionModule } from '../../lib/permissionCatalog';
+import { combineRolePageGrants, effectiveModuleAccess, isPermissionModule, type PermissionModule } from '../../lib/permissionCatalog';
+import { UserModuleAccess } from './UserModuleAccess';
 import { generateUsername } from '../../lib/username';
 import { CompanyOffice } from '../../lib/types';
 import { TimeClockAccess, defaultClockAccessForRole } from '../../lib/employeeTimePolicy';
@@ -39,7 +41,19 @@ export interface CreatedUserData {
   role: string;
   classification: 'employee' | 'non_employee';
   departmentNames: string[];
+  pending?: { message: string; pageChanges?: [string, boolean][]; section: 'profile' | 'access' | 'pay' | 'notifications' };
 }
+
+const steps = [
+  { key: 'profile', label: 'Identity' },
+  { key: 'access', label: 'Access' },
+  { key: 'pay', label: 'Employment & Pay' },
+  { key: 'review', label: 'Review & create' },
+] as const;
+
+type AddUserStep = (typeof steps)[number]['key'];
+const stepFor = (section: (typeof setupSections)[number]['key']): AddUserStep =>
+  section === 'profile' ? 'profile' : section === 'pay' ? 'pay' : 'access';
 
 interface AddUserFormProps {
   onClose: () => void;
@@ -73,11 +87,12 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
         classification,
         offices: selectedOffices,
         notifications,
+        pageChanges: [...pageChanges],
       }),
     );
     setDraftMessage('Draft saved for this browser session. Password must be re-entered.');
   }
-  const [activeTab, setActiveTab] = useState<(typeof setupSections)[number]['key'] | 'review'>('profile');
+  const [activeTab, setActiveTab] = useState<AddUserStep>('profile');
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState(() => notificationDefaults());
   const [roles, setRoles] = useState<Role[]>([]);
@@ -94,6 +109,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
     username: '',
     role: 'sales' as 'admin' | 'finance' | 'manager' | 'sales' | 'tech' | 'service_manager',
     role_id: '' as string,
+    additional_role_ids: [] as string[],
     email_leads: false,
     is_sales_rep: false,
     is_technician: false,
@@ -127,7 +143,8 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
   const [paySchedules, setPaySchedules] = useState<PaySchedule[]>([]);
   const [classification, setClassification] = useState<'employee' | 'non_employee' | ''>('');
   const [departments, setDepartments] = useState<Department[]>([]);
-  const [roleDeptAccess, setRoleDeptAccess] = useState<Map<string, boolean>>(new Map());
+  const [pages, setPages] = useState<{ roleSet: string; modules: PermissionModule[]; grants: Map<string, boolean> }>();
+  const [pageChanges, setPageChanges] = useState(new Map<string, boolean | null>());
   const [salesCompensation, setSalesCompensation] = useState<SalesCompensationValues>(defaultSalesCompensation);
   const [employeeForm, setEmployeeForm] = useState({
     hire_date: new Date().toISOString().split('T')[0],
@@ -163,6 +180,12 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
           setClassification(d.classification || '');
           setSelectedOffices(d.offices || []);
           setNotifications(notificationDefaults(d.notifications));
+          const savedPageChanges: unknown = d.pageChanges;
+          if (Array.isArray(savedPageChanges)) {
+            setPageChanges(new Map(savedPageChanges.filter((entry: unknown): entry is [string, boolean] =>
+              Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'boolean',
+            )));
+          }
           setDraftMessage('Saved draft restored. Complete required fields and re-enter the password.');
         } catch {
           sessionStorage.removeItem(key);
@@ -176,9 +199,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
 
   useEffect(() => {
     if (formData.role_id) {
-      loadRoleDeptAccess(formData.role_id);
+      loadRoleDeptAccess(formData.role_id, formData.additional_role_ids);
     }
-  }, [formData.role_id]);
+  }, [formData.role_id, formData.additional_role_ids]);
 
   async function loadRoles() {
     try {
@@ -246,23 +269,21 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
     }
   }
 
-  async function loadRoleDeptAccess(roleId: string) {
+  async function loadRoleDeptAccess(roleId: string, additionalRoles: string[]) {
     const request = ++roleAccessRequest.current;
     try {
       const [modulesResult, grantsResult] = await Promise.all([
         supabase.from('department_modules').select('*').eq('is_active', true),
-        supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId),
+        additionalRoles.length
+          ? supabase.from('role_module_access').select('module_id, has_access, roles!inner(is_active)').in('role_id', [roleId, ...additionalRoles]).eq('roles.is_active', true)
+          : supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId),
       ]);
       if (request !== roleAccessRequest.current) return;
       if (modulesResult.error) throw modulesResult.error;
       if (grantsResult.error) throw grantsResult.error;
       const modules = (modulesResult.data || []).filter(isPermissionModule);
-      const grants = new Map<string, boolean>((grantsResult.data || []).map(g => [g.module_id, g.has_access]));
-      const accessMap = new Map<string, boolean>();
-      for (const module of modules) {
-        if (effectiveModuleAccess(module.module_key, modules, grants, new Map(), formData.role)) accessMap.set(module.department_id, true);
-      }
-      setRoleDeptAccess(accessMap);
+      const grants = combineRolePageGrants(grantsResult.data || []);
+      setPages({ roleSet: [roleId, ...additionalRoles].join(','), modules, grants });
     } catch (error) {
       if (request !== roleAccessRequest.current) return;
       setDataLoadFailed(true);
@@ -271,8 +292,22 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
     }
   }
 
+  const activeDepartmentIds = new Set(departments.map(department => department.id));
+  const availablePages = pages?.roleSet === [formData.role_id, ...formData.additional_role_ids].join(',')
+    ? pages.modules.filter(module => activeDepartmentIds.has(module.department_id))
+    : [];
+  const effectivePageChanges = new Map(availablePages.flatMap(module => {
+    const value = pageChanges.get(module.module_key);
+    return value == null ? [] : [[module.id, value] as const];
+  }));
+
+  function getEffectivePageAccess(key: string): boolean {
+    if (key === 'my_time_off' && classification !== 'employee') return false;
+    return effectiveModuleAccess(key, availablePages, pages?.grants || new Map(), effectivePageChanges, formData.role);
+  }
+
   function getEffectiveDeptAccess(deptId: string): boolean {
-    return roleDeptAccess.get(deptId) ?? false;
+    return availablePages.some(module => module.department_id === deptId && getEffectivePageAccess(module.module_key));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -282,23 +317,13 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
       setError('Setup data did not load. Close and reopen this form before creating a user.');
       return;
     }
-    for (const section of setupSections) {
-      const problem = validateSetup(
-        section.key,
-        formData,
-        classification,
-        employeeForm,
-        departments.some((d) => getEffectiveDeptAccess(d.id)),
-      );
-      if (problem) {
-        setError(problem);
-        setActiveTab(section.key);
-        return;
-      }
+    const problem = setupIssues[0];
+    if (activeTab !== 'review') return;
+    if (problem) {
+      setError(problem.message);
+      selectStep(problem.step);
+      return;
     }
-    const salesIssue = validateSalesCompensation(salesCompensation);
-    if (salesIssue) { setError(salesIssue); setActiveTab('pay'); return; }
-    if (classification !== 'employee' && salesCompensation.arrangement !== 'none') { setError('Sales compensation requires an employee.'); setActiveTab('access'); return; }
     if (createdId) return;
     setLoading(true);
     setError(null);
@@ -327,6 +352,11 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
       setLoading(false);
       return;
     }
+    let createdUser: CreatedUserData | undefined;
+    const pendingPages = new Map([...pageChanges].filter((entry): entry is [string, boolean] =>
+      typeof entry[1] === 'boolean' && (entry[0] !== 'my_time_off' || classification === 'employee') && formData.role !== 'admin',
+    ));
+    let pendingSection: NonNullable<CreatedUserData['pending']>['section'] = 'notifications';
     try {
       // Check if username is already taken
       if (formData.username) {
@@ -364,6 +394,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
           username: username,
           role: formData.role,
           role_id: formData.role_id,
+          additional_role_ids: formData.additional_role_ids,
           email_leads: formData.email_leads,
           is_sales_rep: formData.is_sales_rep,
           is_technician: formData.is_technician,
@@ -394,11 +425,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
         }),
       });
 
-      console.log('Response status:', response.status);
-      console.log('Response ok:', response.ok);
-
       const result = await response.json();
-      console.log('Response body:', result);
 
       if (!response.ok) {
         console.error('Server response error:', result);
@@ -407,14 +434,20 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
         throw new Error(errorMsg);
       }
 
-      console.log('User created successfully:', result);
-
       const newUserId = result.user?.id || result.userId;
       if (!newUserId) {
         throw new Error('User created but no user ID returned');
       }
 
       setCreatedId(newUserId);
+      createdUser = {
+        userId: newUserId,
+        email: formData.email,
+        full_name: formData.full_name,
+        role: formData.role,
+        classification: classification as CreatedUserData['classification'],
+        departmentNames: departments.filter(d => getEffectiveDeptAccess(d.id)).map(d => d.display_name),
+      };
       const { error: notificationError } = await supabase
         .from('profiles')
         .update({
@@ -428,12 +461,14 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
         })
         .eq('id', newUserId);
       if (notificationError) throw notificationError;
+      pendingSection = 'profile';
       const { error: birthDateError } = await supabase.rpc('set_employee_birth_date', { p_user_id: newUserId, p_birth_date: parsedBirthDate });
       if (birthDateError) throw new Error(`Birthday could not be saved: ${birthDateError.message}`);
       const {
         data: { user: currentUser },
       } = await supabase.auth.getUser();
 
+      pendingSection = 'pay';
       if (classification === 'employee') {
         const { error: rpcError } = await supabase.rpc('classify_as_employee', {
           p_user_id: newUserId,
@@ -484,48 +519,79 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
         if (compensationError) throw new Error('Sales compensation setup failed: ' + compensationError.message);
       }
 
-      const grantedDeptNames = departments.filter((d) => getEffectiveDeptAccess(d.id)).map((d) => d.display_name);
+      pendingSection = 'access';
+      if (formData.role !== 'admin') {
+        for (const value of [false, true]) {
+          const keys = [...pendingPages].filter(([, change]) => change === value).map(([key]) => key);
+          if (!keys.length) continue;
+          const { error: pageError } = await supabase.rpc('set_user_page_permissions', {
+            p_user_id: newUserId, p_module_keys: keys, p_has_access: value,
+          });
+          if (pageError) throw new Error(`Page permissions could not be saved: ${pageError.message}`);
+          for (const key of keys) pendingPages.delete(key);
+        }
+      }
 
       sessionStorage.removeItem(draftKey);
-      onSuccess({
-        userId: newUserId,
-        email: formData.email,
-        full_name: formData.full_name,
-        role: formData.role,
-        classification: classification as 'employee' | 'non_employee',
-        departmentNames: grantedDeptNames,
-      });
+      onSuccess(createdUser);
     } catch (err: any) {
-      console.error('Error creating user:', err);
-      console.error('Full error object:', JSON.stringify(err, null, 2));
-      const errorMsg = err.message || 'Failed to create user';
-      setError(
-        `Error: ${errorMsg}. If the account was created, close this form and finish setup in Edit User; do not create a second account.`,
-      );
+      const message = err.message || 'User setup failed.';
+      if (createdUser) {
+        sessionStorage.removeItem(draftKey);
+        onSuccess({ ...createdUser, pending: { message, section: pendingSection, pageChanges: [...pendingPages] } });
+      } else {
+        setError(message);
+      }
     } finally {
       setLoading(false);
     }
   }
 
+  const { password: provisioningPassword, ...reviewProfile } = formData;
+  const setupIssues = setupSections.flatMap(({ key }) => {
+    const problem = validateSetup(key, formData, classification, employeeForm, departments.some(d => getEffectiveDeptAccess(d.id)));
+    if (!problem) return [];
+    const step = key === 'access' && formData.password.length >= 6 && formData.role_id ? 'pay' : stepFor(key);
+    return [{ step, message: problem }];
+  });
+  if (provisioningPassword.length < 6) setupIssues.unshift({ step: 'profile', message: 'Enter a password with at least six characters.' });
+  if ((classification === 'employee' || formData.birth_date) && !parseBirthDate(formData.birth_date)) {
+    setupIssues.push({ step: 'profile', message: 'Enter a valid date of birth.' });
+  }
+  const salesIssue = validateSalesCompensation(salesCompensation);
+  if (salesIssue) setupIssues.push({ step: 'pay', message: salesIssue });
+  if (classification !== 'employee' && salesCompensation.arrangement !== 'none') {
+    setupIssues.push({ step: 'pay', message: 'Sales compensation requires an employee.' });
+  }
+
+  const stepIndex = steps.findIndex(step => step.key === activeTab);
+  function selectStep(step: AddUserStep) {
+    setActiveTab(step);
+    editorScrollRef.current?.scrollTo({ top: 0 });
+  }
+
   return (
-    <div ref={editorScrollRef} className="fixed inset-0 z-50 overflow-y-auto bg-black/70">
-      <div className="mx-auto min-h-screen w-full max-w-6xl bg-gray-900 shadow-2xl sm:min-h-screen sm:border-x sm:border-gray-700">
+    <div ref={editorScrollRef} className="mjv-user-workspace fixed inset-0 z-50 overflow-y-auto bg-canvas text-primary">
+      <div className="mx-auto min-h-screen w-full max-w-6xl bg-canvas shadow-2xl sm:min-h-screen sm:border-x sm:border-subtle">
         <div className="flex items-center justify-between p-4 sm:p-6 border-b border-purple-500/30 flex-shrink-0">
-          <h2 className="text-xl sm:text-2xl font-bold text-white">Add New User</h2>
+          <h2 className="text-xl sm:text-2xl font-bold text-primary">Add User</h2>
           <button
+            type="button"
+            disabled={loading}
+            aria-label="Close Add User"
             onClick={onClose}
-            className="p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors"
+            className="p-2 text-muted hover:text-primary hover:bg-surface rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <UserSetupTabs active={activeTab} onSelect={(tab) => { setActiveTab(tab); editorScrollRef.current?.scrollTo({ top: 0 }); }} reviewed={[]} requiredSections={classification === 'employee' ? ['profile', 'access', 'permissions', 'pay'] : ['profile', 'access', 'permissions']} issues={{
-          ...(!formData.full_name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email) || !formData.username.trim() ? { profile: 'Enter a name, username and valid email.' } : {}),
-          ...(!formData.role_id || !classification || formData.password.length < 6 ? { access: 'Choose a role, classification and password of at least six characters.' } : {}),
-          ...(!departments.some(d => getEffectiveDeptAccess(d.id)) ? { permissions: 'Enable at least one department.' } : {}),
-          ...(classification === 'employee' && (!employeeForm.hire_date || !employeeForm.pay_schedule_id || validateSalesCompensation(salesCompensation)) ? { pay: 'Complete required employee payroll and compensation fields.' } : {}),
-        }} />
+        <nav aria-label="Add user steps" className="grid grid-cols-2 gap-2 border-b border-subtle p-4 sm:grid-cols-4 sm:px-6">
+          {steps.map(step => <button type="button" key={step.key} aria-current={step.key === activeTab ? 'step' : undefined}
+            onClick={() => selectStep(step.key)} className={`mjv-user-control rounded-lg px-3 text-left text-sm font-medium ${step.key === activeTab ? 'bg-surface ring-1 ring-inset ring-blue-500' : ''}`}>
+            {step.label}
+          </button>)}
+        </nav>
         <form
           noValidate
           onSubmit={handleSubmit}
@@ -537,35 +603,35 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
           {activeTab === 'profile' && (
             <div className="space-y-5">
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">Full Name *</label>
+                <label className="block text-sm font-medium text-secondary mb-1">Full Name *</label>
                 <input
                   type="text"
                   required
                   value={formData.full_name}
                   onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
-                  className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                  className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                   placeholder="John Doe"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">First Name</label>
+                  <label className="block text-sm font-medium text-secondary mb-1">First Name</label>
                   <input
                     type="text"
                     value={formData.first_name}
                     onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
-                    className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                    className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                     placeholder="John"
                   />
                   <p className="text-xs text-gray-500 mt-1">Optional - for QuickBooks payroll</p>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">Last Name</label>
+                  <label className="block text-sm font-medium text-secondary mb-1">Last Name</label>
                   <input
                     type="text"
                     value={formData.last_name}
                     onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
-                    className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                    className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                     placeholder="Doe"
                   />
                   <p className="text-xs text-gray-500 mt-1">Optional - for QuickBooks payroll</p>
@@ -573,7 +639,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">Date of birth (MM/DD/YYYY)</label>
+                  <label className="block text-sm font-medium text-secondary mb-1">Date of birth (MM/DD/YYYY)</label>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -581,18 +647,18 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                     placeholder="MM/DD/YYYY"
                     value={formData.birth_date}
                     onChange={(e) => setFormData({ ...formData, birth_date: formatBirthDate(e.target.value) })}
-                    className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg"
+                    className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg"
                   />
                   <p className="text-xs text-gray-500 mt-1">Required for employees. Birth year is never shown in greetings.</p>
                 </div>
-                <label className="flex items-center gap-2 text-sm text-gray-300">
+                <label className="flex items-center gap-2 text-sm text-secondary">
                   <input type="checkbox" checked={formData.birthday_visible}
                     onChange={(e) => setFormData({ ...formData, birthday_visible: e.target.checked })} />
                   Show birthday in Company Messages
                 </label>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">Username (@ mention name)</label>
+                <label className="block text-sm font-medium text-secondary mb-1">Username (@ mention name)</label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
                     <AtSign className="w-4 h-4 text-gray-500" />
@@ -606,7 +672,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                         username: e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ''),
                       })
                     }
-                    className="w-full pl-10 pr-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                    className="w-full pl-10 pr-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                     placeholder={formData.full_name ? generateUsername(formData.full_name) : 'johndoe'}
                   />
                 </div>
@@ -615,44 +681,48 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                 </p>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">Email *</label>
+                <label className="block text-sm font-medium text-secondary mb-1">Email *</label>
                 <input
                   type="email"
                   required
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                  className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                   placeholder="john@example.com"
                 />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-secondary mb-1" htmlFor="new-user-password">Password *</label>
+                <div className="relative">
+                  <input
+                    id="new-user-password"
+                    autoComplete="new-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={formData.password}
+                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    className="w-full px-4 py-2 pr-10 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                    placeholder="Minimum 6 characters"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted hover:text-primary"
+                  >
+                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
+                </div>
               </div>
             </div>
           )}
           {activeTab === 'access' && (
             <div className="space-y-5">
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">Password *</label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                    className="w-full px-4 py-2 pr-10 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-                    placeholder="Minimum 6 characters"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-white"
-                  >
-                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                  </button>
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1">Role *</label>
+                <label className="block text-sm font-medium text-secondary mb-1">Roles</label>
                 <select
+                  aria-label="Primary role"
                   value={formData.role_id}
                   onChange={(e) => {
                     const selectedRole = roles.find((r) => r.id === e.target.value);
@@ -662,6 +732,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                     setFormData({
                       ...formData,
                       role_id: e.target.value,
+                        additional_role_ids: formData.additional_role_ids.filter(id => id !== e.target.value),
                       role: roleKey,
                       can_create_proposals: ['admin', 'manager', 'sales'].includes(roleKey),
                       can_create_work_orders: ['admin', 'manager'].includes(roleKey),
@@ -686,7 +757,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       time_clock_access: prev.time_clock_access || defaultClockAccessForRole(roleKey),
                     }));
                   }}
-                  className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                  className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                 >
                   {roles.length === 0 && <option>Loading roles...</option>}
                   {roles.map((role) => (
@@ -695,134 +766,22 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                     </option>
                   ))}
                 </select>
+                  <AdditionalUserRoles roles={roles} primaryRoleId={formData.role_id} value={formData.additional_role_ids}
+                    onChange={additional_role_ids => setFormData(previous => ({ ...previous, additional_role_ids }))} />
+
                 {formData.role_id && roles.length > 0 && (
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     {roles.find((r) => r.id === formData.role_id)?.description}
                   </p>
                 )}
               </div>
-              {offices.length > 0 && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Office Assignments</label>
-                  <div className="bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-2">
-                    <p className="text-xs text-gray-400 mb-3">
-                      Select the offices this user belongs to. These assignments do not by themselves restrict report visibility or grant module access.
-                    </p>
-                    {offices.map((office) => (
-                      <label key={office.id} className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={selectedOffices.includes(office.id)}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedOffices([...selectedOffices, office.id]);
-                            } else {
-                              setSelectedOffices(selectedOffices.filter((id) => id !== office.id));
-                            }
-                          }}
-                          className="w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
-                        />
-                        <span className="text-sm text-white">{office.office_name}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
           {activeTab === 'access' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                <UserCircle className="w-4 h-4 text-blue-400" />
-                <span className="text-sm font-medium text-white">Employment Classification *</span>
-              </div>
-              <p className="text-xs text-gray-400">
-                Every user must be classified as either an Employee or Non-Employee.
-              </p>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setClassification('employee');
-                  }}
-                  className={`px-4 py-3 rounded-lg border-2 transition-all text-left ${
-                    classification === 'employee'
-                      ? 'border-blue-500 bg-blue-500/20'
-                      : 'border-gray-700 bg-gray-700/50 hover:border-gray-600'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <UserCircle
-                      className={`w-4 h-4 ${classification === 'employee' ? 'text-blue-400' : 'text-gray-400'}`}
-                    />
-                    <span className="text-sm font-medium text-white">Employee</span>
-                    {classification === 'employee' && <Check className="w-4 h-4 text-blue-400 ml-auto" />}
-                  </div>
-                  <p className="text-xs text-gray-400 mt-1">Enable payroll, timekeeping, and pay schedule</p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setClassification('non_employee');
-                  }}
-                  className={`px-4 py-3 rounded-lg border-2 transition-all text-left ${
-                    classification === 'non_employee'
-                      ? 'border-blue-500 bg-blue-500/20'
-                      : 'border-gray-700 bg-gray-700/50 hover:border-gray-600'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <Briefcase
-                      className={`w-4 h-4 ${classification === 'non_employee' ? 'text-blue-400' : 'text-gray-400'}`}
-                    />
-                    <span className="text-sm font-medium text-white">Non-Employee</span>
-                    {classification === 'non_employee' && <Check className="w-4 h-4 text-blue-400 ml-auto" />}
-                  </div>
-                  <p className="text-xs text-gray-400 mt-1">No payroll or timekeeping access</p>
-                </button>
-              </div>
-              {classification === 'employee' && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Hire Date *</label>
-                    <input
-                      type="date"
-                      required
-                      value={employeeForm.hire_date}
-                      onChange={(e) =>
-                        setEmployeeForm({
-                          ...employeeForm,
-                          hire_date: e.target.value,
-                        })
-                      }
-                      className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Employee #</label>
-                    <input
-                      type="text"
-                      value={employeeForm.employee_number}
-                      onChange={(e) =>
-                        setEmployeeForm({
-                          ...employeeForm,
-                          employee_number: e.target.value,
-                        })
-                      }
-                      className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-                      placeholder="Optional"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-          {activeTab === 'permissions' && (
             <div className="space-y-5">
               {(['can_create_proposals', 'can_create_purchase_orders', 'can_create_work_orders'] as const).map(
                 (key) => (
-                  <label key={key} className="flex gap-3 text-white">
+                  <label key={key} className="flex gap-3 text-primary">
                     <input
                       type="checkbox"
                       checked={formData[key]}
@@ -842,14 +801,14 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       can_view_prospects: e.target.checked,
                     })
                   }
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                  className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <Shield className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-white">Can View Prospects</span>
+                    <span className="text-sm font-medium text-primary">Can View Prospects</span>
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     Access to prospect contacts and competitor tracking. Default: ON for sales/admin/manager roles.
                   </p>
                 </div>
@@ -864,14 +823,14 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       can_view_all_tasks: e.target.checked,
                     })
                   }
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                  className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <Shield className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-white">Can View All Tasks</span>
+                    <span className="text-sm font-medium text-primary">Can View All Tasks</span>
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     Allow user to see all company tasks (if disabled, user can only see their own tasks)
                   </p>
                 </div>
@@ -886,11 +845,11 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       can_view_all_messages: e.target.checked,
                     })
                   }
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                  className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                 />
                 <div className="flex-1">
-                  <span className="text-sm font-medium text-white">View All Company Conversations</span>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <span className="text-sm font-medium text-primary">View All Company Conversations</span>
+                  <p className="text-xs text-muted mt-1">
                     For executive oversight, including customers and jobs not assigned to this user.
                   </p>
                 </div>
@@ -905,14 +864,14 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       can_view_all_pipeline: e.target.checked,
                     })
                   }
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                  className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <Shield className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-white">Can View All Pipeline</span>
+                    <span className="text-sm font-medium text-primary">Can View All Pipeline</span>
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     Allow user to see company-wide pipeline data (contacts, connections, leads, fishbowl). Business
                     Development Managers need this.
                   </p>
@@ -928,14 +887,14 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       can_edit_contact_assignments: e.target.checked,
                     })
                   }
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                  className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <Shield className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-white">Can Edit Contact Assignments</span>
+                    <span className="text-sm font-medium text-primary">Can Edit Contact Assignments</span>
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     Allow user to reassign contacts to different sales reps. Useful for sales managers and team leads.
                   </p>
                 </div>
@@ -950,14 +909,14 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       can_edit_products: e.target.checked,
                     })
                   }
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                  className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <Shield className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-white">Can Edit Products</span>
+                    <span className="text-sm font-medium text-primary">Can Edit Products</span>
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     Allow user to add, edit, and delete products in the catalog (unchecked = view only)
                   </p>
                 </div>
@@ -972,14 +931,14 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       can_edit_contacts: e.target.checked,
                     })
                   }
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                  className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <Shield className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-white">Can Edit Contacts</span>
+                    <span className="text-sm font-medium text-primary">Can Edit Contacts</span>
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     Allow user to add, edit, and delete contacts (unchecked = view only)
                   </p>
                 </div>
@@ -991,7 +950,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                     checked={formData[key]}
                     onChange={(e) => setFormData({ ...formData, [key]: e.target.checked })}
                   />
-                  <span className="text-white">
+                  <span className="text-primary">
                     {key === 'can_send_lost_opportunity_reviews'
                       ? 'Can Send Lost Opportunity Reviews'
                       : 'Can View Lost Opportunity Responses'}
@@ -1008,14 +967,14 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       can_see_all_review_requests: e.target.checked,
                     })
                   }
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                  className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <Shield className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-white">Can See All Review Requests</span>
+                    <span className="text-sm font-medium text-primary">Can See All Review Requests</span>
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     Allow user to see all company review requests (unchecked = only see their own)
                   </p>
                 </div>
@@ -1030,23 +989,23 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       has_calendar_access: e.target.checked,
                     })
                   }
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                  className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                 />
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <Shield className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-white">Has Calendar Access</span>
+                    <span className="text-sm font-medium text-primary">Has Calendar Access</span>
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     Allow user to access their personal calendar for scheduling and reminders (enabled by default)
                   </p>
                 </div>
               </label>
-              <div className="bg-gray-800 border border-cyan-500/30 rounded-lg p-4">
+              <div className="bg-surface border border-cyan-500/30 rounded-lg p-4">
                 <div className="flex items-start gap-3">
                   <Briefcase className="w-5 h-5 text-cyan-400 mt-2" />
                   <div className="flex-1">
-                    <label className="block text-sm font-medium text-white mb-2">Proposal Visibility Scope</label>
+                    <label className="block text-sm font-medium text-primary mb-2">Proposal Visibility Scope</label>
                     <select
                       value={formData.proposal_visibility_scope}
                       onChange={(e) =>
@@ -1055,13 +1014,13 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                           proposal_visibility_scope: e.target.value as any,
                         })
                       }
-                      className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                      className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                     >
                       <option value="own">Only My Proposals</option>
                       <option value="office">My Office Proposals</option>
                       <option value="company">All Company Proposals</option>
                     </select>
-                    <p className="text-xs text-gray-400 mt-2">
+                    <p className="text-xs text-muted mt-2">
                       <span className="font-medium">Only My Proposals:</span> User sees only proposals they created
                       <br />
                       <span className="font-medium">My Office:</span> User sees all proposals from their assigned
@@ -1072,81 +1031,123 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                   </div>
                 </div>
               </div>
-              <div className="bg-gray-800 border border-cyan-500/30 rounded-lg p-4">
-                <h4 className="text-sm font-medium text-white mb-2">Flow Message Visibility</h4>
-                <p className="text-xs text-gray-400">
+              <div className="bg-surface border border-cyan-500/30 rounded-lg p-4">
+                <h4 className="text-sm font-medium text-primary mb-2">Flow Message Visibility</h4>
+                <p className="text-xs text-muted">
                   Direct messages are visible to their participants. Department messages are visible
                   to users with access to that department. Company messages are visible to users
                   with Flow access. Customer conversations follow their assigned access.
                 </p>
               </div>
-              <div className="bg-gray-800 border border-cyan-500/30 rounded-lg p-4 space-y-4">
-                <div className="flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-cyan-400" />
-                  <span className="text-sm font-medium text-white">Department Access *</span>
-                </div>
-                <p className="text-xs text-gray-400">
-                  Page access comes from the selected role. After creating the user, use Manage Page Access to customize individual pages.
-                </p>
-                <div className="space-y-2">
-                  {departments.map((dept) => {
-                    const hasAccess = getEffectiveDeptAccess(dept.id);
-                    const isOverridden = false;
-                    const roleHas = roleDeptAccess.get(dept.id) ?? false;
-                    return (
-                      <div
-                        key={dept.id}
-                        className={`p-3 rounded-lg border transition-all ${
-                          hasAccess ? 'border-cyan-500/40 bg-cyan-500/10' : 'border-gray-700 bg-gray-700/30'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <div
-                              className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-sm font-bold"
-                              style={{ backgroundColor: dept.color }}
-                            >
-                              {dept.display_name.charAt(0)}
-                            </div>
-                            <div>
-                              <span className="text-sm font-medium text-white">{dept.display_name}</span>
-                              {isOverridden ? (
-                                <span className="ml-2 px-1.5 py-0.5 bg-yellow-500/20 text-yellow-400 text-xs rounded">
-                                  Override
-                                </span>
-                              ) : (
-                                <span className="ml-2 text-xs text-gray-500">
-                                  Role default: {roleHas ? 'Has access' : 'No access'}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <span
-                            aria-label={`${dept.display_name} role default`}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                              hasAccess
-                                ? 'bg-cyan-500 text-white hover:bg-cyan-600'
-                                : 'bg-gray-600 text-gray-300 hover:bg-gray-500'
-                            }`}
-                          >
-                            {hasAccess ? 'Enabled' : 'Disabled'}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <UserModuleAccess inline userName={formData.full_name} userRoleId={formData.role_id || null} additionalRoles={formData.additional_role_ids.map(id => ({ id, name: roles.find(role => role.id === id)?.display_name || 'Unavailable role' }))}
+                previewRole={formData.role} roleName={roles.find(role => role.id === formData.role_id)?.display_name}
+                previewClassification={classification} stagedChanges={pageChanges} onStage={(keys, value) => {
+                  setPageChanges(previous => {
+                    const next = new Map(previous);
+                    for (const key of keys) {
+                      if (value === null) next.delete(key);
+                      else next.set(key, value);
+                    }
+                    return next;
+                  });
+                }} onClose={() => {}} />
             </div>
           )}
+          {activeTab === 'pay' && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2">
+                <UserCircle className="w-4 h-4 text-blue-400" />
+                <span className="text-sm font-medium text-primary">Employment Classification *</span>
+              </div>
+              <p className="text-xs text-muted">
+                Every user must be classified as either an Employee or Non-Employee.
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClassification('employee');
+                  }}
+                  className={`px-4 py-3 rounded-lg border-2 transition-all text-left ${
+                    classification === 'employee'
+                      ? 'border-blue-500 bg-blue-500/20'
+                      : 'border-subtle bg-surface/50 hover:border-subtle'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <UserCircle
+                      className={`w-4 h-4 ${classification === 'employee' ? 'text-blue-400' : 'text-muted'}`}
+                    />
+                    <span className="text-sm font-medium text-primary">Employee</span>
+                    {classification === 'employee' && <Check className="w-4 h-4 text-blue-400 ml-auto" />}
+                  </div>
+                  <p className="text-xs text-muted mt-1">Enable payroll, timekeeping, and pay schedule</p>
+                </button>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClassification('non_employee');
+                  }}
+                  className={`px-4 py-3 rounded-lg border-2 transition-all text-left ${
+                    classification === 'non_employee'
+                      ? 'border-blue-500 bg-blue-500/20'
+                      : 'border-subtle bg-surface/50 hover:border-subtle'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Briefcase
+                      className={`w-4 h-4 ${classification === 'non_employee' ? 'text-blue-400' : 'text-muted'}`}
+                    />
+                    <span className="text-sm font-medium text-primary">Non-Employee</span>
+                    {classification === 'non_employee' && <Check className="w-4 h-4 text-blue-400 ml-auto" />}
+                  </div>
+                  <p className="text-xs text-muted mt-1">No payroll or timekeeping access</p>
+                </button>
+              </div>
+              {classification === 'employee' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-secondary mb-1">Hire Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={employeeForm.hire_date}
+                      onChange={(e) =>
+                        setEmployeeForm({
+                          ...employeeForm,
+                          hire_date: e.target.value,
+                        })
+                      }
+                      className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-secondary mb-1">Employee #</label>
+                    <input
+                      type="text"
+                      value={employeeForm.employee_number}
+                      onChange={(e) =>
+                        setEmployeeForm({
+                          ...employeeForm,
+                          employee_number: e.target.value,
+                        })
+                      }
+                      className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                      placeholder="Optional"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {activeTab === 'pay' && (
             <div className="space-y-5">
               {classification === 'employee' && (
                 <div className="space-y-4">
                   <SalesCompensationFields value={salesCompensation} onChange={setSalesCompensation} />
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Compensation Type</label>
+                    <label className="block text-sm font-medium text-secondary mb-1">Compensation Type</label>
                     <select
                       value={employeeForm.compensation_type}
                       onChange={(e) => {
@@ -1157,14 +1158,14 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                           payroll_time_basis: (val === 'salary' ? 'salary' : 'daily_clock') as any,
                         });
                       }}
-                      className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                      className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                     >
                       <option value="hourly">Hourly</option>
                       <option value="salary">Salary</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Payroll Time Basis</label>
+                    <label className="block text-sm font-medium text-secondary mb-1">Payroll Time Basis</label>
                     <select
                       value={employeeForm.payroll_time_basis}
                       onChange={(e) =>
@@ -1173,7 +1174,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                           payroll_time_basis: e.target.value as any,
                         })
                       }
-                      className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                      className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                     >
                       <option value="salary">Salary (no hourly segments)</option>
                       <option value="daily_clock">Daily Clock (one segment per clock entry)</option>
@@ -1181,7 +1182,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Time Clock Access</label>
+                    <label className="block text-sm font-medium text-secondary mb-1">Time Clock Access</label>
                     <select
                       value={employeeForm.time_clock_access}
                       onChange={(e) =>
@@ -1190,13 +1191,13 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                           time_clock_access: e.target.value as TimeClockAccess,
                         })
                       }
-                      className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                      className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                     >
                       <option value="mobile">Mobile App Only</option>
                       <option value="web">Web Only</option>
                       <option value="both">Web and Mobile App</option>
                     </select>
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-muted mt-1">
                       {employeeForm.time_clock_access === 'mobile'
                         ? 'Clock in/out from the mobile app only. The website Time Clock directs them to the app for GPS and route tracking.'
                         : employeeForm.time_clock_access === 'web'
@@ -1206,7 +1207,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                     </p>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Pay Schedule</label>
+                    <label className="block text-sm font-medium text-secondary mb-1">Pay Schedule</label>
                     <select
                       value={employeeForm.pay_schedule_id}
                       onChange={(e) =>
@@ -1215,7 +1216,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                           pay_schedule_id: e.target.value,
                         })
                       }
-                      className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                      className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                     >
                       <option value="">No pay schedule assigned</option>
                       {paySchedules.map((ps) => (
@@ -1226,7 +1227,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1">Expected Weekly Hours</label>
+                    <label className="block text-sm font-medium text-secondary mb-1">Expected Weekly Hours</label>
                     <input
                       type="number"
                       step="0.5"
@@ -1238,10 +1239,10 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                           expected_weekly_hours: e.target.value,
                         })
                       }
-                      className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                      className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                     />
                   </div>
-                  <div className="space-y-2 border-t border-gray-700 pt-3">
+                  <div className="space-y-2 border-t border-subtle pt-3">
                     <label className="flex items-start gap-3 cursor-pointer">
                       <input
                         type="checkbox"
@@ -1252,9 +1253,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                             requires_daily_clock: e.target.checked,
                           })
                         }
-                        className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                        className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                       />
-                      <span className="text-sm font-medium text-white">Requires Daily Clock</span>
+                      <span className="text-sm font-medium text-primary">Requires Daily Clock</span>
                     </label>
                     <label className="flex items-start gap-3 cursor-pointer">
                       <input
@@ -1266,9 +1267,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                             requires_time_allocation: e.target.checked,
                           })
                         }
-                        className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                        className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                       />
-                      <span className="text-sm font-medium text-white">Requires Time Allocation</span>
+                      <span className="text-sm font-medium text-primary">Requires Time Allocation</span>
                     </label>
                     <label className="flex items-start gap-3 cursor-pointer">
                       <input
@@ -1280,9 +1281,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                             overtime_eligible: e.target.checked,
                           })
                         }
-                        className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                        className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                       />
-                      <span className="text-sm font-medium text-white">Overtime Eligible</span>
+                      <span className="text-sm font-medium text-primary">Overtime Eligible</span>
                     </label>
                     <label className="flex items-start gap-3 cursor-pointer">
                       <input
@@ -1294,17 +1295,17 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                             pto_eligible: e.target.checked,
                           })
                         }
-                        className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                        className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                       />
-                      <span className="text-sm font-medium text-white">PTO Eligible</span>
-                      <p className="text-xs text-gray-400 mt-1">Does not by itself generate payable hours</p>
+                      <span className="text-sm font-medium text-primary">PTO Eligible</span>
+                      <p className="text-xs text-muted mt-1">Does not by itself generate payable hours</p>
                     </label>
                   </div>
                   {employeeForm.requires_daily_clock && (
-                    <div className="border-t border-gray-700 pt-3 space-y-3">
+                    <div className="border-t border-subtle pt-3 space-y-3">
                       <div className="grid grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-1">Standard Start Time</label>
+                          <label className="block text-sm font-medium text-secondary mb-1">Standard Start Time</label>
                           <input
                             type="time"
                             value={employeeForm.standard_start_time}
@@ -1314,11 +1315,11 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                                 standard_start_time: e.target.value,
                               })
                             }
-                            className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                            className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                           />
                         </div>
                         <div>
-                          <label className="block text-sm font-medium text-gray-300 mb-1">Standard End Time</label>
+                          <label className="block text-sm font-medium text-secondary mb-1">Standard End Time</label>
                           <input
                             type="time"
                             value={employeeForm.standard_end_time}
@@ -1328,12 +1329,12 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                                 standard_end_time: e.target.value,
                               })
                             }
-                            className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                            className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                           />
                         </div>
                       </div>
                       <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-2">Work Days</label>
+                        <label className="block text-sm font-medium text-secondary mb-2">Work Days</label>
                         <div className="flex flex-wrap gap-2">
                           {['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((day) => (
                             <label key={day} className="flex items-center gap-1 cursor-pointer">
@@ -1349,9 +1350,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                                     work_days: newDays,
                                   });
                                 }}
-                                className="w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                                className="w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                               />
-                              <span className="text-xs text-white capitalize">{day.slice(0, 3)}</span>
+                              <span className="text-xs text-primary capitalize">{day.slice(0, 3)}</span>
                             </label>
                           ))}
                         </div>
@@ -1360,8 +1361,8 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                   )}
                 </div>
               )}
-              <div className="bg-gray-800 border border-cyan-500/30 rounded-lg p-4 space-y-4">
-                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <div className="bg-surface border border-cyan-500/30 rounded-lg p-4 space-y-4">
+                <h3 className="text-sm font-semibold text-primary flex items-center gap-2">
                   <DollarSign className="w-4 h-4 text-cyan-400" />
                   Travel Bonus
                 </h3>
@@ -1375,18 +1376,18 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                         travel_bonus_enabled: e.target.checked,
                       })
                     }
-                    className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
+                    className="mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
                   />
                   <div className="flex-1">
-                    <span className="text-sm font-medium text-white">Enable Travel Bonus</span>
-                    <p className="text-xs text-gray-400 mt-1">GPS tracking with automatic travel bonus calculation</p>
+                    <span className="text-sm font-medium text-primary">Enable Travel Bonus</span>
+                    <p className="text-xs text-muted mt-1">GPS tracking with automatic travel bonus calculation</p>
                   </div>
                 </label>
 
                 {formData.travel_bonus_enabled && (
                   <div className="grid grid-cols-2 gap-3 mt-3">
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Rate per Mile</label>
+                      <label className="block text-sm font-medium text-secondary mb-1">Rate per Mile</label>
                       <input
                         type="number"
                         step="0.01"
@@ -1398,11 +1399,11 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                             travel_bonus_rate: e.target.value,
                           })
                         }
-                        className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                        className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-1">Method</label>
+                      <label className="block text-sm font-medium text-secondary mb-1">Method</label>
                       <select
                         value={formData.travel_bonus_method}
                         onChange={(e) =>
@@ -1411,7 +1412,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                             travel_bonus_method: e.target.value as any,
                           })
                         }
-                        className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-white rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                        className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                       >
                         <option value="round_trip">Round Trip</option>
                         <option value="one_way">One Way</option>
@@ -1422,37 +1423,37 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
               </div>
             </div>
           )}
-          {activeTab === 'sales' && (
-            <div className="space-y-5">
-              <p className="text-sm text-gray-300">Choose where this user can be assigned. Only active users with the matching designation appear in assignment lists. These settings do not change roles or permissions.</p>
-              <label className="flex items-start gap-3 text-white">
-                <input type="checkbox" checked={formData.is_technician}
-                  onChange={(e) => setFormData({ ...formData, is_technician: e.target.checked })}
-                  className="mt-1 w-4 h-4" />
-                <span>Technician<span className="block text-xs text-gray-400 mt-1">Include in technician assignment and scheduling lists.</span></span>
-              </label>
-
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formData.is_sales_rep}
-                  onChange={(e) => setFormData({ ...formData, is_sales_rep: e.target.checked })}
-                  className="mt-1 w-4 h-4 text-cyan-500 bg-gray-700 border-gray-600 rounded focus:ring-2 focus:ring-cyan-500"
-                />
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <Briefcase className="w-4 h-4 text-cyan-400" />
-                    <span className="text-sm font-medium text-white">Sales Rep</span>
+          {activeTab === 'access' && <>
+              {offices.length > 0 && (
+                <div>
+                  <label className="block text-sm font-medium text-secondary mb-2">Office access</label>
+                  <div className="bg-surface border border-subtle rounded-lg p-4 space-y-2">
+                    <p className="text-xs text-muted mb-3">
+                      Select the offices this user belongs to. These assignments do not by themselves restrict report visibility or grant module access.
+                    </p>
+                    {offices.map((office) => (
+                      <label key={office.id} className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedOffices.includes(office.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedOffices([...selectedOffices, office.id]);
+                            } else {
+                              setSelectedOffices(selectedOffices.filter((id) => id !== office.id));
+                            }
+                          }}
+                          className="w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500"
+                        />
+                        <span className="text-sm text-primary">{office.office_name}</span>
+                      </label>
+                    ))}
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">
-                    This person is a salesperson and will appear anywhere MJV asks for a Sales Rep. This is separate
-                    from role and permissions.
-                  </p>
                 </div>
-              </label>
-            </div>
-          )}
-          {activeTab === 'notifications' && (
+              )}
+            <UserPickerEligibility value={formData} onChange={(key, enabled) => setFormData(previous => ({ ...previous, [key]: enabled }))} />
+          </>}
+          {activeTab === 'review' && (
             <UserNotifications
               value={{
                 ...notifications,
@@ -1470,10 +1471,17 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
               canViewResponses={formData.can_view_lost_opportunity_submissions}
             />
           )}
+          {activeTab === 'review' && setupIssues.length > 0 && (
+            <ul aria-label="Required setup" className="space-y-2 rounded-lg border border-subtle bg-surface p-4 text-sm">
+              {setupIssues.map(({ step, message }) => <li key={message}>
+                <button type="button" className="text-left underline" onClick={() => selectStep(step)}>{message}</button>
+              </li>)}
+            </ul>
+          )}
           {activeTab === 'review' && (
             <UserDataCard
               profile={{
-                ...formData,
+                ...reviewProfile,
                 ...notifications,
                 email_leads: formData.email_leads,
                 notify_lost_opportunity_submissions: formData.notify_lost_opportunity_submissions,
@@ -1481,46 +1489,32 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
               classification={classification}
               employee={employeeForm}
               offices={offices.filter((o) => selectedOffices.includes(o.id)).map((o) => o.office_name)}
-              roleName={roles.find((r) => r.id === formData.role_id)?.display_name}
+              roleName={[formData.role_id, ...formData.additional_role_ids]
+                  .map(id => roles.find(role => role.id === id)?.display_name)
+                  .filter(Boolean).join(', ')}
               paySchedule={paySchedules.find((p) => p.id === employeeForm.pay_schedule_id)?.name}
               access={departments.map((d) => ({
                 name: d.display_name,
                 enabled: getEffectiveDeptAccess(d.id),
                 custom: false,
+                modules: availablePages.filter(module => module.department_id === d.id).map(module => ({
+                  name: module.display_name || module.module_key,
+                  enabled: getEffectivePageAccess(module.module_key),
+                  custom: effectivePageChanges.has(module.id),
+                })),
               }))}
             />
           )}
-          <div className="flex gap-3 pt-4">
-            <button type="button" onClick={saveDraft} disabled={!!createdId || !draftKey} className="text-cyan-300">
-              Save draft
-            </button>
-            {draftMessage && <p className="text-sm text-gray-300">{draftMessage}</p>}
-            <button type="button" onClick={onClose} className="px-4 py-2 text-gray-300">
-              Cancel
-            </button>
-            {activeTab !== 'profile' && (
-              <button
-                type="button"
-                onClick={() =>
-                  setActiveTab(
-                    activeTab === 'review'
-                      ? 'sales'
-                      : setupSections[setupSections.findIndex((s) => s.key === activeTab) - 1].key,
-                  )
-                }
-                className="px-4 py-2 text-white"
-              >
-                Back
-              </button>
-            )}
-            <button
-              key="create-user"
-              type="submit"
-              disabled={loading || dataLoading || dataLoadFailed || !!createdId}
-              className="px-4 py-2 bg-cyan-600 text-white rounded-lg disabled:opacity-50"
-            >
+          <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-subtle bg-canvas py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <button type="button" onClick={saveDraft} disabled={!!createdId || !draftKey} className="mjv-user-control px-3 text-sm">Save draft</button>
+            <button type="button" onClick={onClose} disabled={loading} className="mjv-user-control px-3 text-sm">Cancel</button>
+            {stepIndex > 0 && <button type="button" onClick={() => selectStep(steps[stepIndex - 1].key)} className="mjv-user-control px-3 text-sm">Back</button>}
+            {activeTab === 'review' ? <button key="create" type="submit" disabled={loading || dataLoading || dataLoadFailed || !!createdId || !!setupIssues.length}
+              className="mjv-user-control ml-auto rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-50">
               {loading ? 'Creating…' : 'Create User'}
-            </button>
+            </button> : <button key="continue" type="button" onClick={event => { event.preventDefault(); selectStep(steps[stepIndex + 1].key); }}
+              className="mjv-user-control ml-auto rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white">Continue</button>}
+            {draftMessage && <p role="status" className="w-full text-sm text-muted">{draftMessage}</p>}
           </div>
         </form>
       </div>
