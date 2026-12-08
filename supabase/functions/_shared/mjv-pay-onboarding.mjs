@@ -1,3 +1,20 @@
+export function buildDealerOnboardingCallbacks(origin, subdomain) {
+  const sharedOrigin = 'https://myjobview.com';
+  const dealerOrigin = typeof subdomain === 'string'
+    && /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/.test(subdomain) && !subdomain.includes('--')
+    ? 'https://' + subdomain + '.myjobview.com'
+    : null;
+  if (origin !== sharedOrigin && (!dealerOrigin || origin !== dealerOrigin)) return null;
+
+  return ['return', 'refresh'].map(marker => {
+    const url = new URL('/settings/integrations', origin);
+    url.searchParams.set('settingsTab', 'integrations');
+    url.searchParams.set('integration', 'payment_processor');
+    url.searchParams.set('mjvPay', marker);
+    return url.href;
+  });
+}
+
 export function validateOnboardingCallbacks(returnUrl, refreshUrl) {
  for(const value of [returnUrl,refreshUrl]){
   const u=new URL(value);
