@@ -615,7 +615,7 @@ export function LeadsHistory({ onLeadClick, initialTab = 'all' }: LeadsHistoryPr
                       ) : (
                         <div className="p-2 bg-gray-50 border border-gray-200 rounded-lg">
                           <p className="text-xs font-semibold text-gray-500 mb-0.5">Assignment</p>
-                          <p className="text-xs text-gray-400 italic">Fishbowl</p>
+                          <p className="text-xs text-gray-400 italic">Unassigned Leads</p>
                         </div>
                       )}
 
