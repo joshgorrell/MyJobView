@@ -1,71 +1,18 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock3, ListTodo, Users, Wrench } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
-import { TvChannelHeader, tvPanelClass, tvPanelHeaderClass, tvPanelTitleClass } from '../Shared/TvChannelHeader';
-
-interface WorkOrder {
-  id: string;
-  work_order_number: string;
-  status: string;
-  assigned_to_name: string | null;
-  needs_info: boolean;
-}
-
-interface Tech {
-  id: string;
-  name: string;
-  clockInTime: string;
-  status: 'available' | 'on_job' | 'traveling';
-  currentJob: string | null;
-}
-
-interface QueueItem {
-  id: string;
-  created_at: string;
-}
-
-interface ServiceRequest extends QueueItem {
-  customer_name: string | null;
-  job_description: string | null;
-  status: string;
-  work_order_id: string | null;
-}
+import {
+  ProductionTvView, SERVICE_STAGES, isBlocked, isDone,
+  type QueueItem, type ServiceRequest, type Tech, type WorkOrder,
+} from './ProductionTvView';
 
 type TestTuneProject = {
   number: string | null;
   tasks: Array<QueueItem & { source?: string; status: string; request_id: string | null }>;
 };
 
-const SERVICE_STAGES: Record<string, string> = {
-  open: 'Ready to schedule',
-  pending: 'Pending',
-  pending_customer: 'Waiting on customer',
-  needs_more_info: 'Needs info',
-  scheduled: 'Scheduled',
-  dispatched: 'Dispatched',
-  in_progress: 'In progress',
-};
-
 const CLOSED_WO = '("cancelled","archived")';
-const norm = (status: string) => (status || '').toLowerCase().replace(/\s+/g, '_');
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-const age = (value: string) => {
-  const minutes = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60000));
-  return minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
-};
-const clock = (value: string) => new Date(value).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-const isDone = (order: WorkOrder) => ['completed', 'complete', 'closed'].includes(norm(order.status));
-const isBlocked = (order: WorkOrder) => order.needs_info || norm(order.status) === 'blocked';
-
-function formatScheduleWait(minutes: number | null) {
-  if (minutes === null) return '—';
-  const rounded = Math.round(minutes);
-  if (rounded === 0) return '<1m';
-  if (rounded < 60) return `${rounded}m`;
-  if (rounded < 1440) return `${Math.floor(rounded / 60)}h ${rounded % 60}m`;
-  return `${Math.floor(rounded / 1440)}d ${Math.floor((rounded % 1440) / 60)}h`;
-}
 
 async function readProductionRows<T>(query: { order(column: string): { range(from: number, to: number): PromiseLike<{ data: T[] | null; error: { message: string } | null; count: number | null }> } }) {
   const rows: T[] = [];
@@ -82,10 +29,15 @@ async function loadProductionSnapshot(orgId: string) {
   const yesterday = new Date(today);
   yesterday.setDate(yesterday.getDate() - 1);
 
-  const workOrders = (date: Date) => readProductionRows(supabase.from('work_orders')
-    .select('id, work_order_number, status, assigned_to_name, needs_info', { count: 'exact' })
-    .eq('organization_id', orgId).eq('start_date', dateKey(date)).not('status', 'in', CLOSED_WO)
-    .order('work_order_number'));
+  const workOrders = (date: Date) => {
+    const day = dateKey(date);
+    return readProductionRows(supabase.from('work_orders')
+      .select('id, work_order_number, status, assigned_to_name, needs_info', { count: 'exact' })
+      .eq('organization_id', orgId)
+      .or(`scheduled_date.eq.${day},and(scheduled_date.is.null,start_date.eq.${day})`)
+      .not('status', 'in', CLOSED_WO)
+      .order('work_order_number'));
+  };
 
   const [org, clocks, active, current, previous, service, punch, drafts, wait] = await Promise.all([
     supabase.from('organizations').select('name, logo_url').eq('id', orgId).maybeSingle(),
@@ -146,11 +98,15 @@ async function loadProductionSnapshot(orgId: string) {
     techs: [...techs.values()],
     today: orderedToday,
     yesterday: orderedYesterday,
-    service: (service.data || []) as ServiceRequest[],
+    service: (service.data || []).map(({ work_order_id, ...item }): ServiceRequest => ({
+      ...item, has_work_order: !!work_order_id,
+    })),
     punch: (punch.data || []) as QueueItem[],
     customerDrafts,
     currentCount: current.count ?? orderedToday.length,
     previousCount: previous.count ?? orderedYesterday.length,
+    incompleteYesterday: orderedYesterday.filter(order => !isDone(order)).length,
+    draftCount: customerDrafts?.length ?? null,
     serviceCount: service.count ?? 0,
     punchCount: punch.count ?? 0,
     averageWait: (wait.data as { average_minutes: number | null } | null)?.average_minutes ?? null,
@@ -165,13 +121,6 @@ export default function TVDashboard() {
   const [snapshot, setSnapshot] = useState<Awaited<ReturnType<typeof loadProductionSnapshot>> | null>(null);
   const [failedOrg, setFailedOrg] = useState<string | null>(null);
   const [realtime, setRealtime] = useState(false);
-  const [now, setNow] = useState(new Date());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
   useEffect(() => {
     if (!orgId) return;
     const snapshotOrg = orgId;
@@ -229,126 +178,5 @@ export default function TVDashboard() {
 
   const data = snapshot?.orgId === orgId ? snapshot : null;
   const failed = !!orgId && failedOrg === orgId;
-  const incompleteYesterday = data?.yesterday.filter(order => !isDone(order)).length ?? 0;
-
-  return (
-    <div data-type-scale="display" className="fixed inset-0 overflow-hidden bg-slate-950 text-white">
-      <div className="mx-auto flex h-full w-full max-w-[3840px] flex-col">
-        <TvChannelHeader
-          title="Production"
-          dealerName={data?.dealerName || ''}
-          dealerLogo={data?.dealerLogo || ''}
-          now={now}
-          status={failed || data?.partialFailure || (data && now.getTime() - data.refreshedAt.getTime() > 90000) ? 'DATA ERROR' : !data ? 'LOADING' : realtime ? 'LIVE' : 'POLLING'}
-          refreshAge={data ? age(data.refreshedAt.toISOString()) : '—'}
-        />
-        {data && (failed || data.partialFailure || now.getTime() - data.refreshedAt.getTime() > 90000) && <div role="alert" className="shrink-0 bg-amber-950 px-4 py-2 text-center text-amber-200">Some production data is unavailable or outdated. Retrying automatically.</div>}
-        {data ? (
-          <>
-            <div className="flex h-[4.8vh] min-h-[48px] shrink-0 items-center gap-[2vw] border-b border-slate-800 bg-slate-900/70 px-[1.4vw] text-[clamp(13px,.78vw,30px)] font-bold">
-              <Stat n={data.techs.length} label="TECHS CLOCKED IN" />
-              <Stat n={data.currentCount} label="TODAY" />
-              <Stat n={data.serviceCount} label="ACTIVE SERVICE REQUESTS" warn={data.service.some(item => Date.now() - new Date(item.created_at).getTime() > 86400000)} />
-              <Stat n={data.punchCount} label="OPEN PUNCH LIST" />
-              <div className="ml-auto flex items-baseline gap-2 whitespace-nowrap">
-                <b className="text-sky-400">{formatScheduleWait(data.averageWait)}</b>
-                <span className="text-slate-300">AVG TO SCHEDULE · 30D</span>
-              </div>
-            </div>
-            <main className="grid min-h-0 flex-1 grid-cols-2 grid-rows-3 gap-[.7vw] p-[.7vw]">
-              <Panel title="Today's Work Orders" count={data.currentCount} icon={<ListTodo />}><WOList items={data.today} total={data.currentCount} /></Panel>
-              <Panel title="Service Requests" count={data.serviceCount} icon={<Clock3 />}><ServiceList items={data.service} total={data.serviceCount} /></Panel>
-              <Panel title="Techs Clocked In" count={data.techs.length} icon={<Users />}><TechList items={data.techs} /></Panel>
-              <Panel title="Open Punch List" count={data.punchCount} icon={<Wrench />}><QueueList label="Punch item" items={data.punch} total={data.punchCount} warnAfterDays={7} /></Panel>
-              <Panel title="Yesterday's Work Orders" count={data.previousCount} badge={incompleteYesterday ? `${incompleteYesterday} UNFINISHED` : undefined} icon={<CheckCircle2 />}><WOList items={data.yesterday} total={data.previousCount} yesterday /></Panel>
-              <Panel title="Test &amp; Tune Drafts" count={data.customerDrafts?.length ?? '—'} subtitle="NOT SUBMITTED" icon={<AlertTriangle />}>
-                {data.customerDrafts === null ? <Empty text="Test & Tune drafts unavailable" /> : <DraftList items={data.customerDrafts} />}
-              </Panel>
-            </main>
-          </>
-        ) : <Empty text={failed ? 'Production data is unavailable. Retrying automatically.' : 'Loading production data'} />}
-      </div>
-    </div>
-  );
+  return <ProductionTvView data={data} refreshedAt={data?.refreshedAt ?? null} failed={failed} realtime={realtime} />;
 }
-
-function Stat({n,label,warn=false}:{n:number;label:string;warn?:boolean}){return <div className="flex items-baseline gap-2"><b className={warn?'text-amber-400':'text-sky-400'}>{n}</b><span className="text-slate-300">{label}</span></div>}
-function Panel({title,count,subtitle,badge,icon,children}:{title:string;count:number|string;subtitle?:string;badge?:string;icon:React.ReactNode;children:React.ReactNode}){return <section className={tvPanelClass}><div className={tvPanelHeaderClass}><span className="text-sky-400 [&>svg]:h-[1.15vw] [&>svg]:w-[1.15vw]">{icon}</span><h2 className={tvPanelTitleClass}>{title}</h2><span className="rounded bg-slate-800 px-2 py-1 text-[clamp(12px,.65vw,24px)] font-black text-slate-300">{count}</span>{subtitle&&<span className="text-[clamp(10px,.55vw,20px)] font-bold tracking-wider text-slate-400">{subtitle}</span>}{badge&&<span className="ml-auto rounded bg-red-500/15 px-2 py-1 text-[clamp(10px,.6vw,22px)] font-black text-red-400">{badge}</span>}</div><div className="min-h-0 flex-1 overflow-hidden">{children}</div></section>}
-const row='grid h-[2.85vh] min-h-[24px] items-center border-b border-slate-800/70 px-[.8vw] text-[clamp(12px,.98vw,38px)] leading-tight';
-function WOList({ items, total, yesterday = false }: { items: WorkOrder[]; total: number; yesterday?: boolean }) {
-  if (!items.length) return <Empty text={yesterday ? 'No work orders yesterday' : 'No work orders scheduled today'} />;
-  return <div>
-    {items.slice(0, 7).map(order => {
-      const done = isDone(order);
-      const blocked = isBlocked(order);
-      const problem = blocked || (yesterday && !done);
-      return <div key={order.id} className={`${row} grid-cols-[1fr_1.4fr_1.2fr] ${problem ? 'bg-red-500/5' : ''}`}>
-        <b className="truncate font-mono text-sky-300">{order.work_order_number}</b>
-        <span className="truncate text-slate-400">{order.assigned_to_name || 'Unassigned'}</span>
-        <Status status={done ? 'complete' : blocked ? 'blocked' : order.status} problem={problem} />
-      </div>;
-    })}
-    {total > 7 && <More n={total - 7} />}
-  </div>;
-}
-
-function TechList({ items }: { items: Tech[] }) {
-  if (!items.length) return <Empty text="No technicians currently clocked in" />;
-  return <div>
-    {items.slice(0, 7).map(tech => <div key={tech.id} className={`${row} grid-cols-[1.5fr_.8fr_1fr_1fr]`}>
-      <b className="truncate">{tech.name}</b><span className="font-mono text-slate-400">{clock(tech.clockInTime)}</span>
-      <Status status={tech.status} /><span className="truncate text-slate-400">{tech.currentJob || '—'}</span>
-    </div>)}
-    {items.length > 7 && <More n={items.length - 7} />}
-  </div>;
-}
-
-function QueueList({ label, items, total, warnAfterDays }: { label: string; items: QueueItem[]; total: number; warnAfterDays: number }) {
-  if (!items.length) return <Empty text={'No open punch-list items'} />;
-  return <div>
-    {items.map(item => {
-      const old = Date.now() - new Date(item.created_at).getTime() > warnAfterDays * 86400000;
-      return <div key={item.id} className={`${row} grid-cols-[1fr_auto] ${old ? 'bg-amber-500/5' : ''}`}>
-        <b>{label} <span className="font-mono text-sky-300">{item.id.slice(0, 8).toUpperCase()}</span></b>
-        <b className={old ? 'text-amber-400' : 'text-slate-400'}>{age(item.created_at)} waiting</b>
-      </div>;
-    })}
-    {total > 7 && <More n={total - 7} />}
-  </div>;
-}
-
-function ServiceList({ items, total }: { items: ServiceRequest[]; total: number }) {
-  if (!items.length) return <Empty text="No active service requests" />;
-  const columns = 'grid-cols-[minmax(0,25fr)_minmax(0,45fr)_minmax(0,20fr)_minmax(0,10fr)] gap-2';
-  return <div role="table" aria-label="Service requests">
-    <div role="row" className={`${row} ${columns} text-slate-400`}>
-      <span role="columnheader">Customer</span>
-      <span role="columnheader">Description</span>
-      <span role="columnheader">Status</span>
-      <span role="columnheader">Age</span>
-    </div>
-    {items.map(item => <div role="row" key={item.id} className={`${row} ${columns}`}>
-      <b role="cell" className="truncate text-sky-300">{item.customer_name?.trim() || item.id.slice(0, 8).toUpperCase()}</b>
-      <span role="cell" className="truncate">{item.job_description?.replace(/\s+/g, ' ').trim() || '—'}</span>
-      <span role="cell" className="truncate">{item.status === 'open' && item.work_order_id ? 'Work order linked' : SERVICE_STAGES[item.status]}</span>
-      <span role="cell" className="truncate text-slate-400">{age(item.created_at)}</span>
-    </div>)}
-    {total > items.length && <More n={total - items.length} />}
-  </div>;
-}
-
-function DraftList({ items }: { items: Array<QueueItem & { projectNumber: string | null }> }) {
-  if (!items.length) return <Empty text="No unsubmitted customer items" />;
-  return <div>
-    {items.slice(0, 7).map(item => <div key={item.id} className={`${row} grid-cols-[1fr_1fr_auto] gap-2`}>
-      <b className="truncate font-mono text-sky-300">{item.id.slice(0, 8).toUpperCase()}</b>
-      <span className="truncate text-slate-300">{item.projectNumber ? `Project ${item.projectNumber}` : 'Test & Tune'}</span>
-      <span className="whitespace-nowrap text-slate-400">{age(item.created_at)} ago</span>
-    </div>)}
-    {items.length > 7 && <More n={items.length - 7} />}
-  </div>;
-}
-
-function Status({status,problem=false}:{status:string;problem?:boolean}){const s=norm(status);const cls=problem?'text-red-400':s==='complete'||s==='completed'?'text-emerald-400':s==='traveling'?'text-sky-400':s==='on_job'||s==='on_site'||s==='in_progress'?'text-emerald-400':s==='available'?'text-amber-300':'text-slate-300';return <span className={`truncate font-black uppercase ${cls}`}>{problem?'⚠ ':''}{s.replace(/_/g,' ')}</span>}
-function More({n}:{n:number}){return <div className="flex h-[2vh] min-h-[20px] items-center justify-end px-[.8vw] text-[clamp(10px,.55vw,20px)] font-bold text-slate-400">+ {n} MORE</div>}
-function Empty({text}:{text:string}){return <div className="flex h-full items-center justify-center text-[clamp(13px,.75vw,28px)] font-semibold text-slate-400">{text}</div>}
