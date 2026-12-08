@@ -4,7 +4,7 @@ Electronic Life is the first dealer for the TV Channels pilot. The existing MyJo
 
 ## Deploy in order
 
-1. Apply `20261208170000_tv_display_pairing.sql`, `20261208171000_tv_production_snapshot.sql`,, `20261208171500_tv_sales_snapshot_scope.sql`, and `20261208190000_tv_display_offices.sql` through the existing migration procedure. The pairing migration uses Supabase's existing pgcrypto extension.
+1. Apply `20261208170000_tv_display_pairing.sql`, `20261208171000_tv_production_snapshot.sql`, `20261208171500_tv_sales_snapshot_scope.sql`, and `20261208190000_tv_display_offices.sql` through the existing migration procedure. The pairing migration uses Supabase's existing pgcrypto extension.
 2. Deploy the Sales snapshot function from the repo root to the existing project.
 
    ```sh
