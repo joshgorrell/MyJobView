@@ -58,8 +58,11 @@ export async function runScheduledQboExports(db:ReturnType<typeof getSupabaseAdm
  }
  for(const row of data??[]){
   if(Date.now()-started>12000)break;
-  processed++;
   try{
+   const claim=await db.rpc('claim_sandbox_mjv_pay_qbo_export_check',{p_org:row.organization_id,p_payment:row.payment_id});
+   if(claim.error)throw claim.error;
+   if(claim.data!==true)continue;
+   processed++;
    const connection=await getConnection(db,row.organization_id);
    if(!connection||connection.environment!=='sandbox')throw Error('Sandbox accounting connection unavailable');
    const result=await exportMjvPayReceipt(db,connection,row.organization_id,row.payment_id);
