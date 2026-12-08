@@ -5,9 +5,9 @@ import './proposal-workflow.css';
 import './responsive-modals.css';
 
 const isDedicatedDisplay = window.location.hostname === 'tv.myjobview.com';
-const Entry = lazy(() => isDedicatedDisplay
-  ? import('./components/TV/DedicatedDisplay')
-  : import('./EmployeeApp'));
+const Entry = isDedicatedDisplay
+  ? lazy(() => import('./components/TV/DedicatedDisplay'))
+  : lazy(() => import('./EmployeeApp'));
 
 if (!isDedicatedDisplay && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
