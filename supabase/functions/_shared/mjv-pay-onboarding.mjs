@@ -1,10 +1,24 @@
-export function buildDealerOnboardingCallbacks(origin, subdomain) {
-  const sharedOrigin = 'https://myjobview.com';
+const sharedOrigin = 'https://myjobview.com';
+const dealerSubdomain = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
+
+export function isMyJobViewOrigin(origin) {
+  if (typeof origin !== 'string') return false;
+  if (origin === sharedOrigin) return true;
+  const match = /^https:\/\/([a-z0-9-]+)\.myjobview\.com$/.exec(origin);
+  return !!match && dealerSubdomain.test(match[1]) && !match[1].includes('--');
+}
+
+export function resolveDealerOrigin(origin, subdomain) {
   const dealerOrigin = typeof subdomain === 'string'
-    && /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/.test(subdomain) && !subdomain.includes('--')
+    && dealerSubdomain.test(subdomain) && !subdomain.includes('--')
     ? 'https://' + subdomain + '.myjobview.com'
     : null;
-  if (origin !== sharedOrigin && (!dealerOrigin || origin !== dealerOrigin)) return null;
+  if (origin === null) return dealerOrigin ?? sharedOrigin;
+  return origin === sharedOrigin || origin === dealerOrigin ? origin : null;
+}
+
+export function buildDealerOnboardingCallbacks(origin, subdomain) {
+  if (!isMyJobViewOrigin(origin) || !resolveDealerOrigin(origin, subdomain)) return null;
 
   return ['return', 'refresh'].map(marker => {
     const url = new URL('/settings/integrations', origin);

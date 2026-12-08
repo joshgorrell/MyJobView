@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
+import { isMyJobViewOrigin, resolveDealerOrigin } from '../_shared/mjv-pay-onboarding.mjs';
 import { connectAccountFetch, mjvPaySandboxConfigured, readConnectPaymentMethods } from '../_shared/mjv-pay-direct.mjs';
 import { executeSandboxCheckout, reconcilePortalSandboxCheckout } from '../_shared/stripe-sandbox-checkout.mjs';
 
@@ -8,9 +9,10 @@ Deno.serve(async (request: Request) => {
   const secret = env('MJV_PAY_STRIPE_SANDBOX_SECRET');
   const service = env('SUPABASE_SERVICE_ROLE_KEY');
   const anon = env('SUPABASE_ANON_KEY');
-  const origin = env('INVOICE_SANDBOX_PORTAL_ORIGIN');
+  const requestOrigin = request.headers.get('origin');
   const headers = {
-    'access-control-allow-origin': origin ?? 'null',
+    'access-control-allow-origin': requestOrigin && isMyJobViewOrigin(requestOrigin) ? requestOrigin : 'null',
+    'vary': 'Origin',
     'access-control-allow-headers': 'authorization, apikey, x-client-info, content-type',
     'access-control-allow-methods': 'POST, OPTIONS',
     'cache-control': 'no-store',
@@ -18,13 +20,12 @@ Deno.serve(async (request: Request) => {
   const reply = (status: number, body: unknown) => Response.json(body, { status, headers });
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
   if (request.method !== 'POST') return reply(405, { error: 'method_not_allowed' });
-  if (!url || !secret || !service || !anon || !origin || !mjvPaySandboxConfigured(env)
+  if (!url || !secret || !service || !anon || !mjvPaySandboxConfigured(env)
       || env('MJV_PAY_SANDBOX_CHECKOUT_ENABLED') !== 'true'
       || !env('MJV_PAY_CONNECT_WEBHOOK_SECRET')?.startsWith('whsec_')) {
     return reply(503, { error: 'sandbox_disabled' });
   }
-  const requestOrigin = request.headers.get('origin');
-  if (requestOrigin && requestOrigin !== origin) return reply(403, { error: 'origin_mismatch' });
+  if (requestOrigin !== null && !isMyJobViewOrigin(requestOrigin)) return reply(403, { error: 'origin_mismatch' });
   const bearer = request.headers.get('authorization');
   if (!bearer?.startsWith('Bearer ')) return reply(401, { error: 'unauthorized' });
 
@@ -39,6 +40,11 @@ Deno.serve(async (request: Request) => {
     if (profileError || !profile?.organization_id || !profile.contact_id || profile.is_active !== true) {
       return reply(403, { error: 'customer_required' });
     }
+    const { data: organization, error: organizationError } = await db.from('organizations')
+      .select('subdomain').eq('id', profile.organization_id).maybeSingle();
+    const origin = organization && resolveDealerOrigin(requestOrigin, organization.subdomain);
+    if (organizationError || !origin) return reply(403, { error: 'origin_mismatch' });
+
     const { action, invoiceId, attemptId, method, amountCents, balanceCents = amountCents } = await request.json();
     if (typeof invoiceId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(invoiceId)) {
       return reply(400, { error: 'invalid_request' });
