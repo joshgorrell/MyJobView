@@ -997,7 +997,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
 
   return (
     <div ref={editorScrollRef} className="mjv-user-workspace mjv-user-record rounded-xl border border-subtle bg-canvas text-primary">
-      <header className="mjv-user-record-header space-y-4 border-b border-subtle bg-surface p-4 sm:p-6">
+      <header className="mjv-user-record-header space-y-2 border-b border-subtle bg-surface p-4 sm:space-y-4 sm:p-6">
         <button type="button" aria-label="Close Edit User" onClick={() => void leaveWorkspace()} className="mjv-user-control inline-flex items-center gap-2 text-sm font-medium">
           <ArrowLeft className="size-4" aria-hidden /> Back to users
         </button>
@@ -2050,7 +2050,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
         {/* Footer buttons */}
         <div className="sticky bottom-0 z-10 border-t border-subtle bg-canvas p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {(dataLoading || dataLoadFailed) && (
-            <p role="status" className="text-sm text-amber-200 mb-3">
+            <p role="status" className="mb-3 text-sm text-muted">
               {dataLoading ? 'Loading user setup before saving…'
                 : 'Saving is unavailable because setup data did not load.'}
             </p>
@@ -2059,7 +2059,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
           <button
             type="button"
             onClick={() => void leaveWorkspace()}
-            className="flex-1 px-4 py-2 border border-subtle text-secondary rounded-lg hover:bg-surface transition-colors font-medium"
+            className="mjv-user-control flex-1 whitespace-nowrap rounded-lg border border-subtle px-3 text-sm font-medium text-primary hover:bg-surface"
           >
             Cancel
           </button>
@@ -2067,7 +2067,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
             type="submit"
             form="edit-user-form"
             disabled={loading || dataLoading || dataLoadFailed}
-            className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:shadow-lg hover:shadow-cyan-500/50 transition-all font-medium disabled:opacity-50"
+            className="mjv-user-control flex-1 whitespace-nowrap rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {loading ? 'Saving...' : 'Save Changes'}
           </button>

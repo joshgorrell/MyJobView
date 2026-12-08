@@ -180,8 +180,9 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
           setClassification(d.classification || '');
           setSelectedOffices(d.offices || []);
           setNotifications(notificationDefaults(d.notifications));
-          if (Array.isArray(d.pageChanges)) {
-            setPageChanges(new Map(d.pageChanges.filter(entry =>
+          const savedPageChanges: unknown = d.pageChanges;
+          if (Array.isArray(savedPageChanges)) {
+            setPageChanges(new Map(savedPageChanges.filter((entry: unknown): entry is [string, boolean] =>
               Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'boolean',
             )));
           }

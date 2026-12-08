@@ -98,3 +98,17 @@
     padding-top: max(1rem, env(safe-area-inset-top));
   }
 }
+
+@container user-workspace (width >= 760px) {
+  .mjv-user-record-header {
+    position: sticky;
+    top: 0;
+    z-index: 15;
+  }
+  .mjv-user-section-links {
+    top: 10.5rem;
+  }
+  .mjv-user-workspace-layout :is(h3, [role="alert"]) {
+    scroll-margin-top: 10.5rem;
+  }
+}

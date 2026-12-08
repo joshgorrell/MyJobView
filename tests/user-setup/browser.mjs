@@ -149,6 +149,19 @@ try {
     assert.equal(await page.getByLabel('Role', { exact: true }).inputValue(), 'role');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   }
+  await page.setViewportSize({ width: 390, height: 540 });
+  await page.goto(url + '/?directory&managedUser=employee&userSection=access');
+  await page.getByRole('heading', { name: 'Access', exact: true }).waitFor();
+  await page.getByLabel('Primary role', { exact: true }).locator('option[value=role]').waitFor({ state: 'attached' });
+  for (const theme of ['classic', 'dark', 'light', 'mjv', 'newspaper']) {
+    await page.evaluate(value => {
+      document.documentElement.dataset.theme = value;
+      document.documentElement.style.zoom = '1.25';
+    }, theme);
+    const record = page.locator('.mjv-user-record');
+    assert.equal(await record.evaluate(el => el.scrollWidth > el.clientWidth), false, `Access layout overflows in ${theme}`);
+    await capture('access-short-' + theme);
+  }
   for (const width of [360, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(url);
