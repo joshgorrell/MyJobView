@@ -5,7 +5,7 @@ import { createMjvPayHandler } from '../../supabase/functions/_shared/mjv-pay-ha
 
 const dealer = '00000000-0000-0000-0000-000000000001';
 const otherDealer = '00000000-0000-0000-0000-000000000002';
-const app = 'https://staging.example.test';
+const app = 'https://northside.myjobview.com';
 const project = 'https://sandbox.example.test';
 const verified = {
   object: 'account', id: 'acct_dealer', details_submitted: true,
@@ -21,8 +21,6 @@ function fixture(options = {}) {
     SUPABASE_SERVICE_ROLE_KEY: 'service',
     MJV_PAY_STRIPE_SANDBOX_SECRET: 'sk_test_fixture',
     MJV_PAY_CONNECT_SANDBOX_PROJECT_URL: project,
-    MJV_PAY_CONNECT_RETURN_URL: app + '/settings/integrations',
-    MJV_PAY_CONNECT_REFRESH_URL: app + '/settings/integrations',
     ...options.env,
   };
   const rows = new Map([[otherDealer, { organization_id: otherDealer, stripe_account_id: 'acct_other', revision: 0 }]]);
@@ -48,6 +46,10 @@ function fixture(options = {}) {
     if (url.pathname.endsWith('/profiles')) {
       assert.equal(url.searchParams.get('id'), 'eq.admin');
       return Response.json([{ organization_id: dealer, is_active: true, role: 'admin', ...options.profile }]);
+    }
+    if (url.pathname.endsWith('/organizations')) {
+      assert.equal(url.searchParams.get('id'), 'eq.' + dealer);
+      return Response.json([{ subdomain: 'northside', ...options.organization }]);
     }
     if (url.pathname.endsWith('/rpc/reserve_mjv_pay_connect_account')) {
       const args = JSON.parse(init.body);
@@ -211,4 +213,18 @@ test('a slow activation cannot overwrite deactivation from another tab', async (
   release();
   assert.equal((await activation).status, 409);
   assert.equal(f.rows.get(dealer).activated_at, null);
+});
+
+test('derives callbacks from the signed-in dealer and supports the shared MyJobView origin', async () => {
+  const f = fixture({ bound: true, organization: { subdomain: 'summit-av' } });
+  for (const origin of [app, 'https://summit-av.myjobview.com.example.test', 'http://summit-av.myjobview.com', 'null']) {
+    assert.equal((await f.call('start_onboarding', { origin })).status, 403);
+  }
+  assert.deepEqual(f.links, []);
+  assert.equal((await f.call('start_onboarding', { origin: 'https://summit-av.myjobview.com' })).status, 200);
+  assert.equal(new URL(f.links[0].return_url).origin, 'https://summit-av.myjobview.com');
+  assert.equal(new URL(f.links[0].refresh_url).pathname, '/settings/integrations');
+  const shared = fixture({ bound: true, organization: { subdomain: null } });
+  assert.equal((await shared.call('refresh', { origin: 'https://myjobview.com' })).status, 200);
+  assert.equal(new URL(shared.links[0].return_url).origin, 'https://myjobview.com');
 });
