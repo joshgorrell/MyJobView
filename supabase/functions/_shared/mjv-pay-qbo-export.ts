@@ -17,6 +17,7 @@ async function loadReceipt(supabase:ReturnType<typeof getSupabaseAdmin>,organiza
 
 export async function exportMjvPayReceipt(supabase:ReturnType<typeof getSupabaseAdmin>,connection:QBOConnection,organizationId:string,paymentId:unknown){
  if(connection.environment!=='sandbox')throw Error('Sandbox accounting connection unavailable');
+ if(connection.organization_id!==organizationId)throw Error('Accounting tenant mismatch');
  const receipt=await loadReceipt(supabase,organizationId,paymentId);
  const {data:existing,error}=await supabase.from('mjv_pay_qbo_exports')
   .select('state,sandbox_realm_id,qbo_payment_id').eq('organization_id',organizationId)
@@ -60,8 +61,11 @@ export async function runScheduledQboExports(db:ReturnType<typeof getSupabaseAdm
  }
  for(const row of data??[]){
   if(Date.now()-started>12000)break;
-  processed++;
   try{
+   const claim=await db.rpc('claim_sandbox_mjv_pay_qbo_export_check',{p_org:row.organization_id,p_payment:row.payment_id});
+   if(claim.error)throw claim.error;
+   if(claim.data!==true)continue;
+   processed++;
    const connection=await getConnection(db,row.organization_id);
    if(!connection||connection.environment!=='sandbox')throw Error('Sandbox accounting connection unavailable');
    const result=await exportMjvPayReceipt(db,connection,row.organization_id,row.payment_id);

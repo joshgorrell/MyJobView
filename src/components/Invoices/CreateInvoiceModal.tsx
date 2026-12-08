@@ -1,3 +1,4 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
 import { snapshotDocumentLine } from '../../lib/documentPriceSnapshot';
 import { confirmCustomerInformation, validCustomerZip } from '../../lib/customerZip';
@@ -195,6 +196,9 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [contactSearching, setContactSearching] = useState(false);
+  const contactSearchRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => contactSearchRequest.current?.abort(), []);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showCatalogBrowser, setShowCatalogBrowser] = useState(false);
@@ -328,35 +332,73 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   }
 
   async function searchContacts(query: string) {
-    if (!query.trim()) {
+    contactSearchRequest.current?.abort();
+    const term = query.trim().replace(/\s+/g, ' ');
+    if (!term) {
       setContacts([]);
+      setContactSearching(false);
       return;
     }
+
+    const controller = new AbortController();
+    contactSearchRequest.current = controller;
     setContactSearching(true);
+    const contains = (value: string) => JSON.stringify('%' + value.replace(/[\\%_]/g, '\\$&') + '%');
+    const pattern = contains(term);
+    const filters = ['first_name', 'last_name', 'full_name', 'company_name', 'email']
+      .map(column => column + '.ilike.' + pattern);
+    const nameParts = term.split(' ');
+    if (nameParts.length > 1) {
+      const last = nameParts.pop()!;
+      filters.push('and(first_name.ilike.' + contains(nameParts.join(' ')) + ',last_name.ilike.' + contains(last) + ')');
+    }
+
     try {
-      const terms = query.trim().split(/\s+/);
-      let q = supabase
+      const prefix = (value: string) => JSON.stringify(value.replace(/[\\%_]/g, '\\$&') + '%');
+      const exact = (value: string) => JSON.stringify(value.replace(/[\\%_]/g, '\\$&'));
+      const nameColumns = ['full_name', 'company_name', 'first_name', 'last_name'];
+      const exactFilters = nameColumns.map(column => column + '.ilike.' + exact(term));
+      const prefixFilters = nameColumns.map(column => column + '.ilike.' + prefix(term));
+      if (nameParts.length && term.includes(' ')) {
+        const parts = term.split(' ');
+        const last = parts.pop()!;
+        exactFilters.push('and(first_name.ilike.' + exact(parts.join(' ')) + ',last_name.ilike.' + exact(last) + ')');
+        prefixFilters.push('and(first_name.ilike.' + exact(parts.join(' ')) + ',last_name.ilike.' + prefix(last) + ')');
+      }
+      const fetchMatches = (matchFilters: string[]) => supabase
         .from('contacts')
         .select('id, first_name, last_name, full_name, company_name, email, tax_rate, is_tax_exempt, default_payment_terms, street_address, city, state, zip_code')
+        .or(matchFilters.join(','))
         .order('first_name')
-        .limit(50);
+        .order('id')
+        .limit(50)
+        .abortSignal(controller.signal);
 
-      if (terms.length >= 2) {
-        q = q.or(
-          `first_name.ilike.%${terms[0]}%,last_name.ilike.%${terms[1]}%,` +
-          `first_name.ilike.%${query.trim()}%,last_name.ilike.%${query.trim()}%,company_name.ilike.%${query.trim()}%`
-        );
-      } else {
-        q = q.or(`first_name.ilike.%${query.trim()}%,last_name.ilike.%${query.trim()}%,company_name.ilike.%${query.trim()}%,email.ilike.%${query.trim()}%`);
+      const results = await Promise.all([
+        fetchMatches(exactFilters),
+        fetchMatches(prefixFilters),
+        fetchMatches(filters),
+      ]);
+      if (controller.signal.aborted) return;
+      for (const result of results) {
+        if (result.error) throw result.error;
       }
-
-      const { data, error } = await q;
-      if (error) throw error;
-      setContacts(data || []);
+      const data = Array.from(new Map(results.flatMap(result => result.data || []).map(contact => [contact.id, contact])).values());
+      const normalizedTerm = term.toLowerCase();
+      const rank = (contact: Contact) => {
+        const names = [contact.company_name, contact.full_name, [contact.first_name, contact.last_name].filter(Boolean).join(' ')]
+          .map(name => name?.trim().replace(/\s+/g, ' ').toLowerCase() || '');
+        if (names.includes(normalizedTerm)) return 0;
+        return names.some(name => name.startsWith(normalizedTerm)) ? 1 : 2;
+      };
+      setContacts(data.sort((a, b) => rank(a) - rank(b)).slice(0, 50));
     } catch (error) {
-      console.error('Error searching contacts:', error);
+      if (!controller.signal.aborted) {
+        console.error('Error searching contacts:', error);
+        setContacts([]);
+      }
     } finally {
-      setContactSearching(false);
+      if (!controller.signal.aborted) setContactSearching(false);
     }
   }
 
@@ -926,7 +968,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                       sublabel: c.email || undefined,
                     }));
                     if (selectedContact && !list.find(c => c.id === selectedContact.id)) {
-                      list.unshift({
+                      list.push({
                         id: selectedContact.id,
                         label: getContactDisplayName(selectedContact),
                         sublabel: selectedContact.email || undefined,
@@ -980,7 +1022,8 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
               <div className="lg:w-[130px] lg:flex-shrink-0">
                 <label className="block text-xs font-medium text-gray-400 mb-1">Environment *</label>
                 <select
-                  value={taxEnvironment}
+                  id="invoice-tax-environment"
+                    value={taxEnvironment}
                   onChange={(e) => setTaxEnvironment(e.target.value as 'residential' | 'commercial')}
                   required
                   className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -1564,22 +1607,13 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                     <span className="font-medium text-white">{formatCurrency(calculateSubtotal())}</span>
                   </div>
                   <div className="flex justify-between text-sm">
-                    <div className="flex items-center gap-2 text-gray-400">
-                      <span>{isExemptProject || selectedContact?.is_tax_exempt
-                        ? 'Sales tax (exempt)'
-                        : effectiveRate == null ? 'Sales tax' : `Sales tax (${(getEffectiveTaxRate() * 100).toFixed(2)}%)`}</span>
-                      <button
-                        type="button"
-                        ref={taxHelpButton}
-                        aria-label="How sales tax is calculated"
-                        aria-controls={showTaxExplanation ? 'invoice-tax-explanation' : undefined}
-                        aria-expanded={showTaxExplanation}
-                        onClick={() => setShowTaxExplanation(open => !open)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded text-blue-300 hover:bg-gray-700 focus-visible:outline focus-visible:outline-blue-400"
-                      >
-                        <HelpCircle size={16} aria-hidden="true" />
-                      </button>
-                    </div>
+                    <SalesTaxLabel
+                      rate={effectiveRate}
+                      onDetails={() => setShowTaxExplanation(open => !open)}
+                      detailsExpanded={showTaxExplanation}
+                      detailsRef={taxHelpButton}
+                      onEdit={() => document.getElementById('invoice-tax-environment')?.focus()}
+                    />
                     <span className="font-medium text-white">
                       {effectiveRate == null ? (awaitingLocationRate ? 'Looking up rate…' : 'Rate unavailable') : formatCurrency(calculateTax())}
                     </span>
@@ -1610,6 +1644,14 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                             : effectiveRate == null ? missingDealerTaxRate
                             : `This preview applies ${(getEffectiveTaxRate() * 100).toFixed(2)}% to taxable line items based on their tax settings, the environment, and project type. MyJobView recalculates tax at submission.`}
                       </p>
+                      <dl className="space-y-1 text-xs">
+                        <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{isExempt ? 'Exemption' : usingDealerFallback ? 'Primary dealer location fallback' : transactionLocation === 'dealer' ? 'Dealer location' : transactionLocation === 'custom' ? 'Custom transaction address' : 'Customer address'}</dd></div>
+                        <div><dt className="inline font-medium">Location </dt><dd className="inline">{(usingDealerFallback
+                          ? [dealerFallback.address.street, dealerFallback.address.city, dealerFallback.address.state, dealerFallback.address.zip]
+                          : [jobsiteAddress, jobsiteCity, jobsiteState, jobsiteZip]).filter(Boolean).join(', ') || 'Unavailable'}</dd></div>
+                        <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnvironment} · {taxProjectType.replace(/_/g, ' ')}</dd></div>
+                        {effectiveRate != null && <div><dt className="inline font-medium">Estimated sales tax </dt><dd className="inline">{formatCurrency(calculateTax())}</dd></div>}
+                      </dl>
                       {selectedContactId ? (
                         <p>
                           To add a customer exemption, open{' '}

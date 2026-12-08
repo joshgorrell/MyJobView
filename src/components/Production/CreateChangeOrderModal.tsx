@@ -1,3 +1,4 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { useDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax';
 import { notify } from '../../lib/feedback';
 import { accessoryPricing } from '../../lib/accessoryPricing';
@@ -126,6 +127,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
   const [storedTaxRate, setTaxRate] = useState<number | null>(null);
   const dealerFallback = useDealerTaxFallback(profile?.organization_id, storedTaxRate == null && isOpen);
   const taxRate = storedTaxRate ?? dealerFallback?.rate ?? null;
+  const [showTaxDetails, setShowTaxDetails] = useState(false);
   const [isTaxExempt, setIsTaxExempt] = useState(false);
 
   // Modifiers
@@ -1766,11 +1768,17 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                     <span>{subtotalAfterModifiers >= 0 ? '+' : '−'}${Math.abs(subtotalAfterModifiers).toFixed(2)}</span>
                   </div>
                 )}
-                {(partsTax > 0 || laborTax > 0) && (
-                  <div className="flex justify-between text-sm text-gray-300">
-                    <span>Tax ({taxRate == null ? 'Rate unavailable' : `${(taxRate * 100).toFixed(2)}%`})</span>
-                    <span>+${taxAmount.toFixed(2)}</span>
-                  </div>
+                <div className="flex items-center justify-between gap-2 text-sm text-gray-300">
+                  <SalesTaxLabel rate={isTaxExempt ? 0 : taxRate} onDetails={() => setShowTaxDetails(open => !open)} detailsExpanded={showTaxDetails} />
+                  <span>{taxRate == null && !isTaxExempt ? 'Rate unavailable' : formatCurrency(taxAmount)}</span>
+                </div>
+                {showTaxDetails && (
+                  <dl className="space-y-1 rounded-lg border border-gray-700 p-3 text-xs text-gray-300" aria-label="Sales tax breakdown">
+                    <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{isTaxExempt ? 'Exemption' : storedTaxRate != null ? 'Sales Order tax settings' : dealerFallback ? 'Primary dealer location fallback' : 'Unavailable'}</dd></div>
+                    <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{getTaxEnvironmentLabel()} · {getTaxProjectTypeLabel()}</dd></div>
+                    <div className="flex justify-between"><dt>Materials tax</dt><dd>{formatCurrency(partsTax)}</dd></div>
+                    <div className="flex justify-between"><dt>Labor tax</dt><dd>{formatCurrency(laborTax)}</dd></div>
+                  </dl>
                 )}
                 <div className="border-t border-gray-700 pt-2 flex justify-between">
                   <span className="font-semibold">Change Amount</span>

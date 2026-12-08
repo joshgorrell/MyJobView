@@ -31,7 +31,7 @@ export default function ProposalTaxReport({ proposalId, onClose }: ProposalTaxRe
   const [loading, setLoading] = useState(true);
   const [lineItems, setLineItems] = useState<LineItemWithTax[]>([]);
   const [proposal, setProposal] = useState<any>(null);
-  const [taxRate, setTaxRate] = useState(0);
+  const [taxRate, setTaxRate] = useState<number | null>(null);
   const [taxInfo, setTaxInfo] = useState<any>(null);
   const [animate, setAnimate] = useState(false);
 
@@ -46,51 +46,19 @@ export default function ProposalTaxReport({ proposalId, onClose }: ProposalTaxRe
 
       const { data: proposalData, error: proposalError } = await supabase
         .from('proposals')
-        .select('*, contacts:contacts!proposals_contact_id_fkey(zip_code)')
+        .select('*')
         .eq('id', proposalId)
         .maybeSingle();
 
       if (proposalError) throw proposalError;
       setProposal(proposalData);
 
-      let currentTaxRate = 0;
-      let jurisdictionState: string | null = null;
-      if (proposalData?.contacts?.zip_code) {
-        const { data: taxRateData } = await supabase
-          .from('tax_jurisdictions')
-          .select('combined_rate, state')
-          .eq('zip_code', proposalData.contacts.zip_code)
-          .eq('is_active', true)
-          .order('effective_date', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (taxRateData) {
-          currentTaxRate = taxRateData.combined_rate;
-          jurisdictionState = taxRateData.state || 'KS';
-        }
-      }
-
-      if (currentTaxRate === 0) {
-        const { data: defaultRate } = await supabase
-          .from('tax_jurisdictions')
-          .select('combined_rate, state')
-          .eq('is_default', true)
-          .eq('is_active', true)
-          .limit(1)
-          .maybeSingle();
-
-        if (defaultRate) {
-          currentTaxRate = defaultRate.combined_rate;
-          if (!jurisdictionState) jurisdictionState = defaultRate.state || 'KS';
-        }
-      }
-
+      const currentTaxRate = proposalData?.tax_rate ?? null;
       setTaxRate(currentTaxRate);
 
       const taxEnvironment = (proposalData?.tax_environment || 'residential') as TaxEnvironment;
       const taxProjectType = (proposalData?.tax_project_type || 'general_installation_repair') as TaxProjectType;
-      const applicability = getTaxApplicability(taxEnvironment, taxProjectType, jurisdictionState || 'KS');
+      const applicability = getTaxApplicability(taxEnvironment, taxProjectType, proposalData?.jobsite_state ?? undefined);
       setTaxInfo(applicability);
 
       const { data: settingsData } = await supabase
@@ -161,8 +129,8 @@ export default function ProposalTaxReport({ proposalId, onClose }: ProposalTaxRe
         const modifiedParts = partsTotal * (1 + netModifierPercent / 100);
         const modifiedLabor = laborTotal * (1 + netModifierPercent / 100);
 
-        const partsTax = partsTaxable ? modifiedParts * currentTaxRate : 0;
-        const laborTax = laborTaxable ? modifiedLabor * currentTaxRate : 0;
+        const partsTax = partsTaxable ? modifiedParts * (currentTaxRate ?? 0) : 0;
+        const laborTax = laborTaxable ? modifiedLabor * (currentTaxRate ?? 0) : 0;
 
         return {
           id: item.id,
@@ -338,8 +306,16 @@ export default function ProposalTaxReport({ proposalId, onClose }: ProposalTaxRe
                       </div>
                       <div className="bg-gradient-to-br from-emerald-500/30 to-teal-500/30 backdrop-blur-sm rounded-lg p-2 border-2 border-emerald-500/50 sm:col-span-2 lg:col-span-1">
                         <span className="text-xs text-emerald-200 uppercase tracking-wide block mb-0.5">Tax Rate</span>
-                        <span className="text-lg sm:text-xl font-bold text-emerald-300">{(taxRate * 100).toFixed(3)}%</span>
+                        <span className="text-lg sm:text-xl font-bold text-emerald-300">{taxRate == null ? 'Unavailable' : `${(taxRate * 100).toFixed(3)}%`}</span>
                       </div>
+                    </div>
+
+                    <div className="mb-2 space-y-1 text-xs text-gray-300">
+                      {[proposal?.jobsite_address, proposal?.jobsite_city, proposal?.jobsite_state, proposal?.jobsite_zip].some(Boolean) && (
+                        <p>Transaction location {[proposal?.jobsite_address, proposal?.jobsite_city, proposal?.jobsite_state, proposal?.jobsite_zip].filter(Boolean).join(', ')}</p>
+                      )}
+                      {proposal?.tax_override && <p>Manual tax override applied to the saved total.</p>}
+                      <p>Material and labor allocations are estimates based on the saved proposal rate and tax settings.</p>
                     </div>
 
                     {taxInfo && (
@@ -493,7 +469,7 @@ export default function ProposalTaxReport({ proposalId, onClose }: ProposalTaxRe
                           {formatCurrency(totalLaborTax)}
                         </td>
                         <td className="px-2 sm:px-4 py-3 sm:py-4 text-base sm:text-xl text-right text-cyan-300 font-bold whitespace-nowrap">
-                          {formatCurrency(grandTotalTax)}
+                          {proposal?.tax_amount != null ? formatCurrency(proposal.tax_amount) : taxRate == null ? 'Unavailable' : formatCurrency(grandTotalTax)}
                         </td>
                       </tr>
                     </tfoot>
@@ -528,9 +504,9 @@ export default function ProposalTaxReport({ proposalId, onClose }: ProposalTaxRe
                     <div className="w-full sm:w-auto text-center bg-gradient-to-br from-emerald-500/30 to-teal-500/30 px-4 sm:px-5 py-2 rounded-lg sm:rounded-xl border-2 border-emerald-500/50 shadow-lg">
                       <div className="text-xs sm:text-sm text-emerald-200 uppercase font-bold tracking-wide flex items-center justify-center gap-1">
                         <DollarSign className="w-3 h-3 sm:w-4 sm:h-4" />
-                        Total Sales Tax
+                        {proposal?.tax_amount == null ? 'Estimated Sales Tax' : 'Saved Sales Tax'}
                       </div>
-                      <div className="text-xl sm:text-2xl font-bold text-emerald-300">{formatCurrency(grandTotalTax)}</div>
+                      <div className="text-xl sm:text-2xl font-bold text-emerald-300">{proposal?.tax_amount != null ? formatCurrency(proposal.tax_amount) : taxRate == null ? 'Unavailable' : formatCurrency(grandTotalTax)}</div>
                     </div>
                   </div>
                 </div>
