@@ -65,24 +65,34 @@ function formatScheduleWait(minutes: number | null) {
   return `${Math.floor(rounded / 1440)}d ${Math.floor((rounded % 1440) / 60)}h`;
 }
 
+async function readProductionRows<T>(query: { order(column: string): { range(from: number, to: number): PromiseLike<{ data: T[] | null; error: { message: string } | null; count: number | null }> } }) {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const result = await query.order('id').range(offset, offset + 499);
+    if (result.error) return { data: null, error: result.error, count: null };
+    rows.push(...(result.data ?? []));
+    if (!result.data || result.data.length < 500) return { data: rows, error: null, count: rows.length };
+  }
+}
+
 async function loadProductionSnapshot(orgId: string) {
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(yesterday.getDate() - 1);
 
-  const workOrders = (date: Date) => supabase.from('work_orders')
+  const workOrders = (date: Date) => readProductionRows(supabase.from('work_orders')
     .select('id, work_order_number, status, assigned_to_name, needs_info', { count: 'exact' })
     .eq('organization_id', orgId).eq('start_date', dateKey(date)).not('status', 'in', CLOSED_WO)
-    .order('work_order_number');
+    .order('work_order_number'));
 
   const [org, clocks, active, current, previous, service, punch, drafts, wait] = await Promise.all([
     supabase.from('organizations').select('name, logo_url').eq('id', orgId).maybeSingle(),
-    supabase.from('daily_clock_entries')
+    readProductionRows(supabase.from('daily_clock_entries')
       .select('technician_id, clock_in, profiles:technician_id!inner(first_name, last_name)')
-      .eq('organization_id', orgId).eq('profiles.organization_id', orgId).is('clock_out', null).order('clock_in'),
-    supabase.from('work_orders').select('work_order_number, assigned_to, status')
+      .eq('organization_id', orgId).eq('profiles.organization_id', orgId).is('clock_out', null).order('clock_in')),
+    readProductionRows(supabase.from('work_orders').select('work_order_number, assigned_to, status')
       .eq('organization_id', orgId).in('status', ['in_progress', 'traveling', 'on_site'])
-      .order('updated_at', { ascending: false }),
+      .order('updated_at', { ascending: false })),
     workOrders(today),
     workOrders(yesterday),
     supabase.from('service_requests').select('id, created_at, status, work_order_id', { count: 'exact' })
@@ -142,6 +152,7 @@ async function loadProductionSnapshot(orgId: string) {
     serviceCount: service.count ?? 0,
     punchCount: punch.count ?? 0,
     averageWait: (wait.data as { average_minutes: number | null } | null)?.average_minutes ?? null,
+    partialFailure: Boolean(wait.error || drafts.error),
     refreshedAt: new Date(),
   };
 }
@@ -194,17 +205,20 @@ export default function TVDashboard() {
     const timer = window.setInterval(refresh, 30000);
     setRealtime(false);
     const channel = supabase.channel(`production-tv-${orgId}`);
-    for (const table of ['work_orders', 'service_requests', 'punchlist_tasks', 'project_tasks', 'project_punchlist_requests']) {
+    for (const table of ['work_orders', 'daily_clock_entries', 'service_requests', 'punchlist_tasks', 'project_tasks', 'project_punchlist_requests']) {
       channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `organization_id=eq.${orgId}` }, refresh);
     }
     channel.subscribe(status => {
       if (!stopped) setRealtime(status === 'SUBSCRIBED');
     });
+    const onVisibility = () => { if (document.visibilityState === 'visible') void refresh(); };
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('online', refresh);
     window.addEventListener('focus', refresh);
     return () => {
       stopped = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', refresh);
       window.removeEventListener('focus', refresh);
       void supabase.removeChannel(channel);
@@ -223,15 +237,16 @@ export default function TVDashboard() {
           dealerName={data?.dealerName || ''}
           dealerLogo={data?.dealerLogo || ''}
           now={now}
-          status={failed ? 'DATA ERROR' : !data ? 'LOADING' : realtime ? 'LIVE' : 'POLLING'}
+          status={failed || data?.partialFailure || (data && now.getTime() - data.refreshedAt.getTime() > 90000) ? 'DATA ERROR' : !data ? 'LOADING' : realtime ? 'LIVE' : 'POLLING'}
           refreshAge={data ? age(data.refreshedAt.toISOString()) : '—'}
         />
+        {data && (failed || data.partialFailure || now.getTime() - data.refreshedAt.getTime() > 90000) && <div role="alert" className="shrink-0 bg-amber-950 px-4 py-2 text-center text-amber-200">Some production data is unavailable or outdated. Retrying automatically.</div>}
         {data ? (
           <>
             <div className="flex h-[4.8vh] min-h-[48px] shrink-0 items-center gap-[2vw] border-b border-slate-800 bg-slate-900/70 px-[1.4vw] text-[clamp(13px,.78vw,30px)] font-bold">
               <Stat n={data.techs.length} label="TECHS CLOCKED IN" />
               <Stat n={data.currentCount} label="TODAY" />
-              <Stat n={data.serviceCount} label="READY TO SCHEDULE" warn={data.service.some(item => Date.now() - new Date(item.created_at).getTime() > 86400000)} />
+              <Stat n={data.serviceCount} label="ACTIVE SERVICE REQUESTS" warn={data.service.some(item => Date.now() - new Date(item.created_at).getTime() > 86400000)} />
               <Stat n={data.punchCount} label="OPEN PUNCH LIST" />
               <div className="ml-auto flex items-baseline gap-2 whitespace-nowrap">
                 <b className="text-sky-400">{formatScheduleWait(data.averageWait)}</b>

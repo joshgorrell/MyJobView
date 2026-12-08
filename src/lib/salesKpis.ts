@@ -1,5 +1,17 @@
 import { supabase } from './supabase';
 
+// Stable ID ordering prevents skipped or duplicated rows across PostgREST pages.
+async function readAllRows<T>(query: { order(column: string): { range(from: number, to: number): PromiseLike<{ data: T[] | null; error: unknown }> } }): Promise<T[]> {
+  const rows: T[] = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await query.order('id').range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < pageSize) return rows;
+  }
+}
+
 export type KpiScope =
   | { type: 'company'; orgId?: string }
   | { type: 'office'; officeId: string }
@@ -183,50 +195,27 @@ export interface RepGoalProgress {
 
 export async function fetchAllRepGoalProgress(orgId: string): Promise<RepGoalProgress[]> {
   // Resolve contributors from attributed records, not proposal-creation permissions.
-  const { data: reps, error: repError } = await supabase
+  const reps = await readAllRows(supabase
     .from('profiles')
     .select('id, full_name, first_name, last_name, current_annual_quota, monthly_sales_target')
     .eq('organization_id', orgId)
-    .order('first_name', { ascending: true });
-
-  if (repError) throw repError;
+    .order('first_name', { ascending: true }));
   if (!reps || reps.length === 0) return [];
 
   const now = new Date();
   const yearStart = new Date(now.getFullYear(), 0, 1);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const yearStartIso = yearStart.toISOString();
   const monthStartIso = monthStart.toISOString();
   const nowIso = now.toISOString();
 
   const results: RepGoalProgress[] = [];
 
-  // Batch-fetch all sales_monthly_stats for this org (YTD + current month)
-  const { data: allMonthlyStats, error: monthlyStatsError } = await supabase
-    .from('sales_monthly_stats')
-    .select('user_id, year, month, total_sales')
-    .eq('organization_id', orgId)
-    .order('year', { ascending: true })
-    .order('month', { ascending: true });
-  if (monthlyStatsError) throw monthlyStatsError;
-
-  // Monthly historical stats and live sales orders are both valid sources of
-  // sales credit. Include employees without proposal creation permission.
-  // Keep the sales_rep_id -> created_by fallback consistent with fetchSalesKpis.
-  const { data: creditedOrders, error: creditedOrdersError } = await supabase
-    .from('sales_orders')
-    .select('sales_rep_id, created_by')
-    .eq('organization_id', orgId)
-    .not('status', 'in', '("cancelled","voided")');
-  if (creditedOrdersError) throw creditedOrdersError;
-
-  const { data: creditedProposals, error: creditedProposalsError } = await supabase
-    .from('proposals')
-    // Proposals do not have sales_rep_id; use their creator for contributor discovery.
-    // Sales-order credit continues to use sales_rep_id with created_by fallback.
-    .select('created_by')
-    .eq('organization_id', orgId);
-  if (creditedProposalsError) throw creditedProposalsError;
+  const [allMonthlyStats, creditedOrders, creditedProposals, approvedProposals] = await Promise.all([
+    readAllRows(supabase.from('sales_monthly_stats').select('user_id, year, month, total_sales').eq('organization_id', orgId)),
+    readAllRows(supabase.from('sales_orders').select('sales_rep_id, created_by, contract_total, booked_at, created_at').eq('organization_id', orgId).not('status', 'in', '("cancelled","voided")')),
+    readAllRows(supabase.from('proposals').select('created_by').eq('organization_id', orgId)),
+    readAllRows(supabase.from('proposals').select('created_by, total').eq('organization_id', orgId).in('status', ['approved', 'approved_pending_action']).gte('created_at', monthStartIso).lte('created_at', nowIso)),
+  ]);
 
   const contributorIds = new Set<string>();
   for (const stat of allMonthlyStats || []) {
@@ -240,7 +229,7 @@ export async function fetchAllRepGoalProgress(orgId: string): Promise<RepGoalPro
     if (proposal.created_by) contributorIds.add(proposal.created_by);
   }
 
-  for (const rep of reps.filter(rep => contributorIds.has(rep.id))) {
+  for (const rep of reps.filter(rep => contributorIds.has(rep.id) || Number(rep.current_annual_quota || 0) > 0 || Number(rep.monthly_sales_target || 0) > 0)) {
     const annualQuota = parseFloat(String(rep.current_annual_quota || 0));
     const legacyMonthly = parseFloat(String(rep.monthly_sales_target || 0)) * 12;
     const effectiveQuota = annualQuota > 0 ? annualQuota : legacyMonthly;
@@ -256,68 +245,25 @@ export async function fetchAllRepGoalProgress(orgId: string): Promise<RepGoalPro
     const statsMonthsCovered = new Set<number>();
     repYtdStats.forEach((r: any) => statsMonthsCovered.add(r.month));
 
-    // This month from sales_monthly_stats
-    const repMonthStat = (allMonthlyStats || []).find(
-      (r: any) => r.user_id === rep.id && r.year === now.getFullYear() && r.month === (now.getMonth() + 1)
-    );
-    const monthStatsTotal = repMonthStat ? parseFloat(String(repMonthStat.total_sales || 0)) : 0;
-
-    // Fetch YTD sales orders for this rep (live data) — with created_at for per-month grouping
-    const { data: ytdOrders, error: ytdOrdersError } = await supabase
-      .from('sales_orders')
-      .select('contract_total, created_at')
-      .eq('organization_id', orgId)
-      .not('status', 'in', '("cancelled","voided")')
-      .or(`sales_rep_id.eq.${rep.id},and(sales_rep_id.is.null,created_by.eq.${rep.id})`)
-      .gte('created_at', yearStartIso)
-      .lte('created_at', nowIso);
-    if (ytdOrdersError) throw ytdOrdersError;
-
-    // Supplement YTD with sales orders for months not covered by stats
-    let ytdSupplement = 0;
+    const monthStats = repYtdStats.filter(row => row.month === now.getMonth() + 1);
     const salesOrdersByMonth = new Map<number, number>();
-    (ytdOrders || []).forEach((o: any) => {
-      const m = new Date(o.created_at).getMonth() + 1;
-      if (m <= now.getMonth() + 1) {
-        salesOrdersByMonth.set(m, (salesOrdersByMonth.get(m) || 0) + parseFloat(String(o.contract_total || 0)));
-      }
-    });
-    salesOrdersByMonth.forEach((total, m) => {
-      if (!statsMonthsCovered.has(m)) ytdSupplement += total;
+    for (const order of creditedOrders) {
+      if ((order.sales_rep_id || order.created_by) !== rep.id) continue;
+      const date = new Date(order.booked_at || order.created_at);
+      if (date.getTime() < yearStart.getTime() || date.getTime() > now.getTime()) continue;
+      const month = date.getMonth() + 1;
+      salesOrdersByMonth.set(month, (salesOrdersByMonth.get(month) || 0) + Number(order.contract_total || 0));
+    }
+    let ytdSupplement = 0;
+    salesOrdersByMonth.forEach((total, month) => {
+      if (!statsMonthsCovered.has(month)) ytdSupplement += total;
     });
     const ytdSales = ytdStatsTotal + ytdSupplement;
-
-    // Fetch this month's sales orders
-    const { data: monthOrders, error: monthOrdersError } = await supabase
-      .from('sales_orders')
-      .select('contract_total')
-      .eq('organization_id', orgId)
-      .not('status', 'in', '("cancelled","voided")')
-      .or(`sales_rep_id.eq.${rep.id},and(sales_rep_id.is.null,created_by.eq.${rep.id})`)
-      .gte('created_at', monthStartIso)
-      .lte('created_at', nowIso);
-    if (monthOrdersError) throw monthOrdersError;
-
-    const monthOrderTotal = (monthOrders || []).reduce(
-      (sum, o) => sum + parseFloat(String(o.contract_total || 0)),
-      0
-    );
-
-    // 3-tier fallback: sales_monthly_stats → sales_orders → approved proposals
-    let thisMonthSales = repMonthStat ? monthStatsTotal : monthOrderTotal;
-    if (!repMonthStat && monthOrderTotal === 0) {
-      const { data: monthApprovedProposals, error: monthApprovedProposalsError } = await supabase
-        .from('proposals')
-        .select('total')
-        .eq('created_by', rep.id)
-        .in('status', ['approved', 'approved_pending_action'])
-        .gte('created_at', monthStartIso)
-        .lte('created_at', nowIso);
-      if (monthApprovedProposalsError) throw monthApprovedProposalsError;
-      thisMonthSales = (monthApprovedProposals || []).reduce(
-        (sum, p) => sum + parseFloat(String(p.total || 0)), 0
-      );
-    }
+    const monthOrderTotal = salesOrdersByMonth.get(now.getMonth() + 1) || 0;
+    const thisMonthSales = monthStats.length
+      ? monthStats.reduce((sum, row) => sum + Number(row.total_sales || 0), 0)
+      : salesOrdersByMonth.has(now.getMonth() + 1) ? monthOrderTotal
+      : approvedProposals.filter(row => row.created_by === rep.id).reduce((sum, row) => sum + Number(row.total || 0), 0);
 
     const quotaProgress = effectiveQuota > 0 ? Math.round((ytdSales / effectiveQuota) * 100) : 0;
     const monthlyQuota = effectiveQuota > 0 ? effectiveQuota / 12 : 0;
@@ -387,18 +333,13 @@ export async function fetchTvDashboardData(orgId: string): Promise<TvDashboardDa
   // A failed source must not silently become zero revenue on the TV.
   // Propagate both PostgREST errors and rejected requests to the dashboard's
   // existing DATA ERROR state; its last successful snapshot stays visible.
-  const safe = async <T>(q: PromiseLike<{ data: T | null; error: any | null }>): Promise<{ data: T | null; error: null }> => {
-    const result = await q;
-    if (result.error) throw result.error;
-    return { data: result.data, error: null };
-  };
+  const safe = async <T>(q: Parameters<typeof readAllRows<T>>[0]) => ({ data: await readAllRows<T>(q), error: null });
 
   const companyKpisPromise = fetchSalesKpis({ type: 'company', orgId }, 'this_month')
     .then((data): { data: SalesKpis | null; error: null } => ({ data, error: null }));
 
   const [
     companyKpisResult,
-    monthlyStatsResult,
     ytdStatsResult,
     prevYearSamePeriodStatsResult,
     prevYearFullStatsResult,
@@ -413,13 +354,7 @@ export async function fetchTvDashboardData(orgId: string): Promise<TvDashboardDa
     companyKpisPromise,
     safe(supabase
       .from('sales_monthly_stats')
-      .select('year, month, total_sales')
-      .eq('organization_id', orgId)
-      .eq('year', curYear)
-      .eq('month', curMonth)),
-    safe(supabase
-      .from('sales_monthly_stats')
-      .select('month, total_sales')
+      .select('user_id, month, total_sales')
       .eq('organization_id', orgId)
       .eq('year', curYear)
       .lte('month', curMonth)),
@@ -465,11 +400,10 @@ export async function fetchTvDashboardData(orgId: string): Promise<TvDashboardDa
       .lte('created_at', monthEnd)),
     safe(supabase
       .from('sales_orders')
-      .select('contract_total, created_at')
+      .select('contract_total, created_at, booked_at, sales_rep_id, created_by')
       .eq('organization_id', orgId)
       .not('status', 'in', '("cancelled","voided")')
-      .gte('created_at', yearStartIso)
-      .lte('created_at', nowIso)),
+      .or(`and(booked_at.gte.${yearStartIso},booked_at.lte.${nowIso}),and(booked_at.is.null,created_at.gte.${yearStartIso},created_at.lte.${nowIso})`)),
     safe(supabase
       .from('sales_history_monthly')
       .select('stat_year, invoice_total')
@@ -480,37 +414,25 @@ export async function fetchTvDashboardData(orgId: string): Promise<TvDashboardDa
 
   const companyKpis: SalesKpis = companyKpisResult.data || { averageSale: 0, averageMarginPct: 0, salesOrderCount: 0 };
 
-  // Reported sales use monthly stats when available, otherwise sales orders.
-  const monthlyStatsRows = monthlyStatsResult.data || [];
-  const monthlyStatsTotal = monthlyStatsRows.reduce(
-    (sum: number, r: any) => sum + parseFloat(String(r.total_sales || 0)), 0
-  );
-  const salesOrdersRevenue = companyKpis.averageSale * companyKpis.salesOrderCount;
-  const approvedProposalsThisMonth = approvedProposalsThisMonthResult.data || [];
-  const monthlyRevenue = monthlyStatsRows.length > 0 ? monthlyStatsTotal : salesOrdersRevenue;
-
-  // YTD: start with sales_monthly_stats, then supplement with sales_orders for months not covered
+  // Imported totals are authoritative per employee/month, not for the entire dealer.
   const ytdStatsRows = ytdStatsResult.data || [];
-  const ytdFromStats = ytdStatsRows.reduce(
-    (sum: number, r: any) => sum + parseFloat(String(r.total_sales || 0)), 0
-  );
-  // Determine which months already have stats coverage
-  const statsMonthsCovered = new Set<number>();
-  ytdStatsRows.forEach((r: any) => statsMonthsCovered.add(r.month));
-  // Add sales_orders revenue for months without stats
-  const ytdSalesOrders = ytdSalesOrdersResult.data || [];
-  const salesOrdersByMonth = new Map<number, number>();
-  ytdSalesOrders.forEach((o: any) => {
-    const m = new Date(o.created_at).getMonth() + 1;
-    if (m <= curMonth) {
-      salesOrdersByMonth.set(m, (salesOrdersByMonth.get(m) || 0) + parseFloat(String(o.contract_total || 0)));
-    }
-  });
+  const covered = new Set(ytdStatsRows.map(row => `${row.user_id ?? ''}:${row.month}`));
+  const ytdFromStats = ytdStatsRows.reduce((sum, row) => sum + Number(row.total_sales || 0), 0);
+  const monthlyStatsTotal = ytdStatsRows.filter(row => row.month === curMonth)
+    .reduce((sum, row) => sum + Number(row.total_sales || 0), 0);
   let ytdSupplement = 0;
-  salesOrdersByMonth.forEach((total, m) => {
-    if (!statsMonthsCovered.has(m)) ytdSupplement += total;
-  });
+  let monthSupplement = 0;
+  for (const order of ytdSalesOrdersResult.data || []) {
+    const month = new Date(order.booked_at || order.created_at).getMonth() + 1;
+    const rep = order.sales_rep_id || order.created_by || '';
+    if (covered.has(`${rep}:${month}`)) continue;
+    const amount = Number(order.contract_total || 0);
+    ytdSupplement += amount;
+    if (month === curMonth) monthSupplement += amount;
+  }
+  const monthlyRevenue = monthlyStatsTotal + monthSupplement;
   const ytdTotal = ytdFromStats + ytdSupplement;
+  const approvedProposalsThisMonth = approvedProposalsThisMonthResult.data || [];
 
   // Previous year same period
   const prevYearSamePeriodRows = prevYearSamePeriodStatsResult.data || [];
@@ -576,10 +498,10 @@ export async function fetchTvDashboardData(orgId: string): Promise<TvDashboardDa
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
     const yr = d.getFullYear();
     const mo = d.getMonth() + 1;
-    const row = allStats.find((r: any) => r.year === yr && r.month === mo);
+    const total = allStats.filter(r => r.year === yr && r.month === mo).reduce((sum, r) => sum + Number(r.total_sales || 0), 0);
     monthlyTrend.push({
       label: `${monthLabel(mo)} ${yr}`,
-      total: row ? parseFloat(String(row.total_sales || 0)) : 0,
+      total,
       isCurrentMonth: i === 0,
     });
   }
