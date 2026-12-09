@@ -697,6 +697,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
       {viewMode === 'grid' ? (
         <LineItemGrid
+          sections={sections}
           renderProgress={renderPurchasingProgress}
           quantityLabel="Sold"
           progressColumns={[
