@@ -97,7 +97,7 @@ export function ProductionTvView({ data, refreshedAt, failed, realtime = false, 
     <div data-type-scale="display" className="fixed inset-0 overflow-hidden bg-slate-950 text-white">
       <div className="mx-auto flex h-full w-full max-w-[3840px] flex-col">
         <TvChannelHeader
-          title={data?.officeName ? `Production · ${data.officeName}` : 'Production'}
+          title={data?.officeName ? `Production TV · ${data.officeName}` : 'Production TV'}
           dealerName={data?.dealerName || ''}
           dealerLogo={data?.dealerLogo || ''}
           now={now}
