@@ -57,7 +57,10 @@ function database() {
         return { error: null, data: rows };
       };
       const query = {
-        select: () => query,
+        select: columns => {
+          if (table === 'products') assert.doesNotMatch(columns, /retail_price/, 'The production catalog has no retail_price column');
+          return query;
+        },
         order: () => query,
         or: filter => {
           assert.equal(table, 'products');
