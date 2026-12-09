@@ -2,6 +2,7 @@ import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { AlertTriangle, CheckCircle, XCircle, DollarSign, User, FileText, Eye } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
 import { formatCurrency } from '../../lib/utils';
 
 interface Cancellation {
@@ -15,6 +16,8 @@ interface Cancellation {
   months_remaining: number;
   monthly_rate: number;
   buyout_amount: number;
+  buyout_override_amount: number | null;
+  buyout_override_reason: string | null;
   is_early_termination: boolean;
   status: string;
   notes: string | null;
@@ -32,13 +35,44 @@ interface Cancellation {
   };
 }
 
+function buyoutDue(cancellation: Cancellation) {
+  return Number(cancellation.buyout_override_amount ?? cancellation.buyout_amount ?? 0);
+}
+
 export function ContractCancellationQueue() {
+  const { profile } = useAuth();
   const [cancellations, setCancellations] = useState<Cancellation[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'completed'>('pending');
   const [selectedCancellation, setSelectedCancellation] = useState<Cancellation | null>(null);
   const [processing, setProcessing] = useState(false);
   const [notes, setNotes] = useState('');
+  const [overrideAmount, setOverrideAmount] = useState('');
+  const [overrideReason, setOverrideReason] = useState('');
+
+  async function saveBuyoutOverride() {
+    if (!selectedCancellation || processing) return;
+    const value = Number(overrideAmount);
+    if (!/^\d{1,8}(?:\.\d{1,2})?$/.test(overrideAmount.trim()) || !overrideReason.trim()) {
+      notify('Enter a valid buyout amount and a reason.', { theme: 'emerald', tone: 'warning' });
+      return;
+    }
+    setProcessing(true);
+    try {
+      const { data, error } = await supabase.from('security_contract_cancellations')
+        .update({ buyout_override_amount: value, buyout_override_reason: overrideReason.trim() })
+        .eq('id', selectedCancellation.id)
+        .select('buyout_override_amount,buyout_override_reason').single();
+      if (error) throw error;
+      setSelectedCancellation(current => current?.id === selectedCancellation.id ? { ...current, ...data } : current);
+      await loadCancellations();
+      notify('Buyout override saved.', { theme: 'emerald', tone: 'success' });
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'The buyout override could not be saved.', { theme: 'emerald', tone: 'error' });
+    } finally {
+      setProcessing(false);
+    }
+  }
 
   useEffect(() => {
     loadCancellations();
@@ -211,7 +245,11 @@ export function ContractCancellationQueue() {
                   </div>
                 </div>
                 <button
-                  onClick={() => setSelectedCancellation(cancellation)}
+                  onClick={() => {
+                    setOverrideAmount(buyoutDue(cancellation).toFixed(2));
+                    setOverrideReason(cancellation.buyout_override_reason ?? '');
+                    setSelectedCancellation(cancellation);
+                  }}
                   className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
                 >
                   <Eye className="w-4 h-4" />
@@ -242,8 +280,8 @@ export function ContractCancellationQueue() {
                 <div>
                   <p className="text-xs text-gray-500 mb-1">Buyout Amount</p>
                   <p className="text-sm text-white font-medium">
-                    {cancellation.buyout_amount > 0
-                      ? formatCurrency(cancellation.buyout_amount)
+                    {buyoutDue(cancellation) > 0
+                      ? formatCurrency(buyoutDue(cancellation))
                       : 'None'}
                   </p>
                 </div>
@@ -343,19 +381,36 @@ export function ContractCancellationQueue() {
                   <div className="flex items-start gap-3">
                     <AlertTriangle className="w-6 h-6 text-orange-400 flex-shrink-0 mt-0.5" />
                     <div>
-                      <h4 className="font-semibold text-orange-200 mb-2">Early Termination Fee Required</h4>
+                      <h4 className="font-semibold text-orange-200 mb-2">Early termination buyout</h4>
                       <div className="flex items-center gap-2">
                         <DollarSign className="w-5 h-5 text-orange-400" />
                         <span className="text-2xl font-bold text-orange-200">
-                          {formatCurrency(selectedCancellation.buyout_amount).replace('$', '')}
+                          {formatCurrency(buyoutDue(selectedCancellation)).replace('$', '')}
                         </span>
                       </div>
                       <p className="text-sm text-orange-300 mt-2">
-                        Customer must pay {selectedCancellation.months_remaining} months at {formatCurrency(selectedCancellation.monthly_rate)}/month
+                        Original estimate {formatCurrency(selectedCancellation.buyout_amount)} for {selectedCancellation.months_remaining} months at {formatCurrency(selectedCancellation.monthly_rate)}/month.
+                        {selectedCancellation.buyout_override_amount != null && <span className="block mt-1">Admin override: {selectedCancellation.buyout_override_reason}</span>}
                       </p>
                     </div>
                   </div>
                 </div>
+              )}
+
+              {profile?.role === 'admin' && ['pending', 'approved'].includes(selectedCancellation.status)
+                && selectedCancellation.buyout_amount > 0 && selectedCancellation.requested_end_date < selectedCancellation.contract_end_date && (
+                  <div className="space-y-2">
+                    <label className="block text-sm text-gray-300">Override buyout amount (USD)
+                      <input type="number" min="0" step="0.01" value={overrideAmount} onChange={event => setOverrideAmount(event.target.value)}
+                        className="mt-1 block w-full rounded-lg border border-gray-700 bg-gray-900 p-2 text-white" />
+                    </label>
+                    <label className="block text-sm text-gray-300">Reason for override
+                      <input value={overrideReason} maxLength={500} onChange={event => setOverrideReason(event.target.value)}
+                        className="mt-1 block w-full rounded-lg border border-gray-700 bg-gray-900 p-2 text-white" />
+                    </label>
+                    <button type="button" disabled={processing} onClick={() => void saveBuyoutOverride()}
+                      className="rounded-lg border border-blue-500 px-3 py-2 text-blue-200 disabled:opacity-50">Save buyout override</button>
+                  </div>
               )}
 
               <div>

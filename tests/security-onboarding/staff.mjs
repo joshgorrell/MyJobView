@@ -357,5 +357,27 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  await role('postgres');
  assert.equal((await readCancellation(retained.id)).status,'cancelled');
  assert.equal((await readCancellation(retained.id)).cancelled_by_user_id,id(11));
+ // The approved balance can be reduced or waived by a dealer Admin.
+ await db.exec(`ALTER TABLE security_contract_cancellations
+   ADD COLUMN buyout_amount numeric(10,2), ADD COLUMN monthly_rate numeric(10,2),
+   ADD COLUMN months_remaining integer, ADD COLUMN contract_end_date date, ADD COLUMN is_early_termination boolean;`);
+ await db.query(`update security_contract_cancellations set status='pending',buyout_amount=150,monthly_rate=50,
+   months_remaining=3,contract_end_date=requested_end_date+90,is_early_termination=true where id=$1`,[id(101)]);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209225000_security_cancellation_buyout_override.sql',import.meta.url),'utf8'));
+ const override=(amount,reason)=>db.query('update security_contract_cancellations set buyout_override_amount=$1,buyout_override_reason=$2 where id=$3',[amount,reason,id(101)]);
+ await role('authenticated',id(12));
+ await assert.rejects(override(0,'Waived'),/Only a dealer Admin/);
+ await role('authenticated',id(11));
+ await assert.rejects(override(80,''),/override reason/);
+ await assert.rejects(db.query('update security_contract_cancellations set buyout_amount=0 where id=$1',[id(101)]),/original buyout estimate/);
+ await override(75,' Courtesy adjustment ');
+ await override(0,'Approved waiver');
+ const afterOverride=(await db.query('select buyout_amount,buyout_override_amount,buyout_override_reason,buyout_override_by,buyout_override_at from security_contract_cancellations where id=$1',[id(101)])).rows[0];
+ assert.equal(Number(afterOverride.buyout_amount),150);
+ assert.equal(Number(afterOverride.buyout_override_amount),0);
+ assert.equal(afterOverride.buyout_override_reason,'Approved waiver');
+ assert.equal(afterOverride.buyout_override_by,id(11));
+ assert.ok(afterOverride.buyout_override_at);
+ await assert.rejects(db.query('update security_contract_cancellations set requested_end_date=requested_end_date+1 where id=$1',[id(101)]),/must stay the same/);
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }
