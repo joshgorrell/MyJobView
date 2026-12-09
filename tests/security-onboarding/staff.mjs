@@ -379,5 +379,44 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  assert.equal(afterOverride.buyout_override_by,id(11));
  assert.ok(afterOverride.buyout_override_at);
  await assert.rejects(db.query('update security_contract_cancellations set requested_end_date=requested_end_date+1 where id=$1',[id(101)]),/must stay the same/);
+ // Exercise staff-only form intake and the signed term boundary.
+ await role('postgres');
+ await db.exec(`ALTER TABLE security_contract_cancellations ALTER COLUMN id SET DEFAULT gen_random_uuid();
+   GRANT INSERT ON security_contract_cancellations TO authenticated;
+   UPDATE security_contract_cancellations SET status='cancelled';
+   SET session_replication_role=replica;`);
+ await db.query("update security_contracts set status='active',final_billing_date=null where id=$1",[retained.id]);
+ await db.exec('SET session_replication_role=origin');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209230000_security_cancellation_term_review.sql',import.meta.url),'utf8'));
+ const recordForm=async (date)=>(await db.query('select public.record_security_cancellation_form($1,$2,$3) id',
+   [retained.id,date,'Customer returned completed form'])).rows[0].id;
+ const setRequestStatus=(request,status)=>db.query('update security_contract_cancellations set status=$2 where id=$1',[request,status]);
+ const dates=(await db.query(`select private.security_cancellation_term_end(c)::text term_end,
+   (private.security_cancellation_term_end(c)-1)::text early from security_contracts c where id=$1`,[retained.id])).rows[0];
+ await role('authenticated',id(1));
+ const ownCancellationContact=await db.query('select * from public.security_monitoring_cancellation_contact($1)',[contact]);
+ assert.deepEqual(ownCancellationContact.rows,[{email:'office@example.com'}]);
+ assert.deepEqual((await db.query('select * from public.security_monitoring_cancellation_contact($1)',[otherContact])).rows,[]);
+ await assert.rejects(recordForm(dates.early),/Contract Management permission/);
+ await assert.rejects(db.query(`insert into security_contract_cancellations
+   (contract_id,contact_id,organization_id,requested_end_date,status) values ($1,$2,$3,$4,'approved')`,
+   [retained.id,contact,org,dates.early]),/Contract Management permission/);
+ await role('authenticated',id(11));
+ await assert.rejects(scheduleCancellation(retained.id,dates.early),/recorded cancellation form/);
+ const atTerm=await recordForm(dates.term_end);
+ assert.equal((await db.query('select buyout_review_required from security_contract_cancellations where id=$1',[atTerm])).rows[0].buyout_review_required,false);
+ await setRequestStatus(atTerm,'cancelled');
+ const early=await recordForm(dates.early);
+ await assert.rejects(recordForm(dates.early),/already has an open/);
+ const earlyRequest=(await db.query('select is_early_termination,buyout_review_required,contract_end_date::text from security_contract_cancellations where id=$1',[early])).rows[0];
+ assert.deepEqual(earlyRequest,{is_early_termination:true,buyout_review_required:true,contract_end_date:dates.term_end});
+ await setRequestStatus(early,'approved');
+ await assert.rejects(setRequestStatus(early,'completed'),/confirm or waive/);
+ assert.equal((await readCancellation(retained.id)).final_billing_date,null);
+ await db.query('update security_contract_cancellations set buyout_override_amount=0,buyout_override_reason=$2 where id=$1',[early,'Approved waiver']);
+ await setRequestStatus(early,'completed');
+ assert.equal((await readCancellation(retained.id)).final_billing_date,dates.early);
+ assert.equal((await readCancellation(retained.id)).status,'active');
+ await assert.rejects(setRequestStatus(early,'pending'),/cannot be reopened/);
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }

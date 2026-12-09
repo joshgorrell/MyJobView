@@ -47,6 +47,8 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
   const [cancellationDate, setCancellationDate] = useState('');
   const [cancellationReason, setCancellationReason] = useState('');
   const [immediateCancel, setImmediateCancel] = useState(true);
+  const [savingCancellation, setSavingCancellation] = useState(false);
+  const recordMonitoringForm = (contractData?.agreement_type ?? 'monitoring') === 'monitoring' && contractData?.status === 'active';
   const [billingUpdating, setBillingUpdating] = useState(false);
   const [billingError, setBillingError] = useState('');
 
@@ -191,7 +193,20 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
       return;
     }
 
+    if (savingCancellation) return;
+    setSavingCancellation(true);
     try {
+      if (recordMonitoringForm) {
+        const { error } = await supabase.rpc('record_security_cancellation_form', {
+          p_contract_id: resolvedContractId,
+          p_effective_date: cancellationDate,
+          p_reason: cancellationReason.trim(),
+        });
+        if (error) throw error;
+        notify('Cancellation form recorded. Open Cancellations in Contract Management to review it.', { theme: 'emerald', tone: 'success' });
+        setShowCancelModal(false);
+        return;
+      }
       const isMonitoring = (contractData.agreement_type ?? 'monitoring') === 'monitoring';
       const finalBillingDate = immediateCancel
         ? (isMonitoring ? null : new Date().toISOString().split('T')[0])
@@ -215,11 +230,13 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
       notify(updated.status === 'cancelled' ? 'Contract cancelled' : `Contract scheduled to cancel on ${updated.final_billing_date}`, { theme: 'emerald', tone: 'info' });
       onUpdate?.();
       onClose();
-    } catch (error) {
-      console.error('Error cancelling contract:', error);
-      notify('Failed to cancel contract', { theme: 'emerald', tone: 'error' });
-    } finally {
       setShowCancelModal(false);
+    } catch (error) {
+      console.error('Error saving cancellation:', error);
+      const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : 'Failed to save cancellation';
+      notify(message, { theme: 'emerald', tone: 'error' });
+    } finally {
+      setSavingCancellation(false);
     }
   }
 
@@ -1013,13 +1030,13 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
                 </button>
               )}
               {!contractData.customer_completed_at && ['draft','pending_customer','rejected'].includes(contractData.status) && <button type="button" disabled={sending} onClick={()=>setConfirmSendInvitation(true)} className="w-full bg-blue-700 text-white rounded-lg p-3">Send Invitation</button>}
-              {canManage && (contractData.status === 'approved' || contractData.status === 'active') && (
+              {canManage && !contractData.final_billing_date && (contractData.status === 'approved' || contractData.status === 'active') && (
                 <button
                   onClick={() => setShowCancelModal(true)}
                   className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-orange-600 hover:bg-orange-700 text-white rounded-lg transition-colors font-medium"
                 >
                   <Ban className="w-4 h-4" />
-                  Cancel Contract
+                  {recordMonitoringForm ? 'Record Cancellation Form' : 'Cancel Contract'}
                 </button>
               )}
               <button
@@ -1044,10 +1061,11 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
               <div className="w-12 h-12 bg-orange-100 rounded-full flex items-center justify-center">
                 <Ban className="w-6 h-6 text-orange-600" />
               </div>
-              <h3 className="text-xl font-bold text-gray-900">Cancel Contract</h3>
+              <h3 className="text-xl font-bold text-gray-900">{recordMonitoringForm ? 'Record Cancellation Form' : 'Cancel Contract'}</h3>
             </div>
 
-            <div className="mb-4">
+            {recordMonitoringForm && <p className="mb-4 text-sm text-gray-700">Record the completed form received from the customer. Review and complete it in the cancellation queue.</p>}
+            {!recordMonitoringForm && <div className="mb-4">
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Cancellation Type
               </label>
@@ -1078,18 +1096,18 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
                   </div>
                 </label>
               </div>
-            </div>
+            </div>}
 
-            {!immediateCancel && (
+            {(recordMonitoringForm || !immediateCancel) && (
               <div className="mb-4">
                 <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Cancellation Date
+                  {recordMonitoringForm ? 'First Day Without Monitoring' : 'Cancellation Date'}
                 </label>
                 <input
                   type="date"
                   value={cancellationDate}
                   onChange={(e) => setCancellationDate(e.target.value)}
-                  min={new Date().toISOString().split('T')[0]}
+                  min={new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date())}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500"
                 />
               </div>
@@ -1123,10 +1141,10 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
               </button>
               <button
                 onClick={handleCancel}
-                disabled={!cancellationReason.trim() || (!immediateCancel && !cancellationDate)}
+                disabled={savingCancellation || !cancellationReason.trim() || ((recordMonitoringForm || !immediateCancel) && !cancellationDate)}
                 className="flex-1 px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Cancel Contract
+                {recordMonitoringForm ? 'Record Form' : 'Cancel Contract'}
               </button>
             </div>
           </div>
