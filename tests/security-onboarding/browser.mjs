@@ -396,16 +396,16 @@ await reviewPage.goto('http://127.0.0.1:5173/tests/security-onboarding/browser.h
 await reviewPage.getByRole('heading',{name:'Review completed contract'}).waitFor();
 assert.equal(await reviewPage.locator('input,textarea,select').count(),0,'All review fields are locked by default');
 assert.equal(await reviewPage.getByRole('button',{name:/Edit Monthly price/}).count(),0);
-await reviewPage.getByRole('button',{name:'Edit Alarm.com account number',exact:true}).click();
-await reviewPage.getByRole('textbox',{name:'Alarm.com account number',exact:true}).fill('Accidental edit');
+assert.equal(await reviewPage.getByRole('button',{name:'Edit Alarm.com account number',exact:true}).count(),0,'Station numbers are entered in Step 3');
+await reviewPage.getByRole('button',{name:'Edit Invitation email override',exact:true}).click();
+await reviewPage.getByRole('textbox',{name:'Invitation email override',exact:true}).fill('cancel@example.com');
 await reviewPage.getByRole('button',{name:'Cancel',exact:true}).click();
 assert.equal(correctionCount,0,'Cancel does not persist changes');
-await reviewPage.getByText('Original account',{exact:true}).waitFor();
-await reviewPage.getByRole('button',{name:'Edit Alarm.com account number',exact:true}).click();
-await reviewPage.getByRole('textbox',{name:'Alarm.com account number',exact:true}).fill('1234567');
-await reviewPage.getByRole('textbox',{name:'Reason for correction'}).fill('Manager entered account number');
+await reviewPage.getByRole('button',{name:'Edit Invitation email override',exact:true}).click();
+await reviewPage.getByRole('textbox',{name:'Invitation email override',exact:true}).fill('billing@example.com');
+await reviewPage.getByRole('textbox',{name:'Reason for correction'}).fill('Customer requested a new contact email');
 await reviewPage.getByRole('button',{name:'Save correction',exact:true}).click();
-await reviewPage.getByText('1234567',{exact:true}).waitFor();
+await reviewPage.getByText('billing@example.com',{exact:true}).waitFor();
 assert.equal(correctionCount,1);assert.equal(await reviewPage.locator('input,textarea,select').count(),0,'Fields relock after saving');
 await reviewPage.getByRole('button',{name:'Edit Phone',exact:true}).click();
 assert.deepEqual(await reviewPage.getByRole('textbox',{name:'Phone',exact:true}).evaluate(el=>{const s=getComputedStyle(el);return [s.backgroundColor,s.color];}),['rgb(255, 255, 255)','rgb(0, 0, 0)']);
@@ -424,6 +424,25 @@ await activation.getByRole('button',{name:'Edit activation dates'}).click();awai
 assert.deepEqual(await firstInput.evaluate(el=>{const s=getComputedStyle(el);return [s.backgroundColor,s.color];}),['rgb(255, 255, 255)','rgb(0, 0, 0)']);
 await activation.getByRole('button',{name:'Save activation dates'}).click();assert.equal(await firstInput.isDisabled(),true);assert.equal(await activation.getByRole('button',{name:'Complete and Activate'}).isDisabled(),false);
 assert.ok(await activation.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Activation dates fit mobile');
+await activation.route('**/rest/v1/rpc/security_monitoring_provider_options',route=>route.fulfill({json:[{id:'cms',name:'CMS'},{id:'alarm',name:'Alarm.com'}]}));
+await activation.route('**/rest/v1/security_monitoring_accounts?*',route=>route.fulfill({json:[]}));
+await activation.goto('http://127.0.0.1:5173/tests/security-onboarding/browser.html?activation&step-three');
+await activation.getByRole('button',{name:'Record system activation'}).click();
+await activation.getByLabel('Monitoring starts',{exact:true}).fill('2026-11-10');
+await activation.getByRole('combobox',{name:'Provider',exact:true}).first().waitFor();
+assert.equal(await activation.getByRole('combobox',{name:'Provider',exact:true}).count(),1);
+await activation.getByRole('combobox',{name:'Provider',exact:true}).selectOption('cms');
+await activation.getByRole('textbox',{name:'Account Number',exact:true}).fill('00123');
+await activation.getByText('Services on This Account',{exact:true}).click();
+await activation.getByRole('checkbox',{name:'Monitoring / Dial-Up',exact:true}).check();
+await activation.getByRole('button',{name:'Add Account',exact:true}).click();
+await activation.getByRole('combobox',{name:'Provider',exact:true}).nth(1).selectOption('alarm');
+await activation.getByRole('textbox',{name:'Account Number',exact:true}).nth(1).fill('00987');
+await activation.getByRole('button',{name:'Mark Activated and Draft Invoice',exact:true}).click();
+assert.deepEqual(JSON.parse(await activation.title()),[
+ {provider_id:'cms',account_number:'00123',services:['dial_up']},
+ {provider_id:'alarm',account_number:'00987',services:[]},
+]);
 await activation.close();
 await context.addInitScript(()=>{window.__summary={monthly_price:35,amount_due:0,pending_payment_amount:0,start_date:'2026-11-10',first_payment_date:'2026-11-25',first_payment_made_at:null,initial_term_end:'2027-11-10',term_months:12,months_remaining:12,initial_term_complete:false,renewal_term_months:1,next_debit_at:null,billing_frequency:'monthly',billing_mode:'autopay',mail_invoice_fee:0,autopay_paused:false,autopay_revoked_at:null,latest_billing_status:null,invoices:[]};});
 const summaryPage=await context.newPage();await summaryPage.goto('http://127.0.0.1:5173/tests/security-onboarding/browser.html?summary');

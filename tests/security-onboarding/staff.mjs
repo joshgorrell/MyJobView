@@ -524,5 +524,83 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  assert.equal(await invoiceCategory(serviceDraft),'Service');
  const projectDraft=(await createDesignated({...manualHeader,project_id:id(939)},null)).rows[0].id;
  assert.equal(await invoiceCategory(projectDraft),'Project');
+ // Link an issued activation invoice and start recurring service after its covered month.
+ await role('postgres');
+ await db.exec('SET session_replication_role=replica');
+ await db.query(`update security_contracts set status='approved',final_billing_date=null,monitoring_start_date=null,
+   first_payment_date=null,security_billing_anchor=null,security_billing_period=0,
+   monitoring_setup_confirmed_at=null,monitoring_setup_confirmed_by=null where id=$1`,[retained.id]);
+ await db.exec('SET session_replication_role=origin');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209234000_security_activation_invoice_link.sql',import.meta.url),'utf8'));
+ const linkDates=(await db.query(`select ((now() at time zone 'America/Chicago')::date)::text today,
+   (date_trunc('month', now() at time zone 'America/Chicago')+interval '1 month')::date::text next_month`)).rows[0];
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209234500_monitoring_account_providers.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209235000_draft_monitoring_first_invoice.sql',import.meta.url),'utf8'));
+ const draftFirst=async (date=null,numbers=null,accounts=null)=>(await db.query('select public.security_first_invoice($1,$2,$3,$4) result',
+   [retained.id,date,numbers ? JSON.stringify(numbers) : null,accounts ? JSON.stringify(accounts) : null])).rows[0].result;
+ await role('authenticated',id(1));
+ await assert.rejects(draftFirst(linkDates.today),/Contract Management access/);
+ await role('authenticated',id(11));
+ assert.equal(await draftFirst(),null);
+ const accountNumbers={primary:' 00123 ',services:{alarm_com:' 00987 ',telguard:''}};
+ const autoFirst=await draftFirst(linkDates.today,accountNumbers);
+ assert.deepEqual((await db.query('select account_number,service_account_numbers from security_contracts where id=$1',[retained.id])).rows[0],
+   {account_number:'00123',service_account_numbers:{alarm_com:'00987'}});
+ await assert.rejects(draftFirst(linkDates.today,{primary:'',services:{unlisted:'123'}}),/valid monitoring account numbers/);
+ assert.equal(autoFirst.status,'draft');
+ assert.deepEqual(await draftFirst(linkDates.today),autoFirst);
+ const providers=(await db.query('select * from public.security_monitoring_provider_options($1)',[org])).rows;
+ assert.equal(providers.length,8);
+ const cms=providers.find(provider=>provider.name==='CMS');
+ const alarm=providers.find(provider=>provider.name==='Alarm.com');
+ const monitoringAccounts=[{provider_id:cms.id,account_number:'00123',services:['dial_up']},
+   {provider_id:alarm.id,account_number:'00987',services:['alarm_com','video_monitoring']}];
+ assert.deepEqual(await draftFirst(linkDates.today,null,monitoringAccounts),autoFirst);
+ assert.deepEqual((await db.query('select provider_id,account_number,services from security_monitoring_accounts where contract_id=$1 order by position',[retained.id])).rows,monitoringAccounts);
+ await assert.rejects(draftFirst(linkDates.today,null,[{...monitoringAccounts[0],provider_id:id(999)}]),/dealer monitoring provider/);
+ await db.query('select * from public.security_monitoring_provider_options($1,$2,$3)',[org,cms.id,'CMS Central']);
+ assert.equal((await db.query('select name from security_monitoring_providers where id=$1',[cms.id])).rows[0].name,'CMS Central');
+ await role('authenticated',id(1));
+ await assert.rejects(db.query('select * from public.security_monitoring_provider_options($1)',[org]),/Security Onboarding access/);
+
+ await role('postgres');
+ const draftCoverage=(await db.query(`select i.status,i.total,i.manual_tax_verification_required,
+   l.description,l.amount,round(((c.onboarding_agreement_snapshot->>'monthly_price')::numeric -
+   coalesce((c.onboarding_agreement_snapshot->>'mail_invoice_fee')::numeric,0))
+   * ($2::date-$3::date)/($2::date-date_trunc('month',$3::date)::date),2) expected
+   from invoices i join invoice_line_items l on l.invoice_id=i.id
+   join security_contracts c on c.id=$4 where i.id=$1 order by l.sort_order limit 1`,
+   [autoFirst.invoice_id,linkDates.next_month,linkDates.today,retained.id])).rows[0];
+ assert.equal(draftCoverage.amount,draftCoverage.expected);
+ assert.ok(draftCoverage.description.includes(linkDates.today));
+ assert.equal(draftCoverage.manual_tax_verification_required,true);
+ assert.equal(draftCoverage.status,'draft');
+ await db.query('delete from invoices where id=$1',[autoFirst.invoice_id]);
+ await db.query(`insert into invoices(id,organization_id,company_id,contact_id,invoice_type,tax_project_type,status,invoice_date,total,created_by)
+   values ($1,$2,$2,$3,'standard','security_monitoring','draft',$4,42,$5)`,[id(930),org,contact,linkDates.today,id(11)]);
+ const activationWithInvoice={...revisedActivation,monitoring_start_date:linkDates.today,first_payment_date:linkDates.today,
+   activation_invoice_id:id(930),monitoring_setup_confirmed:true};
+ await role('authenticated',id(11));
+ await assert.rejects(db.query('update security_contracts set activation_invoice_id=$1 where id=$2',[id(930),retained.id]),/during authorized account activation/);
+ await assert.rejects(staff('activate',retained.id,activationWithInvoice),/issued monitoring invoice/);
+ await role('postgres');
+ await db.query("update invoices set status='submitted',contact_id=$2 where id=$1",[id(930),otherContact]);
+ await role('authenticated',id(11));
+ await assert.rejects(staff('activate',retained.id,activationWithInvoice),/issued monitoring invoice/);
+ await role('postgres');
+ await db.query('update invoices set contact_id=$2 where id=$1',[id(930),contact]);
+ await role('authenticated',id(11));
+ await staff('activate',retained.id,activationWithInvoice);
+ const linkedSchedule=(await db.query(`select activation_invoice_id,monitoring_start_date::text,first_payment_date::text,
+   security_billing_anchor::text,security_billing_period from security_contracts where id=$1`,[retained.id])).rows[0];
+ assert.deepEqual(linkedSchedule,{activation_invoice_id:id(930),monitoring_start_date:linkDates.today,
+   first_payment_date:linkDates.next_month,security_billing_anchor:linkDates.next_month,security_billing_period:0});
+ await assert.rejects(db.query('update security_contracts set activation_invoice_id=null where id=$1',[retained.id]),/during authorized account activation/);
+ await role('service_role');
+ await generate();
+ await role('postgres');
+ const overlappingCycles=(await db.query('select count(*) from security_billing_cycles where contract_id=$1 and period_start<$2',
+   [retained.id,linkDates.next_month])).rows[0].count;
+ assert.equal(overlappingCycles,0,'Scheduler never duplicates the period on the issued activation invoice');
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }

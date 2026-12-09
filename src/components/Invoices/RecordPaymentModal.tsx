@@ -305,7 +305,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
             </div>
             <div className="min-w-0">
               <h2 className="text-lg font-bold text-gray-900 leading-tight">Record Payment</h2>
-              <p className="text-xs text-gray-500">{invoice.invoice_number ? `Invoice #${invoice.invoice_number}` : 'Invoice number pending'}</p>
+              <p className="text-xs text-gray-500">{invoice.invoice_number ? `Invoice #${invoice.invoice_number}` : 'Invoice pending number'}</p>
             </div>
           </div>
           <button

@@ -49,7 +49,7 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
   const [activeTab, setActiveTab] = useState<'contracts' | 'stats' | 'cancellations'>('contracts');
   const statusColumns: StatusColumn[] = [
     { key: 'pending_approval', label: 'Awaiting Approval', icon: CheckCircle, color: 'text-green-600', bgColor: 'bg-green-50', borderColor: 'border-green-200' },
-    { key: 'approved', label: 'Approved — Awaiting Activation', icon: Shield, color: 'text-purple-600', bgColor: 'bg-purple-50', borderColor: 'border-purple-200' },
+    { key: 'approved', label: 'Approved — Billing Setup', icon: Shield, color: 'text-purple-600', bgColor: 'bg-purple-50', borderColor: 'border-purple-200' },
     { key: 'active', label: 'Active', icon: FileText, color: 'text-blue-600', bgColor: 'bg-blue-50', borderColor: 'border-blue-200' },
     { key: 'cancelled', label: 'Cancelled', icon: XCircle, color: 'text-red-600', bgColor: 'bg-red-50', borderColor: 'border-red-200' }
   ];
