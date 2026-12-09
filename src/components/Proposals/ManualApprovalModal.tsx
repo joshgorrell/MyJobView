@@ -8,6 +8,7 @@ import { useAuth } from '../../contexts/AuthContext';
 interface ManualApprovalModalProps {
   proposalId: string;
   proposalNumber: string;
+  expectedStatus?: string;
   contactEmail: string;
   depositAmount: number;
   onClose: () => void;
@@ -17,6 +18,7 @@ interface ManualApprovalModalProps {
 export function ManualApprovalModal({
   proposalId,
   proposalNumber,
+  expectedStatus,
   contactEmail,
   depositAmount,
   onClose,
@@ -243,13 +245,14 @@ export function ManualApprovalModal({
       if (notes.trim()) updateData.approval_notes = notes.trim();
 
       // Use .select() to get the trigger-written sales_order_id back immediately
-      const { data: updatedProposal, error: updateError } = await supabase
-        .from('proposals')
-        .update(updateData)
-        .eq('id', proposalId)
+      const proposalUpdate = supabase.from('proposals').update(updateData).eq('id', proposalId);
+      const { data: updatedProposal, error: updateError } = await (expectedStatus
+        ? proposalUpdate.eq('status', expectedStatus)
+        : proposalUpdate)
         .select('sales_order_id, billing_action_taken')
         .maybeSingle();
       if (updateError) throw updateError;
+      if (!updatedProposal) throw new Error('This proposal could not be approved. Reopen it and check its current status.');
 
       let salesOrderId: string | null = updatedProposal?.sales_order_id ?? null;
 
