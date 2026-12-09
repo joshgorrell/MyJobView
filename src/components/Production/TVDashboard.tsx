@@ -74,7 +74,7 @@ async function loadProductionSnapshot(orgId: string) {
     });
   }
 
-  const orderedToday: WorkOrder[] = (current.data || []).map(order => ({ ...order, customer_name: order.contact?.company_name || order.contact?.full_name || null, job_clock_in: (jobs.data || []).filter(j => j.work_order_id === order.id && j.technician_id === order.assigned_to).sort((a,b) => b.clock_in.localeCompare(a.clock_in))[0]?.clock_in ?? null }));
+  const orderedToday: WorkOrder[] = (current.data || []).map(order => ({ ...order, customer_name: (Array.isArray(order.contact) ? order.contact[0] : order.contact)?.company_name || (Array.isArray(order.contact) ? order.contact[0] : order.contact)?.full_name || null, job_clock_in: (jobs.data || []).filter(j => j.work_order_id === order.id && j.technician_id === order.assigned_to).sort((a,b) => b.clock_in.localeCompare(a.clock_in))[0]?.clock_in ?? null }));
   orderedToday.sort((a, b) => Number(isBlocked(b)) - Number(isBlocked(a)) || Number(isDone(a)) - Number(isDone(b)));
 
   if (drafts.error) console.warn('Production TV Test & Tune drafts unavailable:', drafts.error.message);
