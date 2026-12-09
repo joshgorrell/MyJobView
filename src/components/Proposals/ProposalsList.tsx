@@ -2,7 +2,7 @@ import { isProposalExpired, proposalValidityDate } from '../../../supabase/funct
 import { LossFeedbackModal } from './LossFeedbackModal';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { proposalStatusLabel } from '../../lib/proposalPresentation';
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useId } from 'react';
 import { createWorkspacePortal } from '../ui/workspacePortal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -60,7 +60,9 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
-  const [showFilterPanel, setShowFilterPanel] = useState(false);
+  const [filterTrigger, setFilterTrigger] = useState<HTMLButtonElement | null>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
+  const filterPanelId = useId();
   const [pendingDepositSalesOrders, setPendingDepositSalesOrders] = useState<Record<string, string>>({});
   const [showDeclineModal, setShowDeclineModal] = useState(false);
   const [lossFeedbackId,setLossFeedbackId]=useState<string|null>(null);
@@ -130,20 +132,21 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      const target = event.target as HTMLElement;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
       if (!menuRef.current?.contains(target) && !target.closest('.proposal-actions-trigger')) {
         setOpenMenu(null);
       }
-      if (!target.closest('.filter-panel') && !target.closest('.filter-button')) {
-        setShowFilterPanel(false);
+      if (!filterPanelRef.current?.contains(target) && !target.closest('.filter-button')) {
+        setFilterTrigger(null);
       }
     }
 
-    if (openMenu || showFilterPanel) {
+    if (openMenu || filterTrigger) {
       document.addEventListener('click', handleClickOutside);
       return () => document.removeEventListener('click', handleClickOutside);
     }
-  }, [openMenu, showFilterPanel]);
+  }, [openMenu, filterTrigger]);
 
   async function loadPreferences() {
     try {
@@ -685,67 +688,73 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
   const menuProposal = loading ? undefined : listProposals.find(proposal => proposal.id === openMenu?.proposalId);
 
   useLayoutEffect(() => {
-    const menu = menuRef.current;
-    if (!openMenu || !menu) return;
+    const menu = filterTrigger ? filterPanelRef.current : menuRef.current;
+    const trigger = filterTrigger ?? openMenu?.trigger;
+    if (!menu || !trigger) return;
 
-    const { trigger } = openMenu;
-    const anchor = trigger.getBoundingClientRect();
-    const viewport = window.visualViewport;
-    const viewportTop = viewport?.offsetTop ?? 0;
-    const viewportBottom = viewportTop + (viewport?.height ?? document.documentElement.clientHeight);
-    const viewportLeft = viewport?.offsetLeft ?? 0;
-    const viewportRight = viewportLeft + (viewport?.width ?? document.documentElement.clientWidth);
-    const inset = 8;
-    const gap = 4;
-    const below = viewportBottom - inset - anchor.bottom - gap;
-    const above = anchor.top - gap - viewportTop - inset;
-    const right = Math.min(viewportRight - inset, Math.max(anchor.right, viewportLeft + inset + menu.offsetWidth));
-    const opensAbove = menu.offsetHeight > below && above > below;
-
-    menu.style.right = `${window.innerWidth - right}px`;
-    menu.style.maxHeight = `${Math.max(0, opensAbove ? above : below)}px`;
-    if (opensAbove) {
-      menu.style.bottom = `${window.innerHeight - anchor.top + gap}px`;
-    } else {
-      menu.style.top = `${anchor.bottom + gap}px`;
+    function closeOverlay() {
+      if (filterTrigger) setFilterTrigger(null);
+      else setOpenMenu(null);
     }
 
-    menu.querySelector('button')?.focus({ preventScroll: true });
+    const anchor = trigger.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const { clientHeight, clientWidth } = document.documentElement;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const viewportBottom = viewportTop + (viewport?.height ?? clientHeight);
+    const viewportLeft = viewport?.offsetLeft ?? 0;
+    const viewportRight = viewportLeft + (viewport?.width ?? clientWidth);
+    const inset = 8;
+    const gap = 4;
+    menu.style.maxWidth = `${Math.max(0, viewportRight - viewportLeft - 2 * inset)}px`;
+    menu.style.maxHeight = '';
+    const below = viewportBottom - inset - anchor.bottom - gap;
+    const above = anchor.top - gap - viewportTop - inset;
+    const left = Math.min(viewportRight - inset, Math.max(anchor.right, viewportLeft + inset + menu.offsetWidth)) - menu.offsetWidth;
+    const opensAbove = menu.offsetHeight > below && above > below;
+
+    menu.style.left = `${left}px`;
+    menu.style.maxHeight = `${Math.max(0, opensAbove ? above : below)}px`;
+    menu.style.bottom = opensAbove ? `${clientHeight - anchor.top + gap}px` : '';
+    menu.style.top = opensAbove ? '' : `${anchor.bottom + gap}px`;
+
+    menu.querySelector<HTMLElement>(filterTrigger ? 'select' : 'button')?.focus({ preventScroll: true });
 
     function closeOnScroll(event: Event) {
       if (event.target instanceof Node && menu?.contains(event.target)) return;
-      setOpenMenu(null);
+      closeOverlay();
     }
 
-    function closeOnResize() {
-      setOpenMenu(null);
-    }
-
-    function closeOnEscape(event: KeyboardEvent) {
+    const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      setOpenMenu(null);
+      closeOverlay();
       trigger.focus({ preventScroll: true });
-    }
+    };
 
     window.addEventListener('scroll', closeOnScroll, true);
-    window.addEventListener('resize', closeOnResize);
-    viewport?.addEventListener('scroll', closeOnResize);
-    viewport?.addEventListener('resize', closeOnResize);
+    window.addEventListener('resize', closeOverlay);
+    viewport?.addEventListener('scroll', closeOverlay);
+    viewport?.addEventListener('resize', closeOverlay);
     document.addEventListener('keydown', closeOnEscape);
     return () => {
       window.removeEventListener('scroll', closeOnScroll, true);
-      window.removeEventListener('resize', closeOnResize);
-      viewport?.removeEventListener('scroll', closeOnResize);
-      viewport?.removeEventListener('resize', closeOnResize);
+      window.removeEventListener('resize', closeOverlay);
+      viewport?.removeEventListener('scroll', closeOverlay);
+      viewport?.removeEventListener('resize', closeOverlay);
       document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [openMenu, menuProposal?.id]);
+  }, [openMenu, menuProposal?.id, filterTrigger]);
 
   useEffect(() => {
     setExpandedProposalId(null);
     setOpenMenu(null);
   }, [currentPage, debouncedSearch, filterStatus, showExpired, selectedRepId]);
+
+  function closeFilters() {
+    setFilterTrigger(null);
+    filterTrigger?.focus({ preventScroll: true });
+  }
 
   // Pagination calculations
   const totalPages = Math.ceil(totalCount / itemsPerPage);
@@ -877,9 +886,11 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
               </div>
               <div className="relative">
                 <button
-                  onClick={() => setShowFilterPanel(!showFilterPanel)}
+                  type="button"
+                  onClick={(event) => setFilterTrigger(filterTrigger ? null : event.currentTarget)}
+                  aria-controls={filterTrigger ? filterPanelId : undefined}
                   aria-label="Filter proposals"
-                  aria-expanded={showFilterPanel}
+                  aria-expanded={!!filterTrigger}
                   className="filter-button px-3 py-2.5 bg-canvas border border-subtle hover:bg-surface active:bg-elevated text-primary rounded-lg text-sm font-medium transition-colors flex items-center gap-2 min-h-[44px]"
                 >
                   <Filter size={16} />
@@ -889,174 +900,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                     </span>
                   )}
                 </button>
-
-                {/* Filter Panel Dropdown - shared for mobile and desktop */}
-                {showFilterPanel && (
-                  <div className="filter-panel absolute right-0 top-full mt-2 w-[calc(100vw-2rem)] max-w-[320px] sm:w-80 max-h-[calc(100dvh-8rem)] flex flex-col bg-surface border border-subtle rounded-lg shadow-xl z-50">
-                    {/* Header */}
-                    <div className="flex items-center justify-between p-4 border-b border-subtle">
-                      <h3 className="text-sm font-semibold text-primary">Filter Proposals</h3>
-                      <button
-                        onClick={() => setShowFilterPanel(false)}
-                        className="text-muted hover:text-primary transition-colors"
-                      >
-                        <X size={18} />
-                      </button>
-                    </div>
-
-                    {/* Filter Content */}
-                    <div className="p-4 space-y-4 flex-1 min-h-0 overflow-y-auto">
-                      {/* Status Filter */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Status</label>
-                        <select
-                          value={filterStatus}
-                          onChange={(e) => setFilterStatus(e.target.value)}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="all">All Status</option>
-                          <option value="designing">Designing</option>
-                          <option value="ready_to_submit">Ready to Send</option>
-                          <option value="sent">Sent to Customer</option>
-                          <option value="viewed">Viewed by Customer</option>
-                          <option value="approved">Approved</option>
-                          <option value="declined">Declined</option>
-                          <option value="cancelled">Cancelled</option>
-                          <option value="archived">Archived</option>
-                        </select>
-                      </div>
-
-                      {/* Expiration Filter */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Expiration</label>
-                        <select
-                          value={showExpired}
-                          onChange={(e) => setShowExpired(e.target.value as 'all' | 'active' | 'expired')}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="all">All</option>
-                          <option value="active">Active Only</option>
-                          <option value="expired">Expired Only</option>
-                        </select>
-                      </div>
-
-                      {/* Sort */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Sort By</label>
-                        <select
-                          value={`${sortField}-${sortDirection}`}
-                          onChange={(e) => {
-                            const [field, direction] = e.target.value.split('-');
-                            setSortField(field as SortField);
-                            setSortDirection(direction as SortDirection);
-                          }}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="created_at-desc">Newest First</option>
-                          <option value="created_at-asc">Oldest First</option>
-                          <option value="total-desc">Highest Value</option>
-                          <option value="total-asc">Lowest Value</option>
-                          <option value="status-asc">Status A-Z</option>
-                          <option value="status-desc">Status Z-A</option>
-                          <option value="proposal_number-asc">Number A-Z</option>
-                          <option value="proposal_number-desc">Number Z-A</option>
-                        </select>
-                      </div>
-
-                      {/* Visibility Options */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Visibility</label>
-                        <div className="space-y-2">
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideDeclined}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideDeclined(newValue);
-                                savePreference('proposals_hide_declined', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Declined Proposals</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideArchived}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideArchived(newValue);
-                                savePreference('proposals_hide_archived', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Archived Proposals</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideApproved}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideApproved(newValue);
-                                savePreference('proposals_hide_approved', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Approved Proposals</span>
-                          </label>
-                        </div>
-                      </div>
-
-                      {/* Sales Rep Filter — admin / manager / sales_manager only */}
-                      {isAdminOrManager && salesReps.length > 0 && (
-                        <div>
-                          <label className="block text-xs font-medium text-muted mb-2">Sales Rep</label>
-                          <select
-                            value={selectedRepId ?? ''}
-                            onChange={(e) => setSelectedRepId(e.target.value || null)}
-                            className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm mb-3"
-                          >
-                            <option value="">All Reps</option>
-                            {salesReps.map(rep => (
-                              <option key={rep.id} value={rep.id}>
-                                {rep.full_name || rep.first_name || 'Unknown'}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Footer */}
-                    <div className="p-4 border-t border-subtle flex items-center justify-between">
-                      <button
-                        onClick={() => {
-                          setFilterStatus('all');
-                          setShowExpired('all');
-                          setSortField('created_at');
-                          setSortDirection('desc');
-                          setHideDeclined(false);
-                          setHideArchived(false);
-                          setHideApproved(true);
-                          savePreference('proposals_hide_declined', false);
-                          savePreference('proposals_hide_archived', false);
-                          savePreference('proposals_hide_approved', true);
-                        }}
-                        className="px-3 py-1.5 text-sm text-muted hover:text-primary transition-colors"
-                      >
-                        Clear All
-                      </button>
-                      <button
-                        onClick={() => setShowFilterPanel(false)}
-                        className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
-                      >
-                        Done
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           </div>
@@ -1078,7 +921,10 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
               </div>
               <div className="relative">
                 <button
-                  onClick={() => setShowFilterPanel(!showFilterPanel)}
+                  type="button"
+                  onClick={(event) => setFilterTrigger(filterTrigger ? null : event.currentTarget)}
+                  aria-controls={filterTrigger ? filterPanelId : undefined}
+                  aria-expanded={!!filterTrigger}
                   className="filter-button px-3 py-2 bg-canvas border border-subtle hover:bg-surface text-primary rounded-lg text-sm font-medium transition-colors flex items-center gap-2 whitespace-nowrap"
                 >
                   <Filter size={16} />
@@ -1089,174 +935,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                     </span>
                   )}
                 </button>
-
-                {/* Filter Panel Dropdown - shared */}
-                {showFilterPanel && (
-                  <div className="filter-panel absolute right-0 top-full mt-2 w-[calc(100vw-2rem)] max-w-[320px] sm:w-80 max-h-[calc(100dvh-8rem)] flex flex-col bg-surface border border-subtle rounded-lg shadow-xl z-50">
-                    {/* Header */}
-                    <div className="flex items-center justify-between p-4 border-b border-subtle">
-                      <h3 className="text-sm font-semibold text-primary">Filter Proposals</h3>
-                      <button
-                        onClick={() => setShowFilterPanel(false)}
-                        className="text-muted hover:text-primary transition-colors"
-                      >
-                        <X size={18} />
-                      </button>
-                    </div>
-
-                    {/* Filter Content */}
-                    <div className="p-4 space-y-4 flex-1 min-h-0 overflow-y-auto">
-                      {/* Status Filter */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Status</label>
-                        <select
-                          value={filterStatus}
-                          onChange={(e) => setFilterStatus(e.target.value)}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="all">All Status</option>
-                          <option value="designing">Designing</option>
-                          <option value="ready_to_submit">Ready to Send</option>
-                          <option value="sent">Sent to Customer</option>
-                          <option value="viewed">Viewed by Customer</option>
-                          <option value="approved">Approved</option>
-                          <option value="declined">Declined</option>
-                          <option value="cancelled">Cancelled</option>
-                          <option value="archived">Archived</option>
-                        </select>
-                      </div>
-
-                      {/* Expiration Filter */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Expiration</label>
-                        <select
-                          value={showExpired}
-                          onChange={(e) => setShowExpired(e.target.value as 'all' | 'active' | 'expired')}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="all">All</option>
-                          <option value="active">Active Only</option>
-                          <option value="expired">Expired Only</option>
-                        </select>
-                      </div>
-
-                      {/* Sort */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Sort By</label>
-                        <select
-                          value={`${sortField}-${sortDirection}`}
-                          onChange={(e) => {
-                            const [field, direction] = e.target.value.split('-');
-                            setSortField(field as SortField);
-                            setSortDirection(direction as SortDirection);
-                          }}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="created_at-desc">Newest First</option>
-                          <option value="created_at-asc">Oldest First</option>
-                          <option value="total-desc">Highest Value</option>
-                          <option value="total-asc">Lowest Value</option>
-                          <option value="status-asc">Status A-Z</option>
-                          <option value="status-desc">Status Z-A</option>
-                          <option value="proposal_number-asc">Number A-Z</option>
-                          <option value="proposal_number-desc">Number Z-A</option>
-                        </select>
-                      </div>
-
-                      {/* Visibility Options */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Visibility</label>
-                        <div className="space-y-2">
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideDeclined}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideDeclined(newValue);
-                                savePreference('proposals_hide_declined', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Declined Proposals</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideArchived}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideArchived(newValue);
-                                savePreference('proposals_hide_archived', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Archived Proposals</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideApproved}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideApproved(newValue);
-                                savePreference('proposals_hide_approved', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Approved Proposals</span>
-                          </label>
-                        </div>
-                      </div>
-
-                      {/* Sales Rep Filter — admin / manager / sales_manager only */}
-                      {isAdminOrManager && salesReps.length > 0 && (
-                        <div>
-                          <label className="block text-xs font-medium text-muted mb-2">Sales Rep</label>
-                          <select
-                            value={selectedRepId ?? ''}
-                            onChange={(e) => setSelectedRepId(e.target.value || null)}
-                            className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm mb-3"
-                          >
-                            <option value="">All Reps</option>
-                            {salesReps.map(rep => (
-                              <option key={rep.id} value={rep.id}>
-                                {rep.full_name || rep.first_name || 'Unknown'}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Footer */}
-                    <div className="p-4 border-t border-subtle flex items-center justify-between">
-                      <button
-                        onClick={() => {
-                          setFilterStatus('all');
-                          setShowExpired('all');
-                          setSortField('created_at');
-                          setSortDirection('desc');
-                          setHideDeclined(false);
-                          setHideArchived(false);
-                          setHideApproved(true);
-                          savePreference('proposals_hide_declined', false);
-                          savePreference('proposals_hide_archived', false);
-                          savePreference('proposals_hide_approved', true);
-                        }}
-                        className="px-3 py-1.5 text-sm text-muted hover:text-primary transition-colors"
-                      >
-                        Clear All
-                      </button>
-                      <button
-                        onClick={() => setShowFilterPanel(false)}
-                        className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
-                      >
-                        Done
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -1676,6 +1354,185 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
           </div>
         )}
       </div>
+
+      {filterTrigger && createWorkspacePortal(
+        <div
+          ref={filterPanelRef}
+          id={filterPanelId}
+          role="group"
+          aria-labelledby={`${filterPanelId}-title`}
+          className="fixed z-[200] w-80 overflow-y-auto overscroll-contain rounded-lg border border-subtle bg-surface shadow-xl"
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between p-4 border-b border-subtle">
+            <h3 id={`${filterPanelId}-title`} className="text-sm font-semibold text-primary">Filter Proposals</h3>
+            <button
+              onClick={closeFilters}
+              aria-label="Close filters"
+              className="text-muted hover:text-primary transition-colors"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          {/* Filter Content */}
+          <div className="p-4 space-y-4">
+            {/* Status Filter */}
+            <div>
+              <label htmlFor={`${filterPanelId}-status`} className="block text-xs font-medium text-muted mb-2">Status</label>
+              <select
+                id={`${filterPanelId}-status`}
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+                className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              >
+                <option value="all">All Status</option>
+                <option value="designing">Designing</option>
+                <option value="ready_to_submit">Ready to Send</option>
+                <option value="sent">Sent to Customer</option>
+                <option value="viewed">Viewed by Customer</option>
+                <option value="approved">Approved</option>
+                <option value="declined">Declined</option>
+                <option value="cancelled">Cancelled</option>
+                <option value="archived">Archived</option>
+              </select>
+            </div>
+
+            {/* Expiration Filter */}
+            <div>
+              <label htmlFor={`${filterPanelId}-expiration`} className="block text-xs font-medium text-muted mb-2">Expiration</label>
+              <select
+                id={`${filterPanelId}-expiration`}
+                value={showExpired}
+                onChange={(e) => setShowExpired(e.target.value as 'all' | 'active' | 'expired')}
+                className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              >
+                <option value="all">All</option>
+                <option value="active">Active Only</option>
+                <option value="expired">Expired Only</option>
+              </select>
+            </div>
+
+            {/* Sort */}
+            <div>
+              <label htmlFor={`${filterPanelId}-sort`} className="block text-xs font-medium text-muted mb-2">Sort By</label>
+              <select
+                id={`${filterPanelId}-sort`}
+                value={`${sortField}-${sortDirection}`}
+                onChange={(e) => {
+                  const [field, direction] = e.target.value.split('-');
+                  setSortField(field as SortField);
+                  setSortDirection(direction as SortDirection);
+                }}
+                className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              >
+                <option value="created_at-desc">Newest First</option>
+                <option value="created_at-asc">Oldest First</option>
+                <option value="total-desc">Highest Value</option>
+                <option value="total-asc">Lowest Value</option>
+                <option value="status-asc">Status A-Z</option>
+                <option value="status-desc">Status Z-A</option>
+                <option value="proposal_number-asc">Number A-Z</option>
+                <option value="proposal_number-desc">Number Z-A</option>
+              </select>
+            </div>
+
+            {/* Visibility Options */}
+            <div>
+              <div className="text-xs font-medium text-muted mb-2">Visibility</div>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer group">
+                  <input
+                    type="checkbox"
+                    checked={hideDeclined}
+                    onChange={(e) => {
+                      const newValue = e.target.checked;
+                      setHideDeclined(newValue);
+                      savePreference('proposals_hide_declined', newValue);
+                    }}
+                    className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="text-sm text-secondary group-hover:text-primary">Hide Declined Proposals</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer group">
+                  <input
+                    type="checkbox"
+                    checked={hideArchived}
+                    onChange={(e) => {
+                      const newValue = e.target.checked;
+                      setHideArchived(newValue);
+                      savePreference('proposals_hide_archived', newValue);
+                    }}
+                    className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="text-sm text-secondary group-hover:text-primary">Hide Archived Proposals</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer group">
+                  <input
+                    type="checkbox"
+                    checked={hideApproved}
+                    onChange={(e) => {
+                      const newValue = e.target.checked;
+                      setHideApproved(newValue);
+                      savePreference('proposals_hide_approved', newValue);
+                    }}
+                    className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="text-sm text-secondary group-hover:text-primary">Hide Approved Proposals</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Sales Rep Filter — admin / manager / sales_manager only */}
+            {isAdminOrManager && salesReps.length > 0 && (
+              <div>
+                <label htmlFor={`${filterPanelId}-sales-rep`} className="block text-xs font-medium text-muted mb-2">Sales Rep</label>
+                <select
+                  id={`${filterPanelId}-sales-rep`}
+                  value={selectedRepId ?? ''}
+                  onChange={(e) => setSelectedRepId(e.target.value || null)}
+                  className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm mb-3"
+                >
+                  <option value="">All Reps</option>
+                  {salesReps.map(rep => (
+                    <option key={rep.id} value={rep.id}>
+                      {rep.full_name || rep.first_name || 'Unknown'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="p-4 border-t border-subtle flex items-center justify-between">
+            <button
+              onClick={() => {
+                setFilterStatus('all');
+                setShowExpired('all');
+                setSortField('created_at');
+                setSortDirection('desc');
+                setHideDeclined(false);
+                setHideArchived(false);
+                setHideApproved(true);
+                savePreference('proposals_hide_declined', false);
+                savePreference('proposals_hide_archived', false);
+                savePreference('proposals_hide_approved', true);
+              }}
+              className="px-3 py-1.5 text-sm text-muted hover:text-primary transition-colors"
+            >
+              Clear All
+            </button>
+            <button
+              onClick={closeFilters}
+              className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
+            >
+              Done
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {openMenu && menuProposal && createWorkspacePortal(
         <div
