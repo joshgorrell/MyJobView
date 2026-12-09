@@ -2,6 +2,7 @@ import { notify } from '../../lib/feedback';
 import { useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
+import { nextRecurringInvoiceDate } from '../../lib/recurringInvoiceSchedule';
 import { X, RefreshCw } from 'lucide-react';
 
 interface ConvertToRecurringModalProps {
@@ -15,13 +16,20 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
   const [billingFrequency, setBillingFrequency] = useState('monthly');
   const [amount, setAmount] = useState(invoice.total.toString());
   const [billingDay, setBillingDay] = useState('');
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(invoice.invoice_date || new Date().toISOString().slice(0, 10));
   const [autoInvoice, setAutoInvoice] = useState(true);
   const [autoSend, setAutoSend] = useState(false);
   const [notes, setNotes] = useState(`Converted from invoice ${invoice.invoice_number}`);
   const [converting, setConverting] = useState(false);
 
+  const scheduledDay = billingFrequency === 'monthly' && billingDay !== '' ? Number(billingDay) : undefined;
+  const nextBillingDate = nextRecurringInvoiceDate(startDate, billingFrequency, scheduledDay);
+
   async function handleConvert() {
+    if (!nextBillingDate || nextBillingDate < new Date().toISOString().slice(0, 10)) {
+      notify('Choose a first invoice date that gives this subscription a current or future next billing date.', { theme: 'emerald', tone: 'warning' });
+      return;
+    }
     if (!amount || parseFloat(amount) <= 0) {
       notify('Please enter a valid amount', { theme: 'emerald', tone: 'warning' });
       return;
@@ -58,15 +66,13 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
 
       if (planError) throw planError;
 
-      const nextBillingDate = calculateNextBillingDate(startDate, billingFrequency, billingDay ? parseInt(billingDay) : null);
-
       const subscriptionData = {
         company_id: companySettings.id,
         contact_id: invoice.contact_id,
         plan_id: plan.id,
         start_date: startDate,
         next_billing_date: nextBillingDate,
-        billing_day: billingDay ? parseInt(billingDay) : null,
+        billing_day: scheduledDay ?? null,
         auto_invoice: autoInvoice,
         auto_send: autoSend,
         notes,
@@ -87,38 +93,6 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
     } finally {
       setConverting(false);
     }
-  }
-
-  function calculateNextBillingDate(start: string, frequency: string, day: number | null): string {
-    const startDate = new Date(start);
-    let nextDate = new Date(startDate);
-
-    switch (frequency) {
-      case 'daily':
-        nextDate.setDate(nextDate.getDate() + 1);
-        break;
-      case 'weekly':
-        nextDate.setDate(nextDate.getDate() + 7);
-        break;
-      case 'monthly':
-        if (day && day >= 1 && day <= 31) {
-          nextDate.setMonth(nextDate.getMonth() + 1);
-          nextDate.setDate(day);
-        } else {
-          nextDate.setMonth(nextDate.getMonth() + 1);
-        }
-        break;
-      case 'quarterly':
-        nextDate.setMonth(nextDate.getMonth() + 3);
-        break;
-      case 'yearly':
-        nextDate.setFullYear(nextDate.getFullYear() + 1);
-        break;
-      default:
-        nextDate.setMonth(nextDate.getMonth() + 1);
-    }
-
-    return nextDate.toISOString().split('T')[0];
   }
 
   return (
@@ -209,7 +183,7 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-300 mb-2">
-                Start Date *
+                First invoice date *
               </label>
               <input
                 type="date"
@@ -219,7 +193,7 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
               />
             </div>
 
-            <div>
+            {billingFrequency === 'monthly' && <div>
               <label className="block text-sm font-medium text-gray-300 mb-2">
                 Billing Day (1-31, optional)
               </label>
@@ -230,13 +204,14 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
                 value={billingDay}
                 onChange={(e) => setBillingDay(e.target.value)}
                 className="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2 text-white"
-                placeholder="Defaults to 1st of month"
+                placeholder="Uses the first invoice day"
               />
               <p className="text-xs text-gray-400 mt-1">
-                Drafts are scheduled on the 1st of the month unless otherwise specified
+                Short months use the last available day.
               </p>
-            </div>
+            </div>}
           </div>
+          {nextBillingDate && <p className="text-sm text-gray-300">Next billing date {nextBillingDate}</p>}
 
           <div className="space-y-2">
             <div className="flex items-center gap-2">

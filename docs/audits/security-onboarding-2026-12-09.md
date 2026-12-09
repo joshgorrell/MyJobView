@@ -44,3 +44,11 @@ Historical PRs #33, #78, #88, #96, #100, #955 and #1133 were reviewed alongside 
 ## Shared MJVPay ACH follow-up
 
 The follow-up adds instant bank verification and recurring ACH to the shared Connect sandbox path. A verified Stripe mandate is required before any debit. The existing invoice reservation and payment ledger track processing, terminal failures and settlement. The worker can recheck its own recurring payment reservation without reopening customer checkout. The shared eligibility query continues to exclude security invoices. Still required for monitoring are contract-scoped enrollment for invitation and staff entry, notice-gated collection, sandbox isolation for the full agreement lifecycle, and merchant acceptance.
+
+## Invoice-first monitoring billing
+
+Electronic Life issues the first invoice in advance for the next month of monitoring and initiates collection when staff issue it using the authorized payment method. Subsequent invoices follow the monitoring account's recurring schedule. Monthly, quarterly and yearly billing are separate from the agreement term, including monitoring with no fixed term. Staff enrollment has no separate pre-verification step.
+
+Build on the existing invoice issue, payment and Recurring workflows. Associate the first invoice and its schedule with the monitoring account using a durable account link. Dispatch collection once per issued invoice, after amount, tax and authorization are available. Route to the account's authorized processor, preserve pending ACH and failed-payment handling, and keep the same settlement and accounting ledger. The first invoice establishes the schedule without creating a second invoice for its covered service. Exercise this in the shared sandbox before enabling live monitoring.
+
+The initial conversion change uses the source invoice date and shows the next scheduled billing date. Monitoring account linkage, issuing and collecting the first invoice, ongoing invoice generation, and treatment of legacy notice terms still require implementation and merchant acceptance.
