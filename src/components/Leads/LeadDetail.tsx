@@ -10,10 +10,11 @@ import { ConvertLeadToProspectModal } from './ConvertLeadToProspectModal';
 
 interface LeadDetailProps {
   leadId: string;
+  canCreateProposal: boolean;
   onClose: () => void;
 }
 
-export function LeadDetail({ leadId, onClose }: LeadDetailProps) {
+export function LeadDetail({ leadId, canCreateProposal, onClose }: LeadDetailProps) {
   const { profile } = useAuth();
   const [lead, setLead] = useState<Lead | null>(null);
   const [messages, setMessages] = useState<LeadMessage[]>([]);
@@ -849,10 +850,10 @@ export function LeadDetail({ leadId, onClose }: LeadDetailProps) {
 
           {!isEditing && (
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => window.location.assign(`/proposals?createLeadId=${encodeURIComponent(lead.id)}`)}
+              {canCreateProposal && <button type="button" onClick={() => window.location.assign(`/proposals?createLeadId=${encodeURIComponent(lead.id)}`)}
                 className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
                 <FileText className="w-4 h-4" /> Create Proposal
-              </button>
+              </button>}
               <button type="button" onClick={() => setShowAssignModal(true)}
                 className="rounded-lg border border-subtle px-3 py-2.5 text-sm font-medium text-primary hover:bg-surface-hover">
                 {lead.assigned_to ? 'Reassign Lead' : 'Assign Lead'}
