@@ -41,7 +41,8 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
   const [monitoringStartDate, setMonitoringStartDate] = useState('');
   const [firstPaymentDate, setFirstPaymentDate] = useState('');
   const [activating, setActivating] = useState(false);
-  const usesMonitoringBillingHandoff = Boolean(contractData?.onboarding_agreement_snapshot) && (contractData.agreement_type ?? 'monitoring') === 'monitoring';
+  const isMonitoringAgreement = (contractData?.agreement_type ?? 'monitoring') === 'monitoring';
+  const usesMonitoringBillingHandoff = isMonitoringAgreement && Boolean(contractData?.onboarding_agreement_snapshot);
   const [editingActivationDates, setEditingActivationDates] = useState(false);
   const [activationInvoiceId, setActivationInvoiceId] = useState('');
   const [activationInvoices, setActivationInvoices] = useState<Array<{ id: string; invoice_number: string | null; total: number }>>([]);
@@ -51,6 +52,17 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
   const [firstInvoice, setFirstInvoice] = useState<{ invoice_id: string; service_start: string; status: string } | null>(null);
   const [draftingFirstInvoice, setDraftingFirstInvoice] = useState(false);
   const [invoiceRefresh, setInvoiceRefresh] = useState(0);
+
+  const monitoringOnboardingSteps = [
+    'Customer completes onboarding',
+    'Staff review and approve',
+    'Mark system activated and draft first invoice',
+    'Set up recurring billing',
+  ];
+  const billingStarted = contractData?.status === 'active' || (contractData?.status === 'cancelled' && Boolean(contractData?.activated_at));
+  const currentOnboardingStep = billingStarted ? 4 : contractData?.status === 'approved'
+    ? (firstInvoice || activationInvoiceId ? 3 : 2)
+    : ['customer_completed', 'pending_approval'].includes(contractData?.status) ? 1 : 0;
 
   const firstRecurringDate = usesMonitoringBillingHandoff ? nextRecurringInvoiceDate(monitoringStartDate, 'monthly', 1) : null;
   const scheduledPaymentDate = usesMonitoringBillingHandoff ? firstRecurringDate ?? '' : firstPaymentDate;
@@ -116,7 +128,10 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
       if (error) throw new Error(error.message);
       setMonitoringStartDate(start);
       setFirstInvoice(data);
-      if (data) setShowActivationInvoice(true);
+      if (data) {
+        setShowActivationInvoice(true);
+        notify('System activation recorded. The first invoice is ready to review.', { theme: 'emerald', tone: 'success' });
+      }
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not draft the first invoice.', { theme: 'emerald', tone: 'error' });
     } finally {
@@ -1103,9 +1118,22 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
 
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <h2 className="text-lg font-semibold text-gray-900 mb-4">Actions</h2>
+            {isMonitoringAgreement && contractData.status !== 'cancelled' && (
+              <ol aria-label="Monitoring onboarding steps" className="mb-4 space-y-2 border-b border-gray-200 pb-4">
+                {monitoringOnboardingSteps.map((label, index) => (
+                  <li key={label} aria-current={index === currentOnboardingStep ? 'step' : undefined}
+                    className={`flex items-start gap-2 text-sm ${index === currentOnboardingStep ? 'font-semibold text-blue-900' : 'text-gray-700'}`}>
+                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${index < currentOnboardingStep ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700'}`}>
+                      {index < currentOnboardingStep ? <CheckCircle aria-label="Complete" className="h-4 w-4" /> : index + 1}
+                    </span>
+                    <span className="pt-0.5">{label}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
             <div className="space-y-3">
               {canManage && ['pending_approval','customer_completed'].includes(contractData.status) && <>
-                <button type="button" disabled={editingReview || approving} onClick={()=>setConfirmApprove(true)} className="w-full bg-green-700 text-white rounded-lg p-3 disabled:opacity-50">Approve Contract</button>
+                <button type="button" disabled={editingReview || approving} onClick={()=>setConfirmApprove(true)} className="w-full bg-green-700 text-white rounded-lg p-3 disabled:opacity-50">{isMonitoringAgreement ? 'Approve Onboarding' : 'Approve Contract'}</button>
               </>}
               {canManage && contractData.status === 'approved' && <>
                 <SecurityActivationDates startDate={monitoringStartDate} firstPaymentDate={firstPaymentDate}
@@ -1113,7 +1141,11 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
                   saving={draftingFirstInvoice} onChange={saveBillingDates} />
                 {usesMonitoringBillingHandoff && (
                   <div className="space-y-2">
-                    <p className="text-sm text-gray-700">Save the service start date to draft the prorated invoice through month-end. Review and bill it before starting recurring billing.</p>
+                    <p className="text-sm text-gray-700">
+                      {firstInvoice
+                        ? 'Review and issue the first invoice before starting recurring billing.'
+                        : 'Mark the system activated after it goes live at the monitoring station. MyJobView drafts the first invoice through month-end.'}
+                    </p>
                     {firstInvoice && (
                       <button type="button" onClick={() => setShowActivationInvoice(true)} className="text-sm text-blue-700 hover:underline">
                         {firstInvoice.status === 'draft' ? 'Review and Bill First Invoice' : 'Open First Invoice'}
@@ -1345,8 +1377,8 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
 
       <ConfirmModal
         isOpen={confirmApprove}
-        title="Approve Contract"
-        message="Approve this contract?"
+        title={isMonitoringAgreement ? 'Approve Onboarding' : 'Approve Contract'}
+        message={isMonitoringAgreement ? 'Confirm you have reviewed the completed customer onboarding.' : 'Approve this contract?'}
         variant="neutral"
         confirmLabel="Approve"
         onConfirm={() => {
@@ -1360,7 +1392,7 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
         isOpen={confirmActivate}
         title={usesMonitoringBillingHandoff ? 'Start Recurring Billing' : 'Activate Contract'}
         message={usesMonitoringBillingHandoff
-          ? `Confirm that monitoring is live at the monitoring station and service began on ${monitoringStartDate}. The linked invoice covers the rest of that month. Recurring billing starts ${scheduledPaymentDate}.`
+          ? `The first invoice covers service from ${monitoringStartDate} through month-end. Recurring billing starts ${scheduledPaymentDate}.`
           : `Service starts ${monitoringStartDate}. First payment is scheduled for ${scheduledPaymentDate}, subject to advance notice. Activate this contract?`}
         variant="neutral"
         confirmLabel={usesMonitoringBillingHandoff ? 'Start Recurring Billing' : 'Activate'}
