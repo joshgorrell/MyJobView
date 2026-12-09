@@ -10,6 +10,8 @@ const org = "10000000-0000-0000-0000-000000000001",
   vb = "30000000-0000-0000-0000-000000000002",
   foreign = "30000000-0000-0000-0000-000000000003",
   warehouse = "40000000-0000-0000-0000-000000000001",
+  secondWarehouse = "40000000-0000-0000-0000-000000000002",
+  foreignWarehouse = "40000000-0000-0000-0000-000000000003",
   office = "50000000-0000-0000-0000-000000000001",
   product = "60000000-0000-0000-0000-000000000001";
 const ids = [1, 2, 3].map((n) => "70000000-0000-0000-0000-00000000000" + n),
@@ -26,7 +28,7 @@ insert into products(id,organization_id) values('${product}','${org}');
 create table purchase_order_items(id uuid primary key default gen_random_uuid(),product_id uuid references products,po_id uuid,organization_id uuid,quantity_ordered numeric);
 create table contacts(id uuid primary key,organization_id uuid);
 create table vendors(id uuid primary key,organization_id uuid,vendor_name text);insert into vendors values('${va}','${org}','Vendor A'),('${vb}','${org}','Vendor B'),('${foreign}','${other}','Foreign');
-create table warehouses(id uuid primary key,organization_id uuid);insert into warehouses values('${warehouse}','${org}');
+create table warehouses(id uuid primary key,organization_id uuid);insert into warehouses values('${warehouse}','${org}'),('${secondWarehouse}','${org}'),('${foreignWarehouse}','${other}');
 create table company_offices(id uuid primary key,organization_id uuid,office_name text,address_line1 text,city text,state text,zip text);insert into company_offices values('${office}','${org}','HQ','Address','Topeka','KS','66601');
 create table purchase_orders(id uuid primary key default gen_random_uuid(),organization_id uuid,po_number text default gen_random_uuid()::text,vendor_id uuid,warehouse_id uuid,status text default 'draft',created_by uuid,order_date date,expected_date date,subtotal numeric,total numeric,shipping_cost numeric default 0,tax_amount numeric default 0,internal_note text,external_note text,bill_to_office_id uuid,ship_to_office_id uuid,ship_to_contact_id uuid,bill_to_name text,bill_to_address text,bill_to_city text,bill_to_state text,bill_to_zip text,ship_to_name text,ship_to_address text,ship_to_city text,ship_to_state text,ship_to_zip text,received_date date);
 create table product_requests(id uuid primary key,organization_id uuid,status text default 'pending',work_order_id uuid,project_id uuid,sales_order_id uuid,service_request_id uuid);
@@ -66,6 +68,7 @@ await db.exec(
 await db.exec(await readFile("supabase/migrations/20261008222600_catalog_product_lifecycle.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261122000100_lock_issued_purchase_order_line_prices.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261122000200_close_issued_po_snapshot_bypasses.sql", "utf8"));
+await db.exec(await readFile("supabase/migrations/20261209013000_purchasing_receiving_location.sql", "utf8"));
 await db.exec(
   "grant usage on schema public,auth to authenticated;grant select on profiles,vendors,warehouses,company_offices,product_requests,product_request_items to authenticated;grant all on purchase_orders,po_items to authenticated;set role authenticated",
 );
@@ -250,11 +253,23 @@ await assert.rejects(
   ]),
   /Invalid receipt quantity/,
 );
-await db.query("select receive_purchase_document($1,$2,$3)", [
-  po,
-  [{ id: polines.find((l) => l.job_reference === "Jones").id, quantity: 1 }],
-  "b0000000-0000-0000-0000-000000000003",
-]);
+const finalQuantity = [{ id: polines.find((l) => l.job_reference === "Jones").id, quantity: 1 }];
+const finalReceipt = "b0000000-0000-0000-0000-000000000003";
+await assert.rejects(
+  db.query("select receive_purchase_document($1,$2,$3,$4)", [po, finalQuantity, finalReceipt, foreignWarehouse]),
+  /Invalid receiving location/,
+);
+await db.query("select receive_purchase_document($1,$2,$3,$4)", [po, finalQuantity, finalReceipt, secondWarehouse]);
+await db.exec("reset role");
+assert.deepEqual(
+  (await db.query("select warehouse_id, quantity_on_hand from product_inventory order by warehouse_id")).rows,
+  [{ warehouse_id: warehouse, quantity_on_hand: "8" }, { warehouse_id: secondWarehouse, quantity_on_hand: "1" }],
+);
+assert.equal(
+  (await db.query("select warehouse_id from purchase_receipt_batches where id=$1", [finalReceipt])).rows[0].warehouse_id,
+  secondWarehouse,
+);
+await db.exec("set role authenticated");
 assert.equal(
   (await db.query("select status from purchase_orders where id=$1", [po]))
     .rows[0].status,
