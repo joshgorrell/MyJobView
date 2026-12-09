@@ -115,9 +115,8 @@ export function SalesOrderStatsTab({ order, changeOrders }: SalesOrderStatsTabPr
       }
 
       if (replacementsResult.error) throw replacementsResult.error;
-      const replacementCosts = new Map<string, number>(
-        (replacementsResult.data || []).map((replacement) => [replacement.line_id, replacement.unit_cost]),
-      );
+      const replacementRows: Array<{ line_id: string; unit_cost: number }> = replacementsResult.data ?? [];
+      const replacementCosts = new Map(replacementRows.map((replacement) => [replacement.line_id, replacement.unit_cost]));
       setStats({
         lineItems: (lineItemsResult.data || []).map((line) => ({
           ...line,

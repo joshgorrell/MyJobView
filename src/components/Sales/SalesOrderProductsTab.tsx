@@ -17,6 +17,14 @@ interface SalesOrderProductsTabProps {
 
 type ProductLineItem = GridLineItem & { poReplacement?: boolean };
 
+interface POReplacement {
+  line_id: string;
+  product_id: string;
+  product_name: string;
+  model_number: string | null;
+  unit_cost: number;
+}
+
 interface Room {
   id: string;
   name: string;
@@ -178,9 +186,8 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
       (roomsRes.data || []).forEach((r: any) => { roomMap[r.id] = r.name; });
 
       if (replacementsRes.error) throw replacementsRes.error;
-      const replacements = new Map<string, { product_id: string; product_name: string; model_number: string; unit_cost: number }>(
-        (replacementsRes.data || []).map((replacement) => [replacement.line_id, replacement]),
-      );
+      const replacementRows: POReplacement[] = replacementsRes.data ?? [];
+      const replacements = new Map(replacementRows.map((replacement) => [replacement.line_id, replacement]));
       const allItems: ProductLineItem[] = (itemsRes.data || []).map((item: any) => {
         const prod = Array.isArray(item.products) ? item.products[0] ?? null : item.products;
         if (prod) {
