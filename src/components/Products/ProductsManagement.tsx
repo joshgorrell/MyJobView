@@ -13,6 +13,18 @@ import { catalogBrand, type CatalogProduct, type CatalogGrouping } from './catal
 import ConfirmModal from '../ui/ConfirmModal';
 import { catalogTaxonomy } from './CatalogTaxonomyFilters';
 
+function isCurrentProduct(product: CatalogProduct) {
+  return product.is_active !== false && product.is_discontinued !== true;
+}
+
+function needsProductPhoto(product: CatalogProduct) {
+  return isCurrentProduct(product)
+    && product.item_type !== 'labor'
+    && product.sku?.trim().toUpperCase() !== 'MISC-ITEM'
+    && product.manufacturer_model_number?.trim().toUpperCase() !== 'MISC-ITEM'
+    && !product.image_url?.trim();
+}
+
 export default function ProductsManagement() {
   const { profile, loading: authLoading } = useAuth();
   const canEdit = profile?.can_edit_products ?? false;
@@ -20,7 +32,6 @@ export default function ProductsManagement() {
   console.log('ProductsManagement canEdit:', canEdit, 'profile:', profile, 'authLoading:', authLoading);
   const [activeTab, setActiveTab] = useState<'products' | 'packages' | 'monitoring'>('products');
   const [products, setProducts] = useState<CatalogProduct[]>([]);
-  const [filteredProducts, setFilteredProducts] = useState<CatalogProduct[]>([]);
   const [loading, setLoading] = useState(true);
   // Persist form visibility state so it reopens when returning to this module
   const [showForm, setShowForm] = useState(() => {
@@ -138,10 +149,6 @@ export default function ProductsManagement() {
     }
   }, [showForm]);
 
-  useEffect(() => {
-    filterProducts();
-  }, [filterStatus, products, searchTerm, showMissingPhotos, filterType, filterCategory, filterSubcategory, filterManufacturer, filterVendor, filterPhase]);
-
   async function loadProducts() {
     if (!profile) {
       console.log('ProductsManagement: No profile, setting loading to false');
@@ -196,10 +203,8 @@ export default function ProductsManagement() {
       if (filterStatus === 'all') return true;
       if (filterStatus === 'archived') return p.is_active === false;
       if (filterStatus === 'discontinued') return p.is_active !== false && p.is_discontinued === true;
-      return p.is_active !== false && p.is_discontinued !== true;
+      return isCurrentProduct(p);
     });
-
-    if (showMissingPhotos) filtered = filtered.filter(p => !p.image_url?.trim());
 
     if (searchTerm.trim()) {
       const search = searchTerm.trim().toLowerCase();
@@ -245,7 +250,7 @@ export default function ProductsManagement() {
       return sa < sb ? -1 : sa > sb ? 1 : 0;
     });
 
-    setFilteredProducts(filtered);
+    return filtered;
   }
 
   async function handleDelete(id: string) {
@@ -312,7 +317,10 @@ export default function ProductsManagement() {
   const categories = Array.from(new Set(products.map(p => p.categoryName).filter(Boolean))).sort();
   const activeFilterCount = [filterType, filterCategory, filterSubcategory, filterManufacturer, filterVendor, filterPhase].filter(value => value !== 'all').length;
   const discontinuedCount = products.filter(p => p.is_active !== false && p.is_discontinued).length;
-  const missingPhotoCount = products.filter(p => !p.image_url?.trim()).length;
+  const matchingProducts = filterProducts();
+  const productsMissingPhotos = matchingProducts.filter(needsProductPhoto);
+  const missingPhotoCount = productsMissingPhotos.length;
+  const filteredProducts = showMissingPhotos ? productsMissingPhotos : matchingProducts;
   const subcategories = Array.from(new Set(products.filter(p => filterCategory === 'all' || p.categoryName === filterCategory)
     .map(p => p.subcategoryName).filter(Boolean))).sort();
 
@@ -414,7 +422,7 @@ export default function ProductsManagement() {
         {activeTab === 'products' && <select aria-label="Catalog status" value={filterStatus} onChange={event => setFilterStatus(event.target.value as typeof filterStatus)} className="max-w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white text-sm">
           <option value="current">Current products</option><option value="discontinued">Discontinued — to archive ({discontinuedCount})</option><option value="archived">Archived</option><option value="all">All products</option>
         </select>}
-        {activeTab === 'products' && missingPhotoCount > 0 && (
+        {activeTab === 'products' && (missingPhotoCount > 0 || showMissingPhotos) && (
           <button type="button" onClick={() => setShowMissingPhotos(value => !value)}
             aria-pressed={showMissingPhotos}
             className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${showMissingPhotos
@@ -546,7 +554,7 @@ export default function ProductsManagement() {
         {activeTab === 'products' && <select aria-label="Catalog status" value={filterStatus} onChange={event => setFilterStatus(event.target.value as typeof filterStatus)} className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white text-sm">
           <option value="current">Current products</option><option value="discontinued">Discontinued — to archive ({discontinuedCount})</option><option value="archived">Archived</option><option value="all">All products</option>
         </select>}
-        {activeTab === 'products' && missingPhotoCount > 0 && (
+        {activeTab === 'products' && (missingPhotoCount > 0 || showMissingPhotos) && (
           <button type="button" onClick={() => setShowMissingPhotos(value => !value)}
             aria-pressed={showMissingPhotos}
             className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${showMissingPhotos
