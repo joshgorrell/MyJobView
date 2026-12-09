@@ -33,6 +33,10 @@ December 9, 2026. Source baseline [MyJobView main at d24f33a](https://github.com
 
 Historical PRs #33, #78, #88, #96, #100, #955 and #1133 were reviewed alongside Billing & Payments #1286, MJVPay #1686 and Compensation #1482. Current source and deployed structures take precedence over those descriptions.
 
+### Renewal and early cancellation
+
+Monitoring continues on the account’s programmed billing cadence after its initial term and renews month to month under that agreement. Cancellation before the fixed term ends should show the applicable buyout. Dealer Admins may reduce, waive, or otherwise override that amount with a recorded reason. The queue retains the original estimate. The authoritative calculation from the accepted agreement and the resulting invoice and collection flow remain open.
+
 ## Test and launch record
 
 - The local production build, security onboarding, paper parity, shared MJVPay recurring and mocked Chromium browser suites passed. These run without real merchant or email traffic.

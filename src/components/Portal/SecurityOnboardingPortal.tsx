@@ -81,7 +81,7 @@ export default function SecurityOnboardingPortal({ token: propToken }: SecurityO
             <h1 className="text-2xl font-bold text-gray-900">{agreement.status === 'active' ? 'Security agreement' : agreement.status === 'cancelled' ? 'Cancelled agreement' : 'Agreement submitted'}</h1>
             <p className="text-gray-700">Agreement {agreement.document.contract_number} · {(agreement.status === 'rejected' ? 'pending approval' : agreement.status.replace(/_/g, ' '))}</p>
             {['pending_approval', 'rejected'].includes(agreement.status) && <p className="text-gray-700">Your agreement is awaiting review. Our team will confirm monitoring activation separately.</p>}
-            {agreement.summary && <SecurityContractSummary summary={agreement.summary} />}
+            {agreement.summary && <SecurityContractSummary summary={agreement.summary} status={agreement.status} />}
             {agreement.summary?.billing_mode === 'autopay' && !agreement.summary.autopay_revoked_at && <div className="text-sm text-gray-600 space-y-2">
               <p>You can revoke future automatic payments. Amounts owed and your monitoring agreement remain in effect. Contact your provider to arrange payment; a debit already submitted requires provider follow-up.</p>
               <button className="border rounded-lg px-3 py-2 text-gray-900" disabled={revoking} onClick={async () => {
