@@ -589,6 +589,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [editingLaborItem, setEditingLaborItem] = useState<{
     id: string;
     description: string;
+    modelNumber?: string | null;
     productId?: string | null;
   } | null>(null);
   const [bulkUpdateProjectInfo, setBulkUpdateProjectInfo] = useState<{
@@ -4406,6 +4407,7 @@ lineTotal: (
                                         onClick={() => setEditingLaborItem({
                                           id: item.id,
                                           description: item.description || '',
+                                          modelNumber: item.products?.manufacturer_model_number || item.products?.sku,
                                           productId: item.product_id || null
                                         })}
                                         className={`p-1 rounded transition-colors ${item.task_completed ? 'text-orange-400 hover:text-orange-300' : 'text-muted hover:text-orange-400'}`}
@@ -5120,8 +5122,8 @@ lineTotal: (
         <Suspense fallback={null}><TwoPhaseLaborEditor
           lineItemId={editingLaborItem.id}
           itemDescription={editingLaborItem.description}
+          itemModelNumber={editingLaborItem.modelNumber}
           productId={editingLaborItem.productId}
-          proposalId={proposalId}
           onClose={() => setEditingLaborItem(null)}
           onSave={() => {
             setEditingLaborItem(null);

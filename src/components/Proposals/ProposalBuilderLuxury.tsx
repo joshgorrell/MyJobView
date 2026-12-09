@@ -737,6 +737,8 @@ export default function ProposalBuilderLuxury({ proposalId, onBack }: ProposalBu
           <TwoPhaseLaborEditor
             lineItemId={item.id}
             itemDescription={item.description}
+            itemModelNumber={item.products?.manufacturer_model_number || item.products?.sku}
+            productId={item.product_id}
             onClose={() => setEditingTechNotesItemId(null)}
             onSave={() => {
               setEditingTechNotesItemId(null);
