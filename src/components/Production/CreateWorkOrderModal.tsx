@@ -10,13 +10,15 @@ import { useAuth } from '../../contexts/AuthContext';
 import ProjectScope from '../Projects/ProjectScope';
 import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { WorkOrderSchedulePicker } from './WorkOrderSchedulePicker';
-import { schedulingError } from '../../lib/workOrderScheduling';
+import { schedulingError, timeLabel } from '../../lib/workOrderScheduling';
 import { notifyTechJobAssigned } from '../../lib/dispatchNotifications';
+import { ServiceScheduleDialog } from './ServiceScheduleDialog';
 import { RecurrenceSelector, RecurrenceRule } from '../Shared/RecurrenceSelector';
 
 export interface ServiceRequestContext {
   earliest_date?: string | null;
   customer_contact_instruction?: string;
+  customer_contact_confirmed_at?: string | null;
   warranty_type?: string | null;
   warranty_reference?: string | null;
   warranty_notes?: string | null;
@@ -46,12 +48,13 @@ export interface ServiceRequestContext {
 
 interface CreateWorkOrderModalProps {
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (workOrders?: Array<{ id: string; work_order_number: string }>) => void;
   projectId?: string;
   contactId?: string;
   initialTechnicianIds?: string[];
   emergency?: boolean;
   serviceRequest?: ServiceRequestContext;
+  canViewWorkOrders?: boolean;
 }
 
 interface Task {
@@ -132,7 +135,7 @@ interface ProductResult {
   unit_price: number | null;
 }
 
-export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId, initialTechnicianIds = [], serviceRequest, emergency = false }: CreateWorkOrderModalProps) {
+export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId, initialTechnicianIds = [], serviceRequest, emergency = false, canViewWorkOrders = false }: CreateWorkOrderModalProps) {
   const { profile } = useAuth();
   const workOrderOptions = useWorkOrderOptions();
   const [workOrderTypeId,setWorkOrderTypeId] = useState('');
@@ -191,6 +194,8 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
   const [, setPartSearching] = useState(false);
 
   // Validation errors
+  const [saveError, setSaveError] = useState('');
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
   // Recurrence
@@ -216,7 +221,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
     description: serviceRequest?.job_description || '',
     priority: emergency ? 'urgent' : serviceRequest?.priority === 'emergency' ? 'urgent' : serviceRequest?.priority === 'urgent' ? 'high' : 'medium',
     start_date: '',
-    start_time: serviceRequest?.requested_time || '',
+    start_time: serviceRequest?.requested_time?.slice(0, 5) || '',
     end_time: '',
     target_completion_date: serviceRequest?.requested_date?.split('T')[0] || '',
     estimated_hours: '',
@@ -236,7 +241,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
     labor_category_id: '',
 
     // Customer contact confirmation
-    customer_contacted: serviceRequest?.customer_contact_instruction === 'already_contacted' ? 'yes' : ''
+    customer_contacted: serviceRequest?.customer_contact_confirmed_at || serviceRequest?.customer_contact_instruction === 'already_contacted' ? 'yes' : ''
   });
 
   useEffect(() => {
@@ -247,7 +252,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
     } else if (serviceRequest?.contact_id) {
       loadContact(serviceRequest.contact_id);
     }
-  }, [contactId]);
+  }, [contactId, serviceRequest?.contact_id, profile?.organization_id]);
 
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
@@ -345,10 +350,12 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
   }, [formData.project_id, selectedPhaseId, showAllProjectPhases]);
 
   async function loadTechnicians() {
+    if (!profile?.organization_id) return;
     try {
       const { data, error } = await supabase
         .from('profiles')
-        .select('id, full_name')
+        .select('id, full_name, primary_office_id, default_office_id')
+        .eq('organization_id', profile?.organization_id)
         .eq('is_technician', true)
         .eq('is_active', true)
         .order('full_name');
@@ -669,6 +676,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
     if (showNewCustomer && !formData.customer_name.trim()) {
       errors.customer_name = 'Customer name is required';
     }
+    if (tasks.some(task => !task.title.trim())) errors.tasks = 'Every task needs a title.';
     if (!formData.title.trim()) {
       errors.title = 'Title is required';
     }
@@ -733,7 +741,11 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
     if (!profile || submitting.current) return;
 
     if (!siteReady) { setValidationErrors(prev => ({...prev, service_location: 'Select and verify the correct service address.'})); return; }
-    if (!validate()) return;
+    if (!validate()) {
+      setSaveError('Review the required work order settings and scheduling fields.');
+      return;
+    }
+    setSaveError('');
 
     submitting.current = true;
     setLoading(true);
@@ -760,6 +772,8 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
 
         if (contactError) throw contactError;
         finalContactId = newContact.id;
+        setSelectedContact(newContact);
+        setShowNewCustomer(false);
       }
 
       let vipSubscriptionId: string | null = null;
@@ -847,11 +861,12 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
       }
 
 
-      notify('Work order created!', { theme: 'blue', tone: 'success' });
-      onSuccess();
+      notify(serviceRequest ? 'Service scheduled.' : 'Work order created!', { theme: 'blue', tone: 'success' });
+      onSuccess(createdWorkOrders || []);
       onClose();
     } catch (error: any) {
       console.error('Error creating work order:', error);
+      setSaveError(error?.message || 'Unable to create the work order.');
       notify(`Failed to create work order: ${error?.message || 'Unknown error'}`, { theme: 'blue', tone: 'error' });
     } finally {
       submitting.current = false;
@@ -860,23 +875,9 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
   }
 
 
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-2 sm:p-4">
-      <div role="dialog" aria-modal="true" aria-label="Create work order" className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[95vh] sm:max-h-[90vh] overflow-y-auto">
-        <div className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between z-10">
-          <h2 className="text-lg sm:text-xl font-bold text-gray-900">
-            {emergency ? 'Create Emergency Work Order' : serviceRequest ? 'Convert to Work Order' : 'Create Work Order'}
-          </h2>
-          <button
-            onClick={onClose}
-            className="p-2 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 sm:space-y-6">
-{serviceRequest&&<div className="px-4 py-3"><SupportPhotos requestId={serviceRequest.id}/><SupportRequestItems requestId={serviceRequest.id}/></div>}
+  const estimatedMinutes = ({ '30min': 30, '1hr': 60, '2hrs': 120, half_day: 240, full_day: 480 } as Record<string, number>)[serviceRequest?.estimated_duration || ''];
+  const settingsRequired = !selectedContact || formData.type === 'project' || formData.type === 'warranty' || salesOrderInTestTune || Boolean(validationErrors.title || validationErrors.project_id || validationErrors.customer);
+  const requestSummary = <>{serviceRequest&&<div className="px-4 py-3"><SupportPhotos requestId={serviceRequest.id}/><SupportRequestItems requestId={serviceRequest.id}/></div>}
           {/* Service Request Banner - shown when converting from a service request */}
           {serviceRequest && (
             <div className="bg-amber-50 border-2 border-amber-300 rounded-lg p-4">
@@ -914,16 +915,306 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
                 </div>
               </div>
             </div>
-          )}
-
-          <div className="space-y-2">
-            <label className="block font-medium text-gray-900">Work Order Type</label>
-            <select className="w-full p-3 border rounded-lg" value={workOrderTypeId || workOrderOptions.find(option=>option.kind==='type'&&option.system_key===formData.type)?.id || ''}
+          )}</>;
+  const workType = (<div className="space-y-2">
+            <label htmlFor="create-work-order-type" className="block font-medium text-gray-900">Work Order Type</label>
+            <select id="create-work-order-type" className="w-full p-3 border rounded-lg" value={workOrderTypeId || workOrderOptions.find(option=>option.kind==='type'&&option.system_key===formData.type)?.id || ''}
               onChange={e=>{const option=workOrderOptions.find(o=>o.id===e.target.value);if(option){setWorkOrderTypeId(option.id);setFormData({...formData,type:option.behavior as typeof formData.type});}}}>
               {!workOrderOptions.length && <option value="">{formData.type.replace(/_/g,' ')}</option>}
               {workOrderOptions.filter(o=>o.kind==='type'&&o.is_active).map(option=><option key={option.id} value={option.id}>{option.label}</option>)}
             </select>
-          </div>
+          </div>);
+  const billing = <>{/* Billing Type (for Service work orders) */}
+          {formData.type === 'service' && (
+            <div className="space-y-2">
+              <label className="block text-sm font-medium text-gray-700">
+                Billing Type *
+              </label>
+              <p className="text-xs text-gray-600 mb-2">
+                Billable work orders will appear in the Service Billing queue for invoicing.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className={`flex items-start gap-3 p-4 rounded-lg border-2 cursor-pointer ${
+                  formData.billable_type === 'billable'
+                    ? 'bg-green-50 border-green-500'
+                    : 'bg-white border-gray-300'
+                }`}>
+                  <input
+                    type="radio"
+                    name="billable_type"
+                    value="billable"
+                    checked={formData.billable_type === 'billable'}
+                    onChange={(e) => {
+                      setFormData({
+                        ...formData,
+                        billable_type: e.target.value as any,
+                        is_billable: true
+                      });
+                    }}
+                    className="mt-1 w-4 h-4 text-green-600"
+                  />
+                  <div>
+                    <span className="text-sm font-semibold text-gray-900 block">Billable T&M</span>
+                    <span className="text-xs text-gray-600">Time & materials - invoice customer</span>
+                  </div>
+                </label>
+                <label className={`flex items-start gap-3 p-4 rounded-lg border-2 cursor-pointer ${
+                  formData.billable_type === 'warranty'
+                    ? 'bg-gray-50 border-gray-500'
+                    : 'bg-white border-gray-300'
+                }`}>
+                  <input
+                    type="radio"
+                    name="billable_type"
+                    value="warranty"
+                    checked={formData.billable_type === 'warranty'}
+                    onChange={(e) => {
+                      setFormData({
+                        ...formData,
+                        billable_type: e.target.value as any,
+                        is_billable: false
+                      });
+                    }}
+                    className="mt-1 w-4 h-4 text-gray-600"
+                  />
+                  <div>
+                    <span className="text-sm font-semibold text-gray-900 block">No Charge</span>
+                    <span className="text-xs text-gray-600">Non-billable service work</span>
+                  </div>
+                </label>
+              </div>
+            </div>
+          )}</>;
+  const schedule = <><WorkOrderSchedulePicker
+            organizationId={profile?.organization_id || undefined}
+            technicians={technicians}
+            technicianIds={selectedTechnicians}
+            onTechniciansChange={(ids) => {
+              setSelectedTechnicians(ids);
+              setValidationErrors(previous => ({ ...previous, technicians: '', schedule: '' }));
+            }}
+            value={{ date: formData.start_date, start: formData.start_time, end: formData.end_time }}
+            onChange={(slot) => {
+              setFormData(previous => ({ ...previous, start_date: slot.date, start_time: slot.start, end_time: slot.end }));
+              setValidationErrors(previous => ({ ...previous, start_date: '', start_time: '', end_time: '', schedule: '' }));
+            }}
+            onValidationChange={setScheduleError}
+            earliestDate={serviceRequest?.earliest_date}
+            errors={validationErrors}
+            serviceWorkspace={Boolean(serviceRequest)}
+            officeId={profile?.primary_office_id || profile?.default_office_id}
+            estimatedMinutes={estimatedMinutes}
+            canViewWorkOrders={canViewWorkOrders}
+          />
+          {validationErrors.schedule && <p role="alert" className="text-sm text-red-600">{validationErrors.schedule}</p>}</>;
+  const workTitle = (<div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Title *
+              </label>
+              <input
+                type="text"
+                value={formData.title}
+                onChange={(e) => {
+                  setFormData({ ...formData, title: e.target.value });
+                  if (validationErrors.title) setValidationErrors(prev => ({ ...prev, title: '' }));
+                }}
+                className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent ${validationErrors.title ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}
+                placeholder="e.g., Install HVAC system, Repair unit, Warranty service call"
+              />
+              {validationErrors.title && <p className="text-sm text-red-600 mt-1">{validationErrors.title}</p>}
+            </div>);
+  const description = (<div>
+              <label htmlFor="create-work-order-description" className="block text-sm font-medium text-gray-700 mb-1">
+                Work order description
+              </label>
+              <textarea id="create-work-order-description"
+                value={formData.description}
+                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                rows={3}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                placeholder="Detailed description of work to be performed"
+              />
+            </div>);
+  const optionalTasks = <>{formData.type !== 'project' && (
+            <div className="space-y-4">
+              <h3 className="font-semibold text-gray-900 flex items-center gap-2">
+                <Plus className="w-5 h-5" />
+                Tasks (Optional)
+              </h3>
+              <p className="text-sm text-gray-600">Add specific tasks that need to be completed during this work order</p>
+
+            {tasks.length > 0 && (
+              <div className="space-y-2">
+                {tasks.map((task) => (
+                  <div key={task.id} className="bg-gray-50 border border-gray-200 rounded-lg p-3 sm:p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        {serviceRequest && editingTaskId === task.id ? <div className="space-y-2">
+                          <input aria-label="Edit task title" value={task.title} onChange={event => { const title = event.target.value; setTasks(current => current.map(row => row.id === task.id ? { ...row, title } : row)); }} />
+                          <textarea aria-label="Edit task description" value={task.description} onChange={event => { const description = event.target.value; setTasks(current => current.map(row => row.id === task.id ? { ...row, description } : row)); }} />
+                          <button type="button" onClick={() => setEditingTaskId(null)}>Done</button>
+                        </div> : <h4 className="font-medium text-gray-900 truncate">{task.title}</h4>}
+                        {task.description && (
+                          <p className="text-sm text-gray-600 mt-1 break-words">{task.description}</p>
+                        )}
+                        {task.estimated_hours > 0 && (
+                          <p className="text-xs text-gray-500 mt-1">Est: {task.estimated_hours} hrs</p>
+                        )}
+                      </div>
+                      {serviceRequest && <div className="flex gap-2 text-xs">
+                        <button type="button" onClick={() => setEditingTaskId(task.id)}>Edit</button>
+                        <button type="button" aria-label={'Move up: ' + task.title} disabled={tasks[0]?.id === task.id} onClick={() => setTasks(current => {
+                          const index = current.findIndex(row => row.id === task.id);
+                          if (index < 1) return current;
+                          const next = [...current];
+                          [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                          return next;
+                        })}><ChevronUp size={16} /></button>
+                      </div>}
+                      <button
+                        type="button"
+                        onClick={() => removeTask(task.id)}
+                        className="flex-shrink-0 p-1.5 text-red-600 hover:bg-red-50 rounded transition-colors"
+                        title="Remove task"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="bg-blue-50 border-2 border-dashed border-blue-300 rounded-lg p-3 sm:p-4 space-y-3">
+              <input
+                type="text"
+                value={newTaskTitle}
+                onChange={(e) => setNewTaskTitle(e.target.value)}
+                placeholder="Task title *"
+                className="w-full px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              <textarea
+                value={newTaskDescription}
+                onChange={(e) => setNewTaskDescription(e.target.value)}
+                placeholder="Task description (optional)"
+                rows={2}
+                className="w-full px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  value={newTaskHours}
+                  onChange={(e) => setNewTaskHours(e.target.value)}
+                  placeholder="Est. hours"
+                  className="w-full sm:w-32 px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                />
+                <button
+                  type="button"
+                  onClick={addTask}
+                  className="w-full sm:flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center justify-center gap-2 text-sm sm:text-base"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Task
+                </button>
+              </div>
+            </div>
+            </div>
+          )}</>;
+  const contactStatus = (<div className={`rounded-lg p-4 border-2 transition-colors ${
+            formData.customer_contacted === 'yes'
+              ? 'bg-green-50 border-green-300'
+              : formData.customer_contacted === 'no'
+              ? 'bg-red-50 border-red-300'
+              : 'bg-amber-50 border-amber-300'
+          }`}>
+            <div className="flex items-center gap-2 mb-2">
+              <PhoneCall className={`w-4 h-4 ${
+                formData.customer_contacted === 'yes' ? 'text-green-600' : formData.customer_contacted === 'no' ? 'text-red-600' : 'text-amber-600'
+              }`} />
+              <label className={`font-semibold text-sm ${
+                formData.customer_contacted === 'yes' ? 'text-green-800' : formData.customer_contacted === 'no' ? 'text-red-800' : 'text-amber-800'
+              }`}>
+                Has the customer been contacted? <span className="text-red-500">*</span>
+              </label>
+            </div>
+            <select aria-label="Customer contacted"
+              value={formData.customer_contacted}
+              onChange={(e) => setFormData({ ...formData, customer_contacted: e.target.value })}
+              required
+              className={`w-full px-3 py-2 border rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                formData.customer_contacted === 'yes'
+                  ? 'border-green-300 bg-white text-green-800'
+                  : formData.customer_contacted === 'no'
+                  ? 'border-red-300 bg-white text-red-800'
+                  : 'border-amber-300 bg-white text-amber-800'
+              }`}
+            >
+              <option value="">-- Select --</option>
+              <option value="yes">Yes — customer is aware of this visit</option>
+              <option value="no">No — customer has not been contacted</option>
+            </select>
+            {formData.customer_contacted === 'no' && (
+              <p className="text-xs text-red-600 mt-1.5 font-medium">
+                This work order will be flagged as "Not Contacted" until updated.
+              </p>
+            )}
+          </div>);
+  const locationVerification = <>{selectedContact && (siteError || sitesLoadedFor !== selectedContact.id || multipleSites) && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-3">
+            <p className="font-semibold text-gray-900">Service location verification</p>
+            {siteError ? <p role="alert">{siteError}</p> : sitesLoadedFor !== selectedContact.id ? <p>Loading service locations…</p> : <>
+              {!serviceRequest && !formData.project_id && <select aria-label="Service location" className="w-full rounded border p-2" value={siteChoice ?? ''} onChange={e => {
+                const id = e.target.value; const site = sites.find(s => s.id === id);
+                const address = site || selectedContact;
+                setSiteChoice(id); setVerifiedAddress('');
+                setFormData(prev => ({...prev, customer_address: site ? [site.street_address, site.address_line_2].filter(Boolean).join(', ') : address.street_address || '', customer_city: address.city || '', customer_state: address.state || '', customer_zip: address.zip_code || ''}));
+              }}><option value="" disabled>Select service location</option><option value="primary">Default — {selectedContact.street_address}, {selectedContact.city}</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name} — {site.street_address}, {site.city}</option>)}</select>}
+              {(serviceRequest || formData.project_id || siteChoice !== null) && <><p className="text-sm text-gray-900">{getFullAddress()}</p><label className="flex gap-2 text-sm text-gray-900"><input type="checkbox" checked={verifiedAddress === addressKey} onChange={e => setVerifiedAddress(e.target.checked ? addressKey : '')}/>I have verified this is the correct service address.</label></>}
+            </>}
+            {validationErrors.service_location && <p role="alert">{validationErrors.service_location}</p>}
+          </div>}</>;
+  const Settings = serviceRequest ? 'details' : 'div';
+  const form = (
+        <form onSubmit={handleSubmit} className={serviceRequest ? 'service-schedule-form' : 'flex flex-col gap-4 p-4 sm:gap-6 sm:p-6'} onInvalidCapture={event => {
+          const field = event.target as HTMLElement;
+          for (const disclosure of field.closest('form')?.querySelectorAll('details') || []) {
+            if (disclosure.contains(field)) disclosure.open = true;
+          }
+        }}>
+          {serviceRequest && <div className="service-schedule-calendar">{schedule}</div>}
+          <div className={serviceRequest ? 'service-schedule-panel' : 'contents'}>
+          {serviceRequest && <div className="service-schedule-sidebar">
+            <div className="service-customer">
+              <p className="font-semibold break-words">{serviceRequest.customer_name}</p>
+              <p className="text-xs text-secondary break-words">{getFullAddress()}</p>
+              {serviceRequest.earliest_date && <p className="text-xs text-secondary">Earliest available {serviceRequest.earliest_date}</p>}
+              {serviceRequest.requested_date && <p className="text-xs text-secondary">Needed by {serviceRequest.requested_date}</p>}
+            </div>
+            <div className="service-order-types">
+              {workType}
+              {formData.type === 'service' && <label>Billing Type
+                <select required value={formData.billable_type === 'project' ? '' : formData.billable_type} onChange={event => {
+                  const billable_type = event.target.value as 'billable' | 'warranty';
+                  setFormData(previous => ({ ...previous, billable_type, is_billable: billable_type === 'billable' }));
+                }}>
+                  <option value="" disabled>Select billing type</option>
+                  <option value="billable">Billable T&amp;M</option>
+                  <option value="warranty">No Charge</option>
+                </select>
+              </label>}
+            </div>
+            {contactStatus}
+            {locationVerification}
+            {description}
+            {formData.type !== 'project' && <details className="service-disclosure"><summary><Plus size={15} /> Add Tasks <span className="text-secondary">{tasks.length || 'Optional'}</span></summary>{optionalTasks}{validationErrors.tasks && <p role="alert" className="text-danger">{validationErrors.tasks}</p>}</details>}
+          </div>}
+          <div className={serviceRequest ? 'service-settings' : 'contents'}>
+          <Settings className={serviceRequest ? 'service-disclosure' : 'contents'} {...(serviceRequest && settingsRequired ? { open: true } : {})}>
+          {serviceRequest && <summary>Additional Settings</summary>}
+          <div className={serviceRequest ? 'service-extra-fields space-y-4' : 'contents'}>
+          {serviceRequest && <>{requestSummary}{workTitle}</>}
+          {!serviceRequest && workType}
 
           {serviceRequest && <div className="rounded-lg border border-subtle bg-surface p-3 text-sm text-secondary space-y-1">
             <p className="font-semibold text-primary">Request scheduling instructions</p>
@@ -1303,120 +1594,17 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
             </div>
           )}
 
-          {/* Billing Type (for Service work orders) */}
-          {formData.type === 'service' && (
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-gray-700">
-                Billing Type *
-              </label>
-              <p className="text-xs text-gray-600 mb-2">
-                Billable work orders will appear in the Service Billing queue for invoicing.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className={`flex items-start gap-3 p-4 rounded-lg border-2 cursor-pointer ${
-                  formData.billable_type === 'billable'
-                    ? 'bg-green-50 border-green-500'
-                    : 'bg-white border-gray-300'
-                }`}>
-                  <input
-                    type="radio"
-                    name="billable_type"
-                    value="billable"
-                    checked={formData.billable_type === 'billable'}
-                    onChange={(e) => {
-                      setFormData({
-                        ...formData,
-                        billable_type: e.target.value as any,
-                        is_billable: true
-                      });
-                    }}
-                    className="mt-1 w-4 h-4 text-green-600"
-                  />
-                  <div>
-                    <span className="text-sm font-semibold text-gray-900 block">Billable T&M</span>
-                    <span className="text-xs text-gray-600">Time & materials - invoice customer</span>
-                  </div>
-                </label>
-                <label className={`flex items-start gap-3 p-4 rounded-lg border-2 cursor-pointer ${
-                  formData.billable_type === 'warranty'
-                    ? 'bg-gray-50 border-gray-500'
-                    : 'bg-white border-gray-300'
-                }`}>
-                  <input
-                    type="radio"
-                    name="billable_type"
-                    value="warranty"
-                    checked={formData.billable_type === 'warranty'}
-                    onChange={(e) => {
-                      setFormData({
-                        ...formData,
-                        billable_type: e.target.value as any,
-                        is_billable: false
-                      });
-                    }}
-                    className="mt-1 w-4 h-4 text-gray-600"
-                  />
-                  <div>
-                    <span className="text-sm font-semibold text-gray-900 block">No Charge</span>
-                    <span className="text-xs text-gray-600">Non-billable service work</span>
-                  </div>
-                </label>
-              </div>
-            </div>
-          )}
+          {!serviceRequest && billing}
 
-          <WorkOrderSchedulePicker
-            organizationId={profile?.organization_id || undefined}
-            technicians={technicians}
-            technicianIds={selectedTechnicians}
-            onTechniciansChange={(ids) => {
-              setSelectedTechnicians(ids);
-              setValidationErrors(previous => ({ ...previous, technicians: '', schedule: '' }));
-            }}
-            value={{ date: formData.start_date, start: formData.start_time, end: formData.end_time }}
-            onChange={(slot) => {
-              setFormData(previous => ({ ...previous, start_date: slot.date, start_time: slot.start, end_time: slot.end }));
-              setValidationErrors(previous => ({ ...previous, start_date: '', start_time: '', end_time: '', schedule: '' }));
-            }}
-            onValidationChange={setScheduleError}
-            earliestDate={serviceRequest?.earliest_date}
-            errors={validationErrors}
-          />
-          {validationErrors.schedule && <p role="alert" className="text-sm text-red-600">{validationErrors.schedule}</p>}
+          {!serviceRequest && schedule}
 
           {/* Work Order Details */}
           <div className="space-y-4">
             <h3 className="font-semibold text-gray-900">Work Order Details</h3>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Title *
-              </label>
-              <input
-                type="text"
-                value={formData.title}
-                onChange={(e) => {
-                  setFormData({ ...formData, title: e.target.value });
-                  if (validationErrors.title) setValidationErrors(prev => ({ ...prev, title: '' }));
-                }}
-                className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent ${validationErrors.title ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}
-                placeholder="e.g., Install HVAC system, Repair unit, Warranty service call"
-              />
-              {validationErrors.title && <p className="text-sm text-red-600 mt-1">{validationErrors.title}</p>}
-            </div>
+          {!serviceRequest && workTitle}
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Description
-              </label>
-              <textarea
-                value={formData.description}
-                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                rows={3}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                placeholder="Detailed description of work to be performed"
-              />
-            </div>
+          {!serviceRequest && description}
 
             {/* Labor Category - hidden when in project context, required for Test & Tune */}
             {(
@@ -1738,79 +1926,7 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
             </div>
           )}
 
-          {formData.type !== 'project' && (
-            <div className="space-y-4">
-              <h3 className="font-semibold text-gray-900 flex items-center gap-2">
-                <Plus className="w-5 h-5" />
-                Tasks (Optional)
-              </h3>
-              <p className="text-sm text-gray-600">Add specific tasks that need to be completed during this work order</p>
-
-            {tasks.length > 0 && (
-              <div className="space-y-2">
-                {tasks.map((task) => (
-                  <div key={task.id} className="bg-gray-50 border border-gray-200 rounded-lg p-3 sm:p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex-1 min-w-0">
-                        <h4 className="font-medium text-gray-900 truncate">{task.title}</h4>
-                        {task.description && (
-                          <p className="text-sm text-gray-600 mt-1 break-words">{task.description}</p>
-                        )}
-                        {task.estimated_hours > 0 && (
-                          <p className="text-xs text-gray-500 mt-1">Est: {task.estimated_hours} hrs</p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeTask(task.id)}
-                        className="flex-shrink-0 p-1.5 text-red-600 hover:bg-red-50 rounded transition-colors"
-                        title="Remove task"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="bg-blue-50 border-2 border-dashed border-blue-300 rounded-lg p-3 sm:p-4 space-y-3">
-              <input
-                type="text"
-                value={newTaskTitle}
-                onChange={(e) => setNewTaskTitle(e.target.value)}
-                placeholder="Task title *"
-                className="w-full px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
-              <textarea
-                value={newTaskDescription}
-                onChange={(e) => setNewTaskDescription(e.target.value)}
-                placeholder="Task description (optional)"
-                rows={2}
-                className="w-full px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  value={newTaskHours}
-                  onChange={(e) => setNewTaskHours(e.target.value)}
-                  placeholder="Est. hours"
-                  className="w-full sm:w-32 px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-                <button
-                  type="button"
-                  onClick={addTask}
-                  className="w-full sm:flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center justify-center gap-2 text-sm sm:text-base"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add Task
-                </button>
-              </div>
-            </div>
-            </div>
-          )}
+          {!serviceRequest && optionalTasks}
 
           {/* Appointment Reminders */}
           {formData.start_date && (
@@ -1996,63 +2112,25 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
           </div>
 
           {/* Customer Contact Confirmation */}
-          <div className={`rounded-lg p-4 border-2 transition-colors ${
-            formData.customer_contacted === 'yes'
-              ? 'bg-green-50 border-green-300'
-              : formData.customer_contacted === 'no'
-              ? 'bg-red-50 border-red-300'
-              : 'bg-amber-50 border-amber-300'
-          }`}>
-            <div className="flex items-center gap-2 mb-2">
-              <PhoneCall className={`w-4 h-4 ${
-                formData.customer_contacted === 'yes' ? 'text-green-600' : formData.customer_contacted === 'no' ? 'text-red-600' : 'text-amber-600'
-              }`} />
-              <label className={`font-semibold text-sm ${
-                formData.customer_contacted === 'yes' ? 'text-green-800' : formData.customer_contacted === 'no' ? 'text-red-800' : 'text-amber-800'
-              }`}>
-                Has the customer been contacted? <span className="text-red-500">*</span>
-              </label>
-            </div>
-            <select
-              value={formData.customer_contacted}
-              onChange={(e) => setFormData({ ...formData, customer_contacted: e.target.value })}
-              required
-              className={`w-full px-3 py-2 border rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                formData.customer_contacted === 'yes'
-                  ? 'border-green-300 bg-white text-green-800'
-                  : formData.customer_contacted === 'no'
-                  ? 'border-red-300 bg-white text-red-800'
-                  : 'border-amber-300 bg-white text-amber-800'
-              }`}
-            >
-              <option value="">-- Select --</option>
-              <option value="yes">Yes — customer is aware of this visit</option>
-              <option value="no">No — customer has not been contacted</option>
-            </select>
-            {formData.customer_contacted === 'no' && (
-              <p className="text-xs text-red-600 mt-1.5 font-medium">
-                This work order will be flagged as "Not Contacted" until updated.
+          {!serviceRequest && contactStatus}
+
+          {!serviceRequest && locationVerification}
+
+          </div>
+          </Settings>
+          </div>
+          </div>
+          <div className={serviceRequest ? 'service-schedule-footer' : 'flex flex-col sm:flex-row gap-2 sm:gap-3 pt-4 border-t sticky bottom-0 bg-white -mx-4 sm:-mx-6 px-4 sm:px-6 pb-4 sm:pb-0'}>
+            {saveError && <p role="alert" className="service-save-error text-sm text-red-600">{saveError}</p>}
+            {serviceRequest && formData.start_date && formData.start_time && formData.end_time && (
+              <p className="service-selection-summary text-sm text-secondary">
+                {new Date(formData.start_date + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · {technicians.filter(tech => selectedTechnicians.includes(tech.id)).map(tech => tech.full_name).join(', ')} · {timeLabel(formData.start_time)} – {timeLabel(formData.end_time)}
               </p>
             )}
-          </div>
-
-          {selectedContact && (siteError || sitesLoadedFor !== selectedContact.id || multipleSites) && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-3">
-            <p className="font-semibold text-gray-900">Service location verification</p>
-            {siteError ? <p role="alert">{siteError}</p> : sitesLoadedFor !== selectedContact.id ? <p>Loading service locations…</p> : <>
-              {!serviceRequest && !formData.project_id && <select aria-label="Service location" className="w-full rounded border p-2" value={siteChoice ?? ''} onChange={e => {
-                const id = e.target.value; const site = sites.find(s => s.id === id);
-                const address = site || selectedContact;
-                setSiteChoice(id); setVerifiedAddress('');
-                setFormData(prev => ({...prev, customer_address: site ? [site.street_address, site.address_line_2].filter(Boolean).join(', ') : address.street_address || '', customer_city: address.city || '', customer_state: address.state || '', customer_zip: address.zip_code || ''}));
-              }}><option value="" disabled>Select service location</option><option value="primary">Default — {selectedContact.street_address}, {selectedContact.city}</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name} — {site.street_address}, {site.city}</option>)}</select>}
-              {(serviceRequest || formData.project_id || siteChoice !== null) && <><p className="text-sm text-gray-900">{getFullAddress()}</p><label className="flex gap-2 text-sm text-gray-900"><input type="checkbox" checked={verifiedAddress === addressKey} onChange={e => setVerifiedAddress(e.target.checked ? addressKey : '')}/>I have verified this is the correct service address.</label></>}
-            </>}
-            {validationErrors.service_location && <p role="alert">{validationErrors.service_location}</p>}
-          </div>}
-          <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 pt-4 border-t sticky bottom-0 bg-white -mx-4 sm:-mx-6 px-4 sm:px-6 pb-4 sm:pb-0">
             <button
               type="button"
               onClick={onClose}
+              disabled={loading}
               className="w-full sm:flex-1 px-4 py-2.5 sm:py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm sm:text-base font-medium"
             >
               Cancel
@@ -2062,13 +2140,22 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
               disabled={loading || selectedTechnicians.length === 0 || Boolean(scheduleError) || !siteReady}
               className="w-full sm:flex-1 px-4 py-2.5 sm:py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-sm sm:text-base font-medium"
             >
-              {loading ? 'Creating...' : `Create ${selectedTechnicians.length > 1 ? `${selectedTechnicians.length} Work Orders` : 'Work Order'}`}
+              {loading ? serviceRequest ? 'Scheduling…' : 'Creating...' : serviceRequest ? 'Schedule Service' : `Create ${selectedTechnicians.length > 1 ? `${selectedTechnicians.length} Work Orders` : 'Work Order'}`}
             </button>
           </div>
         </form>
-      </div>
-
-
-    </div>
   );
+
+  if (serviceRequest) return <ServiceScheduleDialog title="Schedule Service" saving={loading} onClose={onClose}>{form}</ServiceScheduleDialog>;
+
+  const heading = emergency ? 'Create Emergency Work Order' : 'Create Work Order';
+  return <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-2 sm:p-4">
+    <div role="dialog" aria-modal="true" aria-label="Create work order" className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[95vh] sm:max-h-[90vh] overflow-y-auto">
+      <header className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between z-10">
+        <h2 className="text-lg sm:text-xl font-bold text-gray-900">{heading}</h2>
+        <button type="button" aria-label="Close" disabled={loading} onClick={onClose} className="p-2 text-gray-400 rounded-lg hover:text-gray-600 hover:bg-gray-100"><X className="w-5 h-5" /></button>
+      </header>
+      {form}
+    </div>
+  </div>;
 }

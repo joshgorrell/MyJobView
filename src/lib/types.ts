@@ -288,6 +288,8 @@ export interface CompanySettings {
 }
 
 export interface CompanyOffice {
+  dispatch_opens_at?: string | null;
+  dispatch_closes_at?: string | null;
   google_review_url?: string | null;
   id: string;
   office_name: string;

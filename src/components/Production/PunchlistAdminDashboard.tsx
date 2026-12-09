@@ -35,7 +35,7 @@ export function PunchlistAdminDashboard({ onOpenSalesOrder }: { onOpenSalesOrder
             href="/service-requests"
             className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 text-xs font-semibold text-info hover:bg-surface-hover sm:gap-2 sm:border sm:border-subtle sm:bg-surface sm:px-4 sm:py-2 sm:text-sm sm:text-primary"
           >
-            Service Requests <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            Service Queue <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
           </a>
         )}
       </header>

@@ -1,0 +1,221 @@
+.service-schedule-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  background: rgb(0 0 0 / 55%);
+}
+.service-schedule-dialog {
+  width: min(100%, 1920px);
+  height: 100%;
+  min-height: 0;
+  color: rgb(var(--text-primary));
+}
+.service-schedule-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: rgb(var(--canvas));
+  border-radius: 14px;
+}
+.service-schedule-workspace:fullscreen,
+.service-schedule-workspace.calendar-expanded {
+  padding: 0;
+  border-radius: 0;
+  overflow: hidden;
+}
+.service-schedule-workspace > :first-child {
+  position: absolute;
+  top: 6px;
+  right: 53px;
+  padding: 0;
+}
+.service-schedule-workspace > :first-child button {
+  min-height: 36px;
+}
+.service-schedule-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 49px;
+  gap: 4px;
+  padding: 5px 12px 5px 16px;
+  background: rgb(var(--surface));
+  border-bottom: 1px solid rgb(var(--border-subtle));
+}
+.service-schedule-form {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  flex: 1;
+  min-height: 0;
+}
+.service-schedule-calendar {
+  min-width: 0;
+  min-height: 0;
+  padding: 10px;
+}
+.service-picker,
+.service-picker-calendar {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.service-picker-calendar { position: relative; gap: 6px; }
+.service-calendar-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.service-calendar-toolbar :is(button, input, select) { min-height: 35px; }
+.service-hours-toggle { padding: 0 8px; }
+.service-schedule-workspace :is(input:not([type=checkbox],[type=radio]), select, textarea, .service-hours-toggle) {
+  color: rgb(var(--text-primary));
+  background: rgb(var(--input-bg, var(--canvas)));
+  border: 1px solid rgb(var(--border-strong, 148 163 184));
+  border-radius: 6px;
+}
+.service-schedule-workspace select { padding: 4px 7px; min-width: 0; max-width: 100%; }
+.service-schedule-workspace :is([data-calendar-controls], [aria-label="Calendar view"]) { color: rgb(var(--text-primary)); }
+.service-schedule-workspace :is([data-calendar-controls] button, [aria-label="Calendar view"]) { background: rgb(var(--surface)); }
+.service-schedule-workspace [aria-label="Calendar view"] button[aria-pressed=true] { background: #dbeafe; color: #1e40af; }
+.service-picker-calendar [data-calendar-time-grid] {
+  flex: 1;
+  min-height: 0;
+  max-height: none !important;
+}
+.calendar-fit-content { height: 100%; display: flex; flex-direction: column; }
+.calendar-fit-hours { flex: 1; min-height: 216px; }
+.calendar-fit-hours > div { min-height: 0; }
+.service-schedule-workspace [data-calendar-time-grid],
+.service-schedule-workspace [data-calendar-time-grid] .bg-white {
+  background: rgb(var(--surface));
+  color: rgb(var(--text-primary));
+}
+.service-schedule-workspace [data-calendar-time-grid] .bg-gray-50 { background: rgb(var(--elevated)); }
+.service-schedule-workspace [data-calendar-time-grid] :is(.border-gray-100, .border-gray-200) { border-color: rgb(var(--border-subtle)); }
+.service-schedule-workspace [data-calendar-time-grid] [aria-busy=true] { color: rgb(var(--text-primary)); }
+.service-schedule-workspace [data-calendar-time-grid] button:not(:disabled):hover { background: #dbeafe; color: #1e40af; }
+.calendar-draft { background: #1d4ed8; border-color: #60a5fa; color: white; }
+.service-booking-detail {
+  position: absolute;
+  right: 12px;
+  top: 65px;
+  z-index: 31;
+  padding: 10px;
+  width: min(300px, calc(100% - 24px));
+  background: rgb(var(--surface));
+  border: 1px solid rgb(var(--border-strong, 148 163 184));
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 20%);
+}
+.service-picker-fields {
+  flex: none;
+  padding-top: 6px;
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.service-picker-fields > p { align-self: center; }
+.service-picker-fields label { color: rgb(var(--text-primary)); }
+.service-picker-fields :is(input[type=time], input[type=date], select) { min-height: 33px; padding: 3px 6px; }
+.service-time-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.service-time-fields input { display: block; }
+.service-add-technicians summary { cursor: pointer; color: rgb(var(--text-secondary)); }
+.service-schedule-panel {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
+  border-left: 1px solid rgb(var(--border-subtle));
+  background: rgb(var(--surface));
+  font-size: 13px;
+}
+.service-schedule-sidebar { display: grid; gap: 9px; }
+.service-order-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.service-order-types select { display: block; width: 100%; min-height: 34px; margin-top: 4px; }
+.service-order-types > div > label { color: rgb(var(--text-primary)); }
+.service-schedule-sidebar > :is(.border-2, .bg-amber-50) { padding: 7px 9px; margin: 0; }
+.service-schedule-sidebar textarea { min-height: 68px; resize: vertical; }
+.service-schedule-sidebar > div > label[for="create-work-order-description"] { color: rgb(var(--text-primary)); }
+.service-settings { margin-top: 7px; }
+.service-disclosure {
+  border: 1px solid rgb(var(--border-subtle));
+  border-radius: 7px;
+  padding: 0 8px;
+}
+.service-disclosure > summary { cursor: pointer; padding: 7px 0; font-weight: 600; }
+.service-disclosure > summary > svg { display: inline; vertical-align: middle; }
+.service-disclosure > summary > span { float: right; font-weight: 400; }
+.service-extra-fields { padding: 4px 0 8px; }
+.service-schedule-panel .text-gray-900,
+.service-schedule-panel .text-gray-700 { color: rgb(var(--text-primary)); }
+.service-schedule-panel :is(.bg-gray-50, .bg-white, .bg-blue-50, .bg-amber-50, .bg-purple-50, .bg-red-50) {
+  background: rgb(var(--elevated));
+}
+.service-schedule-panel :is(.text-green-800, .text-red-800, .text-amber-800, .text-amber-900, .text-purple-800, .text-blue-800, .text-gray-600, .text-gray-500) {
+  color: rgb(var(--text-secondary));
+}
+.service-schedule-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 49px;
+  padding: 6px 12px;
+  border-top: 1px solid rgb(var(--border-subtle));
+  background: rgb(var(--surface));
+}
+.service-schedule-footer button { width: auto; flex: none; min-height: 35px; }
+.service-schedule-footer button:first-of-type { color: rgb(var(--text-primary)); }
+.service-selection-summary { flex: 1 1 240px; }
+.service-save-error { width: 100%; }
+@media (max-width: 900px) {
+  .service-schedule-form { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+  .service-picker-fields input { font-size: 12px; }
+}
+@media (max-width: 700px) {
+  .service-schedule-overlay { padding: 0; }
+  .service-schedule-workspace { border-radius: 0; }
+  .service-schedule-form { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .service-schedule-calendar { padding: 7px; }
+  .service-picker-calendar [data-calendar-time-grid] { flex: none; height: clamp(250px, 42dvh, 420px); }
+  .service-schedule-panel { overflow: visible; border-left: 0; }
+  .service-schedule-footer { position: sticky; z-index: 10; bottom: 0; }
+  .service-schedule-header h2 { font-size: 16px; }
+  .service-picker-calendar [data-calendar-time-grid] .calendar-fit-hours { min-height: 200px; }
+  .service-schedule-workspace :is(.service-calendar-toolbar button, .service-calendar-toolbar select, .service-picker-fields input, .service-schedule-footer button) { min-height: 42px; }
+}
+.calendar-warranty { background: #fef3c7; border-color: #d97706; color: #78350f; }
+.calendar-project { background: #ede9fe; border-color: #8b5cf6; color: #4c1d95; }
+.service-schedule-workspace > :first-child button,
+.service-schedule-workspace .service-calendar-toolbar [aria-label="Refresh availability"] {
+  background: rgb(var(--surface));
+  color: rgb(var(--text-primary));
+}
+.service-schedule-workspace [data-calendar-time-grid] .text-gray-500 { color: rgb(var(--text-muted)); }
+.service-calendar-toolbar [aria-label="Refresh availability"] { min-width: 35px; }
+@media (max-width: 700px) {
+  .service-schedule-form { scrollbar-width: thin; }
+  .service-picker, .service-picker-calendar { height: auto; flex: none; }
+  .service-picker-fields { display: grid; grid-template-columns: 1fr; }
+  .service-schedule-footer { display: grid; grid-template-columns: 1fr 1fr; }
+  .service-schedule-footer :is(.service-save-error, .service-selection-summary) { grid-column: 1 / -1; }
+}
+@media (max-width: 360px) {
+  .service-time-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .service-time-fields > label:first-child { grid-column: 1 / -1; }
+}
