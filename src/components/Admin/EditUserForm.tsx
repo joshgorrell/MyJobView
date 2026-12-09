@@ -1279,6 +1279,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
             )}
             {activeTab === 'access' && (
               <UserModuleAccess inline userId={user.id} userName={user.full_name} userRoleId={formData.role_id || null} additionalRoles={formData.additional_role_ids.map(id => ({ id, name: roles.find(role => role.id === id)?.display_name || 'Unavailable role' }))} previewRole={formData.role} roleName={roles.find(role => role.id === formData.role_id)?.display_name}
+                savedRoleIds={[...(user.role_id ? [user.role_id] : []), ...(user.additional_role_ids || [])]}
                 previewClassification={isEmployee ? 'employee' : classification} signInEnabled={user.is_active}
                 stagedChanges={pageChanges} onStage={(keys, value) => {
                   setPageChanges(previous => {
