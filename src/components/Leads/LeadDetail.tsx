@@ -5,17 +5,19 @@ import { X, Mail, Phone, Building2, MessageSquare, Send, User, Tag, Calendar, Us
 import { supabase } from '../../lib/supabase';
 import { Lead, LeadMessage, LeadTag, Profile } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDepartments } from '../../contexts/DepartmentContext';
 import { formatDistanceToNow } from '../../lib/utils';
 import { ConvertLeadToProspectModal } from './ConvertLeadToProspectModal';
 
 interface LeadDetailProps {
   leadId: string;
-  canCreateProposal: boolean;
   onClose: () => void;
 }
 
-export function LeadDetail({ leadId, canCreateProposal, onClose }: LeadDetailProps) {
+export function LeadDetail({ leadId, onClose }: LeadDetailProps) {
   const { profile } = useAuth();
+  const { hasModuleAccess } = useDepartments();
+  const canCreateProposal = hasModuleAccess('proposals') && (profile?.role === 'admin' || profile?.can_create_proposals === true);
   const [lead, setLead] = useState<Lead | null>(null);
   const [messages, setMessages] = useState<LeadMessage[]>([]);
   const [tags, setTags] = useState<LeadTag[]>([]);

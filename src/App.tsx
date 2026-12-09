@@ -1371,7 +1371,6 @@ function AppContent() {
         <Suspense fallback={null}>
           <LeadDetail
             leadId={selectedLeadId}
-            canCreateProposal={checkModuleAccess('proposals') && (profile.role === 'admin' || profile.can_create_proposals === true)}
             onClose={() => setSelectedLeadId(null)}
           />
         </Suspense>

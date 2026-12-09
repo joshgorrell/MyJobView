@@ -36,7 +36,6 @@ assert.doesNotMatch(contactType, /DELETE FROM public\.contacts/i);
 console.log('Lead → Contact → Proposal conversion regression contracts passed');
 
 const leadDetail = read('src/components/Leads/LeadDetail.tsx');
-const app = read('src/App.tsx');
-assert.match(app, /canCreateProposal=\{checkModuleAccess\('proposals'\) && \(profile\.role === 'admin' \|\| profile\.can_create_proposals === true\)\}/);
+assert.match(leadDetail, /hasModuleAccess\('proposals'\) && \(profile\?\.role === 'admin' \|\| profile\?\.can_create_proposals === true\)/);
 assert.match(leadDetail, /canCreateProposal && <button[^\n]+createLeadId/);
 assert.match(leadDetail, /onClick=\{\(\) => setShowAssignModal\(true\)\}/);
