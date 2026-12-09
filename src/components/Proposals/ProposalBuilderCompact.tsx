@@ -10,7 +10,7 @@ import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { ProposalRoom, ProposalLineItem, Product } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
-import { Send, ArrowLeft, Plus, Settings, CreditCard as Edit2, Trash2, Package, ChevronDown, ChevronRight, GitBranch, Target, X, Maximize2, Eye, EyeOff, FileText, PanelLeftClose, PanelLeft, Check, GripVertical, Wrench, ChevronUp, User, Download, Filter, Copy, RefreshCw, Save, RotateCcw, Clock, MoreVertical, Bell, Layers, AlertTriangle, AlertCircle, Activity, Indent, Outdent, MessageSquare } from 'lucide-react';
+import { Send, ArrowLeft, Plus, Settings, CreditCard as Edit2, Trash2, Package, ChevronDown, ChevronRight, GitBranch, Target, X, Maximize2, Eye, EyeOff, FileText, PanelLeftClose, PanelLeft, Check, GripVertical, Wrench, ChevronUp, User, Download, Filter, Copy, RefreshCw, Save, Clock, Layers, AlertTriangle, AlertCircle, Activity, Indent, Outdent, MessageSquare } from 'lucide-react';
 import {
   recordCOAction,
   recordCOModifierChange,
@@ -27,7 +27,6 @@ const AreaScopeEditor = lazy(() => import('./AreaScopeEditor'));
 const ProposalTaxReport = lazy(() => import('./ProposalTaxReport'));
 const LaborPhaseReport = lazy(() => import('./LaborPhaseReport'));
 const ProductDetailModal = lazy(() => import('./ProductDetailModal'));
-const EditCustomerModal = lazy(() => import('./EditCustomerModal'));
 const ContactQuickViewModal = lazy(() => import('../Shared/ContactQuickViewModal').then(m => ({ default: m.ContactQuickViewModal })));
 const ManualApprovalModal = lazy(() => import('./ManualApprovalModal').then(m => ({ default: m.ManualApprovalModal })));
 const ProposalNotificationHistory = lazy(() => import('./ProposalNotificationHistory'));
@@ -608,7 +607,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [showReportPreview, setShowReportPreview] = useState(false);
   const [showSaveTemplateModal, setShowSaveTemplateModal] = useState(false);
   const [editingReportTemplateId, setEditingReportTemplateId] = useState<string | null>(null);
-  const [showEditCustomerModal, setShowEditCustomerModal] = useState(false);
   const [showCustomerQuickView, setShowCustomerQuickView] = useState(false);
   const [showManualApprovalModal, setShowManualApprovalModal] = useState(false);
   const [showNotificationHistory, setShowNotificationHistory] = useState(false);
@@ -646,7 +644,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [_recalling, _setRecalling] = useState(false);
   const [_showPortalDropdown, _setShowPortalDropdown] = useState(false);
   const [previewMode, setPreviewMode] = useState<'portal' | 'print' | null>(null);
-  const [showMoreOptionsMenu, setShowMoreOptionsMenu] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showUnlockWarningModal, setShowUnlockWarningModal] = useState(false);
   const [showPortalVersionHistory, setShowPortalVersionHistory] = useState(false);
@@ -993,7 +990,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   async function fetchActivityData() {
     try {
       setShowActivityModal(true);
-      setShowMoreOptionsMenu(false);
 
       // Mark activity as viewed to clear the "New" indicator
       try {
@@ -1339,20 +1335,27 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   }
 
   async function handleUpdateStatus(newStatus: string) {
-    if (updatingStatus) return;
+    if (updatingStatus || !proposal) return;
 
     try {
       setUpdatingStatus(true);
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('proposals')
         .update({ status: newStatus })
-        .eq('id', proposalId);
+        .eq('id', proposalId)
+        .eq('status', proposal.status)
+        .select('id')
+        .maybeSingle();
 
       if (error) throw error;
+      if (!data) {
+        await loadData();
+        throw new Error('Proposal status changed. Review the latest status and try again.');
+      }
       await loadData();
     } catch (error) {
       console.error('Error updating proposal status:', error);
-      notify('Failed to update proposal status', { theme: 'violet', tone: 'error' });
+      notify(error instanceof Error ? error.message : 'Failed to update proposal status', { theme: 'violet', tone: 'error' });
     } finally {
       setUpdatingStatus(false);
     }
@@ -1386,30 +1389,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       }
     } catch (error) {
       console.error('Error loading column preferences:', error);
-    }
-  }
-
-  async function saveColumnPreferences(columns: Set<string>) {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      const { error } = await supabase
-        .from('user_column_preferences')
-        .upsert({
-          user_id: user.id,
-          view_name: 'proposal_builder_compact',
-          column_settings: { visibleColumns: Array.from(columns), columnOrder },
-          updated_at: new Date().toISOString()
-        }, {
-          onConflict: 'user_id,view_name'
-        });
-
-      if (error) {
-        console.error('Error saving column preferences:', error);
-      }
-    } catch (error) {
-      console.error('Error saving column preferences:', error);
     }
   }
 
@@ -2926,6 +2905,12 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
   const activeFilterCount = filters.areas.length + filters.phases.length + filters.manufacturers.length;
 
+  const hasCustomerActivity = !!proposal && ['sent', 'portal', 'approved', 'approved_pending_action', 'declined', 'expired'].includes(proposal.status);
+  const canApprove = !isCoMode && !!proposal?.contacts && !presentation.expired
+    && ['designing', 'ready_to_submit', 'sent', 'portal', 'viewed'].includes(proposal.status);
+  const canMarkReady = proposal?.status === 'designing' && !presentation.locked;
+  const canReturnToDesign = !!proposal && ['ready_to_submit', 'sent', 'portal', 'viewed', 'expired', 'declined'].includes(proposal.status);
+
   return (
     <div className={containerClass} style={containerStyle}>
       {/* Header */}
@@ -3059,7 +3044,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               </>
             )}
 
-            {/* One primary submission/delivery workflow. Secondary actions live in the modal or More menu. */}
+            {/* One primary submission/delivery workflow. Delivery options live in the modal. */}
             {proposal && (
               <button
                 type="button"
@@ -3077,13 +3062,30 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 <span>{presentation.expired ? 'Resubmit' : ['sent', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status) ? 'Share / Delivery' : 'Submit'}</span>
               </button>
             )}
+            {canApprove && (
+              <button type="button" onClick={() => setShowManualApprovalModal(true)}
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-subtle px-2 text-sm font-medium text-primary hover:bg-elevated sm:px-3">
+                <Check className="h-4 w-4" aria-hidden="true" />
+                Approve
+              </button>
+            )}
             {shareLinkMessage && <span role="status" className="max-w-[180px] truncate text-xs text-secondary">{shareLinkMessage}</span>}
 
-            {/* Status is informational; status transitions live in More options. */}
             {proposal && (
-              <span className={`inline-flex shrink-0 items-center px-2 text-xs font-medium ${presentation.expired ? "text-amber-400" : "text-secondary"}`} title="Current proposal status">
-                {presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}
-              </span>
+              <label className="inline-flex shrink-0 items-center gap-1 px-2 text-xs font-medium text-secondary">
+                <span className="sr-only">Proposal status</span>
+                {canMarkReady || canReturnToDesign ? (
+                  <select value={proposal.status} disabled={updatingStatus}
+                    className="max-w-40 rounded-md border border-subtle bg-surface px-2 py-1.5 text-primary"
+                    onChange={event => {
+                      void handleUpdateStatus(event.target.value);
+                    }}>
+                    <option value={proposal.status}>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</option>
+                    {canMarkReady && <option value="ready_to_submit">Ready to Send</option>}
+                    {canReturnToDesign && <option value="designing">Return to Designing</option>}
+                  </select>
+                ) : <span>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</span>}
+              </label>
             )}
 
             {/* Editing actions are unavailable on locked proposals. */}
@@ -3101,16 +3103,12 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             {proposal && <button type="button" onClick={() => { setPreviewMode('portal'); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
               <Eye className="w-4 h-4" /><span className="hidden sm:inline">Preview</span>
             </button>}
-            {proposal && !presentation.locked && <button type="button" onClick={() => { void loadPdfTemplates(); setShowPdfModal(true); }} className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors" title="Report Template & PDF" aria-label="Report Template & PDF">
-              <FileText className="w-4 h-4" />
-            </button>}
-
             {/* Toolbar icon buttons: Filter, Settings, Pop Out */}
             <button
               type="button"
               onClick={() => setShowFilterModal(true)}
-              className="hidden sm:flex relative h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-              title="Filter Items"
+              className="flex relative h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              title="Filter Items" aria-label="Filter Items"
             >
               <Filter className="w-4 h-4" />
               {activeFilterCount > 0 && (
@@ -3122,8 +3120,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-              title="Settings"
+              className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              title="Proposal Settings" aria-label="Proposal Settings"
             >
               <Settings className="w-4 h-4" />
             </button>
@@ -3131,8 +3129,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => handlePopOut()}
-                className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-                title="Pop Out"
+                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                title="Open in New Window" aria-label="Open in New Window"
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
@@ -3141,146 +3139,23 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => window.close()}
-                className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-                title="Close Window"
+                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                title="Close Window" aria-label="Close Window"
               >
                 <X className="w-4 h-4" />
               </button>
             )}
 
-            {/* More Options Menu -- administrative actions only */}
-            <div className="relative">
-              <button
-                onClick={() => setShowMoreOptionsMenu(!showMoreOptionsMenu)}
-                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-                title="More Options"
-              >
-                <MoreVertical className="w-4 h-4" />
+            {hasCustomerActivity && (
+              <button type="button" onClick={() => {
+                setQaContext({ roomId: null, lineItemId: null, label: null });
+                setShowQA(true);
+              }} className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-elevated hover:text-primary"
+                title="Discussion" aria-label={totalUnreadCount ? `Discussion (${totalUnreadCount} unread)` : 'Discussion'}>
+                <MessageSquare className="h-4 w-4" />
+                {totalUnreadCount > 0 && <span className="absolute right-0 top-0 rounded-full bg-red-600 px-1.5 text-xs text-white">{totalUnreadCount}</span>}
               </button>
-
-              {showMoreOptionsMenu && (
-                <>
-                  <div className="fixed inset-0 z-10" onClick={() => setShowMoreOptionsMenu(false)} />
-                  <div className="absolute top-full right-0 mt-1 bg-canvas text-primary rounded-lg shadow-xl border border-subtle py-1 z-20 min-w-[200px] max-h-[60dvh] overflow-y-auto">
-                    {!isCoMode && <button type="button" className="block w-full text-left px-3 py-2 text-sm hover:bg-elevated" onClick={()=>{setShowMoreOptionsMenu(false);setShowCableTracker(true);}}>Cable Tracker</button>}
-                    {presentation.locked && <button type="button" onClick={() => { setShowUnlockWarningModal(true); setShowMoreOptionsMenu(false); }} className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm">Create revision / Unlock</button>}
-                    {(proposal?.current_portal_version ?? 0) > 0 && (
-                      <button
-                        onClick={() => { setShowPortalVersionHistory(true); setShowMoreOptionsMenu(false); }}
-                        className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                        Portal Version History
-                      </button>
-                    )}
-                    {proposal?.contact_id && (
-                      <button type="button" onClick={() => { setShowEditCustomerModal(true); setShowMoreOptionsMenu(false); }} className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm">
-                        <Edit2 className="w-4 h-4" />Change Customer
-                      </button>
-                    )}
-                    {proposal?.status !== 'designing' && proposal?.status !== 'approved' && (
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); void handleUpdateStatus('designing'); }} className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm">
-                        <Edit2 className="w-4 h-4" />Return to designing
-                      </button>
-                    )}
-                    <div className="sm:hidden">
-                      {proposal && !presentation.locked && <button type="button" onClick={() => { setShowMoreOptionsMenu(false); void loadPdfTemplates(); setShowPdfModal(true); }} className="w-full px-3 py-2 text-left text-sm">Report Template &amp; PDF</button>}
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowFilterModal(true); }} className="w-full px-3 py-2 text-left text-sm">Filter Items {activeFilterCount > 0 ? '(' + activeFilterCount + ')' : ''}</button>
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowSettings(true); }} className="w-full px-3 py-2 text-left text-sm">Settings</button>
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); if (isStandalone) window.close(); else handlePopOut(); }} className="w-full px-3 py-2 text-left text-sm">{isStandalone ? 'Close Window' : 'Pop Out'}</button>
-                    </div>
-                    <div className="border-t border-subtle my-1" />
-
-                    <div className="px-3 py-1.5 text-xs font-semibold text-muted uppercase tracking-wide">View</div>
-                    <button
-                      onClick={() => {
-                        const newColumns = new Set(visibleColumns);
-                        if (newColumns.has('cost')) {
-                          newColumns.delete('cost');
-                        } else {
-                          newColumns.add('cost');
-                        }
-                        setVisibleColumns(newColumns);
-                        saveColumnPreferences(newColumns);
-                        setShowMoreOptionsMenu(false);
-                      }}
-                      className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                    >
-                      {visibleColumns.has('cost') ? (
-                        <>
-                          <EyeOff className="w-4 h-4" />
-                          <span>Hide Cost Column</span>
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="w-4 h-4" />
-                          <span>Show Cost Column</span>
-                        </>
-                      )}
-                    </button>
-
-                    <div className="border-t border-subtle my-1" />
-
-                    <div className="px-3 py-1.5 text-xs font-semibold text-muted uppercase tracking-wide">Workflow</div>
-                    <button
-                      onClick={() => {
-                        setShowRevisionManager(true);
-                        setShowMoreOptionsMenu(false);
-                      }}
-                      className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                    >
-                      <GitBranch className="w-4 h-4" />
-                      <span>Revisions</span>
-                      {(proposal?.revision_count && proposal.revision_count > 1) && (
-                        <span className="ml-auto px-1.5 py-0.5 bg-blue-600 text-white text-xs rounded-full font-medium">
-                          {proposal.revision_count}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        setShowNotificationHistory(true);
-                        setShowMoreOptionsMenu(false);
-                      }}
-                      className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                    >
-                      <Bell className="w-4 h-4" />
-                      <span>Notifications</span>
-                    </button>
-
-                    {proposal && (proposal.status === 'sent' || proposal.status === 'portal' || proposal.status === 'approved' || proposal.status === 'approved_pending_action' || proposal.status === 'declined' || proposal.status === 'expired') && (
-                      <button
-                        onClick={fetchActivityData}
-                        className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                      >
-                        <Activity className="w-4 h-4" />
-                        <span>Activity Log</span>
-                      </button>
-                    )}
-
-                    {proposal && (proposal.status === 'sent' || proposal.status === 'portal' || proposal.status === 'approved' || proposal.status === 'approved_pending_action' || proposal.status === 'declined' || proposal.status === 'expired') && (
-                      <button
-                        onClick={() => {
-                          setQaContext({ roomId: null, lineItemId: null, label: null });
-                          setShowQA(true);
-                          setShowMoreOptionsMenu(false);
-                        }}
-                        className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                      >
-                        <MessageSquare className="w-4 h-4" />
-                        <span>Discussion</span>
-                        {totalUnreadCount > 0 && (
-                          <span className="ml-auto px-1.5 py-0.5 bg-red-500 text-white text-xs rounded-full font-medium">
-                            {totalUnreadCount}
-                          </span>
-                        )}
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
+            )}
           </div>
         </div>
 
@@ -5056,6 +4931,20 @@ lineTotal: (
           <Suspense fallback={null}><ProposalSettings
             proposalId={proposalId}
             initialTab={activeSettingsTab}
+            historyActions={[
+              { label: 'Revisions', onOpen: () => setShowRevisionManager(true) },
+              ...(presentation.locked ? [{ label: 'Create Revision', onOpen: () => setShowUnlockWarningModal(true) }] : []),
+              ...((proposal?.current_portal_version ?? 0) > 0
+                ? [{ label: 'Portal Version History', onOpen: () => setShowPortalVersionHistory(true) }]
+                : []),
+              { label: 'Notification History', onOpen: () => setShowNotificationHistory(true) },
+              ...(hasCustomerActivity ? [{ label: 'Activity Log', onOpen: fetchActivityData }] : []),
+            ]}
+            onOpenCableTracker={isCoMode ? undefined : () => setShowCableTracker(true)}
+            onOpenReportTemplate={proposal && !presentation.locked ? () => {
+              void loadPdfTemplates();
+              setShowPdfModal(true);
+            } : undefined}
             onBack={() => {
               setShowSettings(false);
               setActiveSettingsTab('details');
@@ -6320,18 +6209,6 @@ lineTotal: (
         </Suspense>
       )}
 
-      {showEditCustomerModal && proposal && (
-        <Suspense fallback={null}><EditCustomerModal
-          proposalId={proposal.id}
-          contactId={proposal.contact_id}
-          onClose={() => setShowEditCustomerModal(false)}
-          onSave={async () => {
-            setShowEditCustomerModal(false);
-            await loadData();
-          }}
-        /></Suspense>
-      )}
-
       {showManualApprovalModal && proposal && proposal.contacts && (
         proposal.status === 'approved_pending_action' ? (
           <Suspense fallback={null}><ApprovalActionModal
@@ -6346,6 +6223,7 @@ lineTotal: (
         ) : (
           <Suspense fallback={null}><ManualApprovalModal
             proposalId={proposal.id}
+            expectedStatus={proposal.status}
             proposalNumber={proposal.proposal_number}
             contactEmail={proposal.contacts?.email || ''}
             depositAmount={proposal.deposit_amount_due || 0}

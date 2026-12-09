@@ -82,9 +82,14 @@ interface ProposalSettingsProps {
   proposalId: string;
   onBack: () => void;
   initialTab?: ValidationSection['name'] | 'visibility' | 'areas' | 'coverpage';
+  historyActions?: { label: string; onOpen: () => void }[];
+  onOpenCableTracker?: () => void;
+  onOpenReportTemplate?: () => void;
 }
 
-export default function ProposalSettings({ proposalId, onBack, initialTab = 'details' }: ProposalSettingsProps) {
+export default function ProposalSettings({
+  proposalId, onBack, initialTab = 'details', historyActions, onOpenCableTracker, onOpenReportTemplate,
+}: ProposalSettingsProps) {
   const { profile, companySettings: authCompanySettings } = useAuth();
   const [settings, setSettings] = useState<ProposalSettingsData | null>(null);
   const [contracts, setContracts] = useState<Contract[]>([]);
@@ -129,7 +134,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
     'laborPhase', 'laborHrs', 'laborRate', 'laborTotal', 'lineTotal', 'type'
   ]));
 
-  const [activeTab, setActiveTab] = useState<'details' | 'scope' | 'contract' | 'billing' | 'visibility' | 'tax' | 'fees' | 'areas' | 'coverpage' | 'recordings' | 'template' | 'reports'>(initialTab as any);
+  const [activeTab, setActiveTab] = useState<'details' | 'scope' | 'contract' | 'billing' | 'visibility' | 'tax' | 'fees' | 'areas' | 'coverpage' | 'recordings' | 'template' | 'reports' | 'history'>(initialTab as any);
   const [reportTemplates, setReportTemplates] = useState<any[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
@@ -1014,17 +1019,26 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
       e.stopPropagation();
     }
 
+    leaveSettings();
+  }
+
+  function leaveSettings(onOpen?: () => void) {
+    const leave = () => {
+      onBack();
+      onOpen?.();
+    };
+
     if (hasUnsavedChanges) {
       setConfirmModal({
         title: 'Unsaved Changes',
         message: 'You have unsaved changes. Are you sure you want to leave without saving?',
         onConfirm: () => {
           setConfirmModal(null);
-          onBack();
+          leave();
         }
       });
     } else {
-      onBack();
+      leave();
     }
   }
 
@@ -1594,11 +1608,33 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                 <FileBarChart className="w-3.5 h-3.5" />
                 <span>Reports</span>
               </button>
+              {historyActions && (
+                <button type="button" onClick={() => setActiveTab('history')}
+                  className={`rounded-t-lg px-2 py-2 text-xs font-medium sm:text-sm ${activeTab === 'history'
+                    ? 'border-b-2 border-blue-600 bg-blue-50 text-blue-700'
+                    : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'}`}>
+                  History
+                </button>
+              )}
             </div>
           </div>
 
           {/* Tab Content */}
           <div className="bg-white rounded-b-lg shadow-sm border border-gray-200 p-3 sm:p-6 min-h-[400px] sm:min-h-[600px]">
+
+            {activeTab === 'history' && historyActions && (
+              <div className="space-y-3">
+                <h2 className="text-lg font-semibold text-gray-900">Proposal History</h2>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {historyActions.map(({ label, onOpen }) => (
+                    <button key={label} type="button" onClick={() => leaveSettings(onOpen)}
+                      className="min-h-11 rounded-lg border border-gray-200 px-4 py-2 text-left text-sm font-medium text-gray-900 hover:bg-gray-50">
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* CONTRACT TAB */}
             {activeTab === 'contract' && (
@@ -2055,6 +2091,12 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
             )}
             {activeTab === 'areas' && (
               <div className="space-y-8">
+                {onOpenCableTracker && (
+                  <button type="button" onClick={() => leaveSettings(onOpenCableTracker)}
+                    className="min-h-11 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50">
+                    Cable Tracker
+                  </button>
+                )}
                 {/* Class Visibility Settings */}
                 <div>
                   <div className="flex items-center gap-2 mb-4">
@@ -3566,6 +3608,12 @@ Phase 3: Programming and Testing (1 week)"
                 <p className="text-xs sm:text-sm text-gray-600">
                   View and print detailed reports for this proposal.
                 </p>
+                {onOpenReportTemplate && (
+                  <button type="button" onClick={() => leaveSettings(onOpenReportTemplate)}
+                    className="min-h-11 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50">
+                    Report Template &amp; PDF
+                  </button>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <button
                     onClick={() => setShowTaxReport(true)}
