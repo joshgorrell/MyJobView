@@ -432,13 +432,14 @@ export function ManualApprovalModal({
         <div className="overflow-y-auto flex-1 px-5 py-4 space-y-5">
 
           {isTaxExemptCustomer && (
-            <span className="inline-flex rounded bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">
-              Tax Exempt Customer
-            </span>
-          )}
-
-          {contactId && (
-            <TaxExemptionCertificateRequest recipientId={contactId} email={contactEmailResolved} />
+            <>
+              <span className="inline-flex rounded bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">
+                Tax Exempt Customer
+              </span>
+              {contactId && (
+                <TaxExemptionCertificateRequest recipientId={contactId} email={contactEmailResolved} />
+              )}
+            </>
           )}
 
           {/* Section 1: Acceptance Method */}
