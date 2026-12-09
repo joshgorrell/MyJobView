@@ -5,6 +5,7 @@ import { SalesTvView } from '../Sales/SalesTvView';
 import type { SalesTvSnapshot } from '../../../supabase/functions/_shared/tv-sales-snapshot';
 import { supabase } from '../../lib/supabase';
 
+const displayUrl = (id: string) => 'https://tv.myjobview.com/?display=' + encodeURIComponent(id);
 const channels = { sales: 'Sales TV', production: 'Production TV' };
 type Channel = keyof typeof channels;
 type Display = {
@@ -25,6 +26,7 @@ const button = 'rounded border border-subtle px-3 py-2 disabled:opacity-50';
 const primary = 'rounded bg-blue-600 px-3 py-2 font-semibold text-white disabled:opacity-50';
 
 export default function TvChannelSettings() {
+  const [linkMessage, setLinkMessage] = useState('');
   const [displays, setDisplays] = useState<Display[] | null>(null);
   const [preview, setPreview] = useState<Channel | null>(null);
   const [previewOffice, setPreviewOffice] = useState('');
@@ -105,7 +107,7 @@ export default function TvChannelSettings() {
             className="grid h-8 w-8 place-items-center rounded-full text-sm font-semibold text-muted hover:bg-surface-secondary"
             onClick={() => setShowHelp(true)}>?</button>
         </div>
-        <button type="button" className={primary} disabled={!offices} onClick={() => openEditor()}>Add Display</button>
+        <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={() => window.open('https://tv.myjobview.com/?new=' + window.crypto.randomUUID(), '_blank', 'noopener,noreferrer')}>Open new pairing tab</button><button type="button" className={primary} disabled={!offices} onClick={() => openEditor()}>Add Display</button></div>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {(Object.keys(channels) as Channel[]).map(channel => <div key={channel} className="flex items-center justify-between gap-3 rounded-lg border border-subtle p-4">
@@ -122,6 +124,7 @@ export default function TvChannelSettings() {
         </div>
         {preview === 'production' ? <TVDashboard /> : previewOffice ? <OfficeSalesPreview key={previewOffice} officeId={previewOffice} /> : <SalesTVDashboard />}
       </dialog>}
+      {linkMessage && <p role="status" className="text-sm">{linkMessage}</p>}
       {listError && <p role="alert" className="text-red-500">{listError}</p>}
       {displays === null && !listError && <p>Loading displays…</p>}
       {displays?.length === 0 && <p className="text-muted">No displays have been paired.</p>}
@@ -143,7 +146,7 @@ export default function TvChannelSettings() {
                   <td className="p-3">{display.revoked_at ? 'Revoked' : !display.enabled ? 'Disabled' : display.online ? 'Online' : 'Offline'}</td>
                   <td className="p-3">{display.last_seen_at ? new Date(display.last_seen_at).toLocaleString() : '—'}</td>
                   <td className="p-3">{new Date(display.paired_at).toLocaleDateString()}</td>
-                  <td className="p-3"><button type="button" className={button} disabled={!offices} aria-label={`Settings for ${display.display_name}`} onClick={() => openEditor(display)}>Settings</button></td>
+                  <td className="p-3"><div className="flex gap-2">{display.enabled && !display.revoked_at && <><a className={button} href={displayUrl(display.id)} target="_blank" rel="noopener noreferrer">Open TV</a><button type="button" className={button} onClick={async () => { try { await navigator.clipboard.writeText(displayUrl(display.id)); setLinkMessage('Display link copied. It works in the paired browser.'); } catch { setLinkMessage('Could not copy link. Use Open TV and copy the address.'); } }}>Copy Link</button></>}<button type="button" className={button} disabled={!offices} aria-label={`Settings for ${display.display_name}`} onClick={() => openEditor(display)}>Settings</button></div></td>
                 </tr>
               ))}
             </tbody>
@@ -157,7 +160,7 @@ export default function TvChannelSettings() {
             <ol className="list-decimal space-y-2 pl-5 text-sm">
               <li>Open <a className="underline" href="https://tv.myjobview.com">tv.myjobview.com</a> in the TV’s browser.</li>
               <li>Click <strong>Add Display</strong> in MyJobView and enter the six-digit code shown on the TV. The code expires after 10 minutes.</li>
-              <li>Name the display, choose <strong>Sales TV</strong> or <strong>Production TV</strong>, and click <strong>Pair display</strong>. The channel loads automatically.</li>
+              <li>Name the display, choose <strong>Sales TV</strong> or <strong>Production TV</strong>, and click <strong>Pair display</strong>. The channel loads automatically. Its unique link works in the paired browser.</li><li>To pair another channel on the same computer, use Open new pairing tab and repeat. Use Open TV to reopen a paired channel; a different browser must pair separately.</li>
             </ol>
             <div className="flex justify-end">
               <button type="button" className={button} onClick={() => setShowHelp(false)}>Close</button>
