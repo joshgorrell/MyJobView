@@ -5,7 +5,7 @@ const security = {
   'X-Robots-Tag': 'noindex',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' https:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
 };
 const escape = (value = '') => String(value ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -64,7 +64,7 @@ export function vcard(card, url, photo) {
   return lines.filter(Boolean).map(fold).join('\r\n') + '\r\n';
 }
 
-function render(card, url, image, isSharePage) {
+function render(card, url, image, avatar, isSharePage) {
   const title = `${card.name} | ${card.company}`;
   const description = [card.title, card.company].filter(Boolean).join(' · ');
   const message = `Great meeting you! This is ${card.name} with ${card.company}. Here’s my contact information.\n\n${url}`;
@@ -109,7 +109,7 @@ output{display:block}textarea{width:100%}
 </style></head><body><main>
 <header>${img(https(card.logo), card.company, 'logo')}</header>
 ${img(https(card.banner), '', 'banner')}
-<section>${img(https(card.avatar), card.name, 'avatar')}
+<section>${img(avatar, card.name, 'avatar')}
 <h1>${escape(card.name)}</h1><p>${escape(description)}</p>
 ${isSharePage ? `<details id="share-tools" open hidden data-message="${escape(message)}" data-image="${escape(image)}">
 <summary>Sharing pilot</summary><button id="share-link">Share My Card</button>
@@ -147,7 +147,7 @@ export function makeWorker(artwork) {
         return respond('This business card is temporarily unavailable.', {}, 503);
       }
 
-      const matchesPhoto = card.avatar === artwork.avatarSource;
+      const matchesPhoto = card.avatarVersion === artwork.avatarVersion;
       const matchesImage = matchesPhoto && card.logo === artwork.logoSource
         && card.name === artwork.name && card.title === artwork.title && card.company === artwork.company;
       const imageUrl = matchesImage ? origin + artwork.imagePath : '';
@@ -162,7 +162,7 @@ export function makeWorker(artwork) {
           'Content-Disposition': 'attachment; filename="business-card.vcf"',
         });
       }
-      return respond(render(card, origin + '/', imageUrl, pathname === '/share'), { 'Content-Type': 'text/html; charset=utf-8' });
+      return respond(render(card, origin + '/', imageUrl, matchesPhoto ? 'data:image/jpeg;base64,' + artwork.photo : '', pathname === '/share'), { 'Content-Type': 'text/html; charset=utf-8' });
     },
   };
 }

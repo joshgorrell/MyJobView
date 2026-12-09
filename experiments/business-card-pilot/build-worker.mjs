@@ -19,7 +19,7 @@ const artwork = {
   imagePath: `/preview-${version}.jpg`,
   preview: preview.toString('base64'),
   photo: contact.toString('base64'),
-  avatarSource: card.avatar,
+  avatarVersion: createHash('sha256').update(card.avatar).digest('hex'),
   logoSource: card.logo,
   name: card.name,
   title: card.title,

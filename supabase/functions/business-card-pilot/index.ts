@@ -42,11 +42,15 @@ Deno.serve(async (request) => {
       return Response.json(null, { status: 404, headers: noStore });
     }
 
+    const avatar = profile.avatar_url || card.photo_url;
+    const digest = avatar ? await crypto.subtle.digest("SHA-256", new TextEncoder().encode(avatar)) : null;
+    const avatarVersion = digest && Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+
     // Only this filtered public projection crosses the service-role boundary.
     return Response.json({
       name: card.full_name, first: profile.first_name, last: profile.last_name,
       title: card.title, email: card.email, phone: card.phone,
-      avatar: profile.avatar_url || card.photo_url,
+      avatarVersion,
       banner: card.banner_url,
       bio: card.bio, linkedin: card.linkedin_url,
       company: branding.company_name, logo: branding.company_logo_url,

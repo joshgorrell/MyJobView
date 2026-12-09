@@ -5,7 +5,7 @@ import { fold, makeWorker, vcard } from './worker.mjs';
 const card = {
   name: 'José O’Brien', first: 'José', last: 'O’Brien', company: 'A & B',
   title: 'Title\r\nINJECT:ignored', email: 'name@example.com', phone: '+1 (555) 012-3456',
-  website: 'http:www.example.com', avatar: 'https://example.com/avatar.jpg',
+  website: 'http:www.example.com', avatarVersion: 'avatar-version',
   logo: 'https://example.com/logo.png',
   offices: [{ office_name: 'Office', address_line1: '1, Main', city: 'Topeka', state: 'KS', zip: '66601' }],
 };
@@ -33,7 +33,7 @@ test('public routes render initial metadata and recheck availability for assets'
   const imagePath = '/preview-version.jpg';
   const worker = makeWorker({
     imagePath, preview: 'QQ==', photo, name: card.name, title: card.title, company: card.company,
-    avatarSource: card.avatar, logoSource: card.logo, script: '',
+    avatarVersion: card.avatarVersion, logoSource: card.logo, script: '',
   });
   let active = true;
   let record = card;
@@ -50,7 +50,7 @@ test('public routes render initial metadata and recheck availability for assets'
   assert(share.includes(`rel="canonical" href="${origin}/"`));
   assert.equal((await get(imagePath)).headers.get('content-type'), 'image/jpeg');
   assert.match((await get('/contact.vcf')).headers.get('content-type'), /text\/vcard/);
-  record = { ...card, avatar: 'https://example.com/updated.jpg' };
+  record = { ...card, avatarVersion: 'updated-avatar-version' };
   assert.equal((await get(imagePath)).status, 404);
   assert(!(await (await get('/contact.vcf')).text()).includes('PHOTO;'));
   active = false;
