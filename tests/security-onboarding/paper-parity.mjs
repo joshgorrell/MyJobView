@@ -6,7 +6,7 @@ const [staff, print, storageMigration, migration, detail, electronic] = await Pr
   read('src/components/Finance/ManualContractEntry.tsx'),
   read('supabase/functions/generate-blank-contract-form/index.ts'),
   read('supabase/migrations/20261116190000_security_paper_onboarding_statement_parity.sql'),
-  read('supabase/migrations/20261209175621_security_activation_and_paper_evidence.sql'),
+  read('supabase/migrations/20261209220000_security_activation_and_paper_evidence.sql'),
   read('src/components/Finance/SecurityContractDetail.tsx'),
   read('src/components/Portal/OnboardingWizard.tsx'),
 ]);

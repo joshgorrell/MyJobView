@@ -254,7 +254,7 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  await db.exec(`CREATE SCHEMA storage;
    CREATE TABLE storage.objects (bucket_id text, name text, owner_id text, metadata jsonb);
    ALTER TABLE security_contracts ADD COLUMN mailed_paper_statements boolean NOT NULL DEFAULT false;`);
- await db.exec(await readFile(new URL('../../supabase/migrations/20261209175621_security_activation_and_paper_evidence.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209220000_security_activation_and_paper_evidence.sql',import.meta.url),'utf8'));
  await db.query('update security_payment_methods set verified_at=now() where id=$1',[id(13)]);
  await role('authenticated',id(11));
  const retained=await staff('create',null,{...create,request_id:id(97)});
@@ -310,7 +310,7 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
    CREATE TABLE security_contract_cancellations (id uuid PRIMARY KEY,contract_id uuid,contact_id uuid,organization_id uuid,
     requested_end_date date,cancellation_reason text,custom_reason text,status text,processed_by uuid,processed_at timestamptz);
    GRANT SELECT, UPDATE ON security_contract_cancellations TO authenticated;`);
- await db.exec(await readFile(new URL('../../supabase/migrations/20261209180608_security_cancellation_effective_date.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209221000_security_cancellation_effective_date.sql',import.meta.url),'utf8'));
  const scheduleCancellation=(contractId,date)=>db.query(
    "update security_contracts set status='cancelled',final_billing_date=$1,cancellation_reason='Requested by customer' where id=$2 returning status,final_billing_date::text,cancelled_by_user_id",
    [date,contractId]);
