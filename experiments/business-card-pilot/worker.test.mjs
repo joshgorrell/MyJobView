@@ -32,7 +32,7 @@ test('contact file folds UTF-8 and embeds a JPEG by value', () => {
 test('public routes render initial metadata and recheck availability for assets', async (t) => {
   const imagePath = '/preview-version.jpg';
   const worker = makeWorker({
-    imagePath, preview: 'QQ==', photo, name: card.name, title: card.title, company: card.company,
+    imagePath, preview: 'QQ==', darkImagePath: '/preview-dark.jpg', darkPreview: 'Qg==', photo, name: card.name, title: card.title, company: card.company,
     avatarVersion: card.avatarVersion, logoSource: card.logo, banner: 'data:image/webp;base64,YQ==', script: '',
   });
   let active = true;
@@ -48,6 +48,13 @@ test('public routes render initial metadata and recheck availability for assets'
   assert(html.includes('src="data:image/webp;base64,YQ=="'));
   record = { ...card, banner: 'https://example.com/custom.webp' };
   assert((await (await get('/')).text()).includes('src="https://example.com/custom.webp"'));
+  const dark = await (await get('/?theme=dark')).text();
+  assert(dark.includes('<body class="dark">'));
+  assert(dark.includes(`content="${origin}/preview-dark.jpg"`));
+  assert.equal(await (await get('/preview-dark.jpg')).text(), 'B');
+  const darkShare = await (await get('/share?theme=dark&edit=appearance')).text();
+  assert(darkShare.includes('aria-label="Card theme"'));
+  assert(darkShare.includes(`${origin}/?theme=dark`));
   const share = await (await get('/share')).text();
   assert(share.includes('aria-label="Text My Card"'));
   assert(!html.includes('id="send-card"'));
