@@ -54,6 +54,9 @@ export function vcard(card, url, photo) {
     card.company && `ORG:${vText(card.company)}`,
     card.title && `TITLE:${vText(card.title)}`,
     tel(card.phone) && `TEL;TYPE=CELL:${tel(card.phone)}`,
+    ...[...new Set((card.offices ?? []).map(item => tel(item.phone)))]
+      .filter(number => number && number !== tel(card.phone))
+      .map(number => `TEL;TYPE=WORK,VOICE:${number}`),
     card.email && `EMAIL;TYPE=INTERNET,WORK:${vText(card.email)}`,
     https(card.website) && `URL;TYPE=WORK:${vText(https(card.website))}`,
     `URL:${vText(url)}`,
@@ -78,7 +81,11 @@ function render(card, url, image, avatar, banner, isSharePage, theme, editAppear
   const offices = (card.offices ?? []).map(office => {
     const city = [office.city, [office.state, office.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
     const address = [office.address_line1, office.address_line2, city].filter(Boolean);
-    return address.length ? `<address>${[office.office_name, ...address].filter(Boolean).map(escape).join('<br>')}</address>` : '';
+    const phone = tel(office.phone);
+    if (!address.length && !phone) return '';
+    const lines = [office.office_name, ...address].filter(Boolean).map(escape);
+    if (phone) lines.push(`<a href="tel:${phone}">${escape(office.phone)}</a>`);
+    return `<address>${lines.join('<br>')}</address>`;
   }).join('');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
