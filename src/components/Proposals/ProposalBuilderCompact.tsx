@@ -2891,6 +2891,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
 
   // Get all line items with filtering
+  const renderedColumns = columnOrder.filter(id => visibleColumns.has(id));
+
   // In non-CO mode, hide items marked is_hidden (they don't belong to this view)
   // In CO mode, include hidden items so removed items show with strikethrough
   let displayItems = [
@@ -3801,19 +3803,19 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                   .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: normal; min-width: 0; }
                   .proposal-adaptive-grid input, .proposal-adaptive-grid select { min-width: 0; max-width: 100%; }
                   @container (min-width: 960px) {
-                    .proposal-adaptive-grid th[data-column="description"] { width: 25%; }
+                    .proposal-adaptive-grid th[data-column="description"] { width: 24%; }
                     .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
+                    .proposal-adaptive-grid th[data-column="qty"],
+                    .proposal-adaptive-grid th[data-column="laborHrs"] { width: 3.5rem; }
                     .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: nowrap; padding-left: .4rem; padding-right: .4rem; overflow: hidden; text-overflow: ellipsis; }
                     .proposal-adaptive-grid .proposal-description-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
                   }
                   /* Keep desktop rows intact when the 256px Areas panel reduces available width. */
                   @container (960px <= width < 1200px) {
                     .proposal-adaptive-grid th[data-column="description"] { width: 20%; }
-                    .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
                     .proposal-adaptive-grid th, .proposal-adaptive-grid td { padding-left: .2rem; padding-right: .2rem; }
                     .proposal-adaptive-grid thead th { white-space: normal; }
                     .proposal-adaptive-grid thead th:first-child { width: 3.75rem; }
-                    .proposal-adaptive-grid thead th:last-child { width: 4.75rem; }
                   }
                   @container (width < 960px) {
                     .proposal-adaptive-grid, .proposal-adaptive-grid tbody, .proposal-adaptive-grid thead { display: block; width: 100%; }
@@ -3855,14 +3857,14 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                           />
                         </div>
                       </th>
-                      {columnOrder.filter(id => visibleColumns.has(id)).map(id => <React.Fragment key={id}>{({manufacturer: <th className="text-left py-2 px-3 whitespace-nowrap">Manufacturer</th>,
+                      {renderedColumns.map(id => <React.Fragment key={id}>{({manufacturer: <th className="text-left py-2 px-3 whitespace-nowrap">Manufacturer</th>,
 sku: <th data-column="sku" className="text-left py-2 px-2 whitespace-nowrap">Model</th>,
 description: <th data-column="description" className="text-left py-2 px-2">Description</th>,
-qty: <th className="text-right py-2 px-3 whitespace-nowrap">Qty</th>,
+qty: <th data-column="qty" className="text-right py-2 px-3 whitespace-nowrap">Qty</th>,
 cost: <th className="text-right py-2 px-3 whitespace-nowrap">Cost</th>,
 price: <th className="text-right py-2 px-3 whitespace-nowrap">Price</th>,
 laborPhase: <th className="text-left py-2 px-3 whitespace-nowrap">Labor Phase</th>,
-laborHrs: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Hrs</th>,
+laborHrs: <th data-column="laborHrs" className="text-right py-2 px-3 whitespace-nowrap">Hours</th>,
 laborRate: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Rate</th>,
 laborTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Total</th>,
 partsTax: <th className="text-right py-2 px-3 whitespace-nowrap">Parts Tax</th>,
@@ -3914,6 +3916,13 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                       .map(room => {
                         // Calculate top-level items for this room in table view
                         const topLevelItems = room.line_items.filter(item => !item.parent_item_id);
+                        const roomPricing = room.line_items.reduce((totals, item) => {
+                          if (!item.is_hidden) {
+                            totals.parts += Number(item.unit_price || 0) * item.quantity;
+                            totals.labor += Number(item.labor_total || 0);
+                          }
+                          return totals;
+                        }, { parts: 0, labor: 0 });
                         const groupClasses = groupByClass && displayItems.some(item => !item.parent_item_id && item.class_id);
                         const classKey = (item: typeof room.line_items[number]) => {
                           // Accessories follow their parent class, retaining their existing order.
@@ -3927,8 +3936,8 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         {/* Area Header Row — hidden for flat unassigned items (no rooms case) */}
                         {room.name !== '' && (
                         <tr className={`bg-surface/50 border-t-2 border-subtle cursor-pointer hover:bg-surface/70 transition-colors ${room.id === '__unassigned__' ? 'border-amber-700/40' : ''}`}>
-                          <td colSpan={visibleColumns.size + 2} className="py-3 px-3">
-                            <div className="flex items-center justify-between">
+                          <td colSpan={renderedColumns.length + 2} className="py-3 px-3">
+                            <div className="flex items-center justify-between gap-x-4 gap-y-2">
                               <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                                 <button
                                   onClick={() => toggleRoomExpanded(room.id)}
@@ -3952,7 +3961,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                 </h3>
 
                                 {room.id !== '__unassigned__' && room.description && room.show_scope && (
-                                  <span className="hidden sm:inline text-xs text-muted italic">
+                                  <span title={room.description} className="hidden min-w-0 truncate text-xs text-muted italic sm:inline">
                                     {room.description}
                                   </span>
                                 )}
@@ -3981,12 +3990,26 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                   <span className="hidden sm:inline text-xs text-amber-600 italic">No area assigned</span>
                                 )}
                               </div>
-                              <span className="shrink-0 text-right text-xs text-muted">
-                                {topLevelItems.length} items
-                                {room.line_items.length > topLevelItems.length && (
-                                  <span className="text-gray-600"> ({room.line_items.length - topLevelItems.length} nested)</span>
-                                )}
-                              </span>
+                              <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
+                                <span className="hidden whitespace-nowrap text-xs text-muted xl:inline">
+                                  {topLevelItems.length} items
+                                  {room.line_items.length > topLevelItems.length && ` (${room.line_items.length - topLevelItems.length} nested)`}
+                                </span>
+                                <dl className="flex gap-2 text-right text-xs tabular-nums sm:gap-4">
+                                  <div>
+                                    <dt className="text-muted">Parts</dt>
+                                    <dd>{formatCurrency(roomPricing.parts)}</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="text-muted">Labor</dt>
+                                    <dd>{formatCurrency(roomPricing.labor)}</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="whitespace-nowrap text-muted">Room Total</dt>
+                                    <dd className="font-semibold text-primary">{formatCurrency(roomPricing.parts + roomPricing.labor)}</dd>
+                                  </div>
+                                </dl>
+                              </div>
                             </div>
                           </td>
                         </tr>
@@ -4026,7 +4049,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
 
                               return (
                             <React.Fragment key={item.id}>
-                            {showClassHeader && <tr><td colSpan={visibleColumns.size + 2} className="px-3 py-2 text-xs font-semibold text-muted bg-elevated/40">{classLabel(classKey(item))}</td></tr>}
+                            {showClassHeader && <tr><td colSpan={renderedColumns.length + 2} className="px-3 py-2 text-xs font-semibold text-muted bg-elevated/40">{classLabel(classKey(item))}</td></tr>}
                             <tr
                               key={item.id}
                               id={`ask-proposal-${proposalId}-${item.id}`}
@@ -4100,7 +4123,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                 </div>
                               </td>
 
-                              {columnOrder.filter(id => visibleColumns.has(id)).map(id => <React.Fragment key={id}>{({manufacturer: (
+                              {renderedColumns.map(id => <React.Fragment key={id}>{({manufacturer: (
 <td data-column="manufacturer" data-label="Manufacturer" className="py-2 px-3 text-muted whitespace-nowrap overflow-hidden text-ellipsis max-w-[150px]" title={item.products?.manufacturers?.name || '-'} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   {item.products?.manufacturers?.name || '-'}
 </td>),
@@ -4159,7 +4182,6 @@ qty: (
 <td data-column="qty" data-label="Qty"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-secondary'}`}
                                   onClick={() => startEditingItem(item.id, 'quantity', item.quantity)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_quantity`] !== undefined ? (
                                     <input
@@ -4183,7 +4205,6 @@ cost: (
 <td data-column="cost" data-label="Cost"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-muted'}`}
                                   onClick={() => startEditingItem(item.id, 'cost', item.cost || 0)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_cost`] !== undefined ? (
                                     <input
@@ -4207,7 +4228,6 @@ price: (
 <td data-column="price" data-label="Price"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-secondary'}`}
                                   onClick={() => startEditingItem(item.id, 'unit_price', item.unit_price || 0)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_unit_price`] !== undefined ? (
                                     <input
@@ -4230,7 +4250,6 @@ price: (
 laborPhase: (
 <td data-column="laborPhase" data-label="Labor Phase"
                                   className={`py-2 px-3 whitespace-nowrap ${laborStrike || 'text-muted'}`}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {isFullRemoval ? (
                                     <span className={laborStrike}>
@@ -4267,10 +4286,9 @@ laborPhase: (
                                   )}
 </td>),
 laborHrs: (
-<td data-column="laborHrs" data-label="Labor Hrs"
+<td data-column="laborHrs" data-label="Hours"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${laborStrike || 'text-muted'}`}
                                   onClick={() => !isFullRemoval && startEditingItem(item.id, 'labor_hours', item.labor_hours || 0)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_labor_hours`] !== undefined && !isFullRemoval ? (
                                     <input
@@ -4294,7 +4312,6 @@ laborRate: (
 <td data-column="laborRate" data-label="Labor Rate"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${laborStrike || 'text-muted'}`}
                                   onClick={() => !isFullRemoval && startEditingItem(item.id, 'labor_rate', item.labor_rate || 0)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_labor_rate`] !== undefined && !isFullRemoval ? (
                                     <input
@@ -4315,19 +4332,19 @@ laborRate: (
                                   )}
 </td>),
 laborTotal: (
-<td data-column="laborTotal" data-label="Labor Total" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-secondary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="laborTotal" data-label="Labor Total" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-secondary'}`}>
                                   ${parseFloat(String(item.labor_total || 0)).toFixed(2)}
 </td>),
 partsTax: (
-<td data-column="partsTax" data-label="Parts Tax" className={`py-2 px-3 text-right whitespace-nowrap ${materialStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="partsTax" data-label="Parts Tax" className={`py-2 px-3 text-right whitespace-nowrap ${materialStrike || 'text-green-400'}`}>
                                   ${calculateItemTax(item, proposal).partsTax.toFixed(2)}
 </td>),
 laborTax: (
-<td data-column="laborTax" data-label="Labor Tax" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="laborTax" data-label="Labor Tax" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-green-400'}`}>
                                   ${calculateItemTax(item, proposal).laborTax.toFixed(2)}
 </td>),
 lineTotal: (
-<td data-column="lineTotal" data-label="Line Total" className={`py-2 px-3 text-right font-medium whitespace-nowrap ${isCoRemoved ? 'line-through text-red-400' : 'text-primary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="lineTotal" data-label="Line Total" className={`py-2 px-3 text-right font-medium whitespace-nowrap ${isCoRemoved ? 'line-through text-red-400' : 'text-primary'}`}>
                                   {isCoRemoved ? (() => {
                                     const materialTotal = parseFloat(String(item.unit_price || 0)) * item.quantity;
                                     const laborTotal = parseFloat(String(item.labor_total || 0));
@@ -4346,7 +4363,7 @@ lineTotal: (
                                     return formatCurrency(displayTotal);
                                   })()}
 </td>)} as Record<string, React.ReactNode>)[id]}</React.Fragment>)}
-                              <td className="py-2 px-3 text-right" style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+                              <td className="py-2 px-3 text-right">
                                 <button type="button" className="proposal-mobile-details text-cyan-400 text-xs py-2" aria-expanded={expandedMobileItems.has(item.id)} onClick={() => setExpandedMobileItems(previous => { const next = new Set(previous); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; })}>{expandedMobileItems.has(item.id) ? "Hide details" : "Edit / details"}</button>
                                 <div className="proposal-item-actions flex items-center justify-end gap-1">
                                   {isCoRemoved ? (

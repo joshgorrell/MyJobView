@@ -195,7 +195,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
     { id: 'cost', label: 'Cost' },
     { id: 'price', label: 'Price', alwaysVisible: true },
     { id: 'laborPhase', label: 'Labor Phase' },
-    { id: 'laborHrs', label: 'Labor Hrs' },
+    { id: 'laborHrs', label: 'Hours' },
     { id: 'laborRate', label: 'Labor Rate' },
     { id: 'laborTotal', label: 'Labor Total' },
     { id: 'partsTax', label: 'Parts Tax' },
