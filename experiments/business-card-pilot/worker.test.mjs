@@ -33,7 +33,7 @@ test('public routes render initial metadata and recheck availability for assets'
   const imagePath = '/preview-version.jpg';
   const worker = makeWorker({
     imagePath, preview: 'QQ==', photo, name: card.name, title: card.title, company: card.company,
-    avatarVersion: card.avatarVersion, logoSource: card.logo, script: '',
+    avatarVersion: card.avatarVersion, logoSource: card.logo, banner: 'data:image/webp;base64,YQ==', script: '',
   });
   let active = true;
   let record = card;
@@ -45,6 +45,9 @@ test('public routes render initial metadata and recheck availability for assets'
   assert(html.includes('A &amp; B'));
   assert(html.includes(`property="og:image" content="${origin}${imagePath}"`));
   assert(!html.includes('id="share-tools"'));
+  assert(html.includes('src="data:image/webp;base64,YQ=="'));
+  record = { ...card, banner: 'https://example.com/custom.webp' };
+  assert((await (await get('/')).text()).includes('src="https://example.com/custom.webp"'));
   const share = await (await get('/share')).text();
   assert(share.indexOf('Share My Card') < share.indexOf('Add to Contacts'));
   assert(share.includes(`rel="canonical" href="${origin}/"`));

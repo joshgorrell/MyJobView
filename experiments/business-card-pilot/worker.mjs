@@ -64,7 +64,7 @@ export function vcard(card, url, photo) {
   return lines.filter(Boolean).map(fold).join('\r\n') + '\r\n';
 }
 
-function render(card, url, image, avatar, isSharePage) {
+function render(card, url, image, avatar, banner, isSharePage) {
   const title = `${card.name} | ${card.company}`;
   const description = [card.title, card.company].filter(Boolean).join(' · ');
   const message = `Great meeting you! This is ${card.name} with ${card.company}. Here’s my contact information.\n\n${url}`;
@@ -99,7 +99,7 @@ ${image ? `<meta property="og:image" content="${escape(image)}">
 *{box-sizing:border-box}body{margin:0;background:#edf1f6;color:#142337;font:16px/1.5 system-ui,sans-serif}
 main{max-width:31rem;margin:clamp(0px,4vw,44px) auto;background:white;border-radius:16px;overflow:hidden;box-shadow:0 8px 32px #13223812}
 header,section{padding:16px 24px}details{margin:0 0 14px;padding:8px 0}header{background:#f6f8fb}.logo{width:min(215px,65%);height:auto;display:block}
-.banner{width:100%;height:84px;object-fit:cover;display:block}.avatar{width:96px;height:96px;object-fit:cover;border-radius:50%}
+.banner{width:100%;height:clamp(128px,32vw,176px);object-fit:cover;display:block}.avatar{width:96px;height:96px;object-fit:cover;border-radius:50%}
 h1{font-size:1.9rem;line-height:1.15;margin:6px 0}p{margin:0 0 14px;overflow-wrap:anywhere}
 a,button{color:#124878}.primary{display:block;text-align:center;background:#153f64;color:white;padding:12px;border-radius:9px;text-decoration:none;font-weight:650}
 nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:10px}nav a{padding:6px 0}
@@ -108,7 +108,7 @@ button,textarea{font:inherit;margin-top:8px}button{background:#f3f7fb;border:1px
 output{display:block}textarea{width:100%}
 </style></head><body><main>
 <header>${img(https(card.logo), card.company, 'logo')}</header>
-${img(https(card.banner), '', 'banner')}
+${img(banner, '', 'banner')}
 <section>${img(avatar, card.name, 'avatar')}
 <h1>${escape(card.name)}</h1><p>${escape(description)}</p>
 ${isSharePage ? `<details id="share-tools" open hidden data-message="${escape(message)}" data-image="${escape(image)}">
@@ -162,7 +162,7 @@ export function makeWorker(artwork) {
           'Content-Disposition': 'attachment; filename="business-card.vcf"',
         });
       }
-      return respond(render(card, origin + '/', imageUrl, matchesPhoto ? 'data:image/jpeg;base64,' + artwork.photo : '', pathname === '/share'), { 'Content-Type': 'text/html; charset=utf-8' });
+      return respond(render(card, origin + '/', imageUrl, matchesPhoto ? 'data:image/jpeg;base64,' + artwork.photo : '', https(card.banner) || artwork.banner, pathname === '/share'), { 'Content-Type': 'text/html; charset=utf-8' });
     },
   };
 }

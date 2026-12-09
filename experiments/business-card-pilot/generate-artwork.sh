@@ -2,6 +2,7 @@
 set -euo pipefail
 input=${1:?Supply a directory containing the approved avatar.jpg and logo.png}
 output=${2:?Supply the output directory}
+banner=${3:?Supply the existing Electronic Life WebP banner}
 mkdir -p "$output"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -11,7 +12,9 @@ convert "$output/contact.jpg" \( -size 320x320 xc:none -fill white -draw 'circle
   -alpha off -compose CopyOpacity -composite "$scratch/avatar.png"
 convert "$input/logo.png" -resize '390x100' "$scratch/logo.png"
 
-convert -size 1200x630 xc:'#101a28' -fill '#f6f8fb' -draw 'roundrectangle 64,67 585,244 26,26' \
+convert "$banner" -resize '1200x630^' -gravity center -extent 1200x630 \
+  -fill '#101a28' -colorize 73% "$scratch/background.jpg"
+convert "$scratch/background.jpg" -gravity northwest -fill '#f6f8fb' -draw 'roundrectangle 64,67 585,244 26,26' \
   "$scratch/logo.png" -gravity northwest -geometry +112+107 -composite \
   "$scratch/avatar.png" -geometry +790+155 -composite \
   -fill white -font DejaVu-Sans-Bold -pointsize 64 -annotate +78+303 'Josh Gorrell' \
