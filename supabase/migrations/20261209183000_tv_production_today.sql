@@ -25,13 +25,12 @@ begin
 
   with work as (
     select wo.id, wo.work_order_number, wo.status, wo.assigned_to_name, wo.needs_info, coalesce(wo.scheduled_date, wo.start_date) as work_day,
-           nullif(trim(concat_ws(' ', c.first_name, c.last_name)), '') as customer_name,
+           coalesce(nullif(trim(c.company_name), ''), nullif(trim(c.full_name), '')) as customer_name,
            (select max(e.clock_in) from public.time_entries e where e.organization_id = org and e.work_order_id = wo.id and e.technician_id = wo.assigned_to and e.clock_out is null and e.status <> 'rejected') as job_clock_in,
            coalesce(needs_info or lower(wo.status) = 'blocked', false) as blocked,
            coalesce(lower(status) in ('completed', 'complete', 'closed'), false) as done
     from public.work_orders wo
-    left join public.projects p on p.id = wo.project_id and p.organization_id = org
-    left join public.contacts c on c.id = p.contact_id and c.organization_id = org
+    left join public.contacts c on c.id = wo.contact_id and c.organization_id = org
     where wo.organization_id = org and coalesce(wo.scheduled_date, wo.start_date) = p_day
       and wo.status not in ('cancelled', 'archived')
   ), ordered_work as (
