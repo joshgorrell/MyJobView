@@ -31,7 +31,8 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
 
   // Rotate leaderboard pages automatically so every qualifying employee appears
   // on the unattended TV. Keep global ranks across pages.
-  const leaderboardPages = Math.max(1, Math.ceil(reps.length / 7));
+  const rankedReps = reps.filter(rep => rep.thisMonthSales !== 0 || rep.ytdSales !== 0);
+  const leaderboardPages = Math.max(1, Math.ceil(rankedReps.length / 7));
   const visibleLeaderboardPage = leaderboardPage % leaderboardPages;
   useEffect(() => {
     const interval = window.setInterval(() => setLeaderboardPage(page => page + 1), 15000);
@@ -94,12 +95,12 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
 
         <main className="grid min-h-0 flex-1 grid-cols-[1.25fr_1fr] grid-rows-1 gap-[.65vw] p-[.65vw]">
           <section className={tvPanelClass}>
-            <PanelHeader title="Sales Team Leaderboard" icon={<Award />} right={`${reps.length} CONTRIBUTORS${leaderboardPages > 1 ? ` · PAGE ${visibleLeaderboardPage + 1}/${leaderboardPages}` : ""}`} />
+            <PanelHeader title="Sales Leaderboard" icon={<Award />} right={`${rankedReps.length} CONTRIBUTORS${leaderboardPages > 1 ? ` · PAGE ${visibleLeaderboardPage + 1}/${leaderboardPages}` : ""}`} />
             <div className="grid h-[3vh] min-h-[32px] shrink-0 grid-cols-[.4fr_2fr_1fr_1fr] items-center border-b border-slate-800 px-[.75vw] text-[clamp(10px,.68vw,26px)] font-black uppercase tracking-wider text-slate-400">
-              <span>#</span><span>Rep</span><span>{officeName ? 'MTD bookings' : 'Monthly Goal'}</span><span>{officeName ? 'YTD bookings' : 'Annual Goal'}</span>
+              <span>#</span><span>Rep</span><span>MTD Sales</span><span>YTD Sales</span>
             </div>
             <div className="min-h-0 flex-1">
-              {reps.length ? reps.slice(visibleLeaderboardPage * 7, (visibleLeaderboardPage + 1) * 7).map((rep, index) => {
+              {rankedReps.length ? rankedReps.slice(visibleLeaderboardPage * 7, (visibleLeaderboardPage + 1) * 7).map((rep, index) => {
                 const globalRank = visibleLeaderboardPage * 7 + index;
                 const monthPct = rep.monthlyQuota > 0 ? (rep.thisMonthSales / rep.monthlyQuota) * 100 : 0;
                 const onMonthPace = monthPct >= expectedMonthPace;
@@ -107,22 +108,22 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
                 return <div key={rep.repId} className="grid h-[calc(100%/7)] grid-cols-[.4fr_2fr_1fr_1fr] items-center border-b border-slate-800/70 px-[.75vw] text-[clamp(12px,.91vw,35px)]">
                   <span className={`font-black ${globalRank === 0 ? 'text-amber-300' : globalRank === 1 ? 'text-slate-300' : globalRank === 2 ? 'text-orange-300' : 'text-slate-400'}`}>{globalRank + 1}</span>
                   <div className="min-w-0"><div className="truncate font-black">{rep.repName}</div><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-800"><div className={`h-full rounded-full ${onMonthPace ? 'bg-emerald-400' : 'bg-amber-400'}`} style={{ width: `${Math.min(100, monthPct)}%` }} /></div></div>
-                  <b className={onMonthPace ? 'text-emerald-400' : 'text-amber-400'}>{officeName ? compact(rep.thisMonthSales) : rep.monthlyQuota > 0 ? pct(monthPct) : '—'}</b><b className={onAnnualPace ? 'text-emerald-400' : 'text-amber-400'}>{officeName ? compact(rep.ytdSales) : rep.annualQuota > 0 ? pct(rep.quotaProgress) : '—'}</b>
+                  <b className={onMonthPace ? 'text-emerald-400' : 'text-amber-400'}>{money(rep.thisMonthSales)}{!officeName && rep.monthlyQuota > 0 && <span className="block text-[.75em] text-slate-400">{pct(monthPct)} of goal</span>}</b><b className={onAnnualPace ? 'text-emerald-400' : 'text-amber-400'}>{money(rep.ytdSales)}{!officeName && rep.annualQuota > 0 && <span className="block text-[.75em] text-slate-400">{pct(rep.quotaProgress)} of goal</span>}</b>
                 </div>;
-              }) : <Empty text={hasLoaded ? "No sales contributors or goals configured" : "Waiting for sales data"} />}
+              }) : <Empty text={hasLoaded ? "No sales recorded this year" : "Waiting for sales data"} />}
             </div>
           </section>
 
           <section className={tvPanelClass}>
             <PanelHeader title="Recent Wins" icon={<FileCheck2 />} />
-            <div className="grid h-[3vh] min-h-[32px] shrink-0 grid-cols-[2fr_1fr] items-center border-b border-slate-800 px-[.75vw] text-[clamp(10px,.68vw,26px)] font-black uppercase tracking-wider text-slate-400">
-              <span>Sales Rep</span><span>Booked</span>
+            <div className="grid h-[3vh] min-h-[32px] shrink-0 grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-center border-b border-slate-800 px-[.75vw] text-[clamp(10px,.68vw,26px)] font-black uppercase tracking-wider text-slate-400">
+              <span>Customer / Sales Order</span><span className="text-right">Amount</span>
             </div>
             <div className="min-h-0 flex-1">
               {recentSales.length ? recentSales.map(sale => (
-                <div key={sale.id} className="grid h-[calc(100%/7)] grid-cols-[2fr_1fr] items-center border-b border-slate-800/70 px-[.75vw] text-[clamp(12px,.91vw,35px)]">
-                  <b className="truncate">{sale.repId ? reps.find(rep => rep.repId === sale.repId)?.repName || 'Sales team' : sale.creator || 'Sales team'}</b>
-                  <span className="text-slate-400">{new Date(sale.bookedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+                <div key={sale.id} className="grid h-[calc(100%/7)] grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-center border-b border-slate-800/70 px-[.75vw] text-[clamp(12px,.91vw,35px)]">
+                  <div className="min-w-0 pr-2"><b className="block truncate">{sale.customerName || 'Customer unavailable'}</b><span className="block truncate text-slate-300">{sale.orderName || 'Order name unavailable'}</span><span className="block truncate text-[.75em] text-slate-400">{sale.repId ? reps.find(rep => rep.repId === sale.repId)?.repName || 'Sales team' : sale.creator || 'Sales team'} · {new Date(sale.bookedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span></div>
+                  <b className="text-right tabular-nums text-emerald-400">{sale.amount == null ? '—' : money(sale.amount)}</b>
                 </div>
               )) : <Empty text={hasLoaded ? 'No recent bookings' : 'Waiting for sales data'} />}
             </div>
