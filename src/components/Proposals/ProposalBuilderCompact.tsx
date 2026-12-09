@@ -6414,12 +6414,9 @@ lineTotal: (
         <Suspense fallback={null}><ReactivateProposalModal
           proposalId={proposal.id}
           proposalNumber={proposal.proposal_number}
-          lastModified={proposal.updated_at || proposal.created_at}
-          totalAmount={pricing.total}
           onClose={() => setShowReactivateModal(false)}
           proposalTitle={proposal.title || proposal.proposal_name || ''}
           customerName={proposal.contacts?.company_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ') || ''}
-          onDownloadPdf={() => { setShowReactivateModal(false); setPreviewMode('print'); }}
           onSuccess={async () => { await loadData(); }}
         /></Suspense>
       )}

@@ -564,9 +564,7 @@ export default function ProposalSummary({ proposal, onSave, changeOrderMode = fa
   }
 
   function handleReactivateSuccess() {
-    setShowReactivateModal(false);
-    if (onSave) onSave();
-    notify('Proposal reactivated successfully!', { theme: 'violet', tone: 'success' });
+    onSave?.();
   }
 
   const profit = proposal.subtotal - (proposal.rooms?.reduce((sum, room) =>
@@ -1121,8 +1119,7 @@ export default function ProposalSummary({ proposal, onSave, changeOrderMode = fa
         <ReactivateProposalModal
           proposalId={proposal.id}
           proposalNumber={proposal.proposal_number}
-          lastModified={proposal.updated_at || proposal.created_at}
-          totalAmount={proposal.total}
+          proposalTitle={proposal.title}
           onClose={() => setShowReactivateModal(false)}
           onSuccess={handleReactivateSuccess}
         />
