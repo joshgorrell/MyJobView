@@ -17,7 +17,23 @@ export function EmployeeTimeClock({ onOpenWorkOrder, compact = false }: { compac
   const policy = useEmployeeTimePolicy();
   const { profile } = useAuth();
   const [section, setSection] = useState<TimeSection | null>(null);
-  const current: TimeSection = section ?? (policy.dailyClock ? 'daily' : 'job');
+  const [preferredSection, setPreferredSection] = useState<TimeSection | null>(null);
+  useEffect(() => {
+    if (!compact || !policy.ready || !profile?.id) return;
+    let cancelled = false;
+    Promise.all([
+      supabase.from('time_entries').select('id, entry_type').eq('technician_id', profile.id).is('clock_out', null).in('status', ['draft', 'submitted']).limit(1).maybeSingle(),
+      supabase.from('customer_time_sessions').select('id').eq('technician_id', profile.id).is('clock_out', null).limit(1).maybeSingle(),
+    ]).then(([job, customer]) => {
+      if (cancelled || job.error || customer.error) return;
+      if (job.data || customer.data) {
+        setPreferredSection('job');
+        if (job.data?.entry_type === 'shop_time' || job.data?.entry_type === 'training') setTimeType(job.data.entry_type);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [compact, policy.ready, profile?.id]);
+  const current: TimeSection = section ?? preferredSection ?? (compact && policy.dailyClock ? 'daily' : 'job');
   const [correctionEntry, setCorrectionEntry] = useState<PersonalEntry | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [timeType, setTimeType] = useState<'work_order' | 'shop_time' | 'training'>('work_order');
