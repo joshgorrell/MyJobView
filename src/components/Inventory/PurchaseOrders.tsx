@@ -32,15 +32,17 @@ interface PurchaseOrder {
   order_date: string;
   expected_date: string | null;
   submitted_at: string | null;
+  archived_at: string | null;
   total: number;
   items_count: number;
   units_ordered: number;
   units_received: number;
+  fully_received: boolean;
   internal_note: string | null;
   external_note: string | null;
 }
 
-type FilterStatus = 'all' | 'open' | 'draft' | 'submitted' | 'partial' | 'received';
+type FilterStatus = 'all' | 'open' | 'draft' | 'submitted' | 'partial' | 'received' | 'archived';
 
 const statusLabels: Record<string, string> = {
   draft: 'Draft',
@@ -48,6 +50,7 @@ const statusLabels: Record<string, string> = {
   sent: 'Submitted',
   partial: 'Partially Received',
   received: 'Received',
+  archived: 'Archived',
 };
 
 const statusClasses: Record<string, string> = {
@@ -147,7 +150,7 @@ export function PurchaseOrders() {
         .from('purchase_orders')
         .select(`
           id, po_number, status, order_date, expected_date, submitted_at, total,
-          internal_note, external_note,
+          internal_note, external_note, archived_at,
           vendors!inner(vendor_name, email),
           warehouses!inner(name),
           po_items(id, quantity, quantity_received)
@@ -172,10 +175,14 @@ export function PurchaseOrders() {
           order_date: po.order_date,
           expected_date: po.expected_date,
           submitted_at: po.submitted_at,
+          archived_at: po.archived_at,
           total: Number(po.total || 0),
           items_count: items.length,
           units_ordered: items.reduce((sum: number, item: any) => sum + Number(item.quantity || 0), 0),
           units_received: items.reduce((sum: number, item: any) => sum + Number(item.quantity_received || 0), 0),
+          fully_received: items.length > 0 && items.every(
+            (item) => Number(item.quantity_received ?? 0) === Number(item.quantity),
+          ),
           internal_note: po.internal_note,
           external_note: po.external_note,
         };
@@ -192,19 +199,22 @@ export function PurchaseOrders() {
   const filteredOrders = useMemo(() => {
     const search = searchTerm.trim().toLowerCase();
     return orders.filter((po) => {
-      const matchesStatus = filterStatus === 'all'
-        || (filterStatus === 'open' && ['draft', 'submitted', 'sent', 'partial'].includes(po.status))
-        || (filterStatus === 'submitted' && ['submitted', 'sent'].includes(po.status))
-        || po.status === filterStatus;
+      const matchesStatus = po.archived_at
+        ? filterStatus === 'archived'
+        : filterStatus === 'all'
+          || (filterStatus === 'open' && ['draft', 'submitted', 'sent', 'partial'].includes(po.status))
+          || (filterStatus === 'submitted' && ['submitted', 'sent'].includes(po.status))
+          || po.status === filterStatus;
       const matchesSearch = !search || [po.po_number, po.vendor_name, po.warehouse_name]
         .some((value) => value.toLowerCase().includes(search));
       return matchesStatus && matchesSearch;
     });
   }, [filterStatus, orders, searchTerm]);
 
-  const openOrders = orders.filter((po) => ['draft', 'submitted', 'sent', 'partial'].includes(po.status));
+  const activeOrders = orders.filter((po) => !po.archived_at);
+  const openOrders = activeOrders.filter((po) => ['draft', 'submitted', 'sent', 'partial'].includes(po.status));
   const openValue = openOrders.reduce((sum, po) => sum + po.total, 0);
-  const receivedCount = orders.filter((po) => po.status === 'received').length;
+  const receivedCount = activeOrders.filter((po) => po.status === 'received').length;
 
   if (loading) {
     return <div className="flex items-center justify-center py-16"><div className="text-center"><div className="w-9 h-9 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" /><p className="text-sm text-gray-500">Loading purchase orders...</p></div></div>;
@@ -249,7 +259,7 @@ export function PurchaseOrders() {
         <div className="p-4 border-b border-gray-200 space-y-4">
           <div className="relative max-w-md"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" /><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Search PO number, vendor, or warehouse" className="w-full pl-9 pr-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500" /></div>
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {(['all', 'open', 'draft', 'submitted', 'partial', 'received'] as FilterStatus[]).map((filter) => <FilterButton key={filter} label={filter === 'all' ? 'All' : filter === 'partial' ? 'Partially Received' : filter === 'open' ? 'Open' : statusLabels[filter] || filter} count={filter === 'all' ? orders.length : filter === 'open' ? openOrders.length : filter === 'submitted' ? orders.filter((po) => ['submitted', 'sent'].includes(po.status)).length : orders.filter((po) => po.status === filter).length} active={filterStatus === filter} onClick={() => setFilterStatus(filter)} />)}
+            {(['all', 'open', 'draft', 'submitted', 'partial', 'received', 'archived'] as FilterStatus[]).map((filter) => <FilterButton key={filter} label={filter === 'all' ? 'All' : filter === 'partial' ? 'Partially Received' : filter === 'open' ? 'Open' : statusLabels[filter] || filter} count={filter === 'archived' ? orders.length - activeOrders.length : filter === 'all' ? activeOrders.length : filter === 'open' ? openOrders.length : filter === 'submitted' ? activeOrders.filter((po) => ['submitted', 'sent'].includes(po.status)).length : activeOrders.filter((po) => po.status === filter).length} active={filterStatus === filter} onClick={() => setFilterStatus(filter)} />)}
           </div>
         </div>
 
@@ -285,6 +295,28 @@ function PurchaseOrderRow({ po, canCreate, onReceive, onUpdate, onView }: { po: 
   const receivedPercent = po.units_ordered > 0 ? Math.min(100, Math.round((po.units_received / po.units_ordered) * 100)) : 0;
   const statusClass = statusClasses[po.status] || statusClasses.draft;
 
+  async function archivePO() {
+    if (!(await requestConfirmation(`Close and archive ${po.po_number}?`, { theme: 'amber' }))) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const { data, error } = await supabase.from('purchase_orders')
+        .update({ archived_at: new Date().toISOString() })
+        .eq('id', po.id)
+        .select('id')
+        .single();
+      if (error) throw error;
+      if (!data) throw new Error('Could not archive this PO.');
+      onUpdate();
+    } catch (error) {
+      setMessage(error && typeof error === 'object' && 'message' in error
+        ? String(error.message)
+        : 'Could not archive this PO.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submitPO() {
     if (!(await requestConfirmation(`Submit ${po.po_number}? It will be ready to send to the vendor.`, { theme: 'amber' }))) return;
     setBusy(true); setMessage('');
@@ -315,5 +347,11 @@ function PurchaseOrderRow({ po, canCreate, onReceive, onUpdate, onView }: { po: 
     setBusy(false);
   }
 
-  return <div className="p-4 sm:p-5 hover:bg-gray-50/70 transition-colors"><div className="flex flex-col lg:flex-row lg:items-center gap-4"><div className="flex items-start gap-3 min-w-0 flex-1"><button onClick={() => setExpanded(!expanded)} aria-expanded={expanded} aria-label={expanded ? 'Collapse purchase order' : 'Expand purchase order'} className="mt-1 text-gray-400 hover:text-gray-700">{expanded ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}</button><div className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${statusClass}`}><Package className="w-5 h-5" /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-gray-900">{po.po_number}</span><span className={`px-2 py-0.5 rounded-full border text-xs font-medium ${statusClass}`}>{statusLabels[po.status] || po.status}</span></div><p className="text-sm text-gray-700 mt-1 truncate">{po.vendor_name}</p><p className="text-xs text-gray-500 mt-0.5">{po.warehouse_name} · Ordered {new Date(po.order_date).toLocaleDateString()}</p></div></div><div className="grid grid-cols-2 min-[420px]:grid-cols-3 gap-2 sm:gap-4 lg:w-[430px] lg:shrink-0"><div><p className="text-xs text-gray-500">Expected</p><p className="text-sm font-medium text-gray-800">{po.expected_date ? new Date(po.expected_date).toLocaleDateString() : 'Not set'}</p></div><div><p className="text-xs text-gray-500">Receiving</p><p className="text-sm font-medium text-gray-800">{po.units_received} / {po.units_ordered} units</p><div className="h-1.5 bg-gray-200 rounded-full mt-1 overflow-hidden"><div className={`h-full ${receivedPercent === 100 ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${receivedPercent}%` }} /></div></div><div><p className="text-xs text-gray-500">Total</p><p className="text-sm font-semibold text-gray-900">{formatCurrency(po.total)}</p></div></div></div>{message && <div className="mt-3 ml-8 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{message}</div>}{expanded && <div className="mt-3 sm:mt-4 sm:ml-8 pt-4 border-t border-gray-100"><div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm mb-4"><div><span className="text-gray-500">Items:</span> <span className="font-medium text-gray-800">{po.items_count}</span></div><div><span className="text-gray-500">Vendor email:</span> <span className="font-medium text-gray-800">{po.vendor_email || 'Not available'}</span></div>{po.internal_note && <div className="sm:col-span-2"><span className="text-gray-500">Internal note:</span> <span className="text-gray-800">{po.internal_note}</span></div>}{po.external_note && <div className="sm:col-span-2"><span className="text-gray-500">Vendor note:</span> <span className="text-gray-800">{po.external_note}</span></div>}</div><div className="flex flex-wrap gap-2"><button onClick={onView} className="border rounded px-3 py-2 text-sm">View Job Lines</button><button onClick={onReceive} disabled={!canCreate || !['submitted','sent','partial'].includes(po.status) || busy} className="inline-flex items-center gap-2 px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-sm font-medium"><Package className="w-4 h-4" />Receive Items</button>{po.status === 'draft' && canCreate && <button onClick={() => void submitPO()} disabled={busy} className="inline-flex items-center gap-2 px-3 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-900 disabled:opacity-50 text-sm font-medium"><Send className="w-4 h-4" />Submit PO</button>}{['draft', 'submitted', 'sent'].includes(po.status) && canCreate && <button onClick={() => void emailPO()} disabled={busy} className="inline-flex items-center gap-2 px-3 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50 text-sm font-medium"><Mail className="w-4 h-4" />Email Vendor</button>}{po.status === 'draft' && canCreate && <button onClick={() => void deletePO()} disabled={busy} className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-red-200 text-red-600 rounded-lg hover:bg-red-50 disabled:opacity-50 text-sm font-medium"><Trash2 className="w-4 h-4" />Delete Draft</button>}</div></div>}</div>;
+  return <div className="p-4 sm:p-5 hover:bg-gray-50/70 transition-colors"><div className="flex flex-col lg:flex-row lg:items-center gap-4"><div className="flex items-start gap-3 min-w-0 flex-1"><button onClick={() => setExpanded(!expanded)} aria-expanded={expanded} aria-label={expanded ? 'Collapse purchase order' : 'Expand purchase order'} className="mt-1 text-gray-400 hover:text-gray-700">{expanded ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}</button><div className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${statusClass}`}><Package className="w-5 h-5" /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-gray-900">{po.po_number}</span><span className={`px-2 py-0.5 rounded-full border text-xs font-medium ${statusClass}`}>{po.archived_at ? 'Archived' : statusLabels[po.status] || po.status}</span></div><p className="text-sm text-gray-700 mt-1 truncate">{po.vendor_name}</p><p className="text-xs text-gray-500 mt-0.5">{po.warehouse_name} · Ordered {new Date(po.order_date).toLocaleDateString()}</p></div></div><div className="grid grid-cols-2 min-[420px]:grid-cols-3 gap-2 sm:gap-4 lg:w-[430px] lg:shrink-0"><div><p className="text-xs text-gray-500">Expected</p><p className="text-sm font-medium text-gray-800">{po.expected_date ? new Date(po.expected_date).toLocaleDateString() : 'Not set'}</p></div><div><p className="text-xs text-gray-500">Receiving</p><p className="text-sm font-medium text-gray-800">{po.units_received} / {po.units_ordered} units</p><div className="h-1.5 bg-gray-200 rounded-full mt-1 overflow-hidden"><div className={`h-full ${receivedPercent === 100 ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${receivedPercent}%` }} /></div></div><div><p className="text-xs text-gray-500">Total</p><p className="text-sm font-semibold text-gray-900">{formatCurrency(po.total)}</p></div></div></div>{message && <div className="mt-3 ml-8 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{message}</div>}{expanded && <div className="mt-3 sm:mt-4 sm:ml-8 pt-4 border-t border-gray-100"><div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm mb-4"><div><span className="text-gray-500">Items:</span> <span className="font-medium text-gray-800">{po.items_count}</span></div><div><span className="text-gray-500">Vendor email:</span> <span className="font-medium text-gray-800">{po.vendor_email || 'Not available'}</span></div>{po.internal_note && <div className="sm:col-span-2"><span className="text-gray-500">Internal note:</span> <span className="text-gray-800">{po.internal_note}</span></div>}{po.external_note && <div className="sm:col-span-2"><span className="text-gray-500">Vendor note:</span> <span className="text-gray-800">{po.external_note}</span></div>}</div><div className="flex flex-wrap gap-2"><button onClick={onView} className="border rounded px-3 py-2 text-sm">View Job Lines</button>
+    {canCreate && !po.archived_at && po.status === 'received' && po.fully_received && (
+      <button onClick={() => void archivePO()} disabled={busy} className="border rounded px-3 py-2 text-sm">
+        Close &amp; Archive
+      </button>
+    )}
+    <button onClick={onReceive} disabled={!canCreate || !['submitted','sent','partial'].includes(po.status) || busy} className="inline-flex items-center gap-2 px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-sm font-medium"><Package className="w-4 h-4" />Receive Items</button>{po.status === 'draft' && canCreate && <button onClick={() => void submitPO()} disabled={busy} className="inline-flex items-center gap-2 px-3 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-900 disabled:opacity-50 text-sm font-medium"><Send className="w-4 h-4" />Submit PO</button>}{['draft', 'submitted', 'sent'].includes(po.status) && canCreate && <button onClick={() => void emailPO()} disabled={busy} className="inline-flex items-center gap-2 px-3 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50 text-sm font-medium"><Mail className="w-4 h-4" />Email Vendor</button>}{po.status === 'draft' && canCreate && <button onClick={() => void deletePO()} disabled={busy} className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-red-200 text-red-600 rounded-lg hover:bg-red-50 disabled:opacity-50 text-sm font-medium"><Trash2 className="w-4 h-4" />Delete Draft</button>}</div></div>}</div>;
 }
