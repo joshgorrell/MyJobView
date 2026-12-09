@@ -26,20 +26,18 @@ async function readProductionRows<T>(query: { order(column: string): { range(fro
 
 async function loadProductionSnapshot(orgId: string) {
   const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
 
   const workOrders = (date: Date) => {
     const day = dateKey(date);
     return readProductionRows(supabase.from('work_orders')
-      .select('id, work_order_number, status, assigned_to_name, needs_info', { count: 'exact' })
+      .select('id, work_order_number, status, assigned_to_name, assigned_to, needs_info, project:projects!work_orders_project_id_fkey(contact:contacts!projects_contact_id_fkey(first_name,last_name))', { count: 'exact' })
       .eq('organization_id', orgId)
       .or(`scheduled_date.eq.${day},and(scheduled_date.is.null,start_date.eq.${day})`)
       .not('status', 'in', CLOSED_WO)
       .order('work_order_number'));
   };
 
-  const [org, clocks, active, current, previous, service, punch, drafts, wait] = await Promise.all([
+  const [org, clocks, active, current, jobs, service, drafts, wait] = await Promise.all([
     supabase.from('organizations').select('name, logo_url').eq('id', orgId).maybeSingle(),
     readProductionRows(supabase.from('daily_clock_entries')
       .select('technician_id, clock_in, profiles:technician_id!inner(first_name, last_name)')
@@ -48,18 +46,15 @@ async function loadProductionSnapshot(orgId: string) {
       .eq('organization_id', orgId).in('status', ['in_progress', 'traveling', 'on_site'])
       .order('updated_at', { ascending: false })),
     workOrders(today),
-    workOrders(yesterday),
+    readProductionRows(supabase.from('time_entries').select('work_order_id, technician_id, clock_in').eq('organization_id', orgId).is('clock_out', null).neq('status', 'rejected')),
     supabase.from('service_requests').select('id, created_at, status, work_order_id, customer_name, job_description', { count: 'exact' })
       .eq('organization_id', orgId).in('status', Object.keys(SERVICE_STAGES))
       .order('updated_at', { ascending: false }).order('id').limit(7),
-    supabase.from('punchlist_tasks').select('id, created_at', { count: 'exact' })
-      .eq('organization_id', orgId).in('status', ['pending', 'submitted', 'in_progress'])
-      .order('created_at').limit(7),
     supabase.rpc('get_test_tune_workspace'),
     supabase.rpc('production_tv_service_schedule_average').single(),
   ]);
 
-  const sources = { org, clocks, active, current, previous, service, punch };
+  const sources = { org, clocks, active, current, jobs, service };
   for (const [source, result] of Object.entries(sources)) {
     if (result.error) throw new Error(`Production TV ${source}: ${result.error.message}`);
   }
@@ -79,10 +74,8 @@ async function loadProductionSnapshot(orgId: string) {
     });
   }
 
-  const orderedToday = [...(current.data || [])] as WorkOrder[];
+  const orderedToday: WorkOrder[] = (current.data || []).map(order => ({ ...order, customer_name: [order.project?.contact?.first_name, order.project?.contact?.last_name].filter(Boolean).join(' '), job_clock_in: (jobs.data || []).filter(j => j.work_order_id === order.id && j.technician_id === order.assigned_to).sort((a,b) => b.clock_in.localeCompare(a.clock_in))[0]?.clock_in ?? null }));
   orderedToday.sort((a, b) => Number(isBlocked(b)) - Number(isBlocked(a)) || Number(isDone(a)) - Number(isDone(b)));
-  const orderedYesterday = [...(previous.data || [])] as WorkOrder[];
-  orderedYesterday.sort((a, b) => Number(isDone(a)) - Number(isDone(b)) || Number(isBlocked(b)) - Number(isBlocked(a)));
 
   if (drafts.error) console.warn('Production TV Test & Tune drafts unavailable:', drafts.error.message);
   const customerDrafts = drafts.error ? null : ((drafts.data ?? []) as TestTuneProject[])
@@ -97,18 +90,18 @@ async function loadProductionSnapshot(orgId: string) {
     dealerLogo: org.data?.logo_url || '',
     techs: [...techs.values()],
     today: orderedToday,
-    yesterday: orderedYesterday,
+    yesterday: [],
     service: (service.data || []).map(({ work_order_id, ...item }): ServiceRequest => ({
       ...item, has_work_order: !!work_order_id,
     })),
-    punch: (punch.data || []) as QueueItem[],
+    punch: [],
     customerDrafts,
     currentCount: current.count ?? orderedToday.length,
-    previousCount: previous.count ?? orderedYesterday.length,
-    incompleteYesterday: orderedYesterday.filter(order => !isDone(order)).length,
+    previousCount: 0,
+    incompleteYesterday: 0,
     draftCount: customerDrafts?.length ?? null,
     serviceCount: service.count ?? 0,
-    punchCount: punch.count ?? 0,
+    punchCount: 0,
     averageWait: (wait.data as { average_minutes: number | null } | null)?.average_minutes ?? null,
     partialFailure: Boolean(wait.error || drafts.error),
     refreshedAt: new Date(),
@@ -156,7 +149,7 @@ export default function TVDashboard() {
     const timer = window.setInterval(refresh, 30000);
     setRealtime(false);
     const channel = supabase.channel(`production-tv-${orgId}`);
-    for (const table of ['work_orders', 'daily_clock_entries', 'service_requests', 'punchlist_tasks', 'project_tasks', 'project_punchlist_requests']) {
+    for (const table of ['work_orders', 'daily_clock_entries', 'time_entries', 'service_requests', 'project_tasks', 'project_punchlist_requests']) {
       channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `organization_id=eq.${orgId}` }, refresh);
     }
     channel.subscribe(status => {
