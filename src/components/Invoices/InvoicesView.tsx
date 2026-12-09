@@ -393,9 +393,11 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
                       <button onClick={(e) => { e.stopPropagation(); handleSendInvoice(invoice); }} disabled={sendingInvoice === invoice.id || !invoice.portal_visible || ['draft','void'].includes(invoice.status)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg disabled:opacity-50 touch-manipulation" aria-label="Send Invoice Email">
                         {sendingInvoice === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
                       </button>
-                      <button onClick={(e) => { e.stopPropagation(); setConvertingInvoice(invoice); }} className="p-2 text-teal-600 hover:bg-teal-50 rounded-lg touch-manipulation" aria-label="Convert to Recurring">
-                        <RefreshCw className="w-4 h-4" />
-                      </button>
+                      {!['Monitoring', 'Contract Buyout'].includes(invoice.invoice_list_category ?? '') && (
+                        <button onClick={(e) => { e.stopPropagation(); setConvertingInvoice(invoice); }} className="p-2 text-teal-600 hover:bg-teal-50 rounded-lg touch-manipulation" aria-label="Convert to Recurring">
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      )}
                       <button onClick={(e) => e.stopPropagation()} className="p-2 text-secondary hover:bg-surface rounded-lg touch-manipulation" aria-label="Download PDF">
                         <Download className="w-4 h-4" />
                       </button>
@@ -492,13 +494,15 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
                                   : <Mail className="w-4 h-4 sm:w-5 sm:h-5" />
                                 }
                               </button>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); setConvertingInvoice(invoice); }}
-                                className="p-2 sm:p-2.5 text-teal-600 hover:text-teal-900 hover:bg-teal-50 active:bg-teal-100 rounded-lg transition-colors touch-manipulation"
-                                title="Convert to Recurring"
-                              >
-                                <RefreshCw className="w-4 h-4 sm:w-5 sm:h-5" />
-                              </button>
+                              {!['Monitoring', 'Contract Buyout'].includes(invoice.invoice_list_category ?? '') && (
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); setConvertingInvoice(invoice); }}
+                                  className="p-2 sm:p-2.5 text-teal-600 hover:text-teal-900 hover:bg-teal-50 active:bg-teal-100 rounded-lg transition-colors touch-manipulation"
+                                  title="Convert to Recurring"
+                                >
+                                  <RefreshCw className="w-4 h-4 sm:w-5 sm:h-5" />
+                                </button>
+                              )}
                               <button
                                 onClick={(e) => e.stopPropagation()}
                                 className="p-2 sm:p-2.5 text-secondary hover:text-primary hover:bg-surface active:bg-elevated rounded-lg transition-colors touch-manipulation"
