@@ -1,3 +1,4 @@
+import { AskMJV, revealAskMJVTarget } from '../AIAssistant/AskMJV';
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { proposalPresentation, proposalStatusLabel } from '../../lib/proposalPresentation';
@@ -550,6 +551,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     manufacturers: []
   });
   const [newAreaName, setNewAreaName] = useState('');
+  const editingField = useRef<string | null>(null);
+  const askTarget = useRef<string | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editingValues, setEditingValues] = useState<{[key: string]: any}>({});
   const [_addingItemToRoom, _setAddingItemToRoom] = useState<string | null>(null);
@@ -2479,6 +2482,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   }
 
   function startEditingItem(itemId: string, field: string, currentValue: any) {
+    editingField.current = field;
     setEditingItemId(itemId);
     setEditingValues({
       ...editingValues,
@@ -2536,6 +2540,36 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     setEditingItemId(null);
     setEditingValues({});
   }
+
+  function getAskDraft() {
+    if (!editingItemId || !editingField.current) return;
+    const field = editingField.current;
+    const value = editingValues[`${editingItemId}_${field}`];
+    if (value === undefined) return;
+    if (field === 'description') return { id: editingItemId, description: String(value) };
+    if (field === 'labor_phase_id') return { id: editingItemId, labor_phase_id: value || null };
+    if (field === 'quantity' || field === 'labor_hours') {
+      return { id: editingItemId, [field]: parseFloat(String(value)) || 0 };
+    }
+  }
+
+  function locateAskLine(id: string) {
+    const room = rooms.find(candidate => candidate.line_items.some(item => item.id === id));
+    askTarget.current = id;
+    setFilters({ areas: [], phases: [], manufacturers: [] });
+    setLiveAreaIds(new Set());
+    setCollapsedParents(new Set());
+    if (room) setExpandedRooms(previous => new Set([...previous, room.id]));
+  }
+
+  useEffect(() => {
+    if (!askTarget.current) return;
+    const row = document.getElementById(`ask-proposal-${proposalId}-${askTarget.current}`);
+    if (row) {
+      askTarget.current = null;
+      revealAskMJVTarget(row);
+    }
+  });
 
   function handlePopOut() {
     window.open(`/proposals-fullscreen?id=${proposalId}`, '_blank', 'width=1400,height=900');
@@ -2922,6 +2956,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                   <span className="text-muted">#{proposal?.proposal_number}</span>
                 </div>
               </div>
+              {!isCoMode && <AskMJV key={proposalId} kind="proposal" id={proposalId} getDraft={getAskDraft}
+                onReference={reference => locateAskLine(reference.id)} />}
           </div>
 
           {/* Right: Badges + All Actions */}
@@ -3987,6 +4023,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                             {showClassHeader && <tr><td colSpan={visibleColumns.size + 2} className="px-3 py-2 text-xs font-semibold text-muted bg-elevated/40">{classLabel(classKey(item))}</td></tr>}
                             <tr
                               key={item.id}
+                              id={`ask-proposal-${proposalId}-${item.id}`}
                               data-mobile-item="true"
                               data-mobile-expanded={expandedMobileItems.has(item.id)}
                               className={`border-t border-subtle hover:bg-surface/50 transition-colors relative ${isNested ? 'h-9 bg-elevated/40' : 'h-10'} ${
