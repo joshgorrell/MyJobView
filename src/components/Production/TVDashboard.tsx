@@ -1,3 +1,4 @@
+import { useTvBuildRefresh } from '../TV/useTvBuildRefresh';
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -109,6 +110,7 @@ async function loadProductionSnapshot(orgId: string) {
 }
 
 export default function TVDashboard() {
+  useTvBuildRefresh();
   const { profile } = useAuth();
   const orgId = profile?.organization_id;
   const [snapshot, setSnapshot] = useState<Awaited<ReturnType<typeof loadProductionSnapshot>> | null>(null);
