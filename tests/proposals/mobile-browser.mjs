@@ -10,16 +10,74 @@ const directory = await mkdtemp(join(tmpdir(), 'mjv-proposals-mobile-'));
 const fixture = `
 export const profile={id:'rep',organization_id:'org',role:location.search.includes('admin')?'admin':'sales',proposal_visibility_scope:'own'};
 export const useAuth=()=>({profile,loading:false});
+export const checkProposalReadiness=async()=>({isReady:false,overallProgress:75,sections:[]});
+export const markSectionReviewed=async()=>{};
+export const markAllSectionsReviewed=async()=>{};
 window.actions=[];
 const records=Array.from({length:8},(_,i)=>({id:'p'+i,proposal_number:'PRO-01-'+i,title:'Project '+i+' with a long title to verify truncation',status:i===1?'expired':i===2?'designing':'sent',total:23371.93,created_at:'2026-09-08T12:00:00Z',sent_at:'2026-09-08T12:00:00Z',expires_at:'2026-10-08T12:00:00Z',contacts:{id:'c'+i,full_name:'Customer '+i+' Long Lastname'},profiles:{full_name:'Josh Gorrell'},revision_count:1,is_portal_visible:true}));
 const pending={...records[0],id:location.search.includes('overlap')?'p0':'deposit',status:'approved',title:'Pending deposit project',contacts:{id:'cd',full_name:'Julio Eglesias'},require_deposit:true,deposit_paid:false,deposit_amount_due:1000,sales_order_id:'so'};
-export const supabase={from(table){let single=false;let search='';const result=()=>{let data=table==='proposals_with_revision_count'?(search?[]:records):table==='proposals'?[pending]:table==='sales_orders'?[{id:'so',proposal_id:pending.id}]:table==='profiles'?(single?[{proposals_hide_approved:true}]:[{id:'rep',full_name:'Sales Rep One'}]):[];return Promise.resolve({data:single?data[0]:data,error:null,count:data.length})};const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>result().then(a,b);if(key==='single'||key==='maybeSingle')return()=>{single=true;return result()};if(key==='or')return value=>{if(value.includes('ilike'))search=value;return q};return()=>q}});return q}};
+const settings={id:'settings',proposal_id:'p0',contract_id:null,scope_of_work:'Install the equipment.',selected_areas:[],deposit_type:'percentage',deposit_percent:40,acceptance_methods:[],payment_schedule:[]};
+const settingsData={proposal_settings:settings,proposals:records[0],organizations:{proposal_approval_days:30}};
+export const supabase = {
+  auth: {getUser: async () => ({data:{user:{id:'rep'}}})},
+  from(table) {
+    let single = false;
+    let search = '';
+    function result() {
+      if (location.search.includes('settings')) {
+        return Promise.resolve({error:null, data:settingsData[table] ?? (single ? null : [])});
+      }
+      const listData = {
+        proposals_with_revision_count: search ? [] : records,
+        proposals: [pending],
+        sales_orders: [{id:'so', proposal_id:pending.id}],
+        profiles: single ? [{proposals_hide_approved:true}] : [{id:'rep', full_name:'Sales Rep One'}],
+      };
+      const data = listData[table] ?? [];
+      return Promise.resolve({data:single ? data[0] : data, error:null, count:data.length});
+    }
+    const query = new Proxy({}, {
+      get(_, key) {
+        if (key === 'then') return (resolve, reject) => result().then(resolve, reject);
+        if (key === 'single' || key === 'maybeSingle') return () => { single = true; return result(); };
+        if (key === 'or') return value => { if (value.includes('ilike')) search = value; return query; };
+        return () => query;
+      }
+    });
+    return query;
+  }
+};
 `;
-const source=`import React from 'react';import {createRoot} from 'react-dom/client';import ProposalsList from './src/components/Proposals/ProposalsList';createRoot(document.getElementById('root')).render(<><header style={{height:56}}>Electronic Life</header><nav style={{height:40}}>Pipeline · Production · Dispatch</nav><main className="px-3 py-3" style={location.search.includes("clipped") ? {height: innerHeight - 146, overflowY: "auto"} : undefined}><ProposalsList onSelectProposal={id=>window.actions.push(['proposal',id])} onCreateNew={()=>window.actions.push(['new'])} onSelectSalesOrder={id=>window.actions.push(['order',id])} onNavigateToSalesOrders={()=>window.actions.push(['orders'])}/></main></>);`;
+const source = `
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import ProposalsList from './src/components/Proposals/ProposalsList';
+import ProposalSettings from './src/components/Proposals/ProposalSettings';
+
+const query = new URLSearchParams(location.search);
+createRoot(document.getElementById('root')).render(query.has('settings') ? (
+  <div className="fixed inset-0 overflow-hidden">
+    <ProposalSettings proposalId="p0" onBack={()=>{}} />
+  </div>
+) : (
+  <>
+    <header style={{height:56}}>Electronic Life</header>
+    <nav style={{height:40}}>Pipeline · Production · Dispatch</nav>
+    <main className="px-3 py-3" style={query.has('clipped') ? {height:innerHeight - 146, overflowY:'auto'} : undefined}>
+      <ProposalsList
+        onSelectProposal={id=>window.actions.push(['proposal',id])}
+        onCreateNew={()=>window.actions.push(['new'])}
+        onSelectSalesOrder={id=>window.actions.push(['order',id])}
+        onNavigateToSalesOrders={()=>window.actions.push(['orders'])}
+      />
+    </main>
+  </>
+));
+`;
 let browser;
 const server=createServer(async(req,res)=>{try{const file=req.url.startsWith('/app.js')?'app.js':req.url.startsWith('/style.css')?'style.css':'index.html';res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,file)));}catch{res.writeHead(404);res.end();}});
 try {
-  await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(directory,'app.js'),plugins:[{name:'fixtures',setup(b){b.onResolve({filter:/^\.\/supabase$|lib\/supabase$|contexts\/AuthContext$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
+  await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',define:{'import.meta.env':'{}'},jsx:'automatic',outfile:join(directory,'app.js'),plugins:[{name:'fixtures',setup(b){b.onResolve({filter:/^\.\/supabase$|lib\/supabase$|contexts\/AuthContext$|lib\/proposalValidation$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
   const css=(await readdir('dist/assets')).find(p=>p.startsWith('index-')&&p.endsWith('.css'));
   await writeFile(join(directory,'style.css'),await readFile('dist/assets/'+css));
   await writeFile(join(directory,'index.html'),'<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="style.css"></head><body><div id="root"></div><script src="app.js"></script></body></html>');
@@ -154,5 +212,39 @@ try {
     await page.mouse.click(2, 2);
     assert.equal(await panel.count(), 0);
   }
-  assert.deepEqual(errors,[]);console.log('Desktop presentation, proposal actions and responsive filter panel passed; no browser errors');
+  await page.route('https://images.pexels.com/**', route => route.abort());
+  for (const size of [{width:390,height:510}, {width:1280,height:620}]) {
+    await page.setViewportSize(size);
+    await page.goto('http://127.0.0.1:'+server.address().port+'?settings');
+    const scroller = page.getByRole('region', {name:'Proposal settings content'});
+    const readiness = scroller.locator('summary').filter({hasText:'Proposal Readiness'});
+    await readiness.waitFor();
+    assert.match(await readiness.innerText(), /75%/);
+    assert.equal(await scroller.getByRole('progressbar').count(), 0);
+    await readiness.press('Enter');
+    assert.equal(await scroller.getByRole('progressbar').getAttribute('aria-valuenow'), '75');
+    await readiness.click();
+    assert.equal(await scroller.getByRole('progressbar').count(), 0);
+    const save = page.getByRole('button', {name:size.width<640?'Save':'Save Settings', exact:true});
+    const headerTop = (await save.boundingBox()).y;
+
+    for (const name of [/^Details$/, /^Scope(?: of Work)?$/, /^Contract$/, /^Billing$/, /^Tax$/,
+      /^Fees(?: & Modifiers)?$/, /^Columns$/, /^Areas$/, /^Cover(?: Page)?$/, /^Videos$/, /^Template$/, /^Reports$/]) {
+      await scroller.evaluate(element => { element.scrollTop = 0; });
+      const tab = scroller.getByRole('button', {name});
+      await tab.click();
+      assert.match(await tab.getAttribute('class'), /border-b-2/);
+      await scroller.hover({position:{x:3,y:80}});
+      await page.mouse.wheel(0, 10000);
+      const handle = await scroller.elementHandle();
+      await page.waitForFunction(element => element.scrollTop > 0 &&
+        element.scrollTop + element.clientHeight >= element.scrollHeight - 1, handle, {timeout:5000}).catch(async () => {
+        const bounds = await scroller.evaluate(element => [element.scrollTop, element.clientHeight, element.scrollHeight]);
+        assert.fail(`Settings tab ${name} did not scroll to the bottom at ${size.width}px: ${bounds.join(', ')}`);
+      });
+      assert.equal((await save.boundingBox()).y, headerTop);
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
+    }
+  }
+  assert.deepEqual(errors,[]);console.log('Desktop presentation, proposal actions, filters and settings scrolling passed; no browser errors');
 } finally {await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}

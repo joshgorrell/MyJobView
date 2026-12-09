@@ -3104,7 +3104,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <FileText className="w-4 h-4" />
             </button>}
 
-            <button type="button" onClick={() => { setActiveSettingsTab("visibility"); setShowSettings(true); }} className="hidden sm:flex h-10 shrink-0 items-center gap-1.5 px-2 text-muted hover:text-primary hover:bg-elevated rounded-lg" aria-label="Customize columns" title="Customize columns"><Layers className="w-4 h-4" /><span className="hidden sm:inline text-sm">Columns</span></button>
             {/* Toolbar icon buttons: Filter, Settings, Pop Out */}
             <button
               type="button"
@@ -3185,7 +3184,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     )}
                     <div className="sm:hidden">
                       {proposal && !presentation.locked && <button type="button" onClick={() => { setShowMoreOptionsMenu(false); void loadPdfTemplates(); setShowPdfModal(true); }} className="w-full px-3 py-2 text-left text-sm">Report Template &amp; PDF</button>}
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setActiveSettingsTab("visibility"); setShowSettings(true); }} className="w-full px-3 py-2 text-left text-sm">Customize columns</button>
                       <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowFilterModal(true); }} className="w-full px-3 py-2 text-left text-sm">Filter Items {activeFilterCount > 0 ? '(' + activeFilterCount + ')' : ''}</button>
                       <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowSettings(true); }} className="w-full px-3 py-2 text-left text-sm">Settings</button>
                       <button type="button" onClick={() => { setShowMoreOptionsMenu(false); if (isStandalone) window.close(); else handlePopOut(); }} className="w-full px-3 py-2 text-left text-sm">{isStandalone ? 'Close Window' : 'Pop Out'}</button>
