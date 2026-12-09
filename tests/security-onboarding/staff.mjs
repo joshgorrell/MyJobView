@@ -357,5 +357,45 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  await role('postgres');
  assert.equal((await readCancellation(retained.id)).status,'cancelled');
  assert.equal((await readCancellation(retained.id)).cancelled_by_user_id,id(11));
+ // Sandbox enrollment evidence belongs only to its draft and is never a billable method.
+ await db.exec(`CREATE TABLE public.stripe_recurring_setup_requests (
+   organization_id uuid,contact_id uuid,request_id uuid,merchant_account_id text,max_amount_cents bigint,
+   created_at timestamptz DEFAULT clock_timestamp(),PRIMARY KEY(organization_id,contact_id,request_id));
+   CREATE TABLE public.mjv_pay_connect_accounts (
+     organization_id uuid,stripe_account_id text,environment text,activated_at timestamptz,charges_enabled boolean,restricted boolean);
+   INSERT INTO public.mjv_pay_connect_accounts VALUES ('${org}','acct_sandbox','sandbox',now(),true,false);`);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209223000_security_mjvpay_sandbox_enrollment.sql',import.meta.url),'utf8'));
+ await role('authenticated',id(11));
+ const sandboxDraft=await staff('create',null,{...create,request_id:id(110)});
+ const otherDraft=await staff('create',null,{...create,request_id:id(111)});
+ const sandboxView=await staff('review',sandboxDraft.id);
+ const params=[org,sandboxDraft.id,contact,id(112),'acct_sandbox',3500,sandboxView.document_version,'security-'+'a'.repeat(64)];
+ const sandboxSetup=async (args=params,setup=null,reserve=true)=>(await db.query('select public.security_record_sandbox_setup($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',[...args,setup,reserve])).rows[0].result;
+ await assert.rejects(sandboxSetup(),/permission denied/);
+ await role('service_role');
+ assert.equal(await sandboxSetup(params,'seti_first'),false,'Unreserved SetupIntent cannot be recorded');
+ assert.equal(await sandboxSetup(params,null,false),false,'Verification cannot create a sandbox reservation');
+ assert.equal(await sandboxSetup([...params.slice(0,5),3501,...params.slice(6)]),false,'Price must match the draft');
+ assert.equal(await sandboxSetup([...params.slice(0,6),'f'.repeat(32),params[7]]),false,'An old document version cannot reserve setup');
+ assert.equal(await sandboxSetup([id(113),...params.slice(1)]),false,'Wrong tenant is rejected');
+ assert.equal(await sandboxSetup(),true);
+ assert.equal(await sandboxSetup(),true);
+ assert.equal(await sandboxSetup([org,otherDraft.id,...params.slice(2)]),false,'Retry stays bound to the original draft');
+ assert.equal(await sandboxSetup(params,'seti_first'),true);
+ assert.equal(await sandboxSetup(params,'seti_first'),true);
+ assert.equal(await sandboxSetup(params,'seti_swap'),false);
+ await role('postgres');
+ const methodBinding=(await db.query('SELECT security_payment_method_id,autopay_authorized_at FROM security_contracts WHERE id=$1',[sandboxDraft.id])).rows[0];
+ assert.deepEqual(methodBinding,{security_payment_method_id:null,autopay_authorized_at:null});
+ await db.query("update security_contracts set invitation_sent_at=now() where id=$1",[sandboxDraft.id]);
+ await role('service_role');
+ assert.equal(await sandboxSetup(params,'seti_first'),false,'A sent agreement cannot consume a sandbox attempt');
+ await role('postgres');
+ await db.exec('begin');
+ await db.query('delete from security_contracts where id=$1',[sandboxDraft.id]);
+ assert.equal((await db.query('select count(*) from stripe_recurring_setup_requests')).rows[0].count,0);
+ await db.exec('rollback');
+ assert.equal((await db.query('select count(*) from stripe_recurring_setup_requests')).rows[0].count,1);
+ assert.equal((await db.query('select count(*) from security_contracts where id=$1',[otherDraft.id])).rows[0].count,1);
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }

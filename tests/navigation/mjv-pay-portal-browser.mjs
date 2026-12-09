@@ -31,6 +31,15 @@ export const supabase = {
   functions: {
     async invoke(name, { body }) {
       window.checkoutCalls.push({ name, body });
+      if (name === 'security-mjvpay-sandbox-enrollment') {
+        if (body.contractId !== '${mjvInvoice}') throw Error('Unexpected agreement scope');
+        if (body.action === 'status') return { data: { methods: ['card', 'ach'] } };
+        if (body.action === 'prepare') return { data: {
+          clientSecret: 'seti_fixture_secret_setup', setupIntentId: 'seti_fixture', customerId: 'cus_fixture',
+          connectedAccountId: 'acct_fixture', publishableKey: 'pk_test_fixture',
+        } };
+        if (body.action === 'verify') return { data: { verified: true } };
+      }
       if (name === 'mjv-pay-recurring-enrollment') {
         if (body.action === 'status') return { data: { canEnroll: true, canEnrollAch: true, authorizations: [] } };
         if (body.action === 'prepare') return { data: {
@@ -69,7 +78,8 @@ const { outputFiles: [bundle] } = await build({
     contents: `
       import { createRoot } from 'react-dom/client';
       import { PortalInvoices } from './src/components/Portal/PortalInvoices';
-      createRoot(document.getElementById('root')).render(<PortalInvoices isEmbedded />);
+      import { SecurityMjvPaySandboxEnrollment } from './src/components/Finance/SecurityMjvPaySandboxEnrollment';
+      createRoot(document.getElementById('root')).render(<><PortalInvoices isEmbedded /><SecurityMjvPaySandboxEnrollment contractId="${mjvInvoice}" /></>);
     `,
     resolveDir: process.cwd(), loader: 'tsx',
   },
@@ -85,7 +95,7 @@ const { outputFiles: [bundle] } = await build({
         export async function loadStripe(key, options) {
           window.stripeSetup = { key, options, confirms: 0 };
           return {
-            elements: () => ({ create: type => ({ mount(host) { host.textContent = type === 'payment' ? 'Mock bank element' : 'Mock card element'; }, unmount() {} }) }),
+            elements: () => ({ create: type => ({ mount(host) { host.textContent = type === 'payment' ? 'Mock bank element' : 'Mock card element'; }, unmount() {}, destroy() {} }) }),
             async confirmSetup(options) {
               if (options.redirect !== 'if_required') throw Error('Unexpected Stripe redirect mode');
               window.stripeSetup.confirms++;
@@ -166,6 +176,19 @@ try {
     call.name === 'mjv-pay-recurring-enrollment' && call.body.paymentType === 'ach').map(call => call.body));
   assert.deepEqual(bankCalls.map(call => call.action), ['prepare', 'enroll']);
   assert.ok(bankCalls.every(call => call.accepted && call.maxAmountCents === 1800 && call.requestId === bankCalls[0].requestId));
+
+  await page.getByRole('button', { name: 'Test MJVPay enrollment' }).click();
+  await page.getByRole('combobox', { name: 'Test payment method' }).selectOption('ach');
+  await page.getByRole('button', { name: 'Open Stripe sandbox' }).click();
+  await page.getByLabel('Stripe sandbox payment details').getByText('Mock bank element').waitFor();
+  await page.getByRole('button', { name: 'Verify test payment method' }).click();
+  await page.getByRole('status').filter({ hasText: 'Stripe sandbox enrollment verified for this draft.' }).waitFor();
+  const testActions = await page.evaluate(() => window.checkoutCalls.filter(call => call.name === 'security-mjvpay-sandbox-enrollment').map(call => call.body));
+  assert.deepEqual(testActions.map(action => action.action), ['status','prepare','verify']);
+  assert.ok(testActions.every(action => action.contractId === mjvInvoice));
+  assert.equal(testActions[1].requestId,testActions[2].requestId);
+  assert.equal(testActions[2].paymentType,'ach');
+  await page.getByRole('button', { name: 'Close MJVPay sandbox test' }).click();
 
   await page.getByRole('checkbox', { name: 'Select invoice Sandbox invoice', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Select invoice Second sandbox invoice', exact: true }).check();

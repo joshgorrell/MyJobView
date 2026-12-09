@@ -2,6 +2,7 @@ import { notify } from '../../lib/feedback';
 import { SecurityActivationDates } from './SecurityActivationDates';
 import SecurityContractReviewFields from './SecurityContractReviewFields';
 import { sendSecurityInvitation, staffSecurityOnboarding } from '../../lib/securityOnboarding';
+import { SecurityMjvPaySandboxEnrollment } from './SecurityMjvPaySandboxEnrollment';
 import { SecurityBillingPanel } from './SecurityBillingPanel';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -360,6 +361,10 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
 
       <div className="security-onboarding-controls p-8 contract-print-root">
         <SecurityBillingPanel contractId={contractData.id} organizationId={contractData.organization_id} canEdit={canManage && !contractData.customer_completed_at} />
+        {canManage && contractData.status === 'draft' && !contractData.invitation_sent_at && !contractData.customer_completed_at
+          && (contractData.agreement_type ?? 'monitoring') === 'monitoring' && contractData.security_billing_mode === 'autopay' && (
+          <SecurityMjvPaySandboxEnrollment key={contractData.id} contractId={contractData.id} />
+        )}
         <div className="mb-6 no-print">
           <button
             onClick={onClose}

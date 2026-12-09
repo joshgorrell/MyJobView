@@ -44,3 +44,7 @@ Historical PRs #33, #78, #88, #96, #100, #955 and #1133 were reviewed alongside 
 ## Shared MJVPay ACH follow-up
 
 The follow-up adds instant bank verification and recurring ACH to the shared Connect sandbox path. A verified Stripe mandate is required before any debit. The existing invoice reservation and payment ledger track processing, terminal failures and settlement. The worker can recheck its own recurring payment reservation without reopening customer checkout. The shared eligibility query continues to exclude security invoices. Still required for monitoring are contract-scoped enrollment for invitation and staff entry, notice-gated collection, sandbox isolation for the full agreement lifecycle, and merchant acceptance.
+
+## Staff testing on security drafts
+
+Contract Management staff can test Stripe sandbox card or ACH enrollment from an unsent AutoPay monitoring draft. MyJobView verifies the Connect account, draft version and Stripe SetupIntent before recording test evidence. The test creates neither a billable payment method nor a recurring authorization and does not send an invitation or schedule a debit. Hosted acceptance requires deploying the workflow, shared recurring ACH and security setup migrations with their corresponding app and functions. Guest enrollment, signed authorization, notice-gated billing and merchant acceptance remain open.

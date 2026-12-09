@@ -250,6 +250,10 @@ verify_jwt = false
 [functions.security-payment-methods]
 verify_jwt = false
 
+# Staff bearer token and Contract Management access are checked by the handler.
+[functions.security-mjvpay-sandbox-enrollment]
+verify_jwt = false
+
 [functions.zip-tax-lookup]
 verify_jwt = true
 
