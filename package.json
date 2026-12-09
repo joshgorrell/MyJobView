@@ -17,7 +17,7 @@
     "test:modals:browser": "npm run build && node tests/modals/responsive-browser.mjs",
     "test:proposals:browser": "npm run build && node tests/proposals/mobile-browser.mjs",
     "test:business-card": "node tests/business-card/database.mjs && node tests/business-card/runtime.mjs",
-    "test:ai-assistant": "node tests/ai-assistant/permissions.mjs",
+    "test:ai-assistant": "node tests/ai-assistant/permissions.mjs && node --test tests/ai-assistant/record-scope.mjs",
     "test:flow": "node tests/flow/database.mjs && node tests/flow/coworker-audience-database.mjs",
     "test:flow:conversations": "node tests/flow/customer-conversations-browser.mjs && node tests/flow/portal-messaging-browser.mjs && node tests/flow/coworker-conversations-browser.mjs",
     "test:flow:browser": "npm run build && node tests/flow/mobile-browser.mjs && node tests/flow/workspace-browser.mjs",

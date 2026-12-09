@@ -391,6 +391,7 @@ function GridRow({
 
   return (
     <tr
+      data-sales-line={item.id}
       className={`border-t border-gray-700/60 transition-colors h-10 ${
         selected ? 'bg-blue-900/20' : 'hover:bg-gray-800/40'
       } ${onRowClick ? 'cursor-pointer' : ''}`}

@@ -1,3 +1,4 @@
+import { AskMJV, type AskMJVReference } from '../AIAssistant/AskMJV';
 import { ProjectCableTracker } from '../Projects/ProjectCableTracker';
 import ProjectTasksList from '../Projects/ProjectTasksList';
 import { useState, useEffect, useCallback } from 'react';
@@ -140,6 +141,12 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
     else url.searchParams.set('orderTab', tab);
     window.history.pushState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, []);
+  const [askTarget, setAskTarget] = useState<(AskMJVReference & { orderId: string }) | null>(null);
+  function locateAskReference(reference: AskMJVReference) {
+    setAskTarget({ ...reference, orderId });
+    setActiveTab(reference.kind === 'line' ? 'products' : 'change_orders');
+  }
+
   const [showCommissions, setShowCommissions] = useState(false);
   const [showRevertModal, setShowRevertModal] = useState(false);
   const [reverting, setReverting] = useState(false);
@@ -345,7 +352,10 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
 
   return (
     <div className="space-y-0">
-      <div className="bg-surface rounded-t-lg border border-subtle border-b-0 px-2 sm:px-5 pt-2 sm:pt-3 pb-2 sm:pb-3">
+      <div className="relative bg-surface rounded-t-lg border border-subtle border-b-0 pl-2 pr-14 sm:pl-5 sm:pr-16 pt-2 sm:pt-3 pb-2 sm:pb-3">
+        {order.proposal_id && <div className="absolute right-1.5 top-1 sm:right-4">
+          <AskMJV key={order.id} kind="sales_order" id={order.id} onReference={locateAskReference} />
+        </div>}
         {/* Phone layout: stacked rows */}
         <div className="lg:hidden space-y-2">
           <div className="flex items-center gap-2">
@@ -590,7 +600,7 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
           <SalesOrderPrimaryScopeTab order={order} />
         )}
         {activeTab === 'products' && (
-          <SalesOrderProductsTab order={order} />
+          <SalesOrderProductsTab order={order} askTarget={askTarget?.orderId === orderId && askTarget.kind === 'line' ? askTarget : null} />
         )}
         {activeTab === 'billing' && (
           <SalesOrderBillingTab
@@ -604,6 +614,7 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
             order={order}
             changeOrders={changeOrders}
             onRefresh={loadChangeOrders}
+            askTarget={askTarget?.orderId === orderId && askTarget.kind === 'change_order' ? askTarget : null}
           />
         )}
         {activeTab === 'project' && (
