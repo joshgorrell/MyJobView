@@ -1,3 +1,4 @@
+import { isPhoneDevice } from './lib/phoneDevice';
 import { notify } from './lib/feedback';
 import { recordPageVisit } from './lib/pageVisitTracking';
 import { EmployeeWelcomeOnboarding } from './components/Auth/EmployeeWelcomeOnboarding';
@@ -298,6 +299,10 @@ function AppContent() {
     window.dispatchEvent(new PopStateEvent('popstate'));
   }
 
+  // Standalone popouts use their own layout.
+  const isStandalone = new URLSearchParams(window.location.search).get('standalone') === 'true';
+  const phoneNavigation = !isStandalone && isPhoneDevice(navigator.userAgent);
+  const [phoneMenuOpen, setPhoneMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     const saved = localStorage.getItem('departmentSidebarOpen');
     return saved !== null ? saved === 'true' : false;
@@ -362,6 +367,10 @@ function AppContent() {
   }, [activeTab, user?.id, profile?.id, isPortalUser]);
 
   const toggleSidebar = () => {
+    if (phoneNavigation) {
+      setPhoneMenuOpen(open => !open);
+      return;
+    }
     if (sidebarPinned) return;
     setSidebarOpen(!sidebarOpen);
   };
@@ -378,9 +387,6 @@ function AppContent() {
   useEffect(() => {
     localStorage.setItem('departmentSidebarOpen', sidebarOpen.toString());
   }, [sidebarOpen]);
-
-  // Check if we're in standalone/popout mode (no header/nav)
-  const isStandalone = new URLSearchParams(window.location.search).get('standalone') === 'true';
 
   useEffect(()=>{if(!profile?.id)return;const sync=()=>{syncVisitEvents(profile.id).catch(console.error);};sync();window.addEventListener('online',sync);return()=>window.removeEventListener('online',sync);},[profile?.id]);
 
@@ -921,7 +927,7 @@ function AppContent() {
   }
 
   return (
-    <div className="theme-workspace workspace-shell min-h-screen bg-workspace flex flex-col overflow-hidden">
+    <div className={`theme-workspace workspace-shell bg-workspace flex flex-col overflow-hidden ${phoneNavigation ? 'h-[100dvh]' : 'min-h-screen'}`}>
       <OfflineIndicator />
       <EmployeeWelcomeOnboarding />
       {!isStandalone && (
@@ -956,6 +962,8 @@ function AppContent() {
               setActiveTab('proposals');
             }}
             activeTab={activeTab}
+            phone={phoneNavigation}
+            phoneNavigationOpen={phoneMenuOpen}
             onTabChange={setActiveTab}
             isAdmin={profile.role === 'admin'}
             onMenuToggle={toggleSidebar}
@@ -973,16 +981,17 @@ function AppContent() {
         <DepartmentSidebar
           activeModule={activeTab}
           onModuleChange={setActiveTab}
-          isOpen={sidebarOpen}
+          phone={phoneNavigation}
+          isOpen={phoneNavigation ? phoneMenuOpen : sidebarOpen}
           onToggle={toggleSidebar}
-          isPinned={sidebarPinned}
-          onPinToggle={toggleSidebarPin}
+          isPinned={!phoneNavigation && sidebarPinned}
+          onPinToggle={phoneNavigation ? undefined : toggleSidebarPin}
           bookmarksVisible={bookmarksVisible}
           onBookmarksToggle={toggleBookmarks}
         />
       )}
 
-      <div className={`flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden transition-all duration-300 ${!isStandalone && sidebarPinned ? 'sm:pl-64' : ''}`}>
+      <div className={`flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden transition-all duration-300 ${phoneNavigation ? 'phone-workspace-content' : ''} ${!isStandalone && !phoneNavigation && sidebarPinned ? 'sm:pl-64' : ''}`}>
         {!isStandalone && bookmarksVisible && starredModules.length > 0 && (
           <div className="hidden sm:block border-b border-subtle bg-canvas px-3 sm:px-4 lg:px-5 py-1.5">
             <QuickAccessNavigation activeModule={activeTab} onModuleChange={setActiveTab} />
@@ -1257,7 +1266,7 @@ function AppContent() {
         </main>
       </div>
 
-      {!isStandalone && (
+      {!isStandalone && !phoneNavigation && (
         <footer className="bg-canvas/50 border-t border-subtle mt-0 sm:mt-12 py-0 sm:py-6">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row items-center justify-end gap-3 sm:gap-4">
@@ -1277,7 +1286,11 @@ function AppContent() {
       )}
 
       {!isStandalone && (
-        <PlatformFooter onTellUs={() => setShowTellUsModal(true)} />
+        <PlatformFooter
+          onTellUs={() => setShowTellUsModal(true)}
+          onOpenPreferences={phoneNavigation ? () => setActiveTab('preferences') : undefined}
+          onSignOut={phoneNavigation ? signOut : undefined}
+        />
       )}
 
       {showJobMediaUpload && (

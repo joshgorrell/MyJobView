@@ -34,10 +34,10 @@ export function DailyLaunchpad({ onClose, onNavigate }: {
   );
 }
 
-export function DailyLaunchpadButton({ onOpen }: { onOpen: () => void }) {
+export function DailyLaunchpadButton({ onOpen, phone = false }: { onOpen: () => void; phone?: boolean }) {
   return (
     <button onClick={onOpen} aria-label="Open Time Clock" title="Time Clock"
-      className="w-11 h-11 md:w-9 md:h-9 flex shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-elevated">
+      className={`w-11 h-11 ${phone ? '' : 'md:w-9 md:h-9'} flex shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-elevated`}>
       <Timer className="w-5 h-5" />
     </button>
   );

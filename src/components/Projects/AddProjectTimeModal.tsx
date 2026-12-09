@@ -1,7 +1,7 @@
 import { createTimestampInTimezone, formatDateInTimezone, formatTimeInTimezone, getOrganizationTimezone } from '../../lib/timezoneUtils';
 import { useEmployeeTimePolicy } from '../../hooks/useEmployeeTimePolicy';
 import { ManualJobTimeRequestModal } from '../Technician/ManualJobTimeRequestModal';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Clock, Briefcase, ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -70,6 +70,7 @@ export function AddProjectTimeModal({
   const [laborPhaseId, setLaborPhaseId] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -143,7 +144,7 @@ export function AddProjectTimeModal({
   }
 
   async function handleSave() {
-    if (!policy.ready || (!policy.canManage && policy.basis === 'work_allocation')) return;
+    if (savingRef.current || !policy.ready || (!policy.canManage && policy.basis === 'work_allocation')) return;
     setError(null);
     const hours = getEffectiveHours();
     if (!entryDate) { setError('Please select a work date.'); return; }
@@ -158,6 +159,7 @@ export function AddProjectTimeModal({
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const now = new Date();
@@ -192,6 +194,7 @@ export function AddProjectTimeModal({
     } catch (err: any) {
       setError(err.message || 'Failed to save time entry.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -202,16 +205,16 @@ export function AddProjectTimeModal({
   if (!policy.canManage && policy.basis === 'work_allocation') return <ManualJobTimeRequestModal onClose={onClose} onSubmitted={onSave} />;
   return (
     <QuickActionModal
+      responsiveQuickAction
       scrollBody={false}
       title="Add Project Time"
       subtitle="Log time outside of a work order"
       icon={<Clock className="w-5 h-5 text-white" />}
       accentColor="from-blue-600 to-cyan-700"
-      onClose={onClose}
-
+      onClose={() => { if (!savingRef.current) onClose(); }}
     >
           {/* Form body */}
-          <div className="qam-scroll overflow-y-auto min-h-0 flex-1 p-4 sm:p-6 space-y-4">
+          <div className="qam-scroll overflow-y-auto min-h-0 flex-1 p-3 sm:p-6 space-y-3">
 
             {/* Project */}
             <div>
@@ -282,7 +285,7 @@ export function AddProjectTimeModal({
             </div>
 
             {/* Staff Member + Date side by side */}
-            <div className={canManageOthers ? 'grid grid-cols-2 gap-3' : ''}>
+            <div className={canManageOthers ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
               {canManageOthers && (
                 <div>
                   <label className="block text-sm font-medium text-secondary mb-1.5">
@@ -412,17 +415,18 @@ export function AddProjectTimeModal({
           </div>
 
           {/* Footer */}
-          <div className="px-4 py-3 sm:px-6 border-t border-subtle/50 flex flex-col-reverse sm:flex-row items-stretch sm:items-center sm:justify-end gap-2 shrink-0">
+          <div className="px-4 py-3 sm:px-6 border-t border-subtle/50 flex items-stretch sm:items-center justify-end gap-2 shrink-0">
             <button
               onClick={onClose}
-              className="py-2.5 sm:py-2 sm:px-4 text-sm text-muted hover:text-primary transition-colors text-center"
+              disabled={saving}
+              className="px-4 py-2.5 sm:py-2 text-sm text-muted hover:text-primary transition-colors text-center"
             >
               Cancel
             </button>
             <button
               onClick={handleSave}
               disabled={saving}
-              className="w-full sm:w-auto px-5 py-2.5 sm:py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-800 disabled:text-blue-400 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2"
+              className="flex-1 sm:flex-none px-5 py-2.5 sm:py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-blue-800 disabled:text-blue-400 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2"
             >
               {saving ? (
                 <>

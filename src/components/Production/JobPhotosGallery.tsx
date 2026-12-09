@@ -1,6 +1,7 @@
 import { notify } from '../../lib/feedback';
-import { useState, useEffect } from 'react';
-import { Camera, Upload, User, Award, Search, Trash2, X, ThumbsUp, TrendingUp, Clock, Video, Edit, FileText, CheckCircle } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { Camera, Upload, User, Search, Trash2, X, ThumbsUp, TrendingUp, Clock, Video, Edit, FileText, CheckCircle } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import PaparazziModal from './PaparazziModal';
@@ -374,6 +375,7 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
   const [showUploadModal, setShowUploadModal] = useState(initialShowUpload);
   const [selectedPhoto, setSelectedPhoto] = useState<JobPhoto | null>(null);
   const [uploading, setUploading] = useState(false);
+  const uploadInProgress = useRef(false);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [photoCaption, setPhotoCaption] = useState('');
   const [photoPoints, setPhotoPoints] = useState(0);
@@ -678,7 +680,7 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
 
   const handleFileUpload = async () => {
     const files = pendingFiles;
-    if (!files || files.length === 0) return;
+    if (uploadInProgress.current || files.length === 0) return;
 
     if (!profile) {
       notify('You must be logged in to upload media', { theme: 'blue', tone: 'warning' });
@@ -690,9 +692,10 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
       return;
     }
 
+    uploadInProgress.current = true;
     setUploading(true);
     try {
-      for (const file of Array.from(files)) {
+      for (const file of files) {
         const isVideo = file.type.startsWith('video/');
         const fileExt = file.name.split('.').pop();
         const fileName = `${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
@@ -748,8 +751,8 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
 
         if (insertError) throw insertError;
 
-        // The saved media row awards points atomically on the server.
-
+        // Keep only unfinished files selected if a later upload fails.
+        setPendingFiles(remaining => remaining.slice(1));
       }
 
       if (selectedPaparazziRequestId) {
@@ -815,6 +818,7 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
       console.error('Error uploading media:', error);
       notify(`Error uploading media: ${error?.message || 'Unknown error'}`, { theme: 'blue', tone: 'error' });
     } finally {
+      uploadInProgress.current = false;
       setUploading(false);
     }
   };
@@ -1177,14 +1181,15 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
         }}
       />
 
-      {showUploadModal && (
+      {showUploadModal && createPortal(
         <QuickActionModal
+          responsiveQuickAction
           title="Upload Job Media"
           subtitle={`Earn ${photoPoints} ${photoPoints === 1 ? 'point' : 'points'} per photo uploaded`}
           icon={<Upload className="w-5 h-5 text-white" />}
           accentColor="from-blue-600 to-cyan-700"
           onClose={() => {
-            if (uploading) return;
+            if (uploadInProgress.current) return;
             setPendingFiles([]);
             setShowUploadModal(false);
             setPhotoCaption('');
@@ -1193,17 +1198,7 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
           }}
 
         >
-          <div className="p-4 sm:p-6 space-y-4 min-w-0">
-
-            <div className="p-3 bg-blue-950/40 rounded-lg border border-blue-700/50">
-              <div className="flex items-center gap-2 text-info mb-1">
-                <Award className="w-4 h-4" />
-                <span className="font-medium text-sm">Earn {photoPoints} {photoPoints === 1 ? 'Point' : 'Points'} Per Photo!</span>
-              </div>
-              <p className="text-xs text-info">
-                Help improve documentation by uploading job photos
-              </p>
-            </div>
+          <div className="p-3 sm:p-6 space-y-3 min-w-0">
 
             <div>
               <label className="block text-sm font-medium text-secondary mb-1">
@@ -1289,19 +1284,19 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
               </div>
             )}
 
-            <div className={`border border-dashed rounded-lg p-8 text-center transition-colors ${!photoCaption.trim() ? 'border-subtle opacity-60' : 'border-blue-500/60 hover:border-blue-400'}`}>
+            <div className={`border border-dashed rounded-lg p-3 sm:p-5 text-center transition-colors ${!photoCaption.trim() ? 'border-subtle opacity-60' : 'border-blue-500/60 hover:border-blue-400'}`}>
               <input
                 type="file"
                 multiple
                 accept="image/*,video/*"
                 onChange={(e) => { setPendingFiles(Array.from(e.target.files || [])); e.target.value = ""; }}
                 disabled={uploading || !photoCaption.trim()}
-                className="hidden"
+                className="peer sr-only"
                 id="photo-upload"
               />
               <label
                 htmlFor="photo-upload"
-                className={`flex flex-col items-center ${!photoCaption.trim() ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                className={`flex min-h-11 flex-col items-center justify-center rounded-md peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 ${!photoCaption.trim() ? 'cursor-not-allowed' : 'cursor-pointer'}`}
               >
                 {uploading ? (
                   <>
@@ -1310,7 +1305,7 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
                   </>
                 ) : (
                   <>
-                    <Upload className="w-10 h-10 text-gray-500 mb-3" />
+                    <Upload className="w-6 h-6 text-muted mb-1" />
                     <span className="text-sm font-medium text-primary mb-1">
                       {photoCaption.trim() ? 'Choose photos or videos' : 'Enter a caption first'}
                     </span>
@@ -1331,7 +1326,8 @@ export function JobPhotosGallery({ initialShowUpload = false, modalOnly = false,
               <button type="button" disabled={uploading || !pendingFiles.length || !photoCaption.trim()} onClick={handleFileUpload} className="flex-1 px-4 py-3 rounded-lg bg-blue-600 text-white disabled:opacity-50">{uploading ? 'Uploading…' : `Upload${pendingFiles.length ? ` (${pendingFiles.length})` : ''}`}</button>
             </div>
           </div>
-        </QuickActionModal>
+        </QuickActionModal>,
+        document.body,
       )}
 
       {selectedPhoto && (
