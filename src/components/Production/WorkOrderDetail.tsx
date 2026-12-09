@@ -9,7 +9,7 @@ import Flow from '../Flow/Flow';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { ArrowLeft, CreditCard as Edit2, Save, X, Plus, Clock, Calendar, User, Package, CheckSquare, FileText, Camera, Wrench, Award, UserPlus, Archive, ArchiveRestore, Link, Copy, History, Phone, PhoneOff, MapPin, Navigation, Repeat, Trash2 } from 'lucide-react';
+import { ArrowLeft, CreditCard as Edit2, Save, X, Plus, Clock, Calendar, User, Package, CheckSquare, FileText, Camera, Wrench, Award, UserPlus, Archive, ArchiveRestore, Link, Copy, History, Phone, PhoneOff, Map, MapPin, Navigation, Repeat, Trash2 } from 'lucide-react';
 import ConfirmModal from '../ui/ConfirmModal';
 import { useAuth } from '../../contexts/AuthContext';
 import { PartRequestForm } from './PartRequestForm';
@@ -891,12 +891,14 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
             <div className="flex items-center gap-2">
               <p className="min-w-0 flex-1 break-words text-sm font-medium text-gray-900">{serviceAddress}</p>
               <a
-                className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-medium text-blue-700 hover:bg-blue-50"
+                aria-label="Directions"
+                title="Directions"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-blue-700 hover:bg-blue-50"
                 href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(serviceAddress)}`}
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <Navigation className="h-4 w-4" aria-hidden="true" /> Directions
+                <Map className="h-5 w-5" aria-hidden="true" />
               </a>
             </div>
           ) : (
