@@ -534,9 +534,10 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  await db.exec(await readFile(new URL('../../supabase/migrations/20261209234000_security_activation_invoice_link.sql',import.meta.url),'utf8'));
  const linkDates=(await db.query(`select ((now() at time zone 'America/Chicago')::date)::text today,
    (date_trunc('month', now() at time zone 'America/Chicago')+interval '1 month')::date::text next_month`)).rows[0];
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209234500_monitoring_account_providers.sql',import.meta.url),'utf8'));
  await db.exec(await readFile(new URL('../../supabase/migrations/20261209235000_draft_monitoring_first_invoice.sql',import.meta.url),'utf8'));
- const draftFirst=async (date=null,numbers=null)=>(await db.query('select public.security_first_invoice($1,$2,$3) result',
-   [retained.id,date,numbers ? JSON.stringify(numbers) : null])).rows[0].result;
+ const draftFirst=async (date=null,numbers=null,accounts=null)=>(await db.query('select public.security_first_invoice($1,$2,$3,$4) result',
+   [retained.id,date,numbers ? JSON.stringify(numbers) : null,accounts ? JSON.stringify(accounts) : null])).rows[0].result;
  await role('authenticated',id(1));
  await assert.rejects(draftFirst(linkDates.today),/Contract Management access/);
  await role('authenticated',id(11));
@@ -548,6 +549,20 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  await assert.rejects(draftFirst(linkDates.today,{primary:'',services:{unlisted:'123'}}),/valid monitoring account numbers/);
  assert.equal(autoFirst.status,'draft');
  assert.deepEqual(await draftFirst(linkDates.today),autoFirst);
+ const providers=(await db.query('select * from public.security_monitoring_provider_options($1)',[org])).rows;
+ assert.equal(providers.length,8);
+ const cms=providers.find(provider=>provider.name==='CMS');
+ const alarm=providers.find(provider=>provider.name==='Alarm.com');
+ const monitoringAccounts=[{provider_id:cms.id,account_number:'00123',services:['dial_up']},
+   {provider_id:alarm.id,account_number:'00987',services:['alarm_com','video_monitoring']}];
+ assert.deepEqual(await draftFirst(linkDates.today,null,monitoringAccounts),autoFirst);
+ assert.deepEqual((await db.query('select provider_id,account_number,services from security_monitoring_accounts where contract_id=$1 order by position',[retained.id])).rows,monitoringAccounts);
+ await assert.rejects(draftFirst(linkDates.today,null,[{...monitoringAccounts[0],provider_id:id(999)}]),/dealer monitoring provider/);
+ await db.query('select * from public.security_monitoring_provider_options($1,$2,$3)',[org,cms.id,'CMS Central']);
+ assert.equal((await db.query('select name from security_monitoring_providers where id=$1',[cms.id])).rows[0].name,'CMS Central');
+ await role('authenticated',id(1));
+ await assert.rejects(db.query('select * from public.security_monitoring_provider_options($1)',[org]),/Security Onboarding access/);
+
  await role('postgres');
  const draftCoverage=(await db.query(`select i.status,i.total,i.manual_tax_verification_required,
    l.description,l.amount,round(((c.onboarding_agreement_snapshot->>'monthly_price')::numeric -

@@ -1,5 +1,5 @@
 import { notify } from '../../lib/feedback';
-import { SecurityActivationDates, type MonitoringAccountNumbers } from './SecurityActivationDates';
+import { SecurityActivationDates, type MonitoringAccount } from './SecurityActivationDates';
 import { InvoiceDetailModal } from '../Invoices/InvoiceDetailModal';
 import { nextRecurringInvoiceDate } from '../../lib/recurringInvoiceSchedule';
 import SecurityContractReviewFields from './SecurityContractReviewFields';
@@ -113,37 +113,33 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
     return () => { current = false; };
   }, [readyForFirstInvoice, resolvedContractId, invoiceRefresh]);
 
-  async function saveBillingDates(start: string, first: string, numbers?: MonitoringAccountNumbers) {
+  async function saveBillingDates(start: string, first: string, accounts?: MonitoringAccount[]) {
     setFirstPaymentDate(first);
     if (!usesMonitoringBillingHandoff) {
       setMonitoringStartDate(start);
-      return;
+      return true;
     }
     setDraftingFirstInvoice(true);
     try {
       const { data, error } = await supabase.rpc('security_first_invoice', {
         p_contract_id: resolvedContractId,
         p_service_start: start,
-        p_account_numbers: numbers ?? null,
+        p_monitoring_accounts: accounts ?? null,
       });
       if (error) throw new Error(error.message);
       setMonitoringStartDate(start);
-      if (numbers) {
-        setContractData((current: any) => ({
-          ...current,
-          account_number: numbers.primary.trim(),
-          service_account_numbers: Object.fromEntries(Object.entries(numbers.services)
-            .map(([service, number]) => [service, number.trim()])
-            .filter(([, number]) => number)),
-        }));
+      if (accounts?.[0]) {
+        setContractData((current: any) => ({ ...current, account_number: accounts[0].account_number.trim() }));
       }
       setFirstInvoice(data);
       if (data) {
         setShowActivationInvoice(true);
         notify('System activation recorded. The first invoice is ready to review.', { theme: 'emerald', tone: 'success' });
       }
+      return true;
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not draft the first invoice.', { theme: 'emerald', tone: 'error' });
+      return false;
     } finally {
       setDraftingFirstInvoice(false);
     }
@@ -1149,10 +1145,13 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
                 <SecurityActivationDates startDate={monitoringStartDate} firstPaymentDate={firstPaymentDate}
                   calendarFirst={usesMonitoringBillingHandoff} onEditing={setEditingActivationDates}
                   saving={draftingFirstInvoice} onChange={saveBillingDates}
-                  accountNumbers={{
-                    primary: contractData.account_number ?? '',
-                    services: contractData.service_account_numbers ?? {},
-                  }} />
+                  monitoringSetup={usesMonitoringBillingHandoff ? {
+                    contractId: contractData.id,
+                    organizationId: contractData.organization_id,
+                    canManageProviders: profile?.role === 'admin',
+                    legacyNumber: contractData.account_number ?? '',
+                    defaultServices: contractData.account_services ?? [],
+                  } : undefined} />
                 {usesMonitoringBillingHandoff && (
                   <div className="space-y-2">
                     <p className="text-sm text-gray-700">

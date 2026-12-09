@@ -6,7 +6,7 @@ REVOKE ALL ON private.security_first_invoices FROM PUBLIC,anon,authenticated;
 
 -- Saving the actual service date drafts the first invoice. Issuing the invoice
 -- and starting recurring billing remain separate staff actions.
-CREATE FUNCTION public.security_first_invoice(p_contract_id uuid,p_service_start date DEFAULT NULL,p_account_numbers jsonb DEFAULT NULL)
+CREATE FUNCTION public.security_first_invoice(p_contract_id uuid,p_service_start date DEFAULT NULL,p_account_numbers jsonb DEFAULT NULL,p_monitoring_accounts jsonb DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE
   agreement public.security_contracts%ROWTYPE;
@@ -30,6 +30,12 @@ BEGIN
   IF agreement.status<>'approved' OR agreement.customer_completed_at IS NULL
      OR agreement.onboarding_agreement_snapshot IS NULL OR coalesce(agreement.agreement_type,'monitoring')<>'monitoring' THEN
     RAISE EXCEPTION 'Complete customer onboarding and approve the monitoring agreement first';
+  END IF;
+
+  IF p_monitoring_accounts IS NOT NULL THEN
+    IF p_service_start IS NULL THEN RAISE EXCEPTION 'Record the monitoring start date'; END IF;
+    PERFORM private.save_monitoring_accounts(agreement.id,agreement.organization_id,p_monitoring_accounts);
+    p_account_numbers := jsonb_build_object('primary',p_monitoring_accounts->0->>'account_number','services','{}'::jsonb);
   END IF;
 
   IF p_account_numbers IS NOT NULL THEN
@@ -120,7 +126,7 @@ BEGIN
   INSERT INTO private.security_first_invoices(contract_id,invoice_id) VALUES (agreement.id,draft_id);
   RETURN jsonb_build_object('invoice_id',draft_id,'service_start',p_service_start,'status','draft');
 END $$;
-REVOKE ALL ON FUNCTION public.security_first_invoice(uuid,date,jsonb) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.security_first_invoice(uuid,date,jsonb) TO authenticated;
+REVOKE ALL ON FUNCTION public.security_first_invoice(uuid,date,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.security_first_invoice(uuid,date,jsonb,jsonb) TO authenticated;
 
 NOTIFY pgrst,'reload schema';
