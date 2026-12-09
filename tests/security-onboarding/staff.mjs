@@ -485,7 +485,7 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
    CREATE TABLE work_order_invoice_links(invoice_id uuid,organization_id uuid,work_order_id uuid);
    CREATE TABLE work_orders(id uuid,company_id uuid,work_order_type_id uuid,type text);
    CREATE TABLE work_order_options(id uuid,organization_id uuid,behavior text);
-   CREATE TABLE invoice_staff_assignments(invoice_id uuid,organization_id uuid,invoice_kind text);`);
+   CREATE TABLE invoice_staff_assignments(invoice_id uuid PRIMARY KEY,invoice_kind text);`);
  await db.exec(await readFile(new URL('../../supabase/migrations/20261209232000_invoice_list_categories.sql',import.meta.url),'utf8'));
  const seedInvoice=async (value,type='standard',taxScenario=null)=>{
    await db.query('insert into invoices(id,organization_id,company_id,contact_id,invoice_type,tax_project_type,created_by) values ($1,$2,$2,$3,$4,$5,$6)',
@@ -499,7 +499,7 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  await seedInvoice(id(906));
  await db.query('insert into work_orders values ($1,$2,null,$3)',[id(910),org,'service']);
  await db.query('insert into work_order_invoice_links values ($1,$2,$3)',[id(902),org,id(910)]);
- await db.query('insert into invoice_staff_assignments values ($1,$2,$3)',[id(903),org,'retail']);
+ await db.query('insert into invoice_staff_assignments values ($1,$2)',[id(903),'retail']);
  await db.query('insert into recurring_plans values ($1,$2,$3)',[id(911),org,'vip']);
  await db.query('insert into recurring_subscriptions values ($1,$2,$3,$4)',[id(912),org,contact,id(911)]);
  await db.query('insert into recurring_invoices values ($1,$2,$3)',[id(904),id(912),org]);
@@ -508,5 +508,21 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
    ['Contract Buyout','Project','Service','Retail','VIP','Monitoring','Standard']);
  await role('postgres',id(1));
  assert.equal(await invoiceCategory(buyoutDraft),null);
+ await role('postgres',id(11));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209233000_require_manual_invoice_designation.sql',import.meta.url),'utf8'));
+ const manualHeader={contact_id:contact,total:45,subtotal:45,tax_project_type:'general_installation_repair'};
+ const manualLines=[{description:'Manual charge',quantity:1,unit_price:45,amount:45}];
+ const createDesignated=(header,designation)=>db.query('select public.create_designated_manual_invoice($1,$2,$3) id',
+   [JSON.stringify(header),JSON.stringify(manualLines),designation]);
+ const invoiceCount=async ()=>(await db.query('select count(*) from invoices')).rows[0].count;
+ const beforeDesignation=await invoiceCount();
+ await assert.rejects(createDesignated(manualHeader,null),/Select Retail or Service/);
+ assert.equal(await invoiceCount(),beforeDesignation);
+ const designated=(await createDesignated(manualHeader,'retail')).rows[0].id;
+ assert.equal(await invoiceCategory(designated),'Retail');
+ const serviceDraft=(await createDesignated(manualHeader,'service')).rows[0].id;
+ assert.equal(await invoiceCategory(serviceDraft),'Service');
+ const projectDraft=(await createDesignated({...manualHeader,project_id:id(939)},null)).rows[0].id;
+ assert.equal(await invoiceCategory(projectDraft),'Project');
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }

@@ -38,7 +38,7 @@ BEGIN
   IF vip THEN RETURN 'VIP'; END IF;
   IF project_work OR i.project_id IS NOT NULL THEN RETURN 'Project'; END IF;
   SELECT invoice_kind INTO standalone_kind FROM public.invoice_staff_assignments
-  WHERE invoice_id=i.id AND organization_id=i.organization_id;
+  WHERE invoice_id=i.id;
   IF service_work OR standalone_kind='service' OR i.work_order_billing_request_id IS NOT NULL
      OR i.invoice_type IN ('service','time_and_materials') OR i.source_type IN ('service','time_and_materials')
      THEN RETURN 'Service'; END IF;

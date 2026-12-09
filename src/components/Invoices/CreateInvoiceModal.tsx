@@ -163,6 +163,8 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   const [selectedContactId, setSelectedContactId] = useState(contactId || '');
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState(projectId || '');
+  const [invoiceDesignation, setInvoiceDesignation] = useState('');
+  const standaloneInvoice = !selectedProjectId && !salesOrderId;
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const [dueDate, setDueDate] = useState('');
   const [dueDateAutoSet, setDueDateAutoSet] = useState(false);
@@ -655,6 +657,11 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
       return;
     }
 
+    if (standaloneInvoice && !invoiceDesignation) {
+      notify('Select Retail or Service for the standalone invoice.', { theme: 'emerald', tone: 'warning' });
+      return;
+    }
+
     if (awaitingLocationRate) {
       notify('Sales tax lookup is in progress.', { theme: 'emerald', tone: 'warning' });
       return;
@@ -708,7 +715,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
         sort_order: index
       }));
 
-      const { data: invoiceId, error: createError } = await supabase.rpc('create_manual_invoice_atomic', {
+      const { data: invoiceId, error: createError } = await supabase.rpc('create_designated_manual_invoice', {
         p_invoice: {
           company_id: companySettings?.id,
           contact_id: selectedContactId,
@@ -738,7 +745,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
           jobsite_zip: fallbackAddress?.zip ?? jobsiteZip,
         },
         p_line_items: lineItemsData,
-        p_submit: false,
+        p_designation: standaloneInvoice ? invoiceDesignation : null,
       });
       if (createError) {
         console.error('Invoice save failed:', createError);
@@ -1018,6 +1025,19 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                 />
               </div>
 
+              {standaloneInvoice && (
+                <div className="lg:w-[140px] lg:flex-shrink-0">
+                  <label htmlFor="invoice-designation" className="mb-1 block text-xs font-medium text-gray-400">Invoice Type *</label>
+                  <select id="invoice-designation" value={invoiceDesignation} required
+                    onChange={event => setInvoiceDesignation(event.target.value)}
+                    className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white focus:border-transparent focus:ring-2 focus:ring-blue-500">
+                    <option value="">Select type</option>
+                    <option value="retail">Retail</option>
+                    <option value="service">Service</option>
+                  </select>
+                </div>
+              )}
+
               {/* Environment */}
               <div className="lg:w-[130px] lg:flex-shrink-0">
                 <label className="block text-xs font-medium text-gray-400 mb-1">Environment *</label>
@@ -1035,7 +1055,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
               {/* Project Type */}
               <div className="col-span-2 md:col-span-3 lg:flex-1 lg:min-w-[180px]">
-                <label className="block text-xs font-medium text-gray-400 mb-1">Project Type *</label>
+                <label className="block text-xs font-medium text-gray-400 mb-1">Tax Scenario *</label>
                 <div className="flex items-center gap-1">
                   <select
                     value={taxProjectType}
