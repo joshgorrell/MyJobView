@@ -20,12 +20,14 @@ export interface PurchasingProgress {
   }>;
 }
 
-export function PurchasingCounts({ progress, onHistory }: {
+export function PurchasingCounts({ progress, sold, onHistory }: {
   progress: PurchasingProgress;
+  sold: number;
   onHistory: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs" onClick={(event) => event.stopPropagation()}>
+      <span className="text-gray-300">Sold {sold}</span>
       {progress.requested > 0 && <button type="button" className="text-cyan-300 underline" onClick={onHistory}>Requested {progress.requested}</button>}
       {progress.ordered > 0 && <button type="button" className="text-cyan-300 underline" onClick={onHistory}>Ordered {progress.ordered}</button>}
       {progress.draft > 0 && <button type="button" className="text-cyan-300 underline" onClick={onHistory}>Draft PO {progress.draft}</button>}

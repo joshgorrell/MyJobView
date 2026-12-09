@@ -57,7 +57,6 @@ const COLUMN_OPTIONS: { key: GridColumnKey; label: string }[] = [
   { key: 'sku', label: 'SKU' },
   { key: 'description', label: 'Description' },
   { key: 'roomOrGroup', label: 'Room / Area' },
-  { key: 'qty', label: 'Qty' },
   { key: 'cost', label: 'Cost' },
   { key: 'price', label: 'Price' },
   { key: 'laborPhase', label: 'Labor Phase' },
@@ -133,10 +132,43 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
   const [purchasingProgress, setPurchasingProgress] = useState<Map<string, PurchasingProgress>>(new Map());
   const [purchasingHistory, setPurchasingHistory] = useState<{ progress: PurchasingProgress; product: string } | null>(null);
 
+  function openPurchasingHistory(item: GridLineItem, progress: PurchasingProgress) {
+    setPurchasingHistory({ progress, product: item.description });
+  }
+
   function renderPurchasingProgress(item: GridLineItem) {
     const progress = purchasingProgress.get(item.id);
-    return progress ? <PurchasingCounts progress={progress}
-      onHistory={() => setPurchasingHistory({ progress, product: item.description })} /> : null;
+    return progress ? <PurchasingCounts progress={progress} sold={item.quantity}
+      onHistory={() => openPurchasingHistory(item, progress)} /> : null;
+  }
+
+  function renderPurchaseColumn(item: GridLineItem, status: 'requested' | 'ordered') {
+    const progress = purchasingProgress.get(item.id);
+    if (!progress) return null;
+    const quantity = progress[status];
+    return (
+      <div className="whitespace-nowrap">
+        {quantity > 0 && (
+          <button type="button" className="text-cyan-300 underline"
+            aria-label={`${quantity} ${status} for ${item.description}, view history`}
+            onClick={(event) => { event.stopPropagation(); openPurchasingHistory(item, progress); }}>
+            {quantity}
+          </button>
+        )}
+        {status === 'ordered' && progress.draft > 0 && (
+          <button type="button" className="block ml-auto text-cyan-300 underline"
+            onClick={(event) => { event.stopPropagation(); openPurchasingHistory(item, progress); }}>
+            Draft PO {progress.draft}
+          </button>
+        )}
+        {status === 'ordered' && progress.awaiting_staging > 0 && (
+          <span className="block text-gray-400">Awaiting Staging {progress.awaiting_staging}</span>
+        )}
+        {status === 'requested' && progress.needs_sourcing > 0 && (
+          <span className="block text-amber-300">Needs Sourcing {progress.needs_sourcing}</span>
+        )}
+      </div>
+    );
   }
 
   const [requestingItem, setRequestingItem] = useState<ProductLineItem | null>(null);
@@ -666,12 +698,15 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
       {viewMode === 'grid' ? (
         <LineItemGrid
           renderProgress={renderPurchasingProgress}
-          sections={sections}
-          visibleColumns={
-            groupBy === 'room'
-              ? new Set([...visibleColumns].filter(c => c !== 'roomOrGroup') as GridColumnKey[])
-              : visibleColumns
-          }
+          quantityLabel="Sold"
+          progressColumns={[
+            { label: 'Requested', render: (item) => renderPurchaseColumn(item, 'requested') },
+            { label: 'Ordered', render: (item) => renderPurchaseColumn(item, 'ordered') },
+          ]}
+          visibleColumns={new Set<GridColumnKey>([
+            ...[...visibleColumns].filter((column) => groupBy !== 'room' || column !== 'roomOrGroup'),
+            'qty',
+          ])}
           roomOrGroupLabel={roomOrGroupLabel}
           onRowClick={setSelectedItem}
           onSkuClick={setSelectedItem}
