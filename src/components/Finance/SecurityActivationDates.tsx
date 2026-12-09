@@ -89,7 +89,7 @@ export function SecurityActivationDates({
   }
 
   const incompleteAccounts = monitoringSetup && (!accounts.length || accounts.some(account => !account.provider_id || !account.account_number.trim()));
-  const inputClass = 'mt-1 block w-full rounded border p-2';
+  const inputClass = 'mt-1 block w-full rounded border bg-white p-2 text-black';
   return (
     <section className="mb-4 space-y-3 text-gray-900">
       <p>{calendarFirst ? 'Record the date monitoring went live at the monitoring station.' : 'Set the service and payment dates after installation and setup.'}</p>
