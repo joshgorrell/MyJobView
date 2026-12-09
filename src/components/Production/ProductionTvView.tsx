@@ -170,20 +170,6 @@ function TechList({ items }: { items: Tech[] }) {
   </div>;
 }
 
-function QueueList({ label, items, total, warnAfterDays }: { label: string; items: QueueItem[]; total: number; warnAfterDays: number }) {
-  if (!items.length) return <Empty text={'No open punch-list items'} />;
-  return <div>
-    {items.map(item => {
-      const old = Date.now() - new Date(item.created_at).getTime() > warnAfterDays * 86400000;
-      return <div key={item.id} className={`${row} grid-cols-[1fr_auto] ${old ? 'bg-amber-500/5' : ''}`}>
-        <b>{label} <span className="font-mono text-sky-300">{item.id.slice(0, 8).toUpperCase()}</span></b>
-        <b className={old ? 'text-amber-400' : 'text-slate-400'}>{age(item.created_at)} waiting</b>
-      </div>;
-    })}
-    {total > 7 && <More n={total - 7} />}
-  </div>;
-}
-
 function ServiceList({ items, total }: { items: ServiceRequest[]; total: number }) {
   if (!items.length) return <Empty text="No active service requests" />;
   const serviceRow = `${rowBase} h-[2.5vh] min-h-[22px]`;
