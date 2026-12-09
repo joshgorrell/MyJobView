@@ -28,7 +28,7 @@ import { AIAssistant } from './components/AIAssistant/AIAssistant';
 import type { ProposalPrefill, LeadPrefill, ServiceRequestPrefill, SecurityContractPrefill } from './components/AIAssistant/AIAssistant';
 import type { SalesRecord } from './lib/salesDashboardRecords';
 import type { SalesRepAIContext } from './components/SalesDashboard/SalesDashboardPage';
-import { LogOut, FileText, TrendingUp } from 'lucide-react';
+import { LogOut, FileText, TrendingUp, X } from 'lucide-react';
 import { offlineStorage } from './lib/offlineStorage';
 import { syncManager } from './lib/syncManager';
 import { useNotificationCount } from './hooks/useNotificationCount';
@@ -302,6 +302,13 @@ function AppContent() {
   // Standalone popouts use their own layout.
   const isStandalone = new URLSearchParams(window.location.search).get('standalone') === 'true';
   const phoneNavigation = !isStandalone && isPhoneDevice(navigator.userAgent);
+  const profileReturnTab = useRef<string>('feed');
+  const closePhoneProfile = () => setActiveTab(profileReturnTab.current);
+  const togglePhoneProfile = () => {
+    if (activeTab === 'preferences') { closePhoneProfile(); return; }
+    profileReturnTab.current = activeTab;
+    setActiveTab('preferences');
+  };
   const [phoneMenuOpen, setPhoneMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     const saved = localStorage.getItem('departmentSidebarOpen');
@@ -1213,6 +1220,10 @@ function AppContent() {
 
           {activeTab === 'preferences' && (
             <div key={activeTab} className="max-w-4xl mx-auto">
+              {phoneNavigation && <div className="sticky top-0 z-20 flex items-center justify-between gap-3 bg-canvas text-primary border-b border-subtle px-4 py-2">
+                <h1 className="text-lg font-semibold">My Profile</h1>
+                <button type="button" onClick={closePhoneProfile} aria-label="Close My Profile" className="flex h-11 w-11 items-center justify-center rounded-lg hover:bg-elevated"><X className="h-5 w-5" /></button>
+              </div>}
               <div className="bg-canvas text-primary rounded-xl shadow-sm border border-subtle p-4 sm:p-6">
                 <UserPreferences directoryEnabled={directoryEnabled} onOpenDirectory={() => setActiveTab('company_directory')} />
               </div>
@@ -1288,7 +1299,7 @@ function AppContent() {
       {!isStandalone && (
         <PlatformFooter
           onTellUs={() => setShowTellUsModal(true)}
-          onOpenPreferences={phoneNavigation ? () => setActiveTab('preferences') : undefined}
+          onOpenPreferences={phoneNavigation ? togglePhoneProfile : undefined}
           onSignOut={phoneNavigation ? signOut : undefined}
         />
       )}
