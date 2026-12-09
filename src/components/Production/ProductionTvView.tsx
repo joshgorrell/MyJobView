@@ -118,14 +118,14 @@ export function ProductionTvView({ data, refreshedAt, failed, realtime = false, 
                 <span className="text-slate-300">AVG TO SCHEDULE · 30D</span>
               </div>
             </div>
-            <main className="grid min-h-0 flex-1 grid-cols-[3fr_2fr] grid-rows-[minmax(0,1fr)_minmax(0,2fr)] gap-[.7vw] p-[.7vw]">
-              <Panel title="Techs Clocked In" count={data.techs.length} icon={<Users />}><TechList items={data.techs} /></Panel>
-              <Panel title="Service Requests" count={data.serviceCount} icon={<Clock3 />}><ServiceList items={data.service} total={data.serviceCount} /></Panel>
+            <main className="grid min-h-0 flex-1 grid-cols-[3fr_2fr] grid-rows-1 gap-[.7vw] p-[.7vw]">
+              <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,2fr)] gap-[.7vw]"><Panel title="Techs Clocked In" count={data.techs.length} icon={<Users />}><TechList items={data.techs} /></Panel>
+              
               <Panel title="Today's Work Orders" count={data.currentCount} icon={<ListTodo />}><WOList items={data.today} total={data.currentCount} /></Panel>
-              <Panel title="Test &amp; Tune Drafts" count={data.draftCount ?? '—'} subtitle="NOT SUBMITTED" icon={<AlertTriangle />}>
+              </div><div className="grid min-h-0 grid-rows-[minmax(0,2fr)_minmax(0,1fr)] gap-[.7vw]"><Panel title="Service Requests" count={data.serviceCount} icon={<Clock3 />}><ServiceList items={data.service} total={data.serviceCount} /></Panel><Panel title="Test &amp; Tune Drafts" count={data.draftCount ?? '—'} subtitle="NOT SUBMITTED" icon={<AlertTriangle />}>
                 {data.customerDrafts === null ? <Empty text="Test & Tune drafts unavailable" /> : <DraftList items={data.customerDrafts} total={data.draftCount ?? 0} />}
               </Panel>
-            </main>
+            </div></main>
           </>
         ) : <Empty text={failed ? 'Production data is unavailable. Retrying automatically.' : 'Loading production data'} />}
       </div>
