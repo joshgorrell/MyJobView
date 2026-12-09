@@ -158,7 +158,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
   async function loadData() {
     try {
-      const [roomsRes, itemsRes, replacementsRes] = await Promise.all([
+      const [roomsRes, itemsRes, replacementsRes, splitsRes] = await Promise.all([
         supabase
           .from('proposal_rooms')
           .select('id, name, sort_order')
@@ -177,6 +177,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
           .eq('proposal_id', order.proposal_id)
           .order('sort_order'),
         supabase.rpc('get_sales_order_po_replacements', { p_sales_order_id: order.id }),
+        supabase.rpc('get_sales_order_po_split_equipment', { p_sales_order_id: order.id }),
       ]);
 
       if (roomsRes.error) throw roomsRes.error;
@@ -188,19 +189,25 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
       if (replacementsRes.error) throw replacementsRes.error;
       const replacementRows: POReplacement[] = replacementsRes.data ?? [];
       const replacements = new Map(replacementRows.map((replacement) => [replacement.line_id, replacement]));
+      if (splitsRes.error) throw splitsRes.error;
+      const splitRows: Array<{ line_id: string; equipment: string; unit_cost: number }> = splitsRes.data ?? [];
+      const splits = new Map(splitRows.map((split) => [split.line_id, split]));
       const allItems: ProductLineItem[] = (itemsRes.data || []).map((item: any) => {
         const prod = Array.isArray(item.products) ? item.products[0] ?? null : item.products;
         if (prod) {
           prod.vendors = Array.isArray(prod.vendors) ? prod.vendors[0] ?? null : prod.vendors;
         }
         const replacement = replacements.get(item.id);
+        const split = splits.get(item.id);
         return {
           ...item,
-          description: replacement?.product_name ?? item.description,
+          description: split?.equipment ?? replacement?.product_name ?? item.description,
           product_id: replacement?.product_id ?? item.product_id,
-          cost: replacement?.unit_cost ?? item.cost,
-          poReplacement: Boolean(replacement),
-          products: replacement
+          cost: split?.unit_cost ?? replacement?.unit_cost ?? item.cost,
+          poReplacement: Boolean(replacement || split),
+          products: split
+            ? { ...prod, name: split.equipment, sku: split.equipment, cost: split.unit_cost }
+            : replacement
             ? { name: replacement.product_name, sku: replacement.model_number, vendor: null, cost: replacement.unit_cost }
             : prod,
           labor_phases: Array.isArray(item.labor_phases) ? item.labor_phases[0] ?? null : item.labor_phases,

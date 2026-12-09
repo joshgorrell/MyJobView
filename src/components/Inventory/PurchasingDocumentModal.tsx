@@ -60,11 +60,7 @@ export function PurchasingDocumentModal({
 
   function canReplaceLine(line: Line) {
     const received = Number(line.quantity_received ?? 0);
-    if (!canReplace || received >= line.quantity) return false;
-    return received === 0 || (
-      !line.product_request_item_id && !line.sales_order_id && !line.work_order_id
-      && !line.project_id && !line.service_request_id && (!line.job_reference || line.job_reference === 'Stock')
-    );
+    return canReplace && received < line.quantity;
   }
   const [activeDocumentId, setActiveDocumentId] = useState(documentId);
   const retry = useRef(crypto.randomUUID());
@@ -707,8 +703,11 @@ function POItemReplacement({ line, organizationId, onCancel, onSaved }: {
       if (previewError) { setError(previewError.message); return; }
       const jobs: Array<{ order_number: string; quantity: number; current_unit_cost: number | null }> = data || [];
       const jobSummary = jobs.map((job) => {
-        const costChange = (Number(cost) - Number(job.current_unit_cost ?? 0)) * job.quantity;
-        return `${job.order_number}: ${job.quantity} units at ${formatCurrency(Number(job.current_unit_cost ?? 0))} → ${formatCurrency(Number(cost))} each. Projected profit change ${formatCurrency(-costChange)}.`;
+        const changedQuantity = received ? remaining : job.quantity;
+        const costChange = received
+          ? Number(line.unit_price) * received + Number(cost) * remaining - Number(job.current_unit_cost ?? 0) * job.quantity
+          : (Number(cost) - Number(job.current_unit_cost ?? 0)) * changedQuantity;
+        return `${job.order_number}: ${changedQuantity} units at ${formatCurrency(Number(job.current_unit_cost ?? 0))} → ${formatCurrency(Number(cost))} each. Projected profit change ${formatCurrency(-costChange)}.`;
       }).join(' ');
       if (!(await requestConfirmation(
         `Replace ${line.model_number || line.product_name} with ${product.sku || product.name} for ${remaining} outstanding units? ${received ? `${received} received units stay on the original model.` : ''} Unit cost changes from ${formatCurrency(line.unit_price)} to ${formatCurrency(Number(cost))}. ${jobSummary}`,
