@@ -46,18 +46,21 @@ assert.equal(await popup.getByRole('button',{name:'Email',exact:true}).isDisable
 await popup.getByRole('button',{name:'Customize'}).click();
 const select = popup.getByRole('dialog',{name:'Proposal Preview'}).getByRole('combobox',{name:'Proposal template'});
 const quantity = popup.getByRole('checkbox',{name:'Show quantities',exact:true});
+// Inspect the table header text directly. Older Chromium/Playwright combinations
+// can expose a different accessible name once CSS capitalizes the header.
+const quantityColumn = popup.locator('th').filter({hasText:/^qty$/i});
 assert.equal(await quantity.isChecked(),true);
-await select.press('End');
+await select.selectOption('t2');
 await popup.waitForFunction(() => document.querySelector('select[aria-label="Proposal template"]').value === 't2');
 await popup.getByText('Ceiling speaker',{exact:true}).waitFor();
-await popup.getByRole('columnheader',{name:'Qty'}).waitFor({state:'hidden'});
+await quantityColumn.waitFor({state:'hidden'});
 assert.equal(await quantity.isChecked(),false);
-await select.press('Home');
-await popup.getByRole('columnheader',{name:'Qty'}).waitFor();
+await select.selectOption('t');
+await quantityColumn.waitFor();
 await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
-assert.equal(await popup.getByRole('columnheader',{name:'Qty'}).count(),0);
+assert.equal(await quantityColumn.count(),0);
 await popup.getByRole('button',{name:'Discard changes'}).click();
-await popup.getByRole('columnheader',{name:'Qty'}).waitFor();
+await quantityColumn.waitFor();
 await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
 await popup.getByRole('button',{name:'Print / PDF',exact:true}).click();
 await popup.getByTitle('Proposal document preview').waitFor();
@@ -69,7 +72,7 @@ for(const width of [320,390,768,1024,1440,1920]){
 }
 await popup.getByRole('button',{name:'Customer Portal'}).click();
 await popup.getByText('Ceiling speaker',{exact:true}).waitFor();
-assert.equal(await popup.getByRole('columnheader',{name:'Qty'}).count(),0);
+assert.equal(await quantityColumn.count(),0);
 await popup.getByRole('button',{name:'Submit Proposal',exact:true}).click();
 await popup.getByRole('button',{name:'Copy Portal Link'}).waitFor();
 assert.equal(await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).isDisabled(),true);
