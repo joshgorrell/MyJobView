@@ -9,26 +9,30 @@ interface Props {
   onClose: () => void;
 }
 
+export async function sendUserWelcomeEmail(user: { email: string; full_name: string }) {
+  const { data, error } = await supabase.functions.invoke('send-welcome-email', {
+    body: { email: user.email, full_name: user.full_name },
+  });
+  if (error) {
+    let message = error.message;
+    try { message = (await error.context?.json())?.error || message; } catch { /* Keep invocation error. */ }
+    throw new Error(message);
+  }
+  if (!data?.success) throw new Error(data?.error || 'Welcome email could not be sent.');
+  return typeof data.warning === 'string' ? data.warning : undefined;
+}
+
 export function UserCreatedConfirmation({ userData, onOpenUser, onClose }: Props) {
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string>();
+  const [sent, setSent] = useState(userData.invitation?.accepted ?? false);
+  const [errorMessage, setErrorMessage] = useState<string | undefined>(userData.invitation?.message);
 
   async function sendWelcomeEmail() {
     setSending(true);
     setErrorMessage(undefined);
     try {
-      const { data, error } = await supabase.functions.invoke('send-welcome-email', {
-        body: { email: userData.email, full_name: userData.full_name },
-      });
-      if (error) {
-        let message = error.message;
-        try { message = (await error.context?.json())?.error || message; } catch { /* Keep invocation error. */ }
-        throw new Error(message);
-      }
-      if (!data?.success) throw new Error(data?.error || 'Welcome email could not be sent.');
+      setErrorMessage(await sendUserWelcomeEmail(userData));
       setSent(true);
-      if (data.warning) setErrorMessage(data.warning);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Welcome email could not be sent.');
     } finally {
@@ -40,12 +44,13 @@ export function UserCreatedConfirmation({ userData, onOpenUser, onClose }: Props
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <section role="dialog" aria-modal="true" aria-labelledby="user-created-title" className="w-full max-w-md max-h-[90dvh] overflow-y-auto break-words rounded-xl border border-subtle bg-canvas p-5 text-primary shadow-xl">
         <CheckCircle className="mb-3 size-8 text-emerald-600" aria-hidden />
-        <h2 id="user-created-title" className="text-xl font-semibold">User created</h2>
+        <h2 id="user-created-title" className="text-xl font-semibold">{userData.invitation && sent ? "Invitation sent" : "User created"}</h2>
         <p className="mt-2 font-medium">{userData.full_name}</p>
         <p className="text-sm text-muted">{userData.email}</p>
         {userData.pending && <p role="alert" className="mt-4 rounded-lg border border-subtle bg-surface p-3 text-sm">
           The account exists. Open the user to finish setup. {userData.pending.message}
         </p>}
+        {userData.classification === 'unreviewed' && <p className="mt-3 text-sm text-muted">Open the user to review employment, payroll, and timekeeping setup.</p>}
         {sent && <p role="status" className="mt-4 text-sm">The email provider accepted the welcome email.</p>}
         {errorMessage && <p role="alert" className="mt-4 rounded-lg border border-subtle bg-surface p-3 text-sm">{errorMessage}</p>}
         <div className="mt-5 flex flex-wrap gap-2">
