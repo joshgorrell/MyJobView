@@ -1,3 +1,4 @@
+import { useTvBuildRefresh } from './useTvBuildRefresh';
 import { useEffect, useState } from 'react';
 import { ProductionTvView, type ProductionTvSnapshot } from '../Production/ProductionTvView';
 import { SalesTvView } from '../Sales/SalesTvView';
@@ -23,6 +24,7 @@ function newToken() {
 }
 
 export default function DedicatedDisplay() {
+  useTvBuildRefresh();
   const [status, setStatus] = useState<DisplayStatus | null>(null);
   const [offline, setOffline] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
