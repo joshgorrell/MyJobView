@@ -7,7 +7,7 @@ const card = {
   title: 'Title\r\nINJECT:ignored', email: 'name@example.com', phone: '+1 (555) 012-3456',
   website: 'http:www.example.com', avatarVersion: 'avatar-version',
   logo: 'https://example.com/logo.png',
-  offices: [{ office_name: 'Office', address_line1: '1, Main', city: 'Topeka', state: 'KS', zip: '66601' }],
+  offices: [{ office_name: 'Office', address_line1: '1, Main', city: 'Topeka', state: 'KS', zip: '66601' }, { office_name: 'Kansas City', phone: '(913) 227-4122' }],
 };
 const origin = 'https://pilot.example';
 const photo = Buffer.alloc(500, 65).toString('base64');
@@ -21,6 +21,7 @@ test('contact file folds UTF-8 and embeds a JPEG by value', () => {
   assert(contact.split('\r\n').every(line => Buffer.byteLength(line) <= 75));
   const unfolded = contact.replaceAll('\r\n ', '');
   assert(unfolded.includes('N:O’Brien;José;;;\r\n'));
+  assert(unfolded.includes('TEL;TYPE=WORK,VOICE:9132274122'));
   assert(unfolded.includes('TEL;TYPE=CELL:+15550123456\r\n'));
   assert(unfolded.includes('URL;TYPE=WORK:https://www.example.com/\r\n'));
   assert(unfolded.includes(`PHOTO;ENCODING=b;TYPE=JPEG:${photo}\r\n`));
@@ -43,6 +44,7 @@ test('public routes render initial metadata and recheck availability for assets'
   assert.match(page.headers.get('content-type'), /text\/html/);
   const html = await page.text();
   assert(html.includes('A &amp; B'));
+  assert(html.includes('Kansas City<br><a href="tel:9132274122">'));
   assert(html.includes(`property="og:image" content="${origin}${imagePath}"`));
   assert(!html.includes('id="share-tools"'));
   assert(html.includes('src="data:image/webp;base64,YQ=="'));

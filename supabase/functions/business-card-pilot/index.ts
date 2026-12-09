@@ -36,7 +36,7 @@ Deno.serve(async (request) => {
       rows("profiles", "first_name,last_name,avatar_url", { ...scoped, id: `eq.${card.user_id}`, is_active: "is.true", limit: "1" }),
       rows("employees", "employment_status", { ...scoped, user_id: `eq.${card.user_id}` }),
       rows("company_settings", "company_name,company_logo_url,website", { ...scoped, limit: "1" }),
-      rows("company_offices", "office_name,address_line1,address_line2,city,state,zip", { ...scoped, is_active: "is.true", order: "display_order.asc" }),
+      rows("company_offices", "office_name,phone,address_line1,address_line2,city,state,zip", { ...scoped, is_active: "is.true", order: "display_order.asc" }),
     ]);
     if (!profile || !employees.some((employee: { employment_status: string }) => employee.employment_status === "active") || !branding) {
       return Response.json(null, { status: 404, headers: noStore });
