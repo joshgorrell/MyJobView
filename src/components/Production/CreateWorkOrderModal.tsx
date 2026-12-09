@@ -1194,10 +1194,11 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
             <div className="service-order-types">
               {workType}
               {formData.type === 'service' && <label>Billing Type
-                <select value={formData.billable_type} onChange={event => {
+                <select required value={formData.billable_type === 'project' ? '' : formData.billable_type} onChange={event => {
                   const billable_type = event.target.value as 'billable' | 'warranty';
                   setFormData(previous => ({ ...previous, billable_type, is_billable: billable_type === 'billable' }));
                 }}>
+                  <option value="" disabled>Select billing type</option>
                   <option value="billable">Billable T&amp;M</option>
                   <option value="warranty">No Charge</option>
                 </select>

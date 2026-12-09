@@ -66,6 +66,10 @@ export function CalendarTimeGrid({ columns, events, onSlotSelect, onRangeSelect,
   const last = window?.end ?? CALENDAR_LAST_MINUTE;
   const span = last - first;
   const slots = window ? Array.from({ length: Math.ceil(span / 30) }, (_, index) => timeKey(first + index * 30)) : CALENDAR_SLOTS;
+  const showTime = (time: string, index: number) => {
+    if (time.endsWith(':00')) return timeLabel(time).replace(':00', '');
+    return fitHours && (index === 0 || first % 30 !== 0 && index % 2 === 0) ? timeLabel(time) : '';
+  };
   const position = (minute: number) => (minute - first) / span * 100 + '%';
   const slotHeight = (time: string) => window ? Math.min(30, last - minutes(time)) / span * 100 + '%' : CALENDAR_ROW_HEIGHT;
   const allDay = events.filter(event => event.allDay);
@@ -92,7 +96,7 @@ export function CalendarTimeGrid({ columns, events, onSlotSelect, onRangeSelect,
       </div>
       {allDay.length > 0 && <div className="flex sticky top-11 z-20 border-b border-gray-200 bg-gray-50"><div className="w-14 shrink-0 text-[10px] text-gray-500 text-right p-1">All day</div>{columns.map(column => <div key={column.key} className="flex-1 min-w-0 border-l border-gray-200 p-1 space-y-1" onDragOver={e => { if (onDropDate) e.preventDefault(); }} onDrop={e => { e.preventDefault(); onDropDate?.(column); }}>{allDay.filter(event => event.columnKey === column.key).map(renderEvent)}</div>)}</div>}
       <div className={window ? 'flex calendar-fit-hours' : 'flex'}>
-        <div className="w-14 shrink-0 sticky left-0 z-10 bg-white">{slots.map(time => <div key={time} style={{ height: slotHeight(time) }} className="text-[10px] text-gray-500 text-right pr-2 border-b border-gray-100">{time.endsWith(':00') ? timeLabel(time).replace(':00', '') : ''}</div>)}</div>
+        <div className="w-14 shrink-0 sticky left-0 z-10 bg-white">{slots.map((time, index) => <div key={time} style={{ height: slotHeight(time) }} className="text-[10px] text-gray-500 text-right pr-2 border-b border-gray-100">{showTime(time, index)}</div>)}</div>
         {columns.map(column => <div key={column.key} className="relative flex-1 min-w-0 border-l border-gray-200" onDragOver={e => { if (onDropDate || onDropSlot) e.preventDefault(); }} onDrop={e => { e.preventDefault(); if (onDropSlot) { const y = e.clientY - e.currentTarget.getBoundingClientRect().top; const start = timeKey(Math.max(first, Math.min(minutes(slots[slots.length - 1]), first + Math.floor(y / e.currentTarget.getBoundingClientRect().height * span / 30) * 30))); onDropSlot(column, start); } else onDropDate?.(column); }}>
           {slots.map(start => {
             const state = slotState?.(column, start) || {};

@@ -17,7 +17,7 @@ const records = {
   ],
   company_offices: [
     { id: 'topeka', office_name: 'Topeka', organization_id: 'org', is_active: true, is_headquarters: true },
-    { id: 'manhattan', office_name: 'Manhattan', organization_id: 'org', is_active: true, dispatch_opens_at: '09:00', dispatch_closes_at: '16:00' },
+    { id: 'manhattan', office_name: 'Manhattan', organization_id: 'org', is_active: true, dispatch_opens_at: '09:15', dispatch_closes_at: '16:15' },
   ],
   contacts: [{ id: 'customer', full_name: 'Morgan Parker', street_address: '123 Main', city: 'Topeka', state: 'KS', zip_code: '66604' }],
   work_orders: [{ id: 'existing', title: 'Speaker installation', contact: { full_name: 'Sam Williams' }, type: 'service', organization_id: 'org', assigned_to: 'a',
@@ -158,7 +158,8 @@ try {
     await dialog.getByRole('button', { name: 'Exit full screen calendar' }).click();
     await dialog.getByLabel('Calendar office').selectOption('manhattan');
     assert.equal(await slot('Logan Smith', '8:00 AM').count(), 0);
-    assert.equal(await slot('Logan Smith', '9:00 AM').count(), 1);
+    assert.equal(await slot('Logan Smith', '9:15 AM').count(), 1);
+    assert.equal(await dialog.locator('[data-calendar-time-grid]').getByText('9:15 AM', { exact: true }).count(), 1);
     await dialog.getByRole('button', { name: 'Week', exact: true }).click();
     await dialog.getByRole('button', { name: /Schedule Wed 9/ }).first().waitFor();
     await dialog.getByRole('button', { name: 'Day', exact: true }).click();
