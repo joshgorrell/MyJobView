@@ -1,7 +1,7 @@
 import { notify } from '../../lib/feedback';
 import { NotificationPreferenceFields } from './NotificationPreferenceFields';
 import { useState, useEffect } from 'react';
-import { Bell, Save, CheckCircle, XCircle, Smartphone, Building2, Eye, CreditCard, Award } from 'lucide-react';
+import { Bell, Save, CheckCircle, XCircle, Smartphone, Building2, Eye, CreditCard, Award, Palette } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { subscribeToPushNotifications, unsubscribeFromPushNotifications, checkPushSubscription } from '../../lib/pushNotifications';
@@ -12,7 +12,7 @@ import { ThemeSelector } from './ThemeSelector';
 
 export function UserPreferences({ directoryEnabled = false, onOpenDirectory }: { directoryEnabled?: boolean; onOpenDirectory?: () => void } = {}) {
   const { profile } = useAuth();
-  const [activeTab, setActiveTab] = useState<'notifications' | 'business-card' | 'rewards'>(() => {
+  const [activeTab, setActiveTab] = useState<'notifications' | 'business-card' | 'rewards' | 'appearance'>(() => {
     const target = sessionStorage.getItem('mjv-preferences-tab');
     sessionStorage.removeItem('mjv-preferences-tab');
     return target === 'business-card' ? 'business-card' : 'notifications';
@@ -253,48 +253,31 @@ export function UserPreferences({ directoryEnabled = false, onOpenDirectory }: {
 
   return (
     <div className="space-y-6">
-      <ThemeSelector />
       <div className="border-b border-subtle">
-        <nav className="flex flex-wrap gap-1 sm:gap-4" aria-label="Preferences sections">
-          <button
-            onClick={() => setActiveTab('notifications')}
-            className={`min-w-0 shrink-0 whitespace-nowrap px-1 sm:px-4 py-3 text-xs sm:text-base font-medium transition-colors border-b-2 ${
-              activeTab === 'notifications'
-                ? 'border-blue-500 text-brand'
-                : 'border-transparent text-muted hover:text-primary'
-            }`}
-          >
-            <div className="flex flex-col sm:flex-row items-center gap-1 sm:gap-2">
-              <Bell className="w-5 h-5 shrink-0" />
-              <span className="sm:hidden">Settings</span><span className="hidden sm:inline">Notifications & Settings</span>
-            </div>
-          </button>
-          <button
-            onClick={() => setActiveTab('business-card')}
-            className={`min-w-0 shrink-0 whitespace-nowrap px-1 sm:px-4 py-3 text-xs sm:text-base font-medium transition-colors border-b-2 ${
-              activeTab === 'business-card'
-                ? 'border-blue-500 text-brand'
-                : 'border-transparent text-muted hover:text-primary'
-            }`}
-          >
-            <div className="flex flex-col sm:flex-row items-center gap-1 sm:gap-2">
-              <CreditCard className="w-5 h-5 shrink-0" />
-              <span className="sm:hidden">Business Card</span><span className="hidden sm:inline">My Business Card</span>
-            </div>
-          </button>
-          <button
-            onClick={() => setActiveTab('rewards')}
-            className={`min-w-0 shrink-0 whitespace-nowrap px-1 sm:px-4 py-3 text-xs sm:text-base font-medium transition-colors border-b-2 ${
-              activeTab === 'rewards'
-                ? 'border-blue-500 text-brand'
-                : 'border-transparent text-muted hover:text-primary'
-            }`}
-          >
-            <div className="flex flex-col sm:flex-row items-center gap-1 sm:gap-2">
-              <Award className="w-5 h-5 shrink-0" />
-              <span className="sm:hidden">Rewards</span><span className="hidden sm:inline">My Rewards</span>
-            </div>
-          </button>
+        <nav className="grid grid-cols-4 gap-0 sm:flex sm:gap-4" aria-label="Preferences sections">
+          {([
+            ['notifications', 'Settings', Bell],
+            ['business-card', 'Business Card', CreditCard],
+            ['rewards', 'Rewards', Award],
+            ['appearance', 'Appearance', Palette],
+          ] as const).map(([tab, label, Icon]) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              aria-pressed={activeTab === tab}
+              className={`min-w-0 whitespace-nowrap px-0 sm:px-4 py-3 text-[clamp(9px,2.65vw,12px)] sm:text-base font-medium transition-colors border-b-2 ${
+                activeTab === tab
+                  ? 'border-blue-500 text-brand'
+                  : 'border-transparent text-muted hover:text-primary'
+              }`}
+            >
+              <span className="flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2">
+                <Icon className="w-5 h-5 shrink-0" />
+                <span>{label}</span>
+              </span>
+            </button>
+          ))}
         </nav>
       </div>
 
@@ -302,6 +285,8 @@ export function UserPreferences({ directoryEnabled = false, onOpenDirectory }: {
       {activeTab === 'business-card' && (
         <UserBusinessCardEditor />
       )}
+
+      {activeTab === 'appearance' && <ThemeSelector />}
 
       {activeTab === 'rewards' && (
         <RewardsDashboard />
