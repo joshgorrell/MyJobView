@@ -92,7 +92,7 @@ export function ReactivateProposalModal({
     else onClose();
   }
 
-  async function confirm() {
+  async function handleReactivation() {
     if (!settings || busy.current) return;
     busy.current = true;
     setSubmitting(true);
@@ -192,7 +192,7 @@ export function ReactivateProposalModal({
           <button autoFocus type="button" onClick={close} disabled={submitting} className="min-h-11 rounded-lg px-3 text-sm font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50">
             {reactivatedAt ? 'Done' : 'Cancel'}
           </button>
-          <button type="button" onClick={() => void confirm()} disabled={submitting || !settings} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50">
+          <button type="button" onClick={() => void handleReactivation()} disabled={submitting || !settings} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50">
             {reactivatedAt ? (submitting ? 'Sending…' : 'Retry email') : (submitting ? 'Reactivating…' : 'Reactivate proposal')}
           </button>
         </footer>
