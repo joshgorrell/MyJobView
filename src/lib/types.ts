@@ -43,6 +43,7 @@ export interface Profile {
   can_delete_invoices?: boolean;
   can_create_purchase_orders?: boolean;
   can_create_work_orders?: boolean;
+  can_create_proposals?: boolean;
   last_seen_fishbowl_at: string | null;
   last_seen_punchlist_at: string | null;
   default_calendar_view: string | null;
