@@ -16,21 +16,22 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
   const [billingFrequency, setBillingFrequency] = useState('monthly');
   const [amount, setAmount] = useState(invoice.total.toString());
   const [billingDay, setBillingDay] = useState('');
+  const [firstInvoiceProrated, setFirstInvoiceProrated] = useState(false);
   const [startDate, setStartDate] = useState(invoice.invoice_date || new Date().toISOString().slice(0, 10));
   const [autoInvoice, setAutoInvoice] = useState(true);
   const [autoSend, setAutoSend] = useState(false);
   const [notes, setNotes] = useState(`Converted from invoice ${invoice.invoice_number}`);
   const [converting, setConverting] = useState(false);
 
-  const scheduledDay = billingFrequency === 'monthly' && billingDay !== '' ? Number(billingDay) : undefined;
-  const nextBillingDate = nextRecurringInvoiceDate(startDate, billingFrequency, scheduledDay);
+  const scheduledDay = firstInvoiceProrated ? 1 : billingFrequency === 'monthly' && billingDay !== '' ? Number(billingDay) : undefined;
+  const nextBillingDate = nextRecurringInvoiceDate(startDate, firstInvoiceProrated ? 'monthly' : billingFrequency, scheduledDay);
 
   async function handleConvert() {
     if (!nextBillingDate || nextBillingDate < new Date().toISOString().slice(0, 10)) {
       notify('Choose a first invoice date that gives this subscription a current or future next billing date.', { theme: 'emerald', tone: 'warning' });
       return;
     }
-    if (!amount || parseFloat(amount) <= 0) {
+    if (!amount.trim() || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
       notify('Please enter a valid amount', { theme: 'emerald', tone: 'warning' });
       return;
     }
@@ -165,7 +166,7 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
 
           <div>
             <label className="block text-sm font-medium text-gray-300 mb-2">
-              Recurring Amount *
+              Full recurring amount *
             </label>
             <input
               type="number"
@@ -193,7 +194,7 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
               />
             </div>
 
-            {billingFrequency === 'monthly' && <div>
+            {billingFrequency === 'monthly' && !firstInvoiceProrated && <div>
               <label className="block text-sm font-medium text-gray-300 mb-2">
                 Billing Day (1-31, optional)
               </label>
@@ -211,6 +212,14 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
               </p>
             </div>}
           </div>
+          <label className="flex items-start gap-2 text-sm text-gray-300">
+            <input type="checkbox" checked={firstInvoiceProrated} onChange={event => {
+              setFirstInvoiceProrated(event.target.checked);
+              setAmount(event.target.checked ? '' : invoice.total.toString());
+            }} />
+            First invoice is prorated through month-end. Recurring billing starts on the first of next month.
+          </label>
+          {firstInvoiceProrated && <p className="text-sm text-gray-300">Enter the full amount for each recurring invoice.</p>}
           {nextBillingDate && <p className="text-sm text-gray-300">Next billing date {nextBillingDate}</p>}
 
           <div className="space-y-2">
