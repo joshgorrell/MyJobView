@@ -69,7 +69,7 @@ export function SalesTvView({ snapshot, lastUpdate, loadError, realtimeConnected
         </div>}
 
         <TvChannelHeader
-          title={officeName ? `Sales Scoreboard · ${officeName}` : 'Sales Scoreboard'}
+          title={officeName ? `Sales TV · ${officeName}` : 'Sales TV'}
           dealerName={orgName}
           dealerLogo={orgLogo}
           now={now}
