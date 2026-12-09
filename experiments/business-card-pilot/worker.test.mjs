@@ -49,10 +49,11 @@ test('public routes render initial metadata and recheck availability for assets'
   record = { ...card, banner: 'https://example.com/custom.webp' };
   assert((await (await get('/')).text()).includes('src="https://example.com/custom.webp"'));
   const share = await (await get('/share')).text();
-  assert(share.includes('Text My Card'));
-  assert(!share.includes('Add to Contacts'));
+  assert(share.includes('aria-label="Text My Card"'));
+  assert(!html.includes('id="send-card"'));
+  assert(share.includes('Add to Contacts'));
   assert(!share.includes('Share image and link'));
-  assert(!share.includes('Contact links'));
+  assert(share.includes('Contact links'));
   assert(share.includes(`rel="canonical" href="${origin}/"`));
   assert.equal((await get(imagePath)).headers.get('content-type'), 'image/jpeg');
   const inline = await get('/contact.vcf');
