@@ -105,21 +105,25 @@ a,button{color:#124878}.primary{display:block;text-align:center;background:#153f
 nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:10px}nav a{padding:6px 0}
 address{font-style:normal;margin-top:12px}details{border-top:1px solid #e4e9ef}summary{cursor:pointer}
 button,textarea{font:inherit;margin-top:8px}button{background:#f3f7fb;border:1px solid #a9bbcd;border-radius:6px;padding:8px}
-output{display:block}textarea{width:100%}
+output{display:block}textarea{width:100%}button.primary:not([hidden]){width:100%;border:0;cursor:pointer}
 </style></head><body><main>
 <header>${img(https(card.logo), card.company, 'logo')}</header>
 ${img(banner, '', 'banner')}
 <section>${img(avatar, card.name, 'avatar')}
 <h1>${escape(card.name)}</h1><p>${escape(description)}</p>
-${isSharePage ? `<details id="share-tools" open hidden data-message="${escape(message)}" data-image="${escape(image)}">
-<summary>Sharing pilot</summary><button id="share-link">Share My Card</button>
-<button id="share-image" hidden>Share image and link</button>
-<button id="copy-message">Copy message</button><output aria-live="polite"></output>
+ ${isSharePage ? `<div id="share-tools" data-message="${escape(message)}">
+<button type="button" class="primary" hidden>Text My Card</button>
+<output aria-live="polite"></output>
 <textarea hidden readonly aria-label="Prepared message"></textarea>
-</details><script type="module" src="/share.js"></script>` : ''}
+</div><script type="module" src="/share.js"></script>` : `
 <a class="primary" href="/contact.vcf">Add to Contacts</a>
+<details><summary>Other ways to save</summary>
+<a href="/contact.vcf?download=1" download="business-card.vcf">Download contact file</a>
+<button id="share-contact" hidden>Share contact file</button>
+<output id="contact-status" aria-live="polite"></output>
+</details><script type="module" src="/contact.js"></script>
 <nav aria-label="Contact links">${actions}</nav>
-${card.bio ? `<p>${escape(card.bio)}</p>` : ''}${offices}</section>
+${card.bio ? `<p>${escape(card.bio)}</p>` : ''}${offices}`}</section>
 </main></body></html>`;
 }
 
@@ -129,13 +133,15 @@ export function makeWorker(artwork) {
       const requestUrl = new URL(request.url);
       const { pathname, origin } = requestUrl;
       if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: security });
-      if (!['/', '/share', '/share.js', '/contact.vcf', artwork.imagePath].includes(pathname)) {
+      if (!['/', '/share', '/share.js', '/contact.js', '/contact.vcf', artwork.imagePath].includes(pathname)) {
         return new Response('Business card unavailable', { status: 404, headers: security });
       }
       const respond = (body, headers, status = 200) => new Response(request.method === 'HEAD' ? null : body, {
         status, headers: { ...security, ...headers },
       });
       if (pathname === '/share.js') return respond(artwork.script, { 'Content-Type': 'text/javascript; charset=utf-8' });
+
+      if (pathname === '/contact.js') return respond(artwork.contactScript, { 'Content-Type': 'text/javascript; charset=utf-8' });
 
       let card;
       try {
@@ -157,9 +163,10 @@ export function makeWorker(artwork) {
           : respond('Business card image unavailable', {}, 404);
       }
       if (pathname === '/contact.vcf') {
+        const download = requestUrl.searchParams.get('download') === '1';
         return respond(vcard(card, origin + '/', matchesPhoto ? artwork.photo : ''), {
-          'Content-Type': 'text/vcard; charset=utf-8',
-          'Content-Disposition': 'attachment; filename="business-card.vcf"',
+          'Content-Type': download ? 'application/octet-stream' : 'text/x-vcard',
+          'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="business-card.vcf"`,
         });
       }
       return respond(render(card, origin + '/', imageUrl, matchesPhoto ? 'data:image/jpeg;base64,' + artwork.photo : '', https(card.banner) || artwork.banner, pathname === '/share'), { 'Content-Type': 'text/html; charset=utf-8' });

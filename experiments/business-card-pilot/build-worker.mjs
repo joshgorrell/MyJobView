@@ -8,6 +8,7 @@ if (!directory || !lookupPath || !output || !bannerPath) {
 }
 const worker = await readFile(new URL('./worker.mjs', import.meta.url), 'utf8');
 const script = await readFile(new URL('./share.js', import.meta.url), 'utf8');
+const contactScript = await readFile(new URL('./contact.js', import.meta.url), 'utf8');
 const preview = await readFile(join(directory, 'business-card.jpg'));
 const contact = await readFile(join(directory, 'contact.jpg'));
 const card = JSON.parse(await readFile(lookupPath, 'utf8'));
@@ -27,6 +28,7 @@ const artwork = {
   title: card.title,
   company: card.company,
   script,
+  contactScript,
 };
 await mkdir(output, { recursive: true });
 await writeFile(join(output, 'index.js'), `${worker}\nexport default makeWorker(${JSON.stringify(artwork)});\n`);
