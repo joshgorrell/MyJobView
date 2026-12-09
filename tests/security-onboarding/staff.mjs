@@ -424,6 +424,7 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
    $$ SELECT organization_id FROM public.profiles WHERE id=auth.uid() $$;
    CREATE FUNCTION public.can_view_all_org_invoices() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS
    $$ SELECT EXISTS(SELECT 1 FROM public.profiles WHERE id=auth.uid() AND role IN ('admin','manager','service_manager','finance')) $$;
+   ALTER TABLE invoices ALTER COLUMN organization_id SET DEFAULT public.get_user_org_id();
    ALTER TABLE invoices ADD COLUMN project_id uuid,ADD COLUMN sales_order_id uuid,
      ADD COLUMN customer_visible_on_submit boolean,ADD COLUMN tax_amount numeric,ADD COLUMN amount_paid numeric,
      ADD COLUMN tax_rate numeric,ADD COLUMN payment_terms text,ADD COLUMN billing_address_line2 text,
@@ -476,5 +477,36 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
    {status:'void',amount_due:'0',discount_reason:'Customer accommodation',discounted_by:id(11),line_total:'0.00'});
  await role('postgres',id(11));
  await assert.rejects(db.query("update invoices set status='submitted' where id=$1",[buyoutDraft]),/review the buyout tax settings/);
+ // Labels use actual billing relationships and remain scoped to the invoice viewer.
+ await db.exec(`ALTER TABLE invoices ADD COLUMN work_order_billing_request_id uuid;
+   CREATE TABLE recurring_invoices(invoice_id uuid,subscription_id uuid,organization_id uuid);
+   CREATE TABLE recurring_subscriptions(id uuid,organization_id uuid,contact_id uuid,plan_id uuid);
+   CREATE TABLE recurring_plans(id uuid,organization_id uuid,plan_type text);
+   CREATE TABLE work_order_invoice_links(invoice_id uuid,organization_id uuid,work_order_id uuid);
+   CREATE TABLE work_orders(id uuid,company_id uuid,work_order_type_id uuid,type text);
+   CREATE TABLE work_order_options(id uuid,organization_id uuid,behavior text);
+   CREATE TABLE invoice_staff_assignments(invoice_id uuid,organization_id uuid,invoice_kind text);`);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209232000_invoice_list_categories.sql',import.meta.url),'utf8'));
+ const seedInvoice=async (value,type='standard',taxScenario=null)=>{
+   await db.query('insert into invoices(id,organization_id,company_id,contact_id,invoice_type,tax_project_type,created_by) values ($1,$2,$2,$3,$4,$5,$6)',
+     [value,org,contact,type,taxScenario,id(11)]);
+ };
+ await seedInvoice(id(901),'progress');
+ await seedInvoice(id(902));
+ await seedInvoice(id(903));
+ await seedInvoice(id(904),'recurring');
+ await seedInvoice(id(905),'recurring','security_monitoring');
+ await seedInvoice(id(906));
+ await db.query('insert into work_orders values ($1,$2,null,$3)',[id(910),org,'service']);
+ await db.query('insert into work_order_invoice_links values ($1,$2,$3)',[id(902),org,id(910)]);
+ await db.query('insert into invoice_staff_assignments values ($1,$2,$3)',[id(903),org,'retail']);
+ await db.query('insert into recurring_plans values ($1,$2,$3)',[id(911),org,'vip']);
+ await db.query('insert into recurring_subscriptions values ($1,$2,$3,$4)',[id(912),org,contact,id(911)]);
+ await db.query('insert into recurring_invoices values ($1,$2,$3)',[id(904),id(912),org]);
+ const invoiceCategory=async (value)=>(await db.query('select public.invoice_list_category(i) category from invoices i where id=$1',[value])).rows[0].category;
+ assert.deepEqual(await Promise.all([buyoutDraft,id(901),id(902),id(903),id(904),id(905),id(906)].map(invoiceCategory)),
+   ['Contract Buyout','Project','Service','Retail','VIP','Monitoring','Standard']);
+ await role('postgres',id(1));
+ assert.equal(await invoiceCategory(buyoutDraft),null);
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }
