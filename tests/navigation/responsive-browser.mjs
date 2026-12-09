@@ -165,7 +165,7 @@ try {
       await surface.getByRole('button',{name:'Open Time Clock',exact:true}).waitFor();
       await surface.getByRole('button',{name:'Notifications',exact:true}).waitFor();
       await avatar.click();
-      assert.equal(await surface.evaluate(()=>sessionStorage.getItem('mjv-preferences-tab')),'business-card');
+      assert.equal(await surface.evaluate(()=>window.actions.at(-1)), 'preferences');
 
       await surface.getByRole('button',{name:'Open menu',exact:true}).click();
       const navigation = surface.getByRole('dialog',{name:'Departments and pages'});

@@ -1220,7 +1220,7 @@ function AppContent() {
 
           {activeTab === 'preferences' && (
             <div key={activeTab} className="max-w-4xl mx-auto">
-              {phoneNavigation && <div className="sticky top-0 z-20 flex items-center justify-between gap-3 bg-canvas text-primary border-b border-subtle px-4 py-2">
+              {phoneNavigation && <div className="sticky top-0 z-20 flex items-center justify-between gap-3 bg-canvas text-primary px-4 py-2">
                 <h1 className="text-lg font-semibold">My Profile</h1>
                 <button type="button" onClick={closePhoneProfile} aria-label="Close My Profile" className="flex h-11 w-11 items-center justify-center rounded-lg hover:bg-elevated"><X className="h-5 w-5" /></button>
               </div>}

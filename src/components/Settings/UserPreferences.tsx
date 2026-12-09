@@ -12,11 +12,7 @@ import { ThemeSelector } from './ThemeSelector';
 
 export function UserPreferences({ directoryEnabled = false, onOpenDirectory }: { directoryEnabled?: boolean; onOpenDirectory?: () => void } = {}) {
   const { profile } = useAuth();
-  const [activeTab, setActiveTab] = useState<'notifications' | 'business-card' | 'rewards' | 'appearance'>(() => {
-    const target = sessionStorage.getItem('mjv-preferences-tab');
-    sessionStorage.removeItem('mjv-preferences-tab');
-    return target === 'business-card' ? 'business-card' : 'notifications';
-  });
+  const [activeTab, setActiveTab] = useState<'notifications' | 'business-card' | 'rewards' | 'appearance'>('business-card');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
@@ -256,8 +252,8 @@ export function UserPreferences({ directoryEnabled = false, onOpenDirectory }: {
       <div className="border-b border-subtle">
         <nav className="grid grid-cols-4 gap-0 sm:flex sm:gap-4" aria-label="Preferences sections">
           {([
-            ['notifications', 'Settings', Bell],
             ['business-card', 'Business Card', CreditCard],
+            ['notifications', 'Settings', Bell],
             ['rewards', 'Rewards', Award],
             ['appearance', 'Appearance', Palette],
           ] as const).map(([tab, label, Icon]) => (
