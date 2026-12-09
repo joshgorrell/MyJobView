@@ -3798,11 +3798,14 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 </div>
                 <div className="max-w-full min-w-0" role="region" aria-label="Proposal line items" style={{ containerType: 'inline-size' }}>
                 <style>{`
-                  .proposal-mobile-details { display: none; }
+                  .proposal-mobile-details, .proposal-room-column { display: none; }
                   .proposal-adaptive-grid { table-layout: fixed; overflow-wrap: anywhere; }
                   .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: normal; min-width: 0; }
                   .proposal-adaptive-grid input, .proposal-adaptive-grid select { min-width: 0; max-width: 100%; }
                   @container (min-width: 960px) {
+                    .proposal-adaptive-grid .proposal-room-column { display: table-cell; }
+                    .proposal-adaptive-grid .proposal-room-total-inline[data-aligned="true"] { display: none; }
+                    .proposal-adaptive-grid .proposal-room-heading h3 { white-space: normal; }
                     .proposal-adaptive-grid th[data-column="description"] { width: 24%; }
                     .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
                     .proposal-adaptive-grid th[data-column="qty"],
@@ -3823,6 +3826,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     .proposal-adaptive-grid thead th:not(:first-child) { display: none; }
                     .proposal-adaptive-grid tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); height: auto; }
                     .proposal-adaptive-grid tbody tr td { display: block; max-width: none; overflow: visible; min-width: 0; padding: 0.5rem; text-align: left; }
+                    .proposal-adaptive-grid tbody tr td.proposal-room-column { display: none; }
                     .proposal-adaptive-grid tbody tr td[colspan], .proposal-adaptive-grid tbody tr td[data-column="description"] { grid-column: 1 / -1; }
                     .proposal-adaptive-grid tbody tr td[data-label]::before { content: attr(data-label); display: block; font-size: 10px; opacity: .75; margin-bottom: .25rem; }
                     .proposal-adaptive-grid tbody tr td:last-child { grid-column: 1 / -1; }
@@ -3923,6 +3927,13 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                           }
                           return totals;
                         }, { parts: 0, labor: 0 });
+                        const roomTotals = new Map([
+                          ['price', { label: 'Parts', value: roomPricing.parts }],
+                          ['laborTotal', { label: 'Labor', value: roomPricing.labor }],
+                          ['lineTotal', { label: 'Room Total', value: roomPricing.parts + roomPricing.labor }],
+                        ]);
+                        const firstRoomTotal = renderedColumns.findIndex(column => roomTotals.has(column));
+                        const roomTotalColumns = firstRoomTotal < 0 ? [] : renderedColumns.slice(firstRoomTotal);
                         const groupClasses = groupByClass && displayItems.some(item => !item.parent_item_id && item.class_id);
                         const classKey = (item: typeof room.line_items[number]) => {
                           // Accessories follow their parent class, retaining their existing order.
@@ -3936,7 +3947,10 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         {/* Area Header Row — hidden for flat unassigned items (no rooms case) */}
                         {room.name !== '' && (
                         <tr className={`bg-surface/50 border-t-2 border-subtle cursor-pointer hover:bg-surface/70 transition-colors ${room.id === '__unassigned__' ? 'border-amber-700/40' : ''}`}>
-                          <td colSpan={renderedColumns.length + 2} className="py-3 px-3">
+                          <td
+                            colSpan={firstRoomTotal < 0 ? renderedColumns.length + 2 : firstRoomTotal + 1}
+                            className="proposal-room-heading py-3 px-3"
+                          >
                             <div className="flex items-center justify-between gap-x-4 gap-y-2">
                               <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                                 <button
@@ -3990,28 +4004,41 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                   <span className="hidden sm:inline text-xs text-amber-600 italic">No area assigned</span>
                                 )}
                               </div>
-                              <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
-                                <span className="hidden whitespace-nowrap text-xs text-muted xl:inline">
-                                  {topLevelItems.length} items
-                                  {room.line_items.length > topLevelItems.length && ` (${room.line_items.length - topLevelItems.length} nested)`}
-                                </span>
-                                <dl className="flex gap-2 text-right text-xs tabular-nums sm:gap-4">
-                                  <div>
-                                    <dt className="text-muted">Parts</dt>
-                                    <dd>{formatCurrency(roomPricing.parts)}</dd>
+                              <dl className="ml-auto flex shrink-0 gap-2 text-right text-xs tabular-nums sm:gap-4">
+                                {Array.from(roomTotals, ([column, total]) => (
+                                  <div key={column} className="proposal-room-total-inline" data-aligned={renderedColumns.includes(column)}>
+                                    <dt className="whitespace-nowrap text-muted">{total.label}</dt>
+                                    <dd className={column === 'lineTotal' ? 'font-semibold text-primary' : undefined}>
+                                      {formatCurrency(total.value)}
+                                    </dd>
                                   </div>
-                                  <div>
-                                    <dt className="text-muted">Labor</dt>
-                                    <dd>{formatCurrency(roomPricing.labor)}</dd>
-                                  </div>
-                                  <div>
-                                    <dt className="whitespace-nowrap text-muted">Room Total</dt>
-                                    <dd className="font-semibold text-primary">{formatCurrency(roomPricing.parts + roomPricing.labor)}</dd>
-                                  </div>
-                                </dl>
-                              </div>
+                                ))}
+                              </dl>
                             </div>
                           </td>
+                          {roomTotalColumns.map(column => {
+                            const total = roomTotals.get(column);
+                            return (
+                              <td key={column} className="proposal-room-column py-3 px-3 text-right text-xs tabular-nums">
+                                {total && (
+                                  <dl>
+                                    <dt className="text-muted">{total.label}</dt>
+                                    <dd className={column === 'lineTotal' ? 'font-semibold text-primary' : undefined}>
+                                      {formatCurrency(total.value)}
+                                    </dd>
+                                  </dl>
+                                )}
+                              </td>
+                            );
+                          })}
+                          {firstRoomTotal >= 0 && (
+                            <td className="proposal-room-column py-3 px-3 text-right text-xs text-muted">
+                              {topLevelItems.length} items
+                              {room.line_items.length > topLevelItems.length && (
+                                <span className="block">({room.line_items.length - topLevelItems.length} nested)</span>
+                              )}
+                            </td>
+                          )}
                         </tr>
                         )}
                         {/* Items for this area */}
