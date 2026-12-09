@@ -320,8 +320,7 @@ export function MyTimeOff({ compact = false }: { compact?: boolean }) {
           </div>
           {!loading && !balances.length && (
             <p className="bg-surface rounded-lg p-4">
-              Your leave policies and opening balances have not been assigned.
-              Ask your manager to set them up in the Time Clock Command Center.
+              {compact ? "Leave policy not assigned. Contact your manager." : "Your leave policies and opening balances have not been assigned. Ask your manager to set them up in the Time Clock Command Center."}
             </p>
           )}
           <section className="rounded-xl border border-subtle bg-surface p-4 space-y-3">
