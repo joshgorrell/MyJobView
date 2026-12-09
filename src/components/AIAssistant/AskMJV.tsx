@@ -1,12 +1,20 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Mic, Send, Sparkles, X } from 'lucide-react';
+import { formatCurrency } from '../../lib/utils';
 import { supabase } from '../../lib/supabase';
 
-export type AskMJVReference = { kind: 'line' | 'change_order'; id: string; label: string };
+export type AskMJVReference = { kind: 'line' | 'change_order'; id: string; label: string } |
+  { kind: 'scope'; id: string; label: string; text: string };
+export type AskMJVAddition = { productId: string; roomId: string; room: string; quantity: number };
+type CatalogCandidate = { id: string; name: string; model?: string; unit?: string; price?: number; thumbnail?: string };
+type AdditionRequest = {
+  requested: string; quantity: number; unit: string; room: string; roomId: string; candidates: CatalogCandidate[];
+};
 type Draft = { id: string; description?: string; quantity?: number; labor_hours?: number; labor_phase_id?: string | null };
 type Answer = {
   message: string;
+  additions?: AdditionRequest[];
   references: AskMJVReference[];
   measure: 'quantity' | 'labor' | 'none';
   totals: { unit: string; amount: number }[];
@@ -16,7 +24,8 @@ type Props = {
   kind: 'proposal' | 'sales_order';
   id: string;
   getDraft?: () => Draft | undefined;
-  onReference: (reference: AskMJVReference) => void;
+  onReference: (reference: Exclude<AskMJVReference, { kind: 'scope' }>) => void;
+  onReviewAdditions?: (items: AskMJVAddition[]) => void;
 };
 
 const formatAmount = (amount: number) => amount.toLocaleString(undefined, { maximumFractionDigits: 6 });
@@ -27,7 +36,55 @@ export function revealAskMJVTarget(element: HTMLElement) {
   element.animate?.([{ boxShadow: 'inset 0 0 0 2px #22d3ee' }, { boxShadow: 'inset 0 0 0 2px transparent' }], { duration: 2200 });
 }
 
-export function AskMJV({ kind, id, getDraft, onReference }: Props) {
+function ReviewAdditions({ requests, kind, onReview }: {
+  requests: AdditionRequest[];
+  kind: Props['kind'];
+  onReview?: Props['onReviewAdditions'];
+}) {
+  const [selected, setSelected] = useState<Record<number, string>>({});
+  const ready = requests.every((request, index) => request.candidates.some(candidate => candidate.id === selected[index]));
+
+  return (
+    <div className="space-y-2">
+      {requests.map((request, index) => (
+        <div key={index} className="space-y-1 rounded-lg border border-subtle p-2">
+          <p className="font-medium">{request.requested} · {formatAmount(request.quantity)} {request.unit} · {request.room}</p>
+          {request.candidates.length === 0 && (
+            <p className="text-xs text-muted">No verified catalog match with the requested unit. Check Product Manager.</p>
+          )}
+          {request.candidates.map(candidate => (
+            <label key={candidate.id} className="flex cursor-pointer items-center gap-2 rounded border border-subtle p-2 text-xs">
+              <input type="radio" aria-label={`Select ${candidate.name} for ${request.room}`}
+                checked={selected[index] === candidate.id}
+                onChange={() => setSelected(previous => ({ ...previous, [index]: candidate.id }))} />
+              {candidate.thumbnail && <img alt="" src={candidate.thumbnail} className="size-8 object-contain" />}
+              <span className="flex-1">
+                <span className="block font-medium">{candidate.name}</span>
+                {[candidate.model, candidate.unit, candidate.price != null ? formatCurrency(candidate.price) : null].filter(Boolean).join(' · ')}
+              </span>
+            </label>
+          ))}
+          {kind === 'proposal' && selected[index] && onReview && (
+            <button type="button" className="rounded bg-cyan-700 px-3 py-2 text-xs font-medium text-white"
+              onClick={() => onReview([{ productId: selected[index], roomId: request.roomId, room: request.room, quantity: request.quantity }])}>
+              Review in Add Item
+            </button>
+          )}
+        </div>
+      ))}
+      {kind === 'sales_order' && onReview && (
+        <button type="button" disabled={!ready} className="rounded bg-cyan-700 px-3 py-2 text-xs font-medium text-white disabled:opacity-50"
+          onClick={() => onReview(requests.map((request, index) => ({
+            productId: selected[index], roomId: request.roomId, room: request.room, quantity: request.quantity,
+          })))}>
+          Review New Change Order
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function AskMJV({ kind, id, getDraft, onReference, onReviewAdditions }: Props) {
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
@@ -157,7 +214,14 @@ export function AskMJV({ kind, id, getDraft, onReference }: Props) {
                     )}
                   </div>
                 )}
-                {answer.references.map(reference => (
+                {answer.additions?.length ? <ReviewAdditions requests={answer.additions} kind={kind}
+                  onReview={onReviewAdditions ? items => { close(false); onReviewAdditions(items); } : undefined} /> : null}
+                {answer.references.map(reference => reference.kind === 'scope' ? (
+                  <details key={`scope:${reference.id}`} className="text-xs">
+                    <summary className="cursor-pointer text-cyan-600 underline">{reference.label}</summary>
+                    <p className="mt-1 whitespace-pre-wrap break-words">{reference.text}</p>
+                  </details>
+                ) : (
                   <button key={`${reference.kind}:${reference.id}`} type="button"
                     onClick={() => { if (window.matchMedia('(max-width: 767px)').matches) close(false); onReference(reference); }}
                     className="block max-w-full break-words text-left text-xs text-cyan-600 underline dark:text-cyan-300">

@@ -1,4 +1,5 @@
-import { AskMJV, type AskMJVReference } from '../AIAssistant/AskMJV';
+import { CreateChangeOrderModal } from '../Production/CreateChangeOrderModal';
+import { AskMJV, type AskMJVReference, type AskMJVAddition } from '../AIAssistant/AskMJV';
 import { ProjectCableTracker } from '../Projects/ProjectCableTracker';
 import ProjectTasksList from '../Projects/ProjectTasksList';
 import { useState, useEffect, useCallback } from 'react';
@@ -141,6 +142,7 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
     else url.searchParams.set('orderTab', tab);
     window.history.pushState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, []);
+  const [askChange, setAskChange] = useState<{ orderId: string; items: AskMJVAddition[] } | null>(null);
   const [askTarget, setAskTarget] = useState<(AskMJVReference & { orderId: string }) | null>(null);
   function locateAskReference(reference: AskMJVReference) {
     setAskTarget({ ...reference, orderId });
@@ -354,8 +356,14 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
     <div className="space-y-0">
       <div className="relative bg-surface rounded-t-lg border border-subtle border-b-0 pl-2 pr-14 sm:pl-5 sm:pr-16 pt-2 sm:pt-3 pb-2 sm:pb-3">
         {order.proposal_id && <div className="absolute right-1.5 top-1 sm:right-4">
-          <AskMJV key={order.id} kind="sales_order" id={order.id} onReference={locateAskReference} />
+          <AskMJV key={order.id} kind="sales_order" id={order.id} onReference={locateAskReference}
+            onReviewAdditions={items => setAskChange({ orderId: order.id, items })} />
         </div>}
+        {askChange?.orderId === order.id && (
+          <CreateChangeOrderModal isOpen salesOrderId={order.id} initialAdditions={askChange.items}
+            onClose={() => setAskChange(null)}
+            onSuccess={() => { setAskChange(null); void loadChangeOrders(); setActiveTab('change_orders'); }} />
+        )}
         {/* Phone layout: stacked rows */}
         <div className="lg:hidden space-y-2">
           <div className="flex items-center gap-2">
