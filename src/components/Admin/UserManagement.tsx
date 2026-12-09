@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase';
 import type { Profile } from '../../lib/types';
 import { formatRoleName } from '../../lib/utils';
 import { AddUserForm, type CreatedUserData } from './AddUserForm';
+import { InviteUserForm } from './InviteUserForm';
 import { EditUserForm, type UserSection } from './EditUserForm';
 import { UserCreatedConfirmation } from './UserCreatedConfirmation';
 import { useToast } from '../Shared/Toast';
@@ -60,6 +61,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
   const [record, setRecord] = useState(readRecord);
   const [directUser, setDirectUser] = useState<{ id: string; profile: Profile | null; error: boolean }>();
   const [recordRetry, setRecordRetry] = useState(0);
+  const [fullSetup, setFullSetup] = useState(false);
   const [createdUserData, setCreatedUserData] = useState<CreatedUserData | null>(null);
   const [pendingUserSetup, setPendingUserSetup] = useState<CreatedUserData['pending']>();
   const request = useRef(0);
@@ -293,6 +295,12 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
   const directResult = directUser?.id === recordId ? directUser : undefined;
   const editingUser = listedUser || directResult?.profile;
   const account = editingUser && metadata?.accounts?.get(editingUser.id);
+  function handleUserCreated(userData: CreatedUserData) {
+    setShowAddForm(false);
+    setCreatedUserData(userData);
+    void loadUsers();
+  }
+
   const openCreatedUser = () => {
     if (!createdUserData) return;
     const id = createdUserData.userId;
@@ -330,7 +338,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
                 <AlertCircle className="size-4 text-amber-600" aria-hidden /> Needs attention ({attentionCount})
               </button>}
             </>}
-            <button type="button" className={primary} onClick={() => setShowAddForm(true)}><Plus className="size-4" aria-hidden /> Add User</button>
+            <button type="button" className={primary} onClick={() => { setFullSetup(false); setShowAddForm(true); }}><Plus className="size-4" aria-hidden /> Add User</button>
           </div>
         </header>
 
@@ -466,11 +474,8 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
         </div>}
       />}
 
-      {showAddForm && <AddUserForm onClose={() => setShowAddForm(false)} onSuccess={userData => {
-        setShowAddForm(false);
-        setCreatedUserData(userData);
-        void loadUsers();
-      }} />}
+      {showAddForm && (fullSetup ? <AddUserForm onClose={() => setShowAddForm(false)} onSuccess={handleUserCreated} /> :
+        <InviteUserForm onClose={() => setShowAddForm(false)} onFullSetup={() => setFullSetup(true)} onSuccess={handleUserCreated} />)}
       {createdUserData && <UserCreatedConfirmation userData={createdUserData} onOpenUser={openCreatedUser} onClose={() => {
         setCreatedUserData(null);
         void loadUsers();
