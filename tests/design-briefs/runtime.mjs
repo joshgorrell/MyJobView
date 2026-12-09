@@ -20,6 +20,22 @@ const valid=()=>({rooms:[{name:'Kitchen',description:'Install audio',lineItems:[
 const sanitized=valid();validatePrefill(sanitized);assert.equal(sanitized.rooms[0].lineItems[0].matchedProductId,undefined);
 for(const invalid of [{},null,[],{rooms:'oops'},{rooms:[{name:'Kitchen',lineItems:null}]},{rooms:[{name:'Kitchen',lineItems:[{description:'speaker',quantity:-1,unit:'EA',itemType:'material'}]}]}]) assert.throws(()=>validatePrefill(invalid),/invalid design/);
 
+const {groupUnmatchedEquipment}=load('src/lib/designBriefCatalog.ts');
+const equipment=(description,quantity,unit='EA')=>({description,quantity,unit,itemType:'material'});
+const missing=groupUnmatchedEquipment([
+  {name:'Kitchen',lineItems:[equipment('Ceiling speaker',2),{...equipment('Amplifier',1),matchedProductId:'catalog-id'}]},
+  {name:'Cabana',lineItems:[equipment('ceiling speaker',4),equipment('Ceiling speaker',1,'PAIR'),{...equipment('Programming',1,'HR'),itemType:'labor'}]},
+]);
+assert.deepEqual(JSON.parse(JSON.stringify(missing.map(({quantity,unit,rooms})=>({quantity,unit,rooms})))),[
+  {quantity:6,unit:'EA',rooms:[['Kitchen',2],['Cabana',4]]},
+  {quantity:1,unit:'PAIR',rooms:[['Cabana',1]]},
+]);
+const builder=readFileSync('src/components/Proposals/ProposalBuilderCompact.tsx','utf8');
+const app=readFileSync('src/App.tsx','utf8');
+assert.doesNotMatch(builder,/seedAiPrefillRooms|aiPrefillRooms/);
+assert.match(app,/action.type === 'CREATE_PROPOSAL'[\s\S]*?setAiDesignBrief\([\s\S]*?notes: action.briefNotes[\s\S]*?setShowDesignBriefModal\(true\)/);
+console.log('PASS: unmatched equipment groups by description and unit, and proposal creation routes through Design Brief');
+
 // Execute the actual modal with hook state and realistic asynchronous saves.
 let cursor=0;const state=[],deps=[],effects=[];let tree;const rpcCalls=[];
 const react={useState(initial){const i=cursor++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return[state[i],v=>{state[i]=typeof v==='function'?v(state[i]):v;}];},useRef(v){return state[cursor++] ||= {current:v};},useCallback(fn,next){const i=cursor++;if(!deps[i]||next.some((v,j)=>v!==deps[i][j])){deps[i]=next;state[i]=fn;}return state[i];},useEffect(fn,next){const i=cursor++;if(!deps[i]||next.some((v,j)=>v!==deps[i][j])){deps[i]=next;effects.push(fn);}}};

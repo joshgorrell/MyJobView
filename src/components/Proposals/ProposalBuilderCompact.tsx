@@ -48,7 +48,6 @@ const PortalVersionHistoryModal = lazy(() => import('./PortalVersionHistoryModal
 const EmailProposalModal = lazy(() => import('./EmailProposalModal').then(m => ({ default: m.EmailProposalModal })));
 import { checkProposalReadiness, type ValidationSection } from '../../lib/proposalValidation';
 import { getTaxApplicability, computeTaxTotals, calculateTaxJarTax, type TaxEnvironment, type TaxProjectType } from '../../lib/taxCalculations';
-import type { ProposalRoomPrefill } from '../AIAssistant/AIAssistant';
 
 interface ProposalBuilderCompactProps {
   proposalId: string;
@@ -58,7 +57,6 @@ interface ProposalBuilderCompactProps {
   onTargetRoomsChange?: (rooms: Set<string>) => void;
   isStandalone?: boolean;
   onProposalIdChange?: (newProposalId: string) => void;
-  aiPrefillRooms?: ProposalRoomPrefill[];
   changeOrderId?: string;
   onCORefresh?: () => void;
   autoOpenQA?: boolean;
@@ -482,7 +480,7 @@ function FilterModal({
   );
 }
 
-export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateToSalesOrder, targetRoomIds: _externalTargetRoomIds, onTargetRoomsChange: _onTargetRoomsChange, isStandalone = false, onProposalIdChange, aiPrefillRooms, changeOrderId, onCORefresh, autoOpenQA = false, autoThreadId = null }: ProposalBuilderCompactProps) {
+export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateToSalesOrder, targetRoomIds: _externalTargetRoomIds, onTargetRoomsChange: _onTargetRoomsChange, isStandalone = false, onProposalIdChange, changeOrderId, onCORefresh, autoOpenQA = false, autoThreadId = null }: ProposalBuilderCompactProps) {
   const isCoMode = !!changeOrderId;
   const { profile } = useAuth();
   const canManageCompanyTemplates = ['admin', 'owner', 'super_admin'].includes(profile?.role || '');
@@ -494,7 +492,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [rooms, setRooms] = useState<RoomWithItems[]>([]);
   const [unassignedItems, setUnassignedItems] = useState<(ProposalLineItem & { products?: Product })[]>([]);
   const [loading, setLoading] = useState(true);
-  const aiPrefillSeeded = useRef(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showTaxReport, setShowTaxReport] = useState(false);
   const [showLaborPhaseReport, setShowLaborPhaseReport] = useState(false);
@@ -773,110 +770,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       setExpandedRooms(new Set(rooms.map(r => r.id)));
     }
   }, [rooms.length]);
-
-  useEffect(() => {
-    if (!aiPrefillRooms || aiPrefillRooms.length === 0 || loading || aiPrefillSeeded.current) return;
-    aiPrefillSeeded.current = true;
-    seedAiPrefillRooms();
-  }, [loading]);
-
-  async function seedAiPrefillRooms() {
-    if (!aiPrefillRooms || aiPrefillRooms.length === 0) return;
-    try {
-      const { data: allProducts } = await supabase
-        .from('products')
-        .select('id, name, description, unit_price, cost, unit, item_type, is_taxable, labor_phase_id')
-        .eq('is_active', true)
-        .eq('active', true);
-
-      const products = allProducts || [];
-
-      function findMatchingProduct(description: string) {
-        if (!description) return null;
-        const needle = description.toLowerCase().trim();
-        const exact = products.find(p => p.name?.toLowerCase().trim() === needle);
-        if (exact) return exact;
-        const partial = products.find(p =>
-          p.name?.toLowerCase().includes(needle) || needle.includes(p.name?.toLowerCase() ?? '')
-        );
-        return partial ?? null;
-      }
-
-      for (let i = 0; i < aiPrefillRooms.length; i++) {
-        const roomPrefill = aiPrefillRooms[i];
-        const { data: newRoom, error: roomError } = await supabase
-          .from('proposal_rooms')
-          .insert({ proposal_id: proposalId, name: roomPrefill.name, sort_order: i })
-          .select()
-          .single();
-        if (roomError) throw roomError;
-
-        for (let j = 0; j < roomPrefill.lineItems.length; j++) {
-          const item = roomPrefill.lineItems[j];
-          const matched = item.itemType !== 'labor' ? findMatchingProduct(item.description) : null;
-
-          if (matched) {
-            const unitPrice = matched.unit_price ?? 0;
-            const cost = matched.cost ?? 0;
-            const qty = item.quantity ?? 1;
-            await supabase.from('proposal_line_items').insert({
-              proposal_id: proposalId,
-              room_id: newRoom.id,
-              product_id: matched.id,
-              description: matched.description ?? matched.name,
-              quantity: qty,
-              unit: matched.unit ?? item.unit,
-              unit_price: unitPrice,
-              cost: cost,
-              line_total: unitPrice * qty,
-              sort_order: j,
-              is_custom: false,
-              item_type: matched.item_type ?? item.itemType,
-              labor_hours: item.laborHours ?? null,
-              is_taxable: matched.is_taxable ?? true,
-              labor_phase_id: matched.labor_phase_id ?? null,
-            });
-          } else {
-            // No matching product found — create one in the catalog first
-            const { data: newProduct, error: prodError } = await supabase
-              .from('products')
-              .insert({
-                name: item.description,
-                unit_price: 0,
-                cost: 0,
-                unit: item.unit || 'each',
-                item_type: item.itemType || 'material',
-                is_active: true,
-                is_taxable: true,
-              })
-              .select()
-              .single();
-            if (prodError) throw prodError;
-
-            await supabase.from('proposal_line_items').insert({
-              proposal_id: proposalId,
-              room_id: newRoom.id,
-              product_id: newProduct.id,
-              description: item.description,
-              quantity: item.quantity,
-              unit: item.unit,
-              unit_price: 0,
-              cost: 0,
-              line_total: 0,
-              sort_order: j,
-              is_custom: false,
-              item_type: item.itemType,
-              labor_hours: item.laborHours ?? null,
-              is_taxable: true,
-            });
-          }
-        }
-      }
-      await loadData();
-    } catch (err) {
-      console.error('Failed to seed AI prefill rooms:', err);
-    }
-  }
 
   function toggleRoomExpanded(roomId: string) {
     setExpandedRooms(prev => {

@@ -6,17 +6,16 @@ import CreateProposalModal from './CreateProposalModal';
 
 const ProposalBuilderCompact = lazy(() => import('./ProposalBuilderCompact'));
 const VideoLibrary = lazy(() => import('../Sales/VideoLibrary'));
-import type { ProposalPrefill } from '../AIAssistant/AIAssistant';
 
 const CREATE_PROPOSAL_DRAFT_KEY = 'myjobview:create-proposal-draft';
 
 interface ProposalsViewProps {
   isStandalone?: boolean; openProposalId?: string | null; onProposalOpened?: () => void; onSelectSalesOrder?: (salesOrderId: string) => void;
-  aiPrefill?: ProposalPrefill | null; onAiPrefillConsumed?: () => void; onNavigateToSalesOrders?: () => void; onNavigateToSalesStats?: () => void;
+  onNavigateToSalesOrders?: () => void; onNavigateToSalesStats?: () => void;
   autoOpenQA?: boolean; autoThreadId?: string | null;
 }
 
-export default function ProposalsView({ isStandalone = false, openProposalId, onProposalOpened, onSelectSalesOrder, aiPrefill, onAiPrefillConsumed, onNavigateToSalesOrders, onNavigateToSalesStats, autoOpenQA = false, autoThreadId = null }: ProposalsViewProps) {
+export default function ProposalsView({ isStandalone = false, openProposalId, onProposalOpened, onSelectSalesOrder, onNavigateToSalesOrders, onNavigateToSalesStats, autoOpenQA = false, autoThreadId = null }: ProposalsViewProps) {
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(() => {
     const query = new URLSearchParams(window.location.search);
     const linked = linkedProposalActivity(window.location.search);
@@ -50,7 +49,6 @@ export default function ProposalsView({ isStandalone = false, openProposalId, on
   const [showCreateModal, setShowCreateModal] = useState(() => sessionStorage.getItem(CREATE_PROPOSAL_DRAFT_KEY) === 'open' || !!new URLSearchParams(window.location.search).get('createContactId') || !!new URLSearchParams(window.location.search).get('createLeadId'));
   const [showVideoLibrary, setShowVideoLibrary] = useState(false);
   const [targetRoomIds, setTargetRoomIds] = useState<Set<string>>(new Set());
-  const [pendingPrefillRooms, setPendingPrefillRooms] = useState<ProposalPrefill['rooms'] | undefined>(undefined);
 
   const urlOpenQA = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('openQA') === 'true';
   const urlThreadId = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('threadId') : null;
@@ -89,13 +87,6 @@ export default function ProposalsView({ isStandalone = false, openProposalId, on
       onProposalOpened?.();
     }
   }, [openProposalId, selectedProposalId, onProposalOpened]);
-  useEffect(() => {
-    if (aiPrefill) {
-      sessionStorage.setItem(CREATE_PROPOSAL_DRAFT_KEY, 'open');
-      setShowCreateModal(true);
-    }
-  }, [aiPrefill]);
-
   function openCreateModal() {
     sessionStorage.setItem(CREATE_PROPOSAL_DRAFT_KEY, 'open');
     setShowCreateModal(true);
@@ -113,13 +104,12 @@ export default function ProposalsView({ isStandalone = false, openProposalId, on
     clearCreateSource();
     sessionStorage.removeItem(CREATE_PROPOSAL_DRAFT_KEY);
     setShowCreateModal(false);
-    onAiPrefillConsumed?.();
-  }
+    }
 
-  function handleProposalCreated(proposalId: string, prefillRooms?: ProposalPrefill['rooms']) {
+  function handleProposalCreated(proposalId: string) {
     clearCreateSource();
     sessionStorage.removeItem(CREATE_PROPOSAL_DRAFT_KEY);
-    setShowCreateModal(false); setPendingPrefillRooms(prefillRooms); onAiPrefillConsumed?.(); navigateToProposal(proposalId);
+    setShowCreateModal(false); navigateToProposal(proposalId);
   }
 
   if (selectedProposalId) return (
@@ -135,7 +125,7 @@ export default function ProposalsView({ isStandalone = false, openProposalId, on
             }}
             onNavigateToSalesOrder={(salesOrderId) => { setSelectedProposalId(null); onSelectSalesOrder?.(salesOrderId); }}
             targetRoomIds={targetRoomIds} onTargetRoomsChange={setTargetRoomIds} isStandalone={isStandalone}
-            aiPrefillRooms={pendingPrefillRooms} autoOpenQA={effectiveAutoOpenQA} autoThreadId={effectiveAutoThreadId}
+            autoOpenQA={effectiveAutoOpenQA} autoThreadId={effectiveAutoThreadId}
             onProposalIdChange={navigateToProposal}
           />
         </div>
@@ -149,6 +139,6 @@ export default function ProposalsView({ isStandalone = false, openProposalId, on
 
   return <div className="w-full space-y-2">
     <ProposalsList onSelectProposal={navigateToProposal} onCreateNew={openCreateModal} onSelectSalesOrder={onSelectSalesOrder} onNavigateToSalesOrders={onNavigateToSalesOrders} onNavigateToSalesStats={onNavigateToSalesStats} onOpenVideoLibrary={() => setShowVideoLibrary(true)} />
-    {showCreateModal && <CreateProposalModal onClose={closeCreateModal} onCreated={handleProposalCreated} prefill={aiPrefill ?? undefined} contactId={createSource.contactId || aiPrefill?.contactId} leadId={createSource.leadId || aiPrefill?.leadId} />}
+    {showCreateModal && <CreateProposalModal onClose={closeCreateModal} onCreated={handleProposalCreated} contactId={createSource.contactId} leadId={createSource.leadId} />}
   </div>;
 }

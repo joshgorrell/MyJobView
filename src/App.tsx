@@ -260,7 +260,7 @@ function AppContent() {
     setActiveTab(tab);
   };
   const [openProposalId, setOpenProposalId] = useState<string | null>(() => new URLSearchParams(window.location.search).get('proposalId'));
-  const [aiProposalPrefill, setAiProposalPrefill] = useState<ProposalPrefill | null>(null);
+  const [aiDesignBrief, setAiDesignBrief] = useState<{ title?: string; customerName?: string; notes?: string } | null>(null);
   const [aiServiceRequestPrefill, setAiServiceRequestPrefill] = useState<ServiceRequestPrefill | null>(null);
   const [showAiSecurityContractModal, setShowAiSecurityContractModal] = useState(false);
   const [aiSecurityContractPrefill, setAiSecurityContractPrefill] = useState<SecurityContractPrefill | null>(null);
@@ -1036,8 +1036,6 @@ function AppContent() {
               key={activeTab}
               openProposalId={openProposalId}
               onProposalOpened={() => setOpenProposalId(null)}
-              aiPrefill={aiProposalPrefill}
-              onAiPrefillConsumed={() => setAiProposalPrefill(null)}
               onSelectSalesOrder={(salesOrderId) => {
                 setOpenSalesOrderId(salesOrderId);
                 setActiveTab('sales_orders');
@@ -1384,9 +1382,13 @@ function AppContent() {
       {showDesignBriefModal && (
         <Suspense fallback={<LoadingFallback />}>
           <DesignBriefModal
-            onClose={() => setShowDesignBriefModal(false)}
+            onClose={() => { setShowDesignBriefModal(false); setAiDesignBrief(null); }}
+            initialTitle={aiDesignBrief?.title}
+            initialNotes={aiDesignBrief?.notes}
+            contactName={aiDesignBrief?.customerName}
             onProposalCreated={(proposalId) => {
               setShowDesignBriefModal(false);
+              setAiDesignBrief(null);
               setOpenProposalId(proposalId);
               setActiveTab('proposals');
             }}
@@ -1439,8 +1441,13 @@ function AppContent() {
               setCreateInternalChatRequested(true);
               setActiveTab('feed');
             } else if (action.type === 'CREATE_PROPOSAL') {
-              if (action.prefill) setAiProposalPrefill(action.prefill as ProposalPrefill);
-              setActiveTab('proposals');
+              const prefill = action.prefill as ProposalPrefill | undefined;
+              setAiDesignBrief({
+                title: typeof prefill?.title === 'string' ? prefill.title : undefined,
+                customerName: typeof prefill?.contactSearchName === 'string' ? prefill.contactSearchName : undefined,
+                notes: action.briefNotes,
+              });
+              setShowDesignBriefModal(true);
             } else if (action.type === 'CREATE_SECURITY_CONTRACT') {
               if (action.prefill) setAiSecurityContractPrefill(action.prefill as SecurityContractPrefill);
               setShowAiSecurityContractModal(true);

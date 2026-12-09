@@ -10,17 +10,15 @@ import { supabase } from '../../lib/supabase';
 import { getDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax';
 import { useAuth } from '../../contexts/AuthContext';
 import { Contact, Lead } from '../../lib/types';
-import { X, Search, AlertCircle, DollarSign, Sparkles, UserPlus, MapPin } from 'lucide-react';
+import { X, Search, AlertCircle, DollarSign, UserPlus, MapPin } from 'lucide-react';
 import { getApplicableTaxRate, lookupTaxRateByZip, formatTaxRate } from '../../lib/taxCalculations';
-import type { ProposalPrefill } from '../AIAssistant/AIAssistant';
 import { CustomerLocationSelector, type CustomerLocation } from '../Contacts/CustomerLocationSelector';
 
 interface CreateProposalModalProps {
   onClose: () => void;
-  onCreated: (proposalId: string, prefillRooms?: ProposalPrefill['rooms']) => void;
+  onCreated: (proposalId: string) => void;
   contactId?: string;
   leadId?: string;
-  prefill?: ProposalPrefill;
 }
 
 type SearchResult = {
@@ -61,9 +59,9 @@ function readProposalDraft(): ProposalDraft | null {
   }
 }
 
-export default function CreateProposalModal({ onClose, onCreated, contactId, leadId: initialLeadId, prefill }: CreateProposalModalProps) {
+export default function CreateProposalModal({ onClose, onCreated, contactId, leadId: initialLeadId }: CreateProposalModalProps) {
   const { profile } = useAuth();
-  const savedDraft = prefill || contactId || initialLeadId ? null : readProposalDraft();
+  const savedDraft = contactId || initialLeadId ? null : readProposalDraft();
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searchError, setSearchError] = useState('');
   const [selectedResult, setSelectedResult] = useState<SearchResult | null>(savedDraft?.selectedResult || null);
@@ -77,10 +75,10 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
     phone: leadIdentity?.phone,
   }, Boolean(leadIdentity && !leadIdentity.contact_id && !leadIdentity.converted_from_contact_id && !chosenContact), '', true);
   const [selectedLocation, setSelectedLocation] = useState<CustomerLocation | null>(savedDraft?.selectedLocation || null);
-  const [searchQuery, setSearchQuery] = useState(prefill?.contactSearchName || savedDraft?.searchQuery || '');
-  const [title, setTitle] = useState(prefill?.title || savedDraft?.title || '');
-  const [taxEnvironment, setTaxEnvironment] = useState<'residential' | 'commercial'>(prefill?.taxEnvironment || savedDraft?.taxEnvironment || 'residential');
-  const [taxProjectType, setTaxProjectType] = useState<string>(prefill?.taxProjectType || savedDraft?.taxProjectType || 'general_installation_repair');
+  const [searchQuery, setSearchQuery] = useState(savedDraft?.searchQuery || '');
+  const [title, setTitle] = useState(savedDraft?.title || '');
+  const [taxEnvironment, setTaxEnvironment] = useState<'residential' | 'commercial'>(savedDraft?.taxEnvironment || 'residential');
+  const [taxProjectType, setTaxProjectType] = useState<string>(savedDraft?.taxProjectType || 'general_installation_repair');
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const submitting = useRef(false);
@@ -547,7 +545,7 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
       }
 
       notify('Proposal created!', { theme: 'violet', tone: 'success' });
-      onCreated(proposal.id, prefill?.rooms);
+      onCreated(proposal.id);
     } catch (error: any) {
       console.error('Error creating proposal:', error);
       const errorMessage = error?.message || error?.toString() || 'Unknown error';
@@ -585,13 +583,6 @@ export default function CreateProposalModal({ onClose, onCreated, contactId, lea
         </div>
         <div hidden={Boolean(review.selected)}>
         <div className="flex-1 p-3 sm:p-4 space-y-3">
-          {prefill && (
-            <div className="flex items-center gap-2 px-3 py-2 bg-blue-900/40 border border-blue-700/50 rounded-lg">
-              <Sparkles className="w-4 h-4 text-blue-400 flex-shrink-0" />
-              <p className="text-xs text-blue-300">Form pre-filled by AI — review and save when ready</p>
-            </div>
-          )}
-
           <div>
             <label className="block text-xs sm:text-sm font-medium text-gray-300 mb-1.5 sm:mb-2">
               Proposal Title *
