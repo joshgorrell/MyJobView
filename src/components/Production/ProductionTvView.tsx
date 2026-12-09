@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock3, ListTodo, Users, Wrench } from 'lucide-react';
+import { AlertTriangle, Clock3, ListTodo, Users } from 'lucide-react';
 import { TvChannelHeader, tvPanelClass, tvPanelHeaderClass, tvPanelTitleClass } from '../Shared/TvChannelHeader';
 
 export interface WorkOrder {
@@ -8,6 +8,8 @@ export interface WorkOrder {
   status: string;
   assigned_to_name: string | null;
   needs_info: boolean;
+  customer_name?: string | null;
+  job_clock_in?: string | null;
 }
 
 export interface Tech {
@@ -90,7 +92,7 @@ export function ProductionTvView({ data, refreshedAt, failed, realtime = false, 
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  const incompleteYesterday = data?.incompleteYesterday ?? 0;
+
   const stale = !!refreshedAt && now.getTime() - refreshedAt.getTime() > 90000;
 
   return (
@@ -111,18 +113,15 @@ export function ProductionTvView({ data, refreshedAt, failed, realtime = false, 
               <Stat n={data.techs.length} label="TECHS CLOCKED IN" />
               <Stat n={data.currentCount} label="TODAY" />
               <Stat n={data.serviceCount} label="ACTIVE SERVICE REQUESTS" warn={data.service.some(item => Date.now() - new Date(item.created_at).getTime() > 86400000)} />
-              <Stat n={data.punchCount} label="OPEN PUNCH LIST" />
               <div className="ml-auto flex items-baseline gap-2 whitespace-nowrap">
                 <b className="text-sky-400">{formatScheduleWait(data.averageWait)}</b>
                 <span className="text-slate-300">AVG TO SCHEDULE · 30D</span>
               </div>
             </div>
-            <main className="grid min-h-0 flex-1 grid-cols-2 grid-rows-3 gap-[.7vw] p-[.7vw]">
-              <Panel title="Today's Work Orders" count={data.currentCount} icon={<ListTodo />}><WOList items={data.today} total={data.currentCount} /></Panel>
+            <main className="grid min-h-0 flex-1 grid-cols-[3fr_2fr] grid-rows-3 gap-[.7vw] p-[.7vw]">
+              <div className="row-span-3 flex min-h-0 flex-col [&>section]:flex-1"><Panel title="Today's Work Orders" count={data.currentCount} icon={<ListTodo />}><WOList items={data.today} total={data.currentCount} /></Panel></div>
               <Panel title="Service Requests" count={data.serviceCount} icon={<Clock3 />}><ServiceList items={data.service} total={data.serviceCount} /></Panel>
               <Panel title="Techs Clocked In" count={data.techs.length} icon={<Users />}><TechList items={data.techs} /></Panel>
-              <Panel title="Open Punch List" count={data.punchCount} icon={<Wrench />}><QueueList label="Punch item" items={data.punch} total={data.punchCount} warnAfterDays={7} /></Panel>
-              <Panel title="Yesterday's Work Orders" count={data.previousCount} badge={incompleteYesterday ? `${incompleteYesterday} UNFINISHED` : undefined} icon={<CheckCircle2 />}><WOList items={data.yesterday} total={data.previousCount} yesterday /></Panel>
               <Panel title="Test &amp; Tune Drafts" count={data.draftCount ?? '—'} subtitle="NOT SUBMITTED" icon={<AlertTriangle />}>
                 {data.customerDrafts === null ? <Empty text="Test & Tune drafts unavailable" /> : <DraftList items={data.customerDrafts} total={data.draftCount ?? 0} />}
               </Panel>
@@ -138,20 +137,25 @@ function Stat({n,label,warn=false}:{n:number;label:string;warn?:boolean}){return
 function Panel({title,count,subtitle,badge,icon,children}:{title:string;count:number|string;subtitle?:string;badge?:string;icon:React.ReactNode;children:React.ReactNode}){return <section className={tvPanelClass}><div className={tvPanelHeaderClass}><span className="text-sky-400 [&>svg]:h-[1.15vw] [&>svg]:w-[1.15vw]">{icon}</span><h2 className={tvPanelTitleClass}>{title}</h2><span className="rounded bg-slate-800 px-2 py-1 text-[clamp(12px,.65vw,24px)] font-black text-slate-300">{count}</span>{subtitle&&<span className="text-[clamp(10px,.55vw,20px)] font-bold tracking-wider text-slate-400">{subtitle}</span>}{badge&&<span className="ml-auto rounded bg-red-500/15 px-2 py-1 text-[clamp(10px,.6vw,22px)] font-black text-red-400">{badge}</span>}</div><div className="min-h-0 flex-1 overflow-hidden">{children}</div></section>}
 const rowBase = 'grid items-center border-b border-slate-800/70 px-[.8vw] text-[clamp(12px,.98vw,38px)] leading-tight';
 const row = `${rowBase} h-[2.85vh] min-h-[24px]`;
-function WOList({ items, total, yesterday = false }: { items: WorkOrder[]; total: number; yesterday?: boolean }) {
-  if (!items.length) return <Empty text={yesterday ? 'No work orders yesterday' : 'No work orders scheduled today'} />;
+function WOList({ items, total }: { items: WorkOrder[]; total: number }) {
+  const [page, setPage] = useState(0);
+  const pageSize = 15;
+  const pages = Math.max(1, Math.ceil(items.length / pageSize));
+  useEffect(() => { const timer = window.setInterval(() => setPage(p => p + 1), 15000); return () => window.clearInterval(timer); }, []);
+  if (!items.length) return <Empty text="No work orders scheduled today" />;
+  const columns = 'grid-cols-[1.5fr_1fr_1fr_.8fr] gap-2';
   return <div>
-    {items.slice(0, 7).map(order => {
-      const done = isDone(order);
-      const blocked = isBlocked(order);
-      const problem = blocked || (yesterday && !done);
-      return <div key={order.id} className={`${row} grid-cols-[1fr_1.4fr_1.2fr] ${problem ? 'bg-red-500/5' : ''}`}>
-        <b className="truncate font-mono text-sky-300">{order.work_order_number}</b>
-        <span className="truncate text-slate-400">{order.assigned_to_name || 'Unassigned'}</span>
-        <Status status={done ? 'complete' : blocked ? 'blocked' : order.status} problem={problem} />
+    <div className={`${row} ${columns} text-slate-400`}><span>Customer</span><span>Technician</span><span>Status</span><span>Clocked In</span></div>
+    {items.slice((page % pages) * pageSize, (page % pages + 1) * pageSize).map(order => {
+      const done = isDone(order), blocked = isBlocked(order);
+      return <div key={order.id} className={`${row} ${columns}`}>
+        <b className="truncate">{order.customer_name || 'Customer unavailable'}</b>
+        <span className="truncate">{order.assigned_to_name || 'Unassigned'}</span>
+        <Status status={done ? 'complete' : blocked ? 'blocked' : order.job_clock_in ? 'working' : order.status} problem={blocked} />
+        <span className={order.job_clock_in ? 'text-emerald-400' : 'text-slate-400'}>{order.job_clock_in ? clock(order.job_clock_in) : '—'}</span>
       </div>;
     })}
-    {total > 7 && <More n={total - 7} />}
+    {pages > 1 && <div className="px-3 text-slate-400">Page {page % pages + 1} / {pages} · {total} work orders</div>}
   </div>;
 }
 
@@ -213,6 +217,6 @@ function DraftList({ items, total }: { items: Array<QueueItem & { projectNumber:
   </div>;
 }
 
-function Status({status,problem=false}:{status:string;problem?:boolean}){const s=norm(status);const cls=problem?'text-red-400':s==='complete'||s==='completed'?'text-emerald-400':s==='traveling'?'text-sky-400':s==='on_job'||s==='on_site'||s==='in_progress'?'text-emerald-400':s==='available'?'text-amber-300':'text-slate-300';return <span className={`truncate font-black uppercase ${cls}`}>{problem?'⚠ ':''}{s.replace(/_/g,' ')}</span>}
+function Status({status,problem=false}:{status:string;problem?:boolean}){const s=norm(status);const cls=problem?'text-red-400':s==='complete'||s==='completed'?'text-emerald-400':s==='traveling'?'text-sky-400':s==='working'||s==='on_job'||s==='on_site'||s==='in_progress'?'text-emerald-400':s==='available'?'text-amber-300':'text-slate-300';return <span className={`truncate font-black uppercase ${cls}`}>{problem?'⚠ ':''}{s.replace(/_/g,' ')}</span>}
 function More({n}:{n:number}){return <div className="flex h-[2vh] min-h-[20px] items-center justify-end px-[.8vw] text-[clamp(10px,.55vw,20px)] font-bold text-slate-400">+ {n} MORE</div>}
 function Empty({text}:{text:string}){return <div className="flex h-full items-center justify-center text-[clamp(13px,.75vw,28px)] font-semibold text-slate-400">{text}</div>}
