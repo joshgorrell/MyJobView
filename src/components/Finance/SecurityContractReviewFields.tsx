@@ -1,16 +1,16 @@
+import { formatCurrency } from '../../lib/utils';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pencil, X, Save, Plus, Trash2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { SECURITY_INITIAL_TERMS, securityPaymentRequest } from '../../lib/securityOnboarding';
 import SecurityPaymentEnrollment from '../Portal/SecurityPaymentEnrollment';
-import { SignaturePad } from '../Production/SignaturePad';
 
-type Field = { key: string; label: string; value: any; type?: string; options?: { value: string; label: string }[] };
+type Field = { key: string; label: string; value: any; type?: string; signed?: boolean; options?: { value: string; label: string }[] };
 const serviceKinds = ['dial_up','telguard','alarmnet','alarm_com','video_monitoring','access_control'];
 const serviceLabels: Record<string,string> = {dial_up:'Monitoring / Dial-Up',telguard:'Telguard',alarmnet:'Alarmnet',alarm_com:'Alarm.com',video_monitoring:'Video / CCTV',access_control:'Access Control'};
 
-export default function SecurityContractReviewFields({ contract, canEdit, canAdmin = false, onSaved, onEditing }: {
-  contract: any; canEdit: boolean; canAdmin?: boolean; onSaved: () => Promise<void>; onEditing: (editing: boolean) => void;
+export default function SecurityContractReviewFields({ contract, canEdit, onSaved, onEditing }: {
+  contract: any; canEdit: boolean; onSaved: () => Promise<void>; onEditing: (editing: boolean) => void;
 }) {
   const [editing,setEditing] = useState<Field|null>(null);
   const [value,setValue] = useState<any>('');
@@ -18,17 +18,14 @@ export default function SecurityContractReviewFields({ contract, canEdit, canAdm
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [autopayAccepted,setAutopayAccepted] = useState(false);
-  const [newMethodId,setNewMethodId] = useState('');
-  const [services,setServices] = useState<any[]>([]);
   const [taxClasses,setTaxClasses] = useState<any[]>([]);
   const [history,setHistory] = useState<any[]>([]);
   useEffect(() => { void (async () => {
-    const [s,t,h] = await Promise.all([
-      supabase.from('monitoring_services').select('id,name').eq('organization_id',contract.organization_id).eq('is_active',true).order('name'),
+    const [t,h] = await Promise.all([
       supabase.from('tax_classifications').select('id,label').eq('organization_id',contract.organization_id).eq('is_active',true).order('label'),
       canEdit ? supabase.from('security_onboarding_corrections').select('revision,created_at,actor_id,reason,actor:profiles!actor_id(full_name,first_name,last_name)').eq('contract_id',contract.id).order('revision',{ascending:false}) : Promise.resolve({data:[]}),
     ]);
-    setServices(s.data || []);setTaxClasses(t.data || []);setHistory(h.data || []);
+    setTaxClasses(t.data || []);setHistory(h.data || []);
   })(); },[contract.id,contract.organization_id,contract.onboarding_revision,canEdit]);
   const doc=contract.onboarding_agreement_snapshot || {};
   const personal=doc.personalInfo || contract.contact || {};
@@ -59,24 +56,24 @@ export default function SecurityContractReviewFields({ contract, canEdit, canAdm
     ]},
     {name:'Agreement and billing',fields:[
       {key:'contract_number',label:'Contract number',value:contract.contract_number},
-      {key:'monthly_price',label:'Monthly price (including mailing fee)',value:contract.monthly_price,type:'number'},
-      {key:'term_months',label:'Initial term',value:contract.term_months,options:SECURITY_INITIAL_TERMS.map(n=>({value:String(n),label:`${n} months`}))},
-      {key:'renewal_term_months',label:'Renewal term (months)',value:contract.renewal_term_months,type:'number'},
-      {key:'cancellation_notice_days',label:'Cancellation notice (days)',value:contract.cancellation_notice_days,type:'number'},
-      {key:'billingPreference',label:'Billing preference',value:doc.billingPreference || (contract.billing_frequency_override==='yearly'?'annual':'monthly'),options:[{value:'monthly',label:'Monthly'},...(doc.dealer?.annual_billing_enabled ? [{value:'annual',label:'Annual'}] : [])]},
-      {key:'service_ids',label:'Monitoring services',value:(contract.services || []).map((s:any)=>s.service_id),type:'services'},
-      {key:'contract_terms',label:'Agreement terms',value:doc.template?.contract_terms || contract.template?.contract_terms || '',type:'textarea'},
-      {key:'security_billing_mode',label:'Billing method',value:contract.security_billing_mode,type:'billing_mode',options:[{value:'autopay',label:'Required AutoPay'},{value:'mail',label:'Admin-approved mailed invoices (+$7/month)'}]},
+      {key:'monthly_price',signed:true,label:'Monthly price (including mailing fee)',value:contract.monthly_price,type:'number'},
+      {key:'term_months',signed:true,label:'Initial term',value:contract.term_months,options:SECURITY_INITIAL_TERMS.map(n=>({value:String(n),label:`${n} months`}))},
+      {key:'renewal_term_months',signed:true,label:'Renewal term (months)',value:contract.renewal_term_months,type:'number'},
+      {key:'cancellation_notice_days',signed:true,label:'Cancellation notice (days)',value:contract.cancellation_notice_days,type:'number'},
+      {key:'billingPreference',signed:true,label:'Billing preference',value:doc.billingPreference || (contract.billing_frequency_override==='yearly'?'annual':'monthly'),options:[{value:'monthly',label:'Monthly'},...(doc.dealer?.annual_billing_enabled ? [{value:'annual',label:'Annual'}] : [])]},
+      {key:'service_ids',signed:true,label:'Monitoring services',value:(contract.services || []).map((s:any)=>s.service_id),type:'services'},
+      {key:'contract_terms',signed:true,label:'Agreement terms',value:doc.template?.contract_terms || contract.template?.contract_terms || '',type:'textarea'},
+      {key:'security_billing_mode',signed:true,label:'Billing method',value:contract.security_billing_mode,type:'billing_mode',options:[{value:'autopay',label:'Required AutoPay'},{value:'mail',label:'Admin-approved mailed invoices (+$5 per statement)'}]},
       {key:'paymentMethodId',label:'Payment method',value:doc.payment_display || 'No saved payment method',type:'payment'},
-      {key:'customer_signature',label:'Customer signature',value:contract.customer_signature,type:'signature'},
-      {key:'customer_signature_date',label:'Signing date',value:contract.customer_signature_date,type:'datetime-local'},
+      {key:'customer_signature',signed:true,label:'Customer signature',value:contract.customer_signature,type:'signature'},
+      {key:'customer_signature_date',signed:true,label:'Signing date',value:contract.customer_signature_date,type:'datetime-local'},
     ]},
     {name:'Emergency contacts',fields:[{key:'emergencyContacts',label:'Emergency contacts and codewords',value:emergency,type:'contacts'}]},
   ];
   function close() {setEditing(null);setReason('');setError('');setAutopayAccepted(false);onEditing(false);}
   function start(field:Field) {
     setEditing(field);setValue(field.type==='payment' ? contract.security_payment_method_id || '' : field.type==='datetime-local' && field.value ? new Date(new Date(field.value).getTime()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16) : structuredClone(field.value ?? ''));
-    setError('');setReason('');setAutopayAccepted(false);setNewMethodId('');onEditing(true);
+    setError('');setReason('');setAutopayAccepted(false);onEditing(true);
   }
   async function save() {
     if (!editing) return;
@@ -93,10 +90,6 @@ export default function SecurityContractReviewFields({ contract, canEdit, canAdm
         if(!autopayAccepted) throw new Error('Confirm the customer authorized recurring payments with this method.');
         await securityPaymentRequest('verify',contract.id,'',{methodId:value});patch.autopay_accepted=true;
       }
-      if (editing.type==='billing_mode' && value==='autopay' && contract.security_billing_mode==='mail') {
-        if(!newMethodId || !autopayAccepted)throw new Error('Select a payment method and confirm customer AutoPay authorization.');
-        await securityPaymentRequest('verify',contract.id,'',{methodId:newMethodId});patch.paymentMethodId=newMethodId;patch.autopay_accepted=true;
-      }
       const {error:rpcError}=await supabase.rpc('security_correct_onboarding',{p_id:contract.id,p_revision:contract.onboarding_revision || 0,p_patch:patch,p_reason:reason});
       if(rpcError)throw rpcError;
       close();await onSaved();
@@ -109,15 +102,17 @@ export default function SecurityContractReviewFields({ contract, canEdit, canAdm
     if(field.type==='account_services')return field.value.map((s:string)=>serviceLabels[s] || s).join(', ') || 'Not entered';
     if(field.type==='services')return doc.services?.map((s:any)=>s.name).join(', ') || 'Not entered';
     if(field.type==='boolean')return field.value?'Yes':'No';
+    if(field.key==='monthly_price' && field.value != null) return formatCurrency(Number(field.value));
     if(field.options)return field.options.find(o=>o.value===String(field.value))?.label || 'Not entered';
     return field.value || 'Not entered';
   }
   return <section className="bg-white text-gray-900 border rounded-xl p-5 my-6 no-print">
     <h2 className="text-xl font-semibold">Review completed contract</h2>
     <p className="text-sm text-gray-600 mt-2">Fields are locked. Use the edit icon to correct a field before approval and activation. Original submission and correction history are retained.</p>
+    {canEdit && <p className="mt-2 text-sm text-gray-600">Create a new agreement for the customer to sign if the price, services, terms, or billing arrangement changes.</p>}
     {doc.staff_corrected_at && <p className="text-sm text-blue-800 mt-2">Staff corrections saved · revision {contract.onboarding_revision}. Awaiting approval.</p>}
     {groups.map(group=><div key={group.name} className="mt-6"><h3 className="font-semibold border-b pb-2">{group.name}</h3><div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-3">{group.fields.map(field=><div key={field.key} className={['textarea','contacts'].includes(field.type || '')?'md:col-span-2':''}>
-      <div className="flex justify-between gap-2 items-center"><span className="text-sm font-medium text-gray-700">{field.label}</span>{canEdit && (field.type!=='billing_mode' || canAdmin) && <button type="button" aria-label={`Edit ${field.label}`} onClick={()=>start(field)} className="p-2 text-blue-700 rounded hover:bg-blue-50"><Pencil className="w-4 h-4"/></button>}</div>
+      <div className="flex justify-between gap-2 items-center"><span className="text-sm font-medium text-gray-700">{field.label}</span>{canEdit && !field.signed && <button type="button" aria-label={`Edit ${field.label}`} onClick={()=>start(field)} className="p-2 text-blue-700 rounded hover:bg-blue-50"><Pencil className="w-4 h-4"/></button>}</div>
       <div className="p-3 border rounded bg-gray-50 whitespace-pre-wrap break-words max-h-64 overflow-auto">{display(field)}</div>
     </div>)}</div></div>)}
     {history.length>0 && <details className="mt-6"><summary className="cursor-pointer font-medium">Correction history</summary>{history.map(h=><p key={h.revision} className="text-sm mt-2">Revision {h.revision} · {new Date(h.created_at).toLocaleString()} · {h.reason} · Recorded by {h.actor?.full_name || [h.actor?.first_name,h.actor?.last_name].filter(Boolean).join(' ') || 'Authorized staff'}</p>)}</details>}
@@ -125,10 +120,8 @@ export default function SecurityContractReviewFields({ contract, canEdit, canAdm
       <h3 className="text-lg font-semibold mb-4">Edit {editing.label}</h3>
       {editing.type==='contacts' ? <div className="space-y-4">{value.map((c:any,i:number)=><fieldset key={i} className="border rounded p-3 space-y-2"><legend>Emergency contact {i+1}</legend>{(['name','phone','password'] as const).map(k=><label key={k} className="block text-sm">{k==='password'?'Codeword':k==='name'?'Name':'Phone'}<input aria-label={`Contact ${i+1} ${k}`} value={c[k] || ''} onChange={e=>setValue(value.map((v:any,n:number)=>n===i?{...v,[k]:e.target.value}:v))} className="block border rounded p-2 w-full"/></label>)}<label className="flex gap-2"><input type="checkbox" checked={!!c.canAuthorize} onChange={e=>setValue(value.map((v:any,n:number)=>n===i?{...v,canAuthorize:e.target.checked}:v))}/>Can authorize entry</label><button type="button" disabled={value.length<=2} onClick={()=>setValue(value.filter((_:any,n:number)=>n!==i))} className="p-2 text-red-700" aria-label={`Remove contact ${i+1}`}><Trash2 className="w-4 h-4"/></button></fieldset>)}<button type="button" disabled={value.length>=10} onClick={()=>setValue([...value,{name:'',phone:'',password:'',canAuthorize:false}])} className="flex items-center gap-2 border rounded p-2"><Plus className="w-4 h-4"/>Add contact</button></div>
       : editing.type==='payment' ? <><SecurityPaymentEnrollment contractId={contract.id} token="" selectedId={value} onSelect={m=>{setValue(m.id);setAutopayAccepted(false);}}/><label className="flex gap-2 mt-4"><input type="checkbox" checked={autopayAccepted} onChange={e=>setAutopayAccepted(e.target.checked)}/>Customer authorized recurring AutoPay with this method.</label></>
-      : editing.type==='signature' ? <><p className="text-sm mb-3">Ask the customer to sign here. The earlier signature remains in the original submission.</p><SignaturePad onSave={setValue}/></>
-      : ['account_services','services'].includes(editing.type || '') ? <div className="space-y-2">{(editing.type==='services'?services.map(s=>({value:s.id,label:s.name})):serviceKinds.map(s=>({value:s,label:serviceLabels[s]}))).map(o=><label key={o.value} className="flex gap-2"><input type="checkbox" checked={value.includes(o.value)} onChange={e=>setValue(e.target.checked?[...value,o.value]:value.filter((v:string)=>v!==o.value))}/>{o.label}</label>)}</div>
+      : editing.type==='account_services' ? <div className="space-y-2">{serviceKinds.map(s=>({value:s,label:serviceLabels[s]})).map(o=><label key={o.value} className="flex gap-2"><input type="checkbox" checked={value.includes(o.value)} onChange={e=>setValue(e.target.checked?[...value,o.value]:value.filter((v:string)=>v!==o.value))}/>{o.label}</label>)}</div>
       : editing.type==='boolean' ? <label className="flex gap-2"><input type="checkbox" checked={!!value} onChange={e=>setValue(e.target.checked)}/>{editing.label}</label>
-      : editing.type==='billing_mode' ? <><select aria-label={editing.label} value={value} onChange={e=>setValue(e.target.value)} className="border rounded p-3 w-full">{editing.options?.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>{value==='autopay' && contract.security_billing_mode==='mail' && <div className="mt-4"><SecurityPaymentEnrollment contractId={contract.id} token="" selectedId={newMethodId} onSelect={m=>{setNewMethodId(m.id);setAutopayAccepted(false);}}/><label className="flex gap-2 mt-4"><input type="checkbox" checked={autopayAccepted} onChange={e=>setAutopayAccepted(e.target.checked)}/>Customer authorized recurring AutoPay with this method.</label></div>}<p className="text-sm mt-3">The $7 monthly mailing fee is added or removed when this change is saved.</p></>
       : editing.options ? <select aria-label={editing.label} value={value} onChange={e=>setValue(e.target.value)} className="border rounded p-3 w-full"><option value="">Select…</option>{editing.options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>
       : editing.type==='textarea' ? <textarea aria-label={editing.label} value={value} onChange={e=>setValue(e.target.value)} rows={10} className="border rounded p-3 w-full"/>
       : <input aria-label={editing.label} type={editing.type || 'text'} value={value} onChange={e=>setValue(e.target.value)} step={editing.type==='number'?'any':undefined} className="border rounded p-3 w-full"/>}
