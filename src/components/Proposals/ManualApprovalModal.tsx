@@ -543,7 +543,7 @@ export function ManualApprovalModal({
           </div>
 
           <p className="rounded-xl border border-gray-700 bg-gray-800/60 px-4 py-3 text-sm text-gray-300">
-            Approve to create the sales order. To bill the customer, go to Billing and choose Create Invoice.
+            Approve to create the sales order. On the sales order, open Billing and choose Create Invoice.
           </p>
         </div>
 
