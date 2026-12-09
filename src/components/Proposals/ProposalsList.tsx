@@ -1810,9 +1810,9 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
       {showManualApprovalModal && selectedProposal && (
         <ManualApprovalModal
           proposalId={selectedProposal.id}
+          expectedStatus={selectedProposal.status}
           proposalNumber={selectedProposal.proposal_number}
           contactEmail={selectedProposal.contacts?.email || ''}
-          depositAmount={selectedProposal.deposit_amount_due || 0}
           onClose={() => {
             setShowManualApprovalModal(false);
             setSelectedProposal(null);
