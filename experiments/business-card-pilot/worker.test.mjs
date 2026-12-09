@@ -51,7 +51,9 @@ test('public routes render initial metadata and recheck availability for assets'
   const share = await (await get('/share')).text();
   assert(share.includes('aria-label="Text My Card"'));
   assert(!html.includes('id="send-card"'));
-  assert(share.includes('Add to Contacts'));
+  assert(html.includes('Add to Contacts'));
+  assert(!share.includes('Add to Contacts'));
+  assert(!share.includes('Other ways to save'));
   assert(!share.includes('Share image and link'));
   assert(share.includes('Contact links'));
   assert(share.includes(`rel="canonical" href="${origin}/"`));

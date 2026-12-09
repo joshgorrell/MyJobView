@@ -120,12 +120,12 @@ ${isSharePage ? `<div id="share-tools" data-message="${escape(message)}">
 <output aria-live="polite"></output>
 <textarea hidden readonly aria-label="Prepared message"></textarea>
 </div><script type="module" src="/share.js"></script>` : ''}
-<a class="primary" href="/contact.vcf">Add to Contacts</a>
+${isSharePage ? '' : `<a class="primary" href="/contact.vcf">Add to Contacts</a>
 <details><summary>Other ways to save</summary>
 <a href="/contact.vcf?download=1" download="business-card.vcf">Download contact file</a>
 <button id="share-contact" hidden>Share contact file</button>
 <output id="contact-status" aria-live="polite"></output>
-</details><script type="module" src="/contact.js"></script>
+</details><script type="module" src="/contact.js"></script>`}
 <nav aria-label="Contact links">${actions}</nav>
 ${card.bio ? `<p>${escape(card.bio)}</p>` : ''}${offices}</section>
 </main></body></html>`;
