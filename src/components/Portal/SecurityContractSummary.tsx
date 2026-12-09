@@ -8,7 +8,7 @@ export function SecurityContractSummary({ summary, status }: { summary: Summary;
       {[
         ['Monthly amount', `${formatCurrency(Number(summary.monthly_price))} before applicable tax`],
         ['Amount due', summary.amount_due === null ? 'Contact your provider for the current balance' : formatCurrency(Number(summary.amount_due))],
-        ['Months left in initial term', summary.months_remaining === null ? 'Awaiting activation date' : String(summary.months_remaining)],
+        ['Months left in initial term', summary.months_remaining === null ? 'Awaiting service start date' : String(summary.months_remaining)],
       ].map(([label,value]) => <div key={label} className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-gray-600">{label}</p><p className="font-semibold text-gray-900 mt-1">{value}</p></div>)}
     </div>
     <p className="text-sm text-gray-600">Months remaining are rounded up. Initial term: {summary.term_months} months. Monitoring starts: {date(summary.start_date)}. Initial term ends: {date(summary.initial_term_end)}.</p>

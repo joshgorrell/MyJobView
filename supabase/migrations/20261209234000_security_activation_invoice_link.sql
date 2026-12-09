@@ -20,6 +20,9 @@ BEGIN
      OR NOT private.security_staff_access(OLD.organization_id,true) THEN
     RAISE EXCEPTION 'Link the issued monitoring invoice during authorized account activation';
   END IF;
+  IF NEW.monitoring_start_date > (now() AT TIME ZONE 'America/Chicago')::date THEN
+    RAISE EXCEPTION 'Enter the date monitoring went live at the monitoring station';
+  END IF;
   SELECT * INTO issued_invoice FROM public.invoices
   WHERE id=NEW.activation_invoice_id AND organization_id=OLD.organization_id AND contact_id=OLD.contact_id
   FOR UPDATE;
