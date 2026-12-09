@@ -1,3 +1,4 @@
+import { isProposalExpired, proposalValidityDate } from '../_shared/proposalValidity.ts';
 import { sendSystemEmail } from '../_shared/system-email.ts';
 import { wrapInEmailLayout } from '../_shared/emailTemplates.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
@@ -49,6 +50,7 @@ Deno.serve(async (req: Request) => {
       // When true, skip sending the email notification (rep is with the customer)
       skipNotification = false,
       previewOnly = false,
+      reactivatedAt,
     } = body;
 
     if (!proposalId) {
@@ -79,16 +81,33 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { data: settings } = await supabaseClient
-      .from('company_settings')
-      .select('company_name, company_email, company_phone, company_logo_url, from_email, from_name, reply_to_email, portal_url')
-      .maybeSingle();
+    const reactivationNotice = reactivatedAt !== undefined;
+    if (reactivationNotice) {
+      const { data: { user } } = await supabaseClient.auth.getUser();
+      const { data: staff } = user ? await supabaseClient.from('profiles')
+        .select('role,organization_id,is_active').eq('id', user.id).maybeSingle() : { data: null };
+      if (!staff?.is_active || staff.organization_id !== proposal.organization_id || ['portal_user', 'customer'].includes(staff.role)) {
+        return new Response(JSON.stringify({ error: 'Staff authorization required' }), {
+          status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      if (reactivatedAt !== proposal.sent_at || !proposal.sent_at ||
+          !['sent', 'viewed', 'portal'].includes(proposal.status) || isProposalExpired(proposal)) {
+        return new Response(JSON.stringify({ error: 'The proposal submission has changed' }), {
+          status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+    }
 
-    const { data: orgData } = await supabaseClient
-      .from('organizations')
-      .select('subdomain')
-      .limit(1)
-      .maybeSingle();
+    const settingsQuery = supabaseClient
+      .from('company_settings')
+      .select('company_name, company_email, company_phone, company_logo_url, from_email, from_name, reply_to_email, portal_url');
+    if (reactivationNotice) settingsQuery.eq('organization_id', proposal.organization_id);
+    const { data: settings } = await settingsQuery.maybeSingle();
+
+    const orgQuery = supabaseClient.from('organizations').select('subdomain').limit(1);
+    if (reactivationNotice) orgQuery.eq('id', proposal.organization_id);
+    const { data: orgData } = await orgQuery.maybeSingle();
 
     // Use override email if provided, otherwise fall back to contact email
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -97,9 +116,9 @@ Deno.serve(async (req: Request) => {
       if (typeof value !== 'string') return [];
       return value.split(/[;,\n]+/).map(email => email.trim()).filter(Boolean);
     };
-    const recipientEmails = normalizeRecipients(toEmail || proposal.contacts?.email);
-    const ccRecipients = normalizeRecipients(ccEmails);
-    const bccRecipients = normalizeRecipients(bccEmails);
+    const recipientEmails = normalizeRecipients(reactivationNotice ? proposal.contacts?.email : toEmail || proposal.contacts?.email);
+    const ccRecipients = reactivationNotice ? [] : normalizeRecipients(ccEmails);
+    const bccRecipients = reactivationNotice ? [] : normalizeRecipients(bccEmails);
     if ([...recipientEmails, ...ccRecipients, ...bccRecipients].some(email => !emailPattern.test(email)) ||
         recipientEmails.length + ccRecipients.length + bccRecipients.length > 30) {
       return new Response(JSON.stringify({ error: 'Invalid email recipient list' }), {
@@ -107,7 +126,7 @@ Deno.serve(async (req: Request) => {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
-    if (!recipientEmails.length && !skipNotification) {
+    if (!recipientEmails.length && (reactivationNotice || !skipNotification)) {
       return new Response(JSON.stringify({ error: 'Customer email not found' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -163,6 +182,13 @@ Deno.serve(async (req: Request) => {
       emailBody = emailBody.split(placeholder).join(value);
     }
 
+    if (reactivationNotice) {
+      subject = `Proposal ${proposal.proposal_number} reactivated`;
+      emailBody = `Hi ${customerName},\n\nProposal ${proposal.proposal_number} from ${companyName} has been reactivated and is valid through ${proposalValidityDate(proposal)}. Please contact us with any questions.`;
+    }
+
+    const includePortalLink = !reactivationNotice || (proposal.is_portal_visible && proposal.is_active_revision);
+    const textBody = includePortalLink ? `${emailBody}\n\nView proposal: ${proposalUrl}` : emailBody;
     // Escape employee-entered plain text before adding it to the branded HTML shell.
     // The proposal action URL is generated server-side and is not editable by the sender.
     const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -171,7 +197,7 @@ Deno.serve(async (req: Request) => {
     const safeProposalUrl = escapeHtml(proposalUrl);
     const htmlBody = wrapInEmailLayout(
       `<div style="white-space:normal">${messageHtml}</div>
-       <p style="text-align:center;margin:28px 0"><a href="${safeProposalUrl}" style="background:#0e7490;color:#fff;text-decoration:none;padding:14px 24px;border-radius:8px;font-weight:600;display:inline-block">View Proposal</a></p>`,
+       ${includePortalLink ? `<p style="text-align:center;margin:28px 0"><a href="${safeProposalUrl}" style="background:#0e7490;color:#fff;text-decoration:none;padding:14px 24px;border-radius:8px;font-weight:600;display:inline-block">View Proposal</a></p>` : ''}`,
       companyName,
       settings?.company_email || settings?.from_email || '',
       '#0e7490',
@@ -179,7 +205,7 @@ Deno.serve(async (req: Request) => {
     );
 
     if (previewOnly) {
-      return new Response(JSON.stringify({ subject, html: htmlBody, text: `${emailBody}\n\nView proposal: ${proposalUrl}` }), {
+      return new Response(JSON.stringify({ subject, html: htmlBody, text: textBody }), {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -219,7 +245,7 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    if (skipNotification) {
+    if (skipNotification && !reactivationNotice) {
       await updateProposalStatus(false);
       return new Response(
         JSON.stringify({ success: true, message: 'Proposal published to portal (notification skipped)' }),
@@ -259,7 +285,7 @@ Deno.serve(async (req: Request) => {
       to: recipientEmails,
       reply_to: replyTo,
       subject,
-      text: `${emailBody}\n\nView proposal: ${proposalUrl}`,
+      text: textBody,
       html: htmlBody,
     };
 
@@ -274,7 +300,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // Add attachments if any (Resend accepts { filename, content } where content is base64)
-    if (attachments.length > 0) {
+    if (!reactivationNotice && attachments.length > 0) {
       resendPayload.attachments = attachments.map((a: AttachmentInput) => ({
         filename: a.filename,
         content: a.content,
@@ -284,6 +310,7 @@ Deno.serve(async (req: Request) => {
     const emailResponse = await sendSystemEmail({
       method: 'POST',
       headers: {
+        ...(reactivationNotice ? { 'Idempotency-Key': `proposal-reactivated/${proposal.id}/${Date.parse(proposal.sent_at)}` } : {}),
         'Authorization': `Bearer ${resendApiKey}`,
         'Content-Type': 'application/json',
       },
@@ -311,6 +338,16 @@ Deno.serve(async (req: Request) => {
         JSON.stringify({ error: errorMessage, details: errorDetails, status: emailResponse.status }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    if (reactivationNotice) {
+      const { error: trackingError } = await supabaseAdmin.from('proposals')
+        .update({ last_emailed_at: now.toISOString() })
+        .eq('id', proposalId).eq('sent_at', proposal.sent_at);
+      if (trackingError) console.error('Unable to record proposal reactivation email', trackingError);
+      return new Response(JSON.stringify({ success: true, message: 'Customer notified' }), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     await updateProposalStatus(true);
