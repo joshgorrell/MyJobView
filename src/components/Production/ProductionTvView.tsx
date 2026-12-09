@@ -118,10 +118,10 @@ export function ProductionTvView({ data, refreshedAt, failed, realtime = false, 
                 <span className="text-slate-300">AVG TO SCHEDULE · 30D</span>
               </div>
             </div>
-            <main className="grid min-h-0 flex-1 grid-cols-[3fr_2fr] grid-rows-3 gap-[.7vw] p-[.7vw]">
-              <div className="row-span-3 flex min-h-0 flex-col [&>section]:flex-1"><Panel title="Today's Work Orders" count={data.currentCount} icon={<ListTodo />}><WOList items={data.today} total={data.currentCount} /></Panel></div>
-              <Panel title="Service Requests" count={data.serviceCount} icon={<Clock3 />}><ServiceList items={data.service} total={data.serviceCount} /></Panel>
+            <main className="grid min-h-0 flex-1 grid-cols-[3fr_2fr] grid-rows-[minmax(0,1fr)_minmax(0,2fr)] gap-[.7vw] p-[.7vw]">
               <Panel title="Techs Clocked In" count={data.techs.length} icon={<Users />}><TechList items={data.techs} /></Panel>
+              <Panel title="Service Requests" count={data.serviceCount} icon={<Clock3 />}><ServiceList items={data.service} total={data.serviceCount} /></Panel>
+              <Panel title="Today's Work Orders" count={data.currentCount} icon={<ListTodo />}><WOList items={data.today} total={data.currentCount} /></Panel>
               <Panel title="Test &amp; Tune Drafts" count={data.draftCount ?? '—'} subtitle="NOT SUBMITTED" icon={<AlertTriangle />}>
                 {data.customerDrafts === null ? <Empty text="Test & Tune drafts unavailable" /> : <DraftList items={data.customerDrafts} total={data.draftCount ?? 0} />}
               </Panel>
