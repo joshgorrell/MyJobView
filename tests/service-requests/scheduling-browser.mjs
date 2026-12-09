@@ -137,6 +137,17 @@ try {
     await slot('Justin Wright', '11:00 AM').click();
     assert.equal(await dialog.getByLabel('Assigned technician').inputValue(), 'a');
     assert.equal(await dialog.getByLabel('Work order end time').inputValue(), '13:00');
+    if (viewport.width === 1366) {
+      const from = await slot('Logan Smith', '11:00 AM').boundingBox();
+      const to = await slot('Logan Smith', '12:00 PM').boundingBox();
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 });
+      await page.mouse.up();
+      assert.equal(await dialog.getByLabel('Assigned technician').inputValue(), 'b');
+      assert.equal(await dialog.getByLabel('Work order end time').inputValue(), '12:30');
+      await slot('Justin Wright', '11:00 AM').click();
+    }
     await dialog.getByLabel('Work order end time').fill('12:30');
     await page.waitForFunction(() => document.querySelector('.calendar-draft')?.title.includes('12:30 PM'));
     await page.evaluate(() => { Element.prototype.requestFullscreen = async () => { throw Error('Unavailable'); }; });
