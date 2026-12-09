@@ -19,13 +19,15 @@ export function DailyLaunchpad({ onClose, onNavigate }: {
   return (
     <QuickActionModal
       title="Time Clock"
-      subtitle="Daily Clock, Job Clock & My Time"
+      stableHeight
+      responsiveQuickAction
+      scrollBody={false}
       icon={<Timer className="h-5 w-5" />}
       accentColor="from-cyan-700 to-blue-800"
       onClose={onClose}
     >
-      <div className="max-h-[calc(90svh-7rem)] overflow-y-auto overscroll-contain p-3 sm:p-4">
-        <EmployeeTimeClock
+      <div className="flex flex-1 min-h-0 flex-col p-3 sm:p-4">
+        <EmployeeTimeClock compact
           onNavigate={page => navigate(page)}
           onOpenWorkOrder={workOrderId => navigate('work_orders', { workOrderId })}
         />

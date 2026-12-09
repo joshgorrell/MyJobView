@@ -13,10 +13,27 @@ import { formatDateInTimezone, getOrganizationTimezone } from '../../lib/timezon
 type TimeSection = 'daily' | 'job' | 'mine';
 type PersonalEntry = { id: string; entry_date: string; clock_in: string; clock_out: string | null; total_hours: number | null; kind: 'Daily' | 'Job' | 'Shop' | 'Training'; break_minutes?: number | null };
 
-export function EmployeeTimeClock({ onOpenWorkOrder }: { onNavigate: (page: string) => void; onOpenWorkOrder: (workOrderId: string) => void }) {
+export function EmployeeTimeClock({ onOpenWorkOrder, compact = false }: { compact?: boolean; onNavigate: (page: string) => void; onOpenWorkOrder: (workOrderId: string) => void }) {
   const policy = useEmployeeTimePolicy();
   const { profile } = useAuth();
-  const [section, setSection] = useState<TimeSection>('job');
+  const [section, setSection] = useState<TimeSection | null>(null);
+  const [preferredSection, setPreferredSection] = useState<TimeSection | null>(null);
+  useEffect(() => {
+    if (!compact || !policy.ready || !profile?.id) return;
+    let cancelled = false;
+    Promise.all([
+      supabase.from('time_entries').select('id, entry_type').eq('technician_id', profile.id).is('clock_out', null).in('status', ['draft', 'submitted']).limit(1).maybeSingle(),
+      supabase.from('customer_time_sessions').select('id').eq('technician_id', profile.id).is('clock_out', null).limit(1).maybeSingle(),
+    ]).then(([job, customer]) => {
+      if (cancelled || job.error || customer.error) return;
+      if (job.data || customer.data) {
+        setPreferredSection('job');
+        if (job.data?.entry_type === 'shop_time' || job.data?.entry_type === 'training') setTimeType(job.data.entry_type);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [compact, policy.ready, profile?.id]);
+  const current: TimeSection = section ?? preferredSection ?? (compact && policy.dailyClock ? 'daily' : 'job');
   const [correctionEntry, setCorrectionEntry] = useState<PersonalEntry | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [timeType, setTimeType] = useState<'work_order' | 'shop_time' | 'training'>('work_order');
@@ -26,7 +43,7 @@ export function EmployeeTimeClock({ onOpenWorkOrder }: { onNavigate: (page: stri
   const [jobsLoading, setJobsLoading] = useState(false);
   const [jobsError, setJobsError] = useState(false);
   useEffect(() => {
-    if (section !== 'job' || !profile?.id) return;
+    if (current !== 'job' || !profile?.id) return;
     let cancelled = false;
     setJobsLoading(true); setJobsError(false);
     const localDatePromise = getOrganizationTimezone().then(zone => formatDateInTimezone(new Date().toISOString(), zone));
@@ -61,12 +78,12 @@ export function EmployeeTimeClock({ onOpenWorkOrder }: { onNavigate: (page: stri
     }).catch(() => { if (!cancelled) setJobsError(true); })
       .finally(() => { if (!cancelled) setJobsLoading(false); });
     return () => { cancelled = true; };
-  }, [section, profile?.id, historyRevision]);
+  }, [current, profile?.id, historyRevision]);
   const [entries, setEntries] = useState<PersonalEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   useEffect(() => {
-    if (section !== 'mine' || !profile?.id) return;
+    if (current !== 'mine' || !profile?.id) return;
     let cancelled = false;
     setHistoryLoading(true);
     setHistoryError(false);
@@ -83,41 +100,38 @@ export function EmployeeTimeClock({ onOpenWorkOrder }: { onNavigate: (page: stri
       setEntries(combined.sort((a, b) => b.clock_in.localeCompare(a.clock_in)).slice(0, 30));
     }).catch(() => { if (!cancelled) setHistoryError(true); }).finally(() => { if (!cancelled) setHistoryLoading(false); });
     return () => { cancelled = true; };
-  }, [section, profile?.id, historyRevision]);
+  }, [current, profile?.id, historyRevision]);
   const sections: { id: TimeSection; label: string; icon: typeof Clock }[] = [
     { id: 'daily', label: 'Daily Clock', icon: Clock },
     { id: 'job', label: 'Job Clock', icon: Briefcase },
     { id: 'mine', label: 'My Time', icon: History },
   ];
-  const current = sections.some(item => item.id === section) ? section : sections[0].id;
+
 
   if (!policy.ready) return <div className="p-4 text-gray-500">Loading time configuration…</div>;
 
   return (
-    <div className="min-w-0 space-y-3">
-      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-gray-900">
-        <div role="tablist" aria-label="Time Clock" className="flex min-w-0 gap-1 overflow-x-auto p-1">
+    <div className={compact ? "flex flex-1 min-h-0 min-w-0 flex-col gap-2" : "min-w-0 space-y-3"}>
+      <div className="shrink-0 rounded-xl bg-gray-900">
+        <div role="tablist" aria-label="Time Clock" className="grid grid-cols-3 gap-1 p-1">
           {sections.map(({ id, label, icon: Icon }) => (
             <button key={id} type="button" role="tab" aria-selected={current === id}
               onClick={() => setSection(id)}
-              className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${current === id ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-gray-700'}`}>
-              <Icon className="h-4 w-4" />{label}
+              className={`flex min-w-0 justify-center items-center gap-1 rounded-lg px-1 py-2 text-xs sm:text-sm font-medium ${current === id ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-gray-700'}`}>
+              <Icon className="hidden sm:block h-4 w-4 shrink-0" />{label}
             </button>
           ))}
         </div>
       </div>
+      <div className={compact ? "min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-2" : "space-y-3"}>
       {current === 'daily' && (policy.dailyClock ? <DailyClock /> : (
         <div className="rounded-xl border border-gray-200 bg-gray-50 p-5" role="status">
           <h2 className="font-semibold text-gray-700">Daily Clock not required</h2>
-          <p className="mt-2 text-sm text-gray-600">Your employee time settings do not require you to clock in and out for the day. Daily clocking is disabled for your account. You can still use Job Clock for assigned work and My Time to review your entries.</p>
+          <p className="mt-2 text-sm text-gray-600">Disabled for your account.</p>
         </div>
       ))}
       {current === 'job' && (
         <div className="space-y-3">
-          <div className="rounded-xl border border-gray-200 bg-white p-4">
-            <h2 className="font-semibold text-gray-900">Job Clock</h2>
-            <p className="text-sm text-gray-600">Clock directly against an assigned work order using the existing start/stop workflow. Job time is separate from your daily payroll clock.</p>
-          </div>
           <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
             <label className="block text-sm font-medium text-gray-700">Time Type
               <select value={timeType} onChange={event => setTimeType(event.target.value as typeof timeType)} className="mt-1 w-full rounded-lg border border-gray-300 p-2">
@@ -127,27 +141,25 @@ export function EmployeeTimeClock({ onOpenWorkOrder }: { onNavigate: (page: stri
               </select>
             </label>
             {timeType === 'work_order' ? <>
-              <h3 className="font-semibold text-gray-900">Today's Scheduled Work Orders</h3>
+              <h3 className="font-semibold text-gray-900">Today's Work Orders</h3>
               {jobsLoading && <p className="text-sm text-gray-500">Loading work orders…</p>}
               {jobsError && <p role="alert" className="text-sm text-red-700">Unable to load work orders.</p>}
               {(() => {
                 const todayJobs = assignedJobs.filter(job => (job.scheduled_date === today || job.id === activeWorkOrderId) && job.status !== 'completed');
                 const completedToday = assignedJobs.filter(job => job.scheduled_date === today && job.status === 'completed');
                 return <>
-                  {!jobsLoading && !jobsError && todayJobs.length === 0 && <p className="text-sm text-gray-600">No assigned work orders scheduled for today. Open Production to view team assignments.</p>}
+                  {!jobsLoading && !jobsError && todayJobs.length === 0 && <p className="text-sm text-gray-600">No assigned work orders today.</p>}
                   {todayJobs.sort((a,b) => Number(b.id === activeWorkOrderId) - Number(a.id === activeWorkOrderId) || (a.scheduled_start_time || '').localeCompare(b.scheduled_start_time || '')).map(job => <button type="button" key={job.id} onClick={() => onOpenWorkOrder(job.id)} className={`w-full rounded-lg border p-3 text-left hover:border-blue-400 hover:bg-blue-50 ${job.id === activeWorkOrderId ? "border-green-500 bg-green-50" : "border-gray-200"}`}><span className="block font-semibold text-gray-900">{job.id === activeWorkOrderId ? "● Clocked in · " : ""}{job.work_order_number} · {job.title}</span><span className="text-sm text-gray-600">{job.scheduled_start_time?.slice(0,5) || 'Time not specified'} · Open Work Order</span></button>)}
                   {completedToday.length > 0 && <details className="text-sm"><summary className="cursor-pointer font-medium text-gray-700">Completed today ({completedToday.length})</summary><div className="mt-2 space-y-2">{completedToday.map(job => <button type="button" key={job.id} onClick={() => onOpenWorkOrder(job.id)} className="block w-full rounded-lg border p-2 text-left hover:bg-gray-50">{job.work_order_number} · {job.title}</button>)}</div></details>}
                   {assignedJobs.filter(job => job.scheduled_date !== today && job.id !== activeWorkOrderId).length > 0 && <details className="text-sm"><summary className="cursor-pointer font-medium text-gray-700">Other assigned work orders</summary><div className="mt-2 space-y-2">{assignedJobs.filter(job => job.scheduled_date !== today && job.id !== activeWorkOrderId).map(job => <button type="button" key={job.id} onClick={() => onOpenWorkOrder(job.id)} className="block w-full rounded-lg border p-2 text-left hover:bg-gray-50">{job.work_order_number} · {job.title}</button>)}</div></details>}
                 </>;
               })()}
-            </> : <div className="space-y-2"><p className="text-sm text-gray-600">Use your existing assigned internal sessions to clock in and out. Shop and training sessions follow company approval settings.</p><AssignedSessionsWidget key={timeType} sessionType={timeType === 'shop_time' ? 'shop_time' : 'training'} onRefreshParent={() => setHistoryRevision(value => value + 1)} /></div>}
+            </> : <div className="space-y-2"><AssignedSessionsWidget key={timeType} sessionType={timeType === 'shop_time' ? 'shop_time' : 'training'} onRefreshParent={() => setHistoryRevision(value => value + 1)} /></div>}
           </div>
 </div>
       )}
       {current === 'mine' && (
         <div className="min-w-0 rounded-xl border border-gray-200 bg-white p-3 space-y-3">
-          <h2 className="font-semibold text-gray-900">My Time</h2>
-          <p className="text-sm text-gray-600">View your PTO balances and requests below. Expand Recent Time Entries to review hours and request corrections.</p>
           <MyTimeOff compact />
           <details className="rounded-xl border border-gray-200 p-3">
             <summary className="cursor-pointer text-sm font-semibold text-gray-900">Recent Time Entries & Corrections</summary>
@@ -168,6 +180,7 @@ export function EmployeeTimeClock({ onOpenWorkOrder }: { onNavigate: (page: stri
           </details>
         </div>
       )}
+      </div>
       {correctionEntry && <TimeAdjustmentRequestModal entry={{ id: correctionEntry.id, entry_date: correctionEntry.entry_date, clock_in: correctionEntry.clock_in, clock_out: correctionEntry.clock_out, total_hours: correctionEntry.total_hours ?? 0, break_minutes: correctionEntry.break_minutes ?? 0 }} onClose={() => setCorrectionEntry(null)} onSubmit={() => { setCorrectionEntry(null); setHistoryRevision(v => v + 1); }} />}
     </div>
   );
