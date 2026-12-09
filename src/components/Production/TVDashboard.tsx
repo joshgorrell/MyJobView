@@ -30,7 +30,7 @@ async function loadProductionSnapshot(orgId: string) {
   const workOrders = (date: Date) => {
     const day = dateKey(date);
     return readProductionRows(supabase.from('work_orders')
-      .select('id, work_order_number, status, assigned_to_name, assigned_to, needs_info, project:projects!work_orders_project_id_fkey(contact:contacts!projects_contact_id_fkey(first_name,last_name))', { count: 'exact' })
+      .select('id, work_order_number, status, assigned_to_name, assigned_to, needs_info, contact:contacts(company_name,full_name)', { count: 'exact' })
       .eq('organization_id', orgId)
       .or(`scheduled_date.eq.${day},and(scheduled_date.is.null,start_date.eq.${day})`)
       .not('status', 'in', CLOSED_WO)
@@ -46,7 +46,7 @@ async function loadProductionSnapshot(orgId: string) {
       .eq('organization_id', orgId).in('status', ['in_progress', 'traveling', 'on_site'])
       .order('updated_at', { ascending: false })),
     workOrders(today),
-    readProductionRows(supabase.from('time_entries').select('work_order_id, technician_id, clock_in').eq('organization_id', orgId).is('clock_out', null).neq('status', 'rejected')),
+    readProductionRows(supabase.from('time_entries').select('id, work_order_id, technician_id, clock_in').eq('organization_id', orgId).is('clock_out', null).neq('status', 'rejected')),
     supabase.from('service_requests').select('id, created_at, status, work_order_id, customer_name, job_description', { count: 'exact' })
       .eq('organization_id', orgId).in('status', Object.keys(SERVICE_STAGES))
       .order('updated_at', { ascending: false }).order('id').limit(7),
@@ -74,7 +74,7 @@ async function loadProductionSnapshot(orgId: string) {
     });
   }
 
-  const orderedToday: WorkOrder[] = (current.data || []).map(order => ({ ...order, customer_name: [order.project?.contact?.first_name, order.project?.contact?.last_name].filter(Boolean).join(' '), job_clock_in: (jobs.data || []).filter(j => j.work_order_id === order.id && j.technician_id === order.assigned_to).sort((a,b) => b.clock_in.localeCompare(a.clock_in))[0]?.clock_in ?? null }));
+  const orderedToday: WorkOrder[] = (current.data || []).map(order => ({ ...order, customer_name: order.contact?.company_name || order.contact?.full_name || null, job_clock_in: (jobs.data || []).filter(j => j.work_order_id === order.id && j.technician_id === order.assigned_to).sort((a,b) => b.clock_in.localeCompare(a.clock_in))[0]?.clock_in ?? null }));
   orderedToday.sort((a, b) => Number(isBlocked(b)) - Number(isBlocked(a)) || Number(isDone(a)) - Number(isDone(b)));
 
   if (drafts.error) console.warn('Production TV Test & Tune drafts unavailable:', drafts.error.message);
