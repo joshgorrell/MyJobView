@@ -1,7 +1,7 @@
 import { TaxExemptionCertificateRequest } from '../Shared/TaxExemptionCertificateRequest';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
-import { X, CheckCircle, Percent, ArrowRight, ClipboardCheck, Mail, CreditCard as Edit2, AlertCircle } from 'lucide-react';
+import { X, CheckCircle, Percent, ArrowRight, Mail, CreditCard as Edit2, AlertCircle } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 
