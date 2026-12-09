@@ -108,6 +108,7 @@ function effectiveCost(item: GridLineItem): number | null {
 }
 
 interface LineItemGridProps {
+  renderProgress?: (item: GridLineItem) => React.ReactNode;
   sections: GridSection[];
   visibleColumns: Set<GridColumnKey>;
   roomOrGroupLabel?: string;
@@ -124,6 +125,7 @@ interface LineItemGridProps {
 export function LineItemGrid({
   sections,
   visibleColumns,
+  renderProgress,
   roomOrGroupLabel = 'Room / Area',
   onRowClick,
   onSkuClick,
@@ -162,7 +164,7 @@ export function LineItemGrid({
     }
   }
 
-  const colCount = visibleColumns.size + 1;
+  const colCount = visibleColumns.size + 1 + (renderProgress ? 1 : 0);
 
   return (
     <div className="rounded-lg border border-gray-700 overflow-hidden">
@@ -219,6 +221,7 @@ export function LineItemGrid({
               {visibleColumns.has('lineTotal') && (
                 <th className="text-right py-2 px-3 whitespace-nowrap text-xs">{COLUMN_LABELS.lineTotal}</th>
               )}
+              {renderProgress && <th className="text-left py-2 px-3 text-xs">Fulfillment</th>}
             </tr>
           </thead>
           <tbody>
@@ -276,6 +279,7 @@ export function LineItemGrid({
                     <GridRow
                       key={item.id}
                       item={item}
+                      progress={renderProgress?.(item)}
                       visibleColumns={visibleColumns}
                       onRowClick={onRowClick}
                       onSkuClick={onSkuClick}
@@ -336,6 +340,7 @@ export function LineItemGrid({
                     <MobileGridCard
                       key={item.id}
                       item={item}
+                      progress={renderProgress?.(item)}
                       visibleColumns={visibleColumns}
                       onRowClick={onRowClick}
                       onSkuClick={onSkuClick}
@@ -357,6 +362,7 @@ export function LineItemGrid({
 
 function GridRow({
   item,
+  progress,
   visibleColumns,
   onRowClick,
   onSkuClick,
@@ -364,6 +370,7 @@ function GridRow({
   onToggleSelect,
 }: {
   item: GridLineItem;
+  progress?: React.ReactNode;
   visibleColumns: Set<GridColumnKey>;
   onRowClick?: (item: GridLineItem) => void;
   onSkuClick?: (item: GridLineItem) => void;
@@ -513,17 +520,20 @@ function GridRow({
           ${fmt(item.line_total)}
         </td>
       )}
+      {progress !== undefined && <td className="py-2 px-3">{progress}</td>}
     </tr>
   );
 }
 
 function MobileGridCard({
   item,
+  progress,
   visibleColumns,
   onRowClick,
   onSkuClick,
 }: {
   item: GridLineItem;
+  progress?: React.ReactNode;
   visibleColumns: Set<GridColumnKey>;
   onRowClick?: (item: GridLineItem) => void;
   onSkuClick?: (item: GridLineItem) => void;
@@ -540,6 +550,7 @@ function MobileGridCard({
       className={`px-4 py-3 space-y-1.5 ${onRowClick ? 'cursor-pointer active:bg-gray-800/50' : ''}`}
       onClick={onRowClick ? () => onRowClick(item) : undefined}
     >
+      {progress}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2 min-w-0 flex-1">
           {classColor && (

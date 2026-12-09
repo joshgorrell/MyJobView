@@ -83,6 +83,15 @@ await db.exec(await readFile("supabase/migrations/20261209023500_purchasing_job_
 await db.exec(await readFile("supabase/migrations/20261209111500_purchasing_partial_stock_substitution.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261209123500_purchasing_partial_job_substitution.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261209125500_purchasing_request_partial_substitution.sql", "utf8"));
+await db.exec(`
+  alter table profiles add column first_name text, add column last_name text;
+  alter table warehouses add column name text;
+  alter table purchase_orders add column submitted_at timestamptz, add column submitted_by uuid;
+  alter table product_request_items add column proposal_line_item_id uuid;
+  alter table product_requests add column created_at timestamptz default now(), add column requested_by uuid;
+  update profiles set first_name='Casey',last_name='Buyer' where id='${staff}';
+`);
+await db.exec(await readFile("supabase/migrations/20261209132500_purchasing_sales_order_fulfillment.sql", "utf8"));
 await db.exec(`create trigger protect_allocated_po_line_identity_write before update of product_id, po_id, organization_id
  on po_items for each row execute function protect_allocated_po_line_identity()`);
 
@@ -544,6 +553,26 @@ await db.exec("reset role");
 assert.equal((await db.query("select status from product_requests where id=$1", [splitRequest])).rows[0].status,"received");
 assert.deepEqual((await db.query("select quantity from po_line_allocations where proposal_line_item_id=$1 order by quantity", [requestApprovedLine])).rows, [{quantity:"1"},{quantity:"2"}]);
 await db.exec("set role authenticated");
+await db.query("update purchase_orders set submitted_at=now(), submitted_by=$1 where id=$2", [staff,requestSplitPO]);
+await db.exec("reset role");
+await db.query("update product_request_items set proposal_line_item_id=$1 where id=$2", [requestApprovedLine,splitRequestItem]);
+await db.exec("set role authenticated");
+const readProgress = () => db.query("select * from get_sales_order_purchasing_progress($1) where line_id=$2", [jobs[0],requestApprovedLine]);
+const progress = (await readProgress()).rows[0];
+assert.equal(progress.requested,"0");
+assert.equal(progress.ordered,"3");
+assert.equal(progress.awaiting_staging,"3");
+assert.equal(progress.needs_sourcing,"0");
+assert.ok(progress.events.some((event) => event.kind === "Ordered" && event.po_id === requestSplitPO && event.employee === "Casey Buyer"));
+assert.ok(progress.events.some((event) => event.kind === "Requested"));
+assert.equal(progress.events.filter((event) => event.kind === "Received").reduce((sum,event) => sum+event.quantity,0),3);
+await db.exec(`set test.actor='${viewer}'`);
+assert.ok((await readProgress()).rows[0].events.every((event) => !event.po_id));
+await db.exec("reset role");
+const outsideOrg = "a0000000-0000-0000-0000-000000000049";
+await db.query("insert into profiles(id,organization_id,role,can_create_purchase_orders) values($1,$2,'admin',true)", [outsideOrg,other]);
+await db.exec(`set test.actor='${outsideOrg}'; set role authenticated`);
+assert.equal((await readProgress()).rows.length,0);
 await db.exec(`set test.actor='${viewer}'`);
 assert.equal(
   (await db.query("select count(*) n from purchase_orders")).rows[0].n,

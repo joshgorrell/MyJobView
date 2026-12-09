@@ -1,3 +1,4 @@
+import { PurchasingCounts, PurchasingHistory, type PurchasingProgress } from './SalesOrderPurchasingProgress';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -129,6 +130,15 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
   const [showColumnsMenu, setShowColumnsMenu] = useState(false);
   const [showGroupMenu, setShowGroupMenu] = useState(false);
   const [stockMap, setStockMap] = useState<Record<string, number>>({});
+  const [purchasingProgress, setPurchasingProgress] = useState<Map<string, PurchasingProgress>>(new Map());
+  const [purchasingHistory, setPurchasingHistory] = useState<{ progress: PurchasingProgress; product: string } | null>(null);
+
+  function renderPurchasingProgress(item: GridLineItem) {
+    const progress = purchasingProgress.get(item.id);
+    return progress ? <PurchasingCounts progress={progress}
+      onHistory={() => setPurchasingHistory({ progress, product: item.description })} /> : null;
+  }
+
   const [requestingItem, setRequestingItem] = useState<ProductLineItem | null>(null);
   const [requestSaving, setRequestSaving] = useState(false);
   const [summarize, setSummarize] = useState(false);
@@ -158,7 +168,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
   async function loadData() {
     try {
-      const [roomsRes, itemsRes, replacementsRes, splitsRes] = await Promise.all([
+      const [roomsRes, itemsRes, replacementsRes, splitsRes, progressRes] = await Promise.all([
         supabase
           .from('proposal_rooms')
           .select('id, name, sort_order')
@@ -178,6 +188,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
           .order('sort_order'),
         supabase.rpc('get_sales_order_po_replacements', { p_sales_order_id: order.id }),
         supabase.rpc('get_sales_order_po_split_equipment', { p_sales_order_id: order.id }),
+        supabase.rpc('get_sales_order_purchasing_progress', { p_sales_order_id: order.id }),
       ]);
 
       if (roomsRes.error) throw roomsRes.error;
@@ -218,6 +229,9 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
       setRooms(roomsRes.data || []);
       setItems(allItems);
+      if (progressRes.error) console.error('Error loading purchasing progress:', progressRes.error);
+      const progressRows: PurchasingProgress[] = progressRes.data ?? [];
+      setPurchasingProgress(new Map(progressRows.map((row) => [row.line_id, row])));
 
       const productIds = allItems.map(i => i.product_id).filter(Boolean) as string[];
       if (productIds.length > 0) {
@@ -322,6 +336,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
       notify('Parts request created successfully! Purchasing has been notified.', { theme: 'violet', tone: 'success' });
       setRequestingItem(null);
+      void loadData();
     } catch (err: any) {
       notify(`Error creating parts request: ${err.message}`, { theme: 'violet', tone: 'error' });
     } finally {
@@ -388,6 +403,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
       }
 
       notify(`Created ${createdCount} parts request${createdCount !== 1 ? 's' : ''} (${byVendor.size} vendor${byVendor.size !== 1 ? 's' : ''}). Purchasing has been notified.`, { theme: 'violet', tone: 'success' });
+      void loadData();
       clearSelection();
     } catch (err: any) {
       notify(`Error creating parts requests: ${err.message}`, { theme: 'violet', tone: 'error' });
@@ -649,6 +665,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
       {viewMode === 'grid' ? (
         <LineItemGrid
+          renderProgress={renderPurchasingProgress}
           sections={sections}
           visibleColumns={
             groupBy === 'room'
@@ -669,6 +686,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
         />
       ) : (
         <CleanView
+          renderProgress={renderPurchasingProgress}
           sections={sections}
           collapsedSections={collapsed}
           onToggleSection={toggleSection}
@@ -686,6 +704,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
         />
       )}
 
+      {purchasingHistory && <PurchasingHistory {...purchasingHistory} onClose={() => setPurchasingHistory(null)} />}
       {/* Bulk request action bar */}
       {hasSelection && (
         <div className="fixed bottom-0 left-0 right-0 z-40 bg-gray-900/95 backdrop-blur border-t border-blue-500/30 px-4 py-3 flex items-center justify-between gap-4">
@@ -840,6 +859,7 @@ function buildSections(items: ProductLineItem[], groupBy: GroupBy, rooms: Room[]
 
 function CleanView({
   sections,
+  renderProgress,
   collapsedSections,
   onToggleSection,
   onClickItem,
@@ -855,6 +875,7 @@ function CleanView({
   onToggleSelectSection,
 }: {
   sections: SectionDef[];
+  renderProgress: (item: GridLineItem) => React.ReactNode;
   collapsedSections: Set<string>;
   onToggleSection: (key: string) => void;
   onClickItem: (item: ProductLineItem) => void;
@@ -914,6 +935,7 @@ function CleanView({
                   <CleanItemRow
                     key={item.id}
                     item={item}
+                    progress={renderProgress(item)}
                     onClickItem={onClickItem}
                     onSkuClick={onSkuClick}
                     stockMap={stockMap}
@@ -940,6 +962,7 @@ function CleanView({
 
 function CleanItemRow({
   item,
+  progress,
   onClickItem,
   onSkuClick,
   stockMap,
@@ -951,6 +974,7 @@ function CleanItemRow({
   onToggleSelect,
 }: {
   item: ProductLineItem;
+  progress?: React.ReactNode;
   onClickItem: (item: ProductLineItem) => void;
   onSkuClick: (item: ProductLineItem) => void;
   stockMap: Record<string, number>;
@@ -1024,6 +1048,7 @@ function CleanItemRow({
             </div>
           )}
           {/* Stock indicator and request button */}
+          {progress}
           {item.poReplacement && <span className="text-xs text-blue-400">PO substitution</span>}
           {!item.poReplacement && item.product_id && item.quantity && !isLaborOnly && (
             <div className="mt-1.5 flex items-center justify-end gap-2">
