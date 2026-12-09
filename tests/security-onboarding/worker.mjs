@@ -43,13 +43,16 @@ try {
   {total:50,tax:0,lines:[{description:'Central station monitoring — monthly monitoring, 2026-11-10 through 2026-12-10 (agreement SC-1)',quantity:1,unit_price:35,amount:35},{description:'Alarm.com cellular service — monthly monitoring, 2026-11-10 through 2026-12-10 (agreement SC-1)',quantity:1,unit_price:15,amount:15}]},
   {total:599.4,tax:54.4,lines:[{description:'Central station monitoring — annual monitoring, 2026-11-10 through 2027-11-10 (agreement SC-1)',quantity:1,unit_price:378,amount:378},{description:'Alarm.com cellular service — annual monitoring, 2026-11-10 through 2027-11-10 (agreement SC-1)',quantity:1,unit_price:162,amount:162},{description:'Mailed paper statement fee ($5 per statement), 2026-11-10 through 2027-11-10',quantity:1,unit_price:5,amount:5}]},
  ]) {
-  reset(['notice']);rows.security_contracts.mailed_paper_statements=example.lines.some(line=>line.description.startsWith('Mailed'));rows.security_contracts.mail_invoice_fee=rows.security_contracts.mailed_paper_statements?5:0;Object.assign(invoice,{qbo_invoice_id:null,total:example.total,tax_amount:example.tax,invoice_line_items:example.lines.map((line,n)=>({...line,sort_order:n+1,security_service_name:line.description.startsWith('Mailed')?'Mailed invoice fee':line.description.split(' — ')[0],security_service_id:line.description.startsWith('Mailed')?null:'service-'+n}))});
+  reset(['notice']);rows.security_contracts.mailed_paper_statements=example.lines.some(line=>line.description.startsWith('Mailed'));rows.security_contracts.mail_invoice_fee=rows.security_contracts.mailed_paper_statements?5:0;Object.assign(invoice,{qbo_invoice_id:null,total:example.total,tax_amount:example.tax,invoice_line_items:example.lines.map((line,n)=>({...line,sort_order:n+1,security_service_name:line.description.startsWith('Mailed')?'Mailed invoice fee':line.description.split(' — ')[0],security_service_id:line.description.startsWith('Mailed')?null:'service-'+n,is_taxable:n===0}))});
   await globalThis.__workerHandler(req());
   const synced=qboCalls.find(c=>c.path.startsWith('invoice?'));
   assert.ok(synced,'Recurring invoice is sent to QuickBooks before the notice');
   assert.deepEqual(synced.body.Line.map(l=>({description:l.Description,quantity:l.SalesItemLineDetail.Qty,unit_price:l.SalesItemLineDetail.UnitPrice,amount:l.Amount})),example.lines,'Accounting sees the same service descriptions, quantities, unit prices and line costs');
   assert.equal(synced.body.CustomerRef.value,'qb-customer');assert.equal(synced.body.DocNumber,invoice.invoice_number);assert.equal(synced.body.DueDate,invoice.due_date);
   assert.equal(synced.body.TxnTaxDetail.TotalTax,example.tax);
+  assert.deepEqual(synced.body.Line.map(line=>line.SalesItemLineDetail.TaxCodeRef.value),
+    example.lines.map((_line,index)=>example.tax>0 && index===0?'TAX':'NON'),
+    'Mixed invoices preserve line-level taxability and zero-tax invoices export as non-taxable');
   assert.equal(Math.round((synced.body.Line.reduce((sum,l)=>sum+l.Amount,0)+example.tax)*100),Math.round(example.total*100));
   assert.equal(new Set(synced.body.Line.map(l=>l.SalesItemLineDetail.ItemRef.value)).size,example.lines.length,'Every selected service and fee uses its own QuickBooks item');
   assert.equal(chargeCalls.length,0,'Invoice synchronization cannot itself charge the customer');
@@ -66,6 +69,10 @@ try {
  assert.equal(qboCalls.find(c=>c.path.startsWith('payment?')).body.Line[0].LinkedTxn[0].TxnId,'qb-invoice','Accounting receipt applies to the exact invoice');
  assert.equal(qboCalls.find(c=>c.path.startsWith('payment?')).body.ProcessPayment,false,'Accounting recording cannot debit the customer again');
  assert.ok(calls.some(c=>c.args?.p_action==='accounting'));
+ reset(['paid']);connected=false;await globalThis.__workerHandler(req());
+ assert.ok(calls.some(c=>c.args?.p_action==='accounting'),'Already-settled receipts can still sync without Payments access');
+ assert.equal(qboCalls.find(c=>c.path.startsWith('payment?')).body.ProcessPayment,false);
+ assert.equal(chargeCalls.length,0);
 } finally {globalThis.fetch=originalFetch;delete globalThis.__worker;delete globalThis.__workerHandler;}
 console.log('Billing worker tests passed: dedicated authentication, invoice preparation, notice failures, setup and balance guards, pending settlement reconciliation, and accounting without a second charge.');
 const {testInvoiceItems}=await import('./invoice-items.mjs');

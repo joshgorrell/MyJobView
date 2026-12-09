@@ -250,5 +250,112 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  assert.equal(fallback.support_contact.email,'office@example.com');
  assert.equal(fallback.document_version,originalVersion,'Sender contact never changes agreement terms or version');
  await role('postgres');await db.query('update profiles set is_active=true where id=$1',[id(11)]);
+ // Exercise the current paper and monitoring activation implementation.
+ await db.exec(`CREATE SCHEMA storage;
+   CREATE TABLE storage.objects (bucket_id text, name text, owner_id text, metadata jsonb);
+   ALTER TABLE security_contracts ADD COLUMN mailed_paper_statements boolean NOT NULL DEFAULT false;`);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209220000_security_activation_and_paper_evidence.sql',import.meta.url),'utf8'));
+ await db.query('update security_payment_methods set verified_at=now() where id=$1',[id(13)]);
+ await role('authenticated',id(11));
+ const retained=await staff('create',null,{...create,request_id:id(97)});
+ const retainedView=await staff('get',retained.id);
+ const evidence={...paper,document_version:retainedView.document_version,paper_original_retained:true,
+   paper_signature_date:'2026-11-16',mailed_paper_statements:false};
+ await assert.rejects(staff('paper',retained.id,{...evidence,paper_original_retained:false}),/paper original is on file/);
+ const scanPath=`${org}/${retained.id}/${id(98)}.pdf`;
+ await assert.rejects(staff('paper',retained.id,{...evidence,signed_agreement_path:scanPath}),/submitting employee/);
+ await staff('paper',retained.id,evidence);
+ const retention=(await db.query('select status,onboarding_agreement_snapshot from security_contracts where id=$1',[retained.id])).rows[0];
+ assert.equal(retention.status,'pending_approval');
+ assert.equal(retention.onboarding_agreement_snapshot.paper_original_retained,true);
+ assert.equal(retention.onboarding_agreement_snapshot.paper_entered_by,id(11));
+ assert.equal(retention.onboarding_agreement_snapshot.signed_agreement_path,null);
+ const correctNewAgreement=(patch)=>db.query('select public.security_correct_onboarding($1,0,$2,$3)',
+   [retained.id,JSON.stringify(patch),'Requested change']);
+ await assert.rejects(correctNewAgreement({monthly_price:60}),/new agreement for the customer to sign/);
+ await assert.rejects(correctNewAgreement({term_months:24}),/new agreement for the customer to sign/);
+ const unchanged=(await db.query('select monthly_price,term_months,onboarding_revision from security_contracts where id=$1',[retained.id])).rows[0];
+ assert.equal(Number(unchanged.monthly_price),35);
+ assert.equal(unchanged.term_months,12);
+ assert.equal(unchanged.onboarding_revision,0);
+ await db.query('select public.security_correct_onboarding($1,0,$2,$3)',[retained.id,JSON.stringify({monitoring_tax_classification_id:id(20)}),'Tax classification']);
+ await staff('approve',retained.id,{revision:1});
+ const revisedActivation={revision:1,monitoring_start_date:activationDates.start,first_payment_date:activationDates.first};
+ await assert.rejects(staff('activate',retained.id,revisedActivation),/set up and tested/);
+ await assert.rejects(staff('activate',retained.id,{...revisedActivation,monitoring_setup_confirmed:'true'}),/set up and tested/);
+ await role('authenticated',id(12));
+ await assert.rejects(staff('activate',retained.id,{...revisedActivation,monitoring_setup_confirmed:true}),/permission/);
+ await role('authenticated',id(11));
+ await staff('activate',retained.id,{...revisedActivation,monitoring_setup_confirmed:true});
+ const attestation=(await db.query('select activated_at,monitoring_setup_confirmed_at,monitoring_setup_confirmed_by from security_contracts where id=$1',[retained.id])).rows[0];
+ assert.equal(attestation.monitoring_setup_confirmed_by,id(11));
+ assert.deepEqual(attestation.monitoring_setup_confirmed_at,attestation.activated_at);
+ await assert.rejects(db.query('update security_contracts set monitoring_setup_confirmed_by=$1 where id=$2',[id(12),retained.id]),/recorded during activation/);
+ await assert.rejects(staff('activate',retained.id,{...revisedActivation,monitoring_setup_confirmed:true}),/Approve the agreement/);
+ const scanned=await staff('create',null,{...create,request_id:id(99)});
+ const scannedView=await staff('get',scanned.id);
+ const ownedScan=`${org}/${scanned.id}/${id(98)}.pdf`;
+ await role('postgres');
+ await db.query('insert into storage.objects values ($1,$2,$3,$4)',
+   ['security-signed-agreements',ownedScan,id(11),JSON.stringify({mimetype:'application/pdf',size:4096})]);
+ await role('authenticated',id(11));
+ await staff('paper',scanned.id,{...evidence,document_version:scannedView.document_version,signed_agreement_path:ownedScan});
+ const savedScan=(await db.query('select onboarding_agreement_snapshot from security_contracts where id=$1',[scanned.id])).rows[0].onboarding_agreement_snapshot;
+ assert.equal(savedScan.signed_agreement_path,ownedScan);
+ // Scheduling uses the existing contract dates, preserves already-sent payments,
+ // and applies queue completion and contract changes in a single transaction.
+ await role('postgres');
+ await db.exec(`ALTER TABLE security_contracts ADD COLUMN cancellation_requested_at timestamptz,
+   ADD COLUMN final_billing_date date, ADD COLUMN cancellation_reason text, ADD COLUMN cancelled_by_user_id uuid;
+   CREATE TABLE security_contract_cancellations (id uuid PRIMARY KEY,contract_id uuid,contact_id uuid,organization_id uuid,
+    requested_end_date date,cancellation_reason text,custom_reason text,status text,processed_by uuid,processed_at timestamptz);
+   GRANT SELECT, UPDATE ON security_contract_cancellations TO authenticated;`);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209221000_security_cancellation_effective_date.sql',import.meta.url),'utf8'));
+ const scheduleCancellation=(contractId,date)=>db.query(
+   "update security_contracts set status='cancelled',final_billing_date=$1,cancellation_reason='Requested by customer' where id=$2 returning status,final_billing_date::text,cancelled_by_user_id",
+   [date,contractId]);
+ const readCancellation=async contractId=>(await db.query('select status,final_billing_date::text,cancelled_by_user_id from security_contracts where id=$1',[contractId])).rows[0];
+
+ await role('authenticated',id(11));
+ let scheduledCancellation=(await scheduleCancellation(retained.id,activationDates.first)).rows[0];
+ assert.equal(scheduledCancellation.status,'active','A future date leaves monitoring active');
+ assert.equal(scheduledCancellation.final_billing_date,activationDates.first);
+ assert.equal(scheduledCancellation.cancelled_by_user_id,id(11));
+ await assert.rejects(db.query('update security_contracts set final_billing_date=current_date where id=$1',[retained.id]),/Only approved or active monitoring agreements/);
+
+ await role('postgres');
+ await db.query("insert into security_contract_cancellations values ($1,$2,$3,$4,$5,'other','Moved','pending',null,null)",[id(101),retained.id,contact,org,activationDates.start]);
+ await db.query("insert into security_contract_cancellations values ($1,$2,$3,$4,$5,'other','Moved','pending',null,null)",[id(102),retained.id,otherContact,org,activationDates.start]);
+ await role('authenticated',id(12));
+ await assert.rejects(db.query("update security_contract_cancellations set status='completed' where id=$1",[id(101)]),/Contract Management permission/);
+ await role('authenticated',id(11));
+ await assert.rejects(db.query("update security_contract_cancellations set status='completed' where id=$1",[id(102)]),/no matching/);
+ assert.equal((await db.query('select status from security_contract_cancellations where id=$1',[id(102)])).rows[0].status,'pending');
+ await db.query("update security_contract_cancellations set status='completed' where id=$1",[id(101)]);
+ assert.equal((await readCancellation(retained.id)).final_billing_date,activationDates.start);
+ assert.equal((await readCancellation(retained.id)).status,'active');
+
+ await role('service_role');
+ await generate();
+ await role('postgres');
+ assert.equal((await db.query('select count(*) from security_billing_cycles where contract_id=$1',[retained.id])).rows[0].count,0,'A period intersecting the cutoff is never auto-invoiced');
+ const leasedCycle=(await db.query('select id from security_billing_cycles where contract_id=$1 limit 1',[created.id])).rows[0].id;
+ await db.query("update security_billing_cycles set state='ready',notice_sent_at=now()-interval '11 days',debit_after=now()-interval '1 day',lease_token=$1,lease_until=now()+interval '3 minutes' where id=$2",[id(103),leasedCycle]);
+ await role('authenticated',id(11));
+ await scheduleCancellation(created.id,activationDates.start);
+ await role('service_role');
+ const claim=(await db.query("select public.security_recurring_billing('charge',$1,$2) result",[leasedCycle,JSON.stringify({lease_token:id(103)})])).rows[0].result;
+ assert.equal(claim,null,'An already leased charge is still blocked when its period intersects the cancellation');
+ await role('postgres');
+ assert.equal((await db.query('select state from security_billing_cycles where id=$1',[leasedCycle])).rows[0].state,'review');
+
+ // Run the normal scheduler after the cutoff in an isolated clock fixture.
+ await db.exec("alter table security_contracts disable trigger security_cancellation_guard");
+ await db.query("update security_contracts set final_billing_date=(now() at time zone 'America/Chicago')::date where id=$1",[retained.id]);
+ await db.exec("alter table security_contracts enable trigger security_cancellation_guard");
+ await role('service_role');await generate();
+ await role('postgres');
+ assert.equal((await readCancellation(retained.id)).status,'cancelled');
+ assert.equal((await readCancellation(retained.id)).cancelled_by_user_id,id(11));
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }

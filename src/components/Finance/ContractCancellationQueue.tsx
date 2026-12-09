@@ -90,21 +90,6 @@ export function ContractCancellationQueue() {
 
       if (error) throw error;
 
-      if (status === 'completed') {
-        const cancellation = cancellations.find(c => c.id === id);
-        if (cancellation) {
-          await supabase
-            .from('security_contracts')
-            .update({
-              status: 'cancelled',
-              cancellation_requested_at: new Date().toISOString(),
-              final_billing_date: cancellation.requested_end_date,
-              cancellation_reason: cancellation.cancellation_reason,
-            })
-            .eq('id', cancellation.contract_id);
-        }
-      }
-
       setSelectedCancellation(null);
       setNotes('');
       loadCancellations();
