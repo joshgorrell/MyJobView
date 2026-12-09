@@ -11,11 +11,11 @@ const fixture = `
 export const profile={id:'rep',organization_id:'org',role:'sales',proposal_visibility_scope:'own'};
 export const useAuth=()=>({profile,loading:false});
 window.actions=[];
-const records=Array.from({length:8},(_,i)=>({id:'p'+i,proposal_number:'PRO-01-'+i,title:'Project '+i+' with a long title to verify truncation',status:i===1?'expired':'sent',total:23371.93,created_at:'2026-09-08T12:00:00Z',sent_at:'2026-09-08T12:00:00Z',expires_at:'2026-10-08T12:00:00Z',contacts:{id:'c'+i,full_name:'Customer '+i+' Long Lastname'},profiles:{full_name:'Josh Gorrell'},revision_count:1,is_portal_visible:true}));
+const records=Array.from({length:8},(_,i)=>({id:'p'+i,proposal_number:'PRO-01-'+i,title:'Project '+i+' with a long title to verify truncation',status:i===1?'expired':i===2?'designing':'sent',total:23371.93,created_at:'2026-09-08T12:00:00Z',sent_at:'2026-09-08T12:00:00Z',expires_at:'2026-10-08T12:00:00Z',contacts:{id:'c'+i,full_name:'Customer '+i+' Long Lastname'},profiles:{full_name:'Josh Gorrell'},revision_count:1,is_portal_visible:true}));
 const pending={...records[0],id:location.search.includes('overlap')?'p0':'deposit',status:'approved',title:'Pending deposit project',contacts:{id:'cd',full_name:'Julio Eglesias'},require_deposit:true,deposit_paid:false,deposit_amount_due:1000,sales_order_id:'so'};
 export const supabase={from(table){let single=false;let search='';const result=()=>{let data=table==='proposals_with_revision_count'?(search?[]:records):table==='proposals'?[pending]:table==='sales_orders'?[{id:'so',proposal_id:pending.id}]:table==='profiles'?[{proposals_hide_approved:true}]:[];return Promise.resolve({data:single?data[0]:data,error:null,count:data.length})};const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>result().then(a,b);if(key==='single'||key==='maybeSingle')return()=>{single=true;return result()};if(key==='or')return value=>{if(value.includes('ilike'))search=value;return q};return()=>q}});return q}};
 `;
-const source=`import React from 'react';import {createRoot} from 'react-dom/client';import ProposalsList from './src/components/Proposals/ProposalsList';createRoot(document.getElementById('root')).render(<><header style={{height:56}}>Electronic Life</header><nav style={{height:40}}>Pipeline · Production · Dispatch</nav><main className="px-3 py-3"><ProposalsList onSelectProposal={id=>window.actions.push(['proposal',id])} onCreateNew={()=>window.actions.push(['new'])} onSelectSalesOrder={id=>window.actions.push(['order',id])} onNavigateToSalesOrders={()=>window.actions.push(['orders'])}/></main></>);`;
+const source=`import React from 'react';import {createRoot} from 'react-dom/client';import ProposalsList from './src/components/Proposals/ProposalsList';createRoot(document.getElementById('root')).render(<><header style={{height:56}}>Electronic Life</header><nav style={{height:40}}>Pipeline · Production · Dispatch</nav><main className="px-3 py-3" style={location.search.includes("clipped") ? {height: innerHeight - 146, overflowY: "auto"} : undefined}><ProposalsList onSelectProposal={id=>window.actions.push(['proposal',id])} onCreateNew={()=>window.actions.push(['new'])} onSelectSalesOrder={id=>window.actions.push(['order',id])} onNavigateToSalesOrders={()=>window.actions.push(['orders'])}/></main></>);`;
 let browser;
 const server=createServer(async(req,res)=>{try{const file=req.url.startsWith('/app.js')?'app.js':req.url.startsWith('/style.css')?'style.css':'index.html';res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(directory,file)));}catch{res.writeHead(404);res.end();}});
 try {
@@ -41,6 +41,9 @@ try {
     assert.ok((await page.locator('#proposal-details-p0').innerText()).includes('$23,371.93'));
     await page.getByRole('button',{name:'Proposal actions',exact:true}).click();
     assert.equal(await page.getByRole('button',{name:'Duplicate',exact:true}).isVisible(),true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByRole('group', {name:'Proposal actions'}).count(), 0);
+    assert.equal(await page.getByRole('button', {name:'Proposal actions',exact:true}).evaluate(button => button === document.activeElement), true);
     const second=page.locator('#proposal-row-p1 > .sm\\:hidden > button');await second.click();
     assert.equal(await first.getAttribute('aria-expanded'),'false');assert.equal(await second.getAttribute('aria-expanded'),'true');
     await second.click();assert.equal(await second.getAttribute('aria-expanded'),'false');
@@ -79,5 +82,44 @@ try {
   assert.equal(await page.getByRole('button',{name:'New Proposal',exact:true}).isVisible(),true);
   assert.equal(await page.locator('select').filter({visible:true}).count(),1);
   assert.equal(await page.locator('#proposal-row-p0 > .sm\\:hidden > button').isVisible(),false);
-  assert.deepEqual(errors,[]);console.log('Desktop presentation preserved; no browser errors');
+  for (const [id, action] of [['p1', 'Reopen for Customer'], ['p2', 'Mark as Active']]) {
+    const trigger = page.locator('#proposal-row-' + id).getByRole('button', {name:'Proposal actions',exact:true});
+    await trigger.click();
+    const menu = page.getByRole('group', {name:'Proposal actions'});
+    assert.equal(await menu.getByRole('button', {name:action,exact:true}).isVisible(), true);
+    assert.equal(await menu.getByRole('button', {name:'Manual Approve',exact:true}).count(), 0);
+    await page.keyboard.press('Escape');
+  }
+  for (const size of [{width:390,height:440}, {width:1024,height:440}]) {
+    await page.setViewportSize(size);
+    await page.goto('http://127.0.0.1:'+server.address().port+'?clipped');
+    const row = page.locator('#proposal-row-p0');
+    await row.waitFor();
+    if (size.width < 640) await row.locator('.sm\\:hidden > button').click();
+    const trigger = row.getByRole('button', {name:'Proposal actions',exact:true});
+    await trigger.evaluate(button => button.scrollIntoView({block:'center'}));
+    await trigger.click();
+    const menu = page.getByRole('group', {name:'Proposal actions'});
+    const bounds = await menu.boundingBox();
+    assert.ok(bounds && bounds.y >= 7 && bounds.y + bounds.height <= size.height - 7);
+    assert.equal(await menu.evaluate(element => element.closest('main')), null);
+    assert.ok(await menu.evaluate(element => element.scrollHeight > element.clientHeight));
+    assert.equal(await menu.getByRole('button', {name:'Manual Approve',exact:true}).count(), 1);
+
+    await menu.hover();
+    await page.mouse.wheel(0, 1000);
+    const lastAction = menu.getByRole('button', {name:'Delete',exact:true});
+    await page.waitForFunction(() => {
+      const menu = document.getElementById('proposal-actions-menu');
+      const last = menu?.lastElementChild;
+      if (!last) return false;
+      const {x, y, width, height} = last.getBoundingClientRect();
+      return last.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    });
+    await lastAction.click({trial:true});
+    await menu.getByRole('button', {name:'Duplicate',exact:true}).click();
+    assert.equal(await menu.count(), 0);
+    assert.equal(await page.getByRole('heading', {name:'Duplicate Proposal',exact:true}).isVisible(), true);
+  }
+  assert.deepEqual(errors,[]);console.log('Desktop presentation and clipped-menu scrolling pass; no browser errors');
 } finally {await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}
