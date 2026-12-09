@@ -33,6 +33,10 @@ December 9, 2026. Source baseline [MyJobView main at d24f33a](https://github.com
 
 Historical PRs #33, #78, #88, #96, #100, #955 and #1133 were reviewed alongside Billing & Payments #1286, MJVPay #1686 and Compensation #1482. Current source and deployed structures take precedence over those descriptions.
 
+### Renewal and early cancellation
+
+Monitoring continues on the account’s programmed billing cadence after its initial term and renews month to month under that agreement. Cancellation before the fixed term ends should show the applicable buyout. Dealer Admins may reduce, waive, or otherwise override that amount with a recorded reason. The queue retains the original estimate. The authoritative calculation from the accepted agreement and the resulting invoice and collection flow remain open.
+
 ## Test and launch record
 
 - The local production build, security onboarding, paper parity, shared MJVPay recurring and mocked Chromium browser suites passed. These run without real merchant or email traffic.
@@ -52,5 +56,3 @@ Electronic Life staff usually issue and collect the first invoice manually on sy
 Build on the existing invoice issue, payment and Recurring workflows. Associate the first invoice and its schedule with the monitoring account using a durable account link. Dispatch collection once per issued invoice, after amount, tax and authorization are available. Route to the account's authorized processor, preserve pending ACH and failed-payment handling, and keep the same settlement and accounting ledger. The first invoice establishes the schedule without creating a second invoice for its covered service. Exercise this in the shared sandbox before enabling live monitoring.
 
 When converting the activation invoice, staff can identify it as prorated, enter the full recurring amount and preview the next charge date on the first of the following month. Keep the cadence anchored to the first through future calendar periods. Calculate partial first invoices only after the approved proration rules are defined. Monitoring account linkage, issuing and collecting the first invoice, ongoing invoice generation, and treatment of legacy notice terms still require implementation and merchant acceptance.
-
-Monitoring continues on the account’s programmed billing cadence after its initial term and renews month to month under that agreement. Cancellation before the fixed term ends should show the applicable buyout. Dealer Admins may reduce, waive, or otherwise override that amount with a recorded reason. The queue retains the original estimate. The authoritative calculation from the accepted agreement and the resulting invoice and collection flow remain open.
