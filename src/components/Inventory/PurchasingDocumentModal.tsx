@@ -59,7 +59,12 @@ export function PurchasingDocumentModal({
     && ['draft', 'submitted', 'sent', 'partial'].includes(doc.status);
 
   function canReplaceLine(line: Line) {
-    return canReplace && !Number(line.quantity_received);
+    const received = Number(line.quantity_received ?? 0);
+    if (!canReplace || received >= line.quantity) return false;
+    return received === 0 || (
+      !line.product_request_item_id && !line.sales_order_id && !line.work_order_id
+      && !line.project_id && !line.service_request_id && (!line.job_reference || line.job_reference === 'Stock')
+    );
   }
   const [activeDocumentId, setActiveDocumentId] = useState(documentId);
   const retry = useRef(crypto.randomUUID());
@@ -690,6 +695,9 @@ function POItemReplacement({ line, organizationId, onCancel, onSaved }: {
     return () => { ignore = true; clearTimeout(timer); };
   }, [search, product, organizationId, line.product_id]);
 
+  const received = Number(line.quantity_received ?? 0);
+  const remaining = Number(line.quantity) - received;
+
   async function confirmReplacement() {
     if (!product || !cost.trim() || !Number.isFinite(Number(cost)) || Number(cost) < 0) return;
     setSaving(true);
@@ -703,10 +711,10 @@ function POItemReplacement({ line, organizationId, onCancel, onSaved }: {
         return `${job.order_number}: ${job.quantity} units at ${formatCurrency(Number(job.current_unit_cost ?? 0))} → ${formatCurrency(Number(cost))} each. Projected profit change ${formatCurrency(-costChange)}.`;
       }).join(' ');
       if (!(await requestConfirmation(
-        `Replace ${line.model_number || line.product_name} with ${product.sku || product.name} for all ${line.quantity} units? Unit cost changes from ${formatCurrency(line.unit_price)} to ${formatCurrency(Number(cost))}. ${jobSummary}`,
+        `Replace ${line.model_number || line.product_name} with ${product.sku || product.name} for ${remaining} outstanding units? ${received ? `${received} received units stay on the original model.` : ''} Unit cost changes from ${formatCurrency(line.unit_price)} to ${formatCurrency(Number(cost))}. ${jobSummary}`,
         { theme: 'amber' },
       ))) return;
-      const { error: saveError } = await supabase.rpc('replace_unreceived_po_item', {
+      const { error: saveError } = await supabase.rpc('replace_open_po_item', {
         p_po_item_id: line.id,
         p_expected_product_id: line.product_id ?? null,
         p_expected_unit_cost: line.unit_price,
@@ -714,6 +722,7 @@ function POItemReplacement({ line, organizationId, onCancel, onSaved }: {
         p_replacement_id: product.id,
         p_unit_cost: Number(cost),
         p_confirmed_jobs: jobs,
+        p_expected_received: received,
       });
       if (saveError) { setError(saveError.message); return; }
       onSaved();
@@ -727,7 +736,7 @@ function POItemReplacement({ line, organizationId, onCancel, onSaved }: {
   return (
     <section className="space-y-3 rounded border border-blue-200 bg-blue-50 p-4" aria-label="Replace PO item">
       <h3 className="font-semibold">Replace {line.model_number || line.product_name}</h3>
-      <p className="text-sm">{line.quantity} units · Current unit cost {formatCurrency(line.unit_price)}</p>
+      <p className="text-sm">{remaining} outstanding · Current unit cost {formatCurrency(line.unit_price)}</p>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <label className="block text-sm">
         Replacement product or model

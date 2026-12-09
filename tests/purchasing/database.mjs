@@ -80,6 +80,7 @@ await db.exec(`
 `);
 await db.exec(await readFile("supabase/migrations/20261209021500_purchasing_stock_item_substitution.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261209023500_purchasing_job_item_substitution.sql", "utf8"));
+await db.exec(await readFile("supabase/migrations/20261209111500_purchasing_partial_stock_substitution.sql", "utf8"));
 await db.exec(`create trigger protect_allocated_po_line_identity_write before update of product_id, po_id, organization_id
  on po_items for each row execute function protect_allocated_po_line_identity()`);
 
@@ -366,10 +367,26 @@ await db.exec("reset role");
 assert.equal((await db.query("select changed_by from private.po_stock_item_substitutions where po_item_id=$1", [stockLine])).rows[0].changed_by, staff);
 await db.exec("set role authenticated");
 await db.query("select receive_purchase_document($1,$2,$3)", [
-  stockPO, [{id: stockLine, quantity: 2}], "b0000000-0000-0000-0000-000000000031",
+  stockPO, [{id: stockLine, quantity: 1}], "b0000000-0000-0000-0000-000000000031",
 ]);
 await db.exec("reset role");
-assert.equal((await db.query("select quantity_on_hand from product_inventory where product_id=$1 and warehouse_id=$2", [replacementProduct, warehouse])).rows[0].quantity_on_hand, "2");
+assert.equal((await db.query("select quantity_on_hand from product_inventory where product_id=$1 and warehouse_id=$2", [replacementProduct, warehouse])).rows[0].quantity_on_hand, "1");
+await db.exec("set role authenticated");
+const replaceBalance = (received) => db.query("select replace_open_po_item($1,$2,10.25,2,$3,12,'[]'::jsonb,$4)",
+  [stockLine,replacementProduct,product,received]);
+await assert.rejects(replaceBalance(0), /line changed/);
+await replaceBalance(1);
+const splitLines = (await db.query("select id,product_id,quantity,quantity_received from po_items where po_id=$1", [stockPO])).rows;
+assert.equal(splitLines.length, 2);
+assert.deepEqual(splitLines.find((line) => line.id === stockLine), { id: stockLine, product_id: replacementProduct, quantity: 1, quantity_received: 1 });
+const splitLine = splitLines.find((line) => line.id !== stockLine);
+assert.deepEqual(splitLine, { id: splitLine.id, product_id: product, quantity: 1, quantity_received: 0 });
+const splitOrder = (await db.query("select status,total from purchase_orders where id=$1", [stockPO])).rows[0];
+assert.deepEqual(splitOrder, {status:"partial",total:"27.25"});
+await db.query("select receive_purchase_document($1,$2,$3)", [stockPO,[{id:splitLine.id,quantity:1}],"b0000000-0000-0000-0000-000000000032"]);
+assert.equal((await db.query("select status from purchase_orders where id=$1", [stockPO])).rows[0].status, "received");
+await db.exec("reset role");
+assert.equal((await db.query("select po_item_id from purchase_receipt_lines where batch_id='b0000000-0000-0000-0000-000000000031'")).rows[0].po_item_id, stockLine);
 await db.exec("set role authenticated");
 
 const fresh = "70000000-0000-0000-0000-000000000004";
