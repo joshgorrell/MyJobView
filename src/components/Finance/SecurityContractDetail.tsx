@@ -1,5 +1,7 @@
 import { notify } from '../../lib/feedback';
-import { SecurityActivationDates } from './SecurityActivationDates';
+import { SecurityActivationDates, type MonitoringAccount } from './SecurityActivationDates';
+import { InvoiceDetailModal } from '../Invoices/InvoiceDetailModal';
+import { nextRecurringInvoiceDate } from '../../lib/recurringInvoiceSchedule';
 import SecurityContractReviewFields from './SecurityContractReviewFields';
 import { sendSecurityInvitation, staffSecurityOnboarding } from '../../lib/securityOnboarding';
 import { SecurityBillingPanel } from './SecurityBillingPanel';
@@ -38,12 +40,33 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
   const [confirmActivate, setConfirmActivate] = useState(false);
   const [monitoringStartDate, setMonitoringStartDate] = useState('');
   const [firstPaymentDate, setFirstPaymentDate] = useState('');
-  const [confirmedMonitoringRevision, setConfirmedMonitoringRevision] = useState<string | null>(null);
-  const monitoringRevision = `${resolvedContractId}:${contractData?.onboarding_revision ?? 0}`;
-  const monitoringSetupConfirmed = confirmedMonitoringRevision === monitoringRevision;
   const [activating, setActivating] = useState(false);
-  const requiresMonitoringConfirmation = Boolean(contractData?.onboarding_agreement_snapshot) && (contractData.agreement_type ?? 'monitoring') === 'monitoring';
+  const isMonitoringAgreement = (contractData?.agreement_type ?? 'monitoring') === 'monitoring';
+  const usesMonitoringBillingHandoff = isMonitoringAgreement && Boolean(contractData?.onboarding_agreement_snapshot);
   const [editingActivationDates, setEditingActivationDates] = useState(false);
+  const [activationInvoiceId, setActivationInvoiceId] = useState('');
+  const [activationInvoices, setActivationInvoices] = useState<Array<{ id: string; invoice_number: string | null; total: number }>>([]);
+  const [activationInvoiceError, setActivationInvoiceError] = useState('');
+  const [loadingActivationInvoices, setLoadingActivationInvoices] = useState(false);
+  const [showActivationInvoice, setShowActivationInvoice] = useState(false);
+  const [firstInvoice, setFirstInvoice] = useState<{ invoice_id: string; service_start: string; status: string } | null>(null);
+  const [draftingFirstInvoice, setDraftingFirstInvoice] = useState(false);
+  const [invoiceRefresh, setInvoiceRefresh] = useState(0);
+
+  const monitoringOnboardingSteps = [
+    'Customer completes onboarding',
+    'Staff review and approve',
+    'Mark system activated and draft first invoice',
+    'Set up recurring billing',
+  ];
+  const billingStarted = contractData?.status === 'active' || (contractData?.status === 'cancelled' && Boolean(contractData?.activated_at));
+  const currentOnboardingStep = billingStarted ? 4 : contractData?.status === 'approved'
+    ? (firstInvoice || activationInvoiceId ? 3 : 2)
+    : ['customer_completed', 'pending_approval'].includes(contractData?.status) ? 1 : 0;
+
+  const firstRecurringDate = usesMonitoringBillingHandoff ? nextRecurringInvoiceDate(monitoringStartDate, 'monthly', 1) : null;
+  const scheduledPaymentDate = usesMonitoringBillingHandoff ? firstRecurringDate ?? '' : firstPaymentDate;
+
   const [cancellationDate, setCancellationDate] = useState('');
   const [cancellationReason, setCancellationReason] = useState('');
   const [immediateCancel, setImmediateCancel] = useState(true);
@@ -66,10 +89,97 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
     setLoading(true);
     setMonitoringStartDate('');
     setFirstPaymentDate('');
-    setConfirmedMonitoringRevision(null);
     setConfirmActivate(false);
+    setShowActivationInvoice(false);
+    setFirstInvoice(null);
     loadContractDetails();
   }, [resolvedContractId]);
+
+  const readyForFirstInvoice = canManage && usesMonitoringBillingHandoff && contractData?.status === 'approved';
+  useEffect(() => {
+    if (!readyForFirstInvoice || !resolvedContractId) return;
+    let current = true;
+    async function loadFirstInvoice() {
+      const { data, error } = await supabase.rpc('security_first_invoice', { p_contract_id: resolvedContractId });
+      if (!current) return;
+      if (error) {
+        notify(error.message, { theme: 'emerald', tone: 'error' });
+        return;
+      }
+      setFirstInvoice(data);
+      if (data) setMonitoringStartDate(data.service_start);
+    }
+    void loadFirstInvoice();
+    return () => { current = false; };
+  }, [readyForFirstInvoice, resolvedContractId, invoiceRefresh]);
+
+  async function saveBillingDates(start: string, first: string, accounts?: MonitoringAccount[]) {
+    setFirstPaymentDate(first);
+    if (!usesMonitoringBillingHandoff) {
+      setMonitoringStartDate(start);
+      return true;
+    }
+    setDraftingFirstInvoice(true);
+    try {
+      const { data, error } = await supabase.rpc('security_first_invoice', {
+        p_contract_id: resolvedContractId,
+        p_service_start: start,
+        p_monitoring_accounts: accounts ?? null,
+      });
+      if (error) throw new Error(error.message);
+      setMonitoringStartDate(start);
+      if (accounts?.[0]) {
+        setContractData((current: any) => ({ ...current, account_number: accounts[0].account_number.trim() }));
+      }
+      setFirstInvoice(data);
+      if (data) {
+        setShowActivationInvoice(true);
+        notify('System activation recorded. The first invoice is ready to review.', { theme: 'emerald', tone: 'success' });
+      }
+      return true;
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not draft the first invoice.', { theme: 'emerald', tone: 'error' });
+      return false;
+    } finally {
+      setDraftingFirstInvoice(false);
+    }
+  }
+
+  const activationContact = contractData?.contact_id;
+  const activationOrganization = contractData?.organization_id;
+  useEffect(() => {
+    setActivationInvoiceId('');
+    setActivationInvoices([]);
+    setActivationInvoiceError('');
+    setLoadingActivationInvoices(false);
+    if (!usesMonitoringBillingHandoff || contractData?.status !== 'approved' || !monitoringStartDate || !activationContact || !activationOrganization) return;
+    let current = true;
+    async function loadActivationInvoices() {
+      setLoadingActivationInvoices(true);
+      const { data, error } = await supabase.from('invoices')
+        .select('id,invoice_number,total,invoice_type,invoice_list_category')
+        .eq('organization_id', activationOrganization)
+        .eq('contact_id', activationContact)
+        .eq('invoice_date', monitoringStartDate)
+        .eq('tax_project_type', 'security_monitoring')
+        .is('security_billing_cycle_id', null)
+        .in('status', ['submitted', 'partial', 'paid', 'overdue'])
+        .gt('total', 0)
+        .order('invoice_number');
+      if (!current) return;
+      const issued = (data ?? []).filter(invoice => invoice.invoice_type !== 'recurring' && invoice.invoice_list_category === 'Monitoring');
+      setActivationInvoices(issued);
+      if (firstInvoice && issued.some(invoice => invoice.id === firstInvoice.invoice_id)) {
+        setActivationInvoiceId(firstInvoice.invoice_id);
+      } else if (issued.length === 1) {
+        setActivationInvoiceId(issued[0].id);
+      }
+      setActivationInvoiceError(error ? 'Could not load monitoring invoices.' : '');
+      setLoadingActivationInvoices(false);
+    }
+    void loadActivationInvoices();
+    return () => { current = false; };
+  }, [usesMonitoringBillingHandoff, monitoringStartDate, activationContact, activationOrganization, contractData?.status, firstInvoice, invoiceRefresh]);
 
   async function loadContractDetails() {
     try {
@@ -145,23 +255,24 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
   }
 
   async function handleActivate() {
-    if (editingReview) { notify('Save or cancel the field edit before activation.', { theme: 'emerald', tone: 'info' }); return; }
-    if (activating || contractData?.id !== resolvedContractId || (requiresMonitoringConfirmation && !monitoringSetupConfirmed)) return;
+    if (editingReview) { notify('Save or cancel the field edit before completing billing setup.', { theme: 'emerald', tone: 'info' }); return; }
+    if (activating || draftingFirstInvoice || !scheduledPaymentDate || (usesMonitoringBillingHandoff && !activationInvoiceId) || contractData?.id !== resolvedContractId) return;
     setActivating(true);
     try {
       await staffSecurityOnboarding('activate', resolvedContractId, {
         revision: contractData.onboarding_revision || 0,
         monitoring_start_date: monitoringStartDate,
-        first_payment_date: firstPaymentDate,
-        monitoring_setup_confirmed: monitoringSetupConfirmed,
+        first_payment_date: scheduledPaymentDate,
+        activation_invoice_id: usesMonitoringBillingHandoff ? activationInvoiceId : null,
+        monitoring_setup_confirmed: usesMonitoringBillingHandoff,
       });
 
-      notify('Contract activated!', { theme: 'emerald', tone: 'info' });
+      notify(usesMonitoringBillingHandoff ? 'Monitoring billing setup completed.' : 'Contract activated.', { theme: 'emerald', tone: 'info' });
       onUpdate?.();
       onClose();
     } catch (error) {
-      console.error('Error activating contract:', error);
-      notify(error instanceof Error ? error.message : 'Failed to activate contract', { theme: 'emerald', tone: 'error' });
+      console.error('Error completing contract setup:', error);
+      notify(error instanceof Error ? error.message : 'Could not complete contract setup.', { theme: 'emerald', tone: 'error' });
     } finally {
       setActivating(false);
     }
@@ -995,7 +1106,7 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
                     </div>
                     {contractData.monitoring_setup_confirmed_at && (
                       <div className="text-xs text-gray-500">
-                        Monitoring setup and testing confirmed {new Date(contractData.monitoring_setup_confirmed_at).toLocaleString()}
+                        Monitoring station service confirmed {new Date(contractData.monitoring_setup_confirmed_at).toLocaleString()}
                       </div>
                     )}
                   </div>
@@ -1013,20 +1124,71 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
 
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <h2 className="text-lg font-semibold text-gray-900 mb-4">Actions</h2>
+            {isMonitoringAgreement && contractData.status !== 'cancelled' && (
+              <ol aria-label="Monitoring onboarding steps" className="mb-4 space-y-2 border-b border-gray-200 pb-4">
+                {monitoringOnboardingSteps.map((label, index) => (
+                  <li key={label} aria-current={index === currentOnboardingStep ? 'step' : undefined}
+                    className={`flex items-start gap-2 text-sm ${index === currentOnboardingStep ? 'font-semibold text-blue-900' : 'text-gray-700'}`}>
+                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${index < currentOnboardingStep ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700'}`}>
+                      {index < currentOnboardingStep ? <CheckCircle aria-label="Complete" className="h-4 w-4" /> : index + 1}
+                    </span>
+                    <span className="pt-0.5">{label}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
             <div className="space-y-3">
               {canManage && ['pending_approval','customer_completed'].includes(contractData.status) && <>
-                <button type="button" disabled={editingReview || approving} onClick={()=>setConfirmApprove(true)} className="w-full bg-green-700 text-white rounded-lg p-3 disabled:opacity-50">Approve Contract</button>
+                <button type="button" disabled={editingReview || approving} onClick={()=>setConfirmApprove(true)} className="w-full bg-green-700 text-white rounded-lg p-3 disabled:opacity-50">{isMonitoringAgreement ? 'Approve Onboarding' : 'Approve Contract'}</button>
               </>}
-              {canManage && contractData.status==='approved' && <SecurityActivationDates startDate={monitoringStartDate} firstPaymentDate={firstPaymentDate} onEditing={setEditingActivationDates} onChange={(start,first)=>{setMonitoringStartDate(start);setFirstPaymentDate(first);}}/>}
-              {canManage && contractData.status === 'approved' && requiresMonitoringConfirmation && (
-                <label className="flex items-start gap-2 text-sm text-gray-800">
-                  <input type="checkbox" className="mt-1" checked={monitoringSetupConfirmed} onChange={event => setConfirmedMonitoringRevision(event.target.checked ? monitoringRevision : null)} />
-                  The monitoring account has been set up and tested.
-                </label>
+              {canManage && contractData.status === 'approved' && <>
+                <SecurityActivationDates startDate={monitoringStartDate} firstPaymentDate={firstPaymentDate}
+                  calendarFirst={usesMonitoringBillingHandoff} onEditing={setEditingActivationDates}
+                  saving={draftingFirstInvoice} onChange={saveBillingDates}
+                  monitoringSetup={usesMonitoringBillingHandoff ? {
+                    contractId: contractData.id,
+                    organizationId: contractData.organization_id,
+                    canManageProviders: profile?.role === 'admin',
+                    legacyNumber: contractData.account_number ?? '',
+                    defaultServices: contractData.account_services ?? [],
+                  } : undefined} />
+                {usesMonitoringBillingHandoff && (
+                  <div className="space-y-2">
+                    <p className="text-sm text-gray-700">
+                      {firstInvoice
+                        ? 'Review and issue the first invoice before starting recurring billing.'
+                        : 'Mark the system activated after it goes live at the monitoring station. MyJobView drafts the first invoice through month-end.'}
+                    </p>
+                    {firstInvoice && (
+                      <button type="button" onClick={() => setShowActivationInvoice(true)} className="text-sm text-blue-700 hover:underline">
+                        {firstInvoice.status === 'draft' ? 'Review and Bill First Invoice' : 'Open First Invoice'}
+                      </button>
+                    )}
+                    <label className="block text-sm text-gray-800">
+                      Prorated First Invoice
+                      <select value={activationInvoiceId} onChange={event => setActivationInvoiceId(event.target.value)}
+                        disabled={loadingActivationInvoices || !activationInvoices.length || editingActivationDates}
+                        className="mt-1 block w-full rounded border p-2">
+                        <option value="">{!monitoringStartDate ? 'Set the monitoring start date' : loadingActivationInvoices ? 'Loading invoices…' : 'Select the issued monitoring invoice'}</option>
+                        {activationInvoices.map(invoice => (
+                          <option value={invoice.id} key={invoice.id}>{invoice.invoice_number ?? 'Invoice'} · {formatCurrency(invoice.total)}</option>
+                        ))}
+                      </select>
+                      {!loadingActivationInvoices && monitoringStartDate && !activationInvoices.length && !firstInvoice && (
+                        <span className="mt-1 block text-gray-600">{activationInvoiceError || 'Select Security Monitoring as the Tax Scenario when issuing the first invoice.'}</span>
+                      )}
+                    </label>
+                  </div>
+                )}
+              </>}
+              {contractData.activation_invoice_id && (
+                <button type="button" onClick={() => setShowActivationInvoice(true)} className="text-sm text-blue-700 hover:underline">
+                  Open Prorated First Invoice
+                </button>
               )}
               {canManage && contractData.status === 'approved' && (
-                <button type="button" disabled={activating || editingReview || editingActivationDates || !monitoringStartDate || !firstPaymentDate || (requiresMonitoringConfirmation && !monitoringSetupConfirmed)} onClick={() => setConfirmActivate(true)} className="w-full rounded-lg bg-blue-700 p-3 text-white disabled:opacity-50">
-                  {activating ? 'Activating…' : 'Complete and Activate'}
+                <button type="button" disabled={activating || draftingFirstInvoice || editingReview || editingActivationDates || !monitoringStartDate || !scheduledPaymentDate || (usesMonitoringBillingHandoff && !activationInvoiceId)} onClick={() => setConfirmActivate(true)} className="w-full rounded-lg bg-blue-700 p-3 text-white disabled:opacity-50">
+                  {activating ? 'Saving…' : usesMonitoringBillingHandoff ? 'Start Recurring Billing' : 'Activate Contract'}
                 </button>
               )}
               {!contractData.customer_completed_at && ['draft','pending_customer','rejected'].includes(contractData.status) && <button type="button" disabled={sending} onClick={()=>setConfirmSendInvitation(true)} className="w-full bg-blue-700 text-white rounded-lg p-3">Send Invitation</button>}
@@ -1228,8 +1390,8 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
 
       <ConfirmModal
         isOpen={confirmApprove}
-        title="Approve Contract"
-        message="Approve this contract?"
+        title={isMonitoringAgreement ? 'Approve Onboarding' : 'Approve Contract'}
+        message={isMonitoringAgreement ? 'Confirm you have reviewed the completed customer onboarding.' : 'Approve this contract?'}
         variant="neutral"
         confirmLabel="Approve"
         onConfirm={() => {
@@ -1241,16 +1403,22 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
 
       <ConfirmModal
         isOpen={confirmActivate}
-        title="Activate Contract"
-        message={`Monitoring starts ${monitoringStartDate}. First payment is scheduled for ${firstPaymentDate}, subject to advance notice. Activate this contract?`}
+        title={usesMonitoringBillingHandoff ? 'Start Recurring Billing' : 'Activate Contract'}
+        message={usesMonitoringBillingHandoff
+          ? `The first invoice covers service from ${monitoringStartDate} through month-end. Recurring billing starts ${scheduledPaymentDate}.`
+          : `Service starts ${monitoringStartDate}. First payment is scheduled for ${scheduledPaymentDate}, subject to advance notice. Activate this contract?`}
         variant="neutral"
-        confirmLabel="Activate"
+        confirmLabel={usesMonitoringBillingHandoff ? 'Start Recurring Billing' : 'Activate'}
         onConfirm={() => {
           setConfirmActivate(false);
           handleActivate();
         }}
         onCancel={() => setConfirmActivate(false)}
       />
+      {showActivationInvoice && (contractData.activation_invoice_id || firstInvoice?.invoice_id) && (
+        <InvoiceDetailModal invoiceId={contractData.activation_invoice_id || firstInvoice?.invoice_id}
+          onClose={() => { setShowActivationInvoice(false); setInvoiceRefresh(value => value + 1); }} />
+      )}
     </div>
     </>
   );
