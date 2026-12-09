@@ -535,12 +535,17 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  const linkDates=(await db.query(`select ((now() at time zone 'America/Chicago')::date)::text today,
    (date_trunc('month', now() at time zone 'America/Chicago')+interval '1 month')::date::text next_month`)).rows[0];
  await db.exec(await readFile(new URL('../../supabase/migrations/20261209235000_draft_monitoring_first_invoice.sql',import.meta.url),'utf8'));
- const draftFirst=async (date=null)=>(await db.query('select public.security_first_invoice($1,$2) result',[retained.id,date])).rows[0].result;
+ const draftFirst=async (date=null,numbers=null)=>(await db.query('select public.security_first_invoice($1,$2,$3) result',
+   [retained.id,date,numbers ? JSON.stringify(numbers) : null])).rows[0].result;
  await role('authenticated',id(1));
  await assert.rejects(draftFirst(linkDates.today),/Contract Management access/);
  await role('authenticated',id(11));
  assert.equal(await draftFirst(),null);
- const autoFirst=await draftFirst(linkDates.today);
+ const accountNumbers={primary:' 00123 ',services:{alarm_com:' 00987 ',telguard:''}};
+ const autoFirst=await draftFirst(linkDates.today,accountNumbers);
+ assert.deepEqual((await db.query('select account_number,service_account_numbers from security_contracts where id=$1',[retained.id])).rows[0],
+   {account_number:'00123',service_account_numbers:{alarm_com:'00987'}});
+ await assert.rejects(draftFirst(linkDates.today,{primary:'',services:{unlisted:'123'}}),/valid monitoring account numbers/);
  assert.equal(autoFirst.status,'draft');
  assert.deepEqual(await draftFirst(linkDates.today),autoFirst);
  await role('postgres');

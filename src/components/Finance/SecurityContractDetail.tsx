@@ -1,5 +1,5 @@
 import { notify } from '../../lib/feedback';
-import { SecurityActivationDates } from './SecurityActivationDates';
+import { SecurityActivationDates, type MonitoringAccountNumbers } from './SecurityActivationDates';
 import { InvoiceDetailModal } from '../Invoices/InvoiceDetailModal';
 import { nextRecurringInvoiceDate } from '../../lib/recurringInvoiceSchedule';
 import SecurityContractReviewFields from './SecurityContractReviewFields';
@@ -113,7 +113,7 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
     return () => { current = false; };
   }, [readyForFirstInvoice, resolvedContractId, invoiceRefresh]);
 
-  async function saveBillingDates(start: string, first: string) {
+  async function saveBillingDates(start: string, first: string, numbers?: MonitoringAccountNumbers) {
     setFirstPaymentDate(first);
     if (!usesMonitoringBillingHandoff) {
       setMonitoringStartDate(start);
@@ -124,9 +124,19 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
       const { data, error } = await supabase.rpc('security_first_invoice', {
         p_contract_id: resolvedContractId,
         p_service_start: start,
+        p_account_numbers: numbers ?? null,
       });
       if (error) throw new Error(error.message);
       setMonitoringStartDate(start);
+      if (numbers) {
+        setContractData((current: any) => ({
+          ...current,
+          account_number: numbers.primary.trim(),
+          service_account_numbers: Object.fromEntries(Object.entries(numbers.services)
+            .map(([service, number]) => [service, number.trim()])
+            .filter(([, number]) => number)),
+        }));
+      }
       setFirstInvoice(data);
       if (data) {
         setShowActivationInvoice(true);
@@ -1138,7 +1148,11 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
               {canManage && contractData.status === 'approved' && <>
                 <SecurityActivationDates startDate={monitoringStartDate} firstPaymentDate={firstPaymentDate}
                   calendarFirst={usesMonitoringBillingHandoff} onEditing={setEditingActivationDates}
-                  saving={draftingFirstInvoice} onChange={saveBillingDates} />
+                  saving={draftingFirstInvoice} onChange={saveBillingDates}
+                  accountNumbers={{
+                    primary: contractData.account_number ?? '',
+                    services: contractData.service_account_numbers ?? {},
+                  }} />
                 {usesMonitoringBillingHandoff && (
                   <div className="space-y-2">
                     <p className="text-sm text-gray-700">

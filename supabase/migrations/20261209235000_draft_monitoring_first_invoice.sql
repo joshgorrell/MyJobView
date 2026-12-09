@@ -6,7 +6,7 @@ REVOKE ALL ON private.security_first_invoices FROM PUBLIC,anon,authenticated;
 
 -- Saving the actual service date drafts the first invoice. Issuing the invoice
 -- and starting recurring billing remain separate staff actions.
-CREATE FUNCTION public.security_first_invoice(p_contract_id uuid,p_service_start date DEFAULT NULL)
+CREATE FUNCTION public.security_first_invoice(p_contract_id uuid,p_service_start date DEFAULT NULL,p_account_numbers jsonb DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE
   agreement public.security_contracts%ROWTYPE;
@@ -20,6 +20,8 @@ DECLARE
   paper_fee numeric;
   draft_id uuid;
   items jsonb;
+  service_numbers jsonb;
+  previous_signing_setting text := current_setting('mjv.security_signing',true);
 BEGIN
   SELECT * INTO agreement FROM public.security_contracts WHERE id=p_contract_id FOR UPDATE;
   IF NOT FOUND OR NOT private.security_staff_access(agreement.organization_id,true) THEN
@@ -28,6 +30,27 @@ BEGIN
   IF agreement.status<>'approved' OR agreement.customer_completed_at IS NULL
      OR agreement.onboarding_agreement_snapshot IS NULL OR coalesce(agreement.agreement_type,'monitoring')<>'monitoring' THEN
     RAISE EXCEPTION 'Complete customer onboarding and approve the monitoring agreement first';
+  END IF;
+
+  IF p_account_numbers IS NOT NULL THEN
+    IF p_service_start IS NULL OR jsonb_typeof(p_account_numbers) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(p_account_numbers->'primary') IS DISTINCT FROM 'string'
+       OR length(p_account_numbers->>'primary')>100
+       OR jsonb_typeof(p_account_numbers->'services') IS DISTINCT FROM 'object'
+       OR EXISTS (
+         SELECT 1 FROM jsonb_each(p_account_numbers->'services') AS number
+         WHERE number.key NOT IN ('dial_up','telguard','alarmnet','alarm_com','video_monitoring','access_control')
+           OR jsonb_typeof(number.value)<>'string' OR length(number.value #>> '{}')>100
+       ) THEN RAISE EXCEPTION 'Enter valid monitoring account numbers'; END IF;
+    SELECT coalesce(jsonb_object_agg(number.key,nullif(btrim(number.value),'')),'{}'::jsonb)
+    INTO service_numbers FROM jsonb_each_text(p_account_numbers->'services') AS number;
+    -- Station identifiers are operational account fields, outside the signed snapshot.
+    PERFORM set_config('mjv.security_signing','true',true);
+    UPDATE public.security_contracts
+    SET account_number=nullif(btrim(p_account_numbers->>'primary'),''),
+        service_account_numbers=jsonb_strip_nulls(coalesce(agreement.service_account_numbers,'{}'::jsonb) || service_numbers)
+    WHERE id=agreement.id;
+    PERFORM set_config('mjv.security_signing',coalesce(previous_signing_setting,'false'),true);
   END IF;
 
   SELECT i.* INTO existing FROM private.security_first_invoices f
@@ -97,7 +120,7 @@ BEGIN
   INSERT INTO private.security_first_invoices(contract_id,invoice_id) VALUES (agreement.id,draft_id);
   RETURN jsonb_build_object('invoice_id',draft_id,'service_start',p_service_start,'status','draft');
 END $$;
-REVOKE ALL ON FUNCTION public.security_first_invoice(uuid,date) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.security_first_invoice(uuid,date) TO authenticated;
+REVOKE ALL ON FUNCTION public.security_first_invoice(uuid,date,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.security_first_invoice(uuid,date,jsonb) TO authenticated;
 
 NOTIFY pgrst,'reload schema';
