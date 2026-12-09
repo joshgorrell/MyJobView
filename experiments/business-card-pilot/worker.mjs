@@ -105,17 +105,21 @@ a,button{color:#124878}.primary{display:block;text-align:center;background:#153f
 nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:10px}nav a{padding:6px 0}
 address{font-style:normal;margin-top:12px}details{border-top:1px solid #e4e9ef}summary{cursor:pointer}
 button,textarea{font:inherit;margin-top:8px}button{background:#f3f7fb;border:1px solid #a9bbcd;border-radius:6px;padding:8px}
-output{display:block}textarea{width:100%}button.primary:not([hidden]){width:100%;border:0;cursor:pointer}
+output{display:block}textarea{width:100%}
+header{position:relative}.send-icon{position:absolute;top:50%;right:20px;transform:translateY(-50%);width:44px;height:44px;margin:0;padding:0;border:0;background:transparent;cursor:pointer}
+.send-icon svg{display:block;margin:auto}
 </style></head><body><main>
-<header>${img(https(card.logo), card.company, 'logo')}</header>
+<header>${img(https(card.logo), card.company, 'logo')}
+${isSharePage ? `<button type="button" id="send-card" class="send-icon" aria-label="Text My Card" title="Text My Card" hidden>
+<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 7 17m15-15-5 20-5-10-10-5 20-5Z"/></svg>
+</button>` : ''}</header>
 ${img(banner, '', 'banner')}
 <section>${img(avatar, card.name, 'avatar')}
 <h1>${escape(card.name)}</h1><p>${escape(description)}</p>
- ${isSharePage ? `<div id="share-tools" data-message="${escape(message)}">
-<button type="button" class="primary" hidden>Text My Card</button>
+${isSharePage ? `<div id="share-tools" data-message="${escape(message)}">
 <output aria-live="polite"></output>
 <textarea hidden readonly aria-label="Prepared message"></textarea>
-</div><script type="module" src="/share.js"></script>` : `
+</div><script type="module" src="/share.js"></script>` : ''}
 <a class="primary" href="/contact.vcf">Add to Contacts</a>
 <details><summary>Other ways to save</summary>
 <a href="/contact.vcf?download=1" download="business-card.vcf">Download contact file</a>
@@ -123,7 +127,7 @@ ${img(banner, '', 'banner')}
 <output id="contact-status" aria-live="polite"></output>
 </details><script type="module" src="/contact.js"></script>
 <nav aria-label="Contact links">${actions}</nav>
-${card.bio ? `<p>${escape(card.bio)}</p>` : ''}${offices}`}</section>
+${card.bio ? `<p>${escape(card.bio)}</p>` : ''}${offices}</section>
 </main></body></html>`;
 }
 

@@ -1,7 +1,7 @@
 const panel = document.querySelector('#share-tools');
 const message = panel.dataset.message;
 const status = panel.querySelector('output');
-const button = panel.querySelector('button');
+const button = document.querySelector('#send-card');
 
 button.hidden = false;
 button.addEventListener('click', async () => {
