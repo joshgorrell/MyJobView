@@ -69,6 +69,15 @@ await db.exec(await readFile("supabase/migrations/20261008222600_catalog_product
 await db.exec(await readFile("supabase/migrations/20261122000100_lock_issued_purchase_order_line_prices.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261122000200_close_issued_po_snapshot_bypasses.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261209013000_purchasing_receiving_location.sql", "utf8"));
+
+const replacementProduct = "60000000-0000-0000-0000-000000000002";
+await db.exec(`
+  alter table products add column name text, add column sku text;
+  insert into products(id,organization_id,name,sku) values('${replacementProduct}','${org}','Replacement model','NEW-1');
+  create table po_line_allocations(po_item_id uuid);
+`);
+await db.exec(await readFile("supabase/migrations/20261209021500_purchasing_stock_item_substitution.sql", "utf8"));
+
 await db.exec(
   "grant usage on schema public,auth to authenticated;grant select on profiles,vendors,warehouses,company_offices,product_requests,product_request_items to authenticated;grant all on purchase_orders,po_items to authenticated;set role authenticated",
 );
@@ -317,6 +326,47 @@ await assert.rejects(
   /Only issued purchase orders/,
 );
 await db.query("delete from purchase_orders where id=$1", [manual]);
+
+const stockPO = "a0000000-0000-0000-0000-000000000031";
+await db.query("select create_request_purchase_document($1,$2,$3,false,$4,$5)", [
+  [{ product_id: product, product_name: "Old model", quantity: 2, unit_price: 7.5, job_reference: "Stock" }],
+  [va], warehouse, { office_id: office, shipping_cost: 4, tax_amount: 1 }, stockPO,
+]);
+await db.query("update purchase_orders set status='submitted' where id=$1", [stockPO]);
+const stockLine = (await db.query("select id from po_items where po_id=$1", [stockPO])).rows[0].id;
+const substitute = (lineId, expectedCost = 7.5) => db.query(
+  "select replace_unreceived_po_stock_item($1,$2,$3,$4,$5,$6)",
+  [lineId, product, expectedCost, 2, replacementProduct, 10.25],
+);
+await assert.rejects(db.query("update po_items set product_id=$1 where id=$2", [replacementProduct, stockLine]), /historical snapshots/);
+await assert.rejects(substitute(stockLine, 8), /line changed/);
+await db.exec(`set test.actor='${viewer}'`);
+await assert.rejects(substitute(stockLine), /Purchasing permission/);
+await db.exec(`set test.actor='${staff}'`);
+await db.exec("reset role");
+await db.query("insert into po_line_allocations(po_item_id) values($1)", [stockLine]);
+await db.exec("set role authenticated");
+await assert.rejects(substitute(stockLine), /linked to a job or request/);
+await db.exec("reset role");
+await db.query("delete from po_line_allocations where po_item_id=$1", [stockLine]);
+await db.exec("set role authenticated");
+
+await substitute(stockLine);
+await assert.rejects(substitute(stockLine), /line changed/);
+assert.deepEqual((await db.query(
+  "select product_id,model_number,unit_price,total_price from po_items where id=$1", [stockLine],
+)).rows[0], { product_id: replacementProduct, model_number: "NEW-1", unit_price: "10.25", total_price: "20.50" });
+assert.equal((await db.query("select total from purchase_orders where id=$1", [stockPO])).rows[0].total, "25.50");
+await db.exec("reset role");
+assert.equal((await db.query("select changed_by from private.po_stock_item_substitutions where po_item_id=$1", [stockLine])).rows[0].changed_by, staff);
+await db.exec("set role authenticated");
+await db.query("select receive_purchase_document($1,$2,$3)", [
+  stockPO, [{id: stockLine, quantity: 2}], "b0000000-0000-0000-0000-000000000031",
+]);
+await db.exec("reset role");
+assert.equal((await db.query("select quantity_on_hand from product_inventory where product_id=$1 and warehouse_id=$2", [replacementProduct, warehouse])).rows[0].quantity_on_hand, "2");
+await db.exec("set role authenticated");
+
 const fresh = "70000000-0000-0000-0000-000000000004";
 await db.exec("reset role");
 await db.query(
