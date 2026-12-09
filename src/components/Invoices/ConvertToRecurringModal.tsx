@@ -23,10 +23,17 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
   const [notes, setNotes] = useState(`Converted from invoice ${invoice.invoice_number}`);
   const [converting, setConverting] = useState(false);
 
+  const calendarMonths = firstInvoiceProrated
+    ? ({ monthly: 1, quarterly: 3, yearly: 12 } as Record<string, number>)[billingFrequency]
+    : undefined;
   const scheduledDay = firstInvoiceProrated ? 1 : billingFrequency === 'monthly' && billingDay !== '' ? Number(billingDay) : undefined;
   const nextBillingDate = nextRecurringInvoiceDate(startDate, firstInvoiceProrated ? 'monthly' : billingFrequency, scheduledDay);
 
   async function handleConvert() {
+    if (firstInvoiceProrated && !calendarMonths) {
+      notify('Choose monthly, quarterly, or yearly billing for a prorated first invoice.', { theme: 'emerald', tone: 'warning' });
+      return;
+    }
     if (!nextBillingDate || nextBillingDate < new Date().toISOString().slice(0, 10)) {
       notify('Choose a first invoice date that gives this subscription a current or future next billing date.', { theme: 'emerald', tone: 'warning' });
       return;
@@ -74,6 +81,7 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
         start_date: startDate,
         next_billing_date: nextBillingDate,
         billing_day: scheduledDay ?? null,
+        ...(calendarMonths ? { calendar_billing_months: calendarMonths, billing_amount: Number(amount), description: planName } : {}),
         auto_invoice: autoInvoice,
         auto_send: autoSend,
         notes,
@@ -156,8 +164,8 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
               onChange={(e) => setBillingFrequency(e.target.value)}
               className="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-2 text-white"
             >
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
+              {!firstInvoiceProrated && <option value="daily">Daily</option>}
+              {!firstInvoiceProrated && <option value="weekly">Weekly</option>}
               <option value="monthly">Monthly</option>
               <option value="quarterly">Quarterly</option>
               <option value="yearly">Yearly</option>
@@ -215,6 +223,7 @@ export default function ConvertToRecurringModal({ invoice, onClose, onConverted 
           <label className="flex items-start gap-2 text-sm text-gray-300">
             <input type="checkbox" checked={firstInvoiceProrated} onChange={event => {
               setFirstInvoiceProrated(event.target.checked);
+              if (event.target.checked && ['daily', 'weekly'].includes(billingFrequency)) setBillingFrequency('monthly');
               setAmount(event.target.checked ? '' : invoice.total.toString());
             }} />
             First invoice is prorated through month-end. Recurring billing starts on the first of next month.
