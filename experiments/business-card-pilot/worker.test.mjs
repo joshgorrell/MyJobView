@@ -5,7 +5,7 @@ import { fold, makeWorker, vcard } from './worker.mjs';
 const card = {
   name: 'José O’Brien', first: 'José', last: 'O’Brien', company: 'A & B',
   title: 'Title\r\nINJECT:ignored', email: 'name@example.com', phone: '+1 (555) 012-3456',
-  website: 'example.com', avatar: 'https://example.com/avatar.jpg',
+  website: 'http:www.example.com', avatar: 'https://example.com/avatar.jpg',
   logo: 'https://example.com/logo.png',
   offices: [{ office_name: 'Office', address_line1: '1, Main', city: 'Topeka', state: 'KS', zip: '66601' }],
 };
@@ -22,6 +22,7 @@ test('contact file folds UTF-8 and embeds a JPEG by value', () => {
   const unfolded = contact.replaceAll('\r\n ', '');
   assert(unfolded.includes('N:O’Brien;José;;;\r\n'));
   assert(unfolded.includes('TEL;TYPE=CELL:+15550123456\r\n'));
+  assert(unfolded.includes('URL;TYPE=WORK:https://www.example.com/\r\n'));
   assert(unfolded.includes(`PHOTO;ENCODING=b;TYPE=JPEG:${photo}\r\n`));
   assert(unfolded.includes('ADR;TYPE=WORK:;;1\\, Main;Topeka;KS;66601;\r\n'));
   assert(!unfolded.includes('\r\nINJECT:'));
@@ -45,7 +46,7 @@ test('public routes render initial metadata and recheck availability for assets'
   assert(html.includes(`property="og:image" content="${origin}${imagePath}"`));
   assert(!html.includes('id="share-tools"'));
   const share = await (await get('/share')).text();
-  assert(share.includes('Share My Card'));
+  assert(share.indexOf('Share My Card') < share.indexOf('Add to Contacts'));
   assert(share.includes(`rel="canonical" href="${origin}/"`));
   assert.equal((await get(imagePath)).headers.get('content-type'), 'image/jpeg');
   assert.match((await get('/contact.vcf')).headers.get('content-type'), /text\/vcard/);

@@ -16,7 +16,9 @@ const tel = (value) => String(value ?? '').trim().replace(/[^+0-9]/g, '');
 function https(value) {
   if (!value) return '';
   try {
-    const url = new URL(value.includes('://') ? value : `https://${value}`);
+    const hostAndPath = value.trim().replace(/^https?:\/*/i, '');
+    if (/^[a-z][a-z\d+.-]*:/i.test(hostAndPath)) return '';
+    const url = new URL(`https://${hostAndPath}`);
     return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
   } catch {
     return '';
@@ -69,7 +71,7 @@ function render(card, url, image, isSharePage) {
   const actions = [
     [tel(card.phone) && `tel:${tel(card.phone)}`, 'Call'],
     [tel(card.phone) && `sms:${tel(card.phone)}`, 'Text'],
-    [card.email && `mailto:${encodeURIComponent(card.email)}`, 'Email'],
+    [card.email && `mailto:${encodeURIComponent(card.email).replace('%40', '@')}`, 'Email'],
     [https(card.website), 'Website'], [https(card.linkedin), 'LinkedIn'],
   ].filter(([href]) => href).map(([href, label]) => `<a href="${escape(href)}">${label}</a>`).join('');
   const img = (src, alt, classname) => src ? `<img class="${classname}" src="${escape(src)}" alt="${escape(alt)}">` : '';
@@ -96,7 +98,7 @@ ${image ? `<meta property="og:image" content="${escape(image)}">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#edf1f6;color:#142337;font:16px/1.5 system-ui,sans-serif}
 main{max-width:31rem;margin:clamp(0px,4vw,44px) auto;background:white;border-radius:16px;overflow:hidden;box-shadow:0 8px 32px #13223812}
-header,section,details{padding:16px 24px}header{background:#f6f8fb}.logo{width:min(215px,65%);height:auto;display:block}
+header,section{padding:16px 24px}details{margin:0 0 14px;padding:8px 0}header{background:#f6f8fb}.logo{width:min(215px,65%);height:auto;display:block}
 .banner{width:100%;height:84px;object-fit:cover;display:block}.avatar{width:96px;height:96px;object-fit:cover;border-radius:50%}
 h1{font-size:1.9rem;line-height:1.15;margin:6px 0}p{margin:0 0 14px;overflow-wrap:anywhere}
 a,button{color:#124878}.primary{display:block;text-align:center;background:#153f64;color:white;padding:12px;border-radius:9px;text-decoration:none;font-weight:650}
@@ -109,15 +111,15 @@ output{display:block}textarea{width:100%}
 ${img(https(card.banner), '', 'banner')}
 <section>${img(https(card.avatar), card.name, 'avatar')}
 <h1>${escape(card.name)}</h1><p>${escape(description)}</p>
-<a class="primary" href="/contact.vcf">Add to Contacts</a>
-<nav aria-label="Contact links">${actions}</nav>
-${card.bio ? `<p>${escape(card.bio)}</p>` : ''}${offices}</section>
 ${isSharePage ? `<details id="share-tools" open hidden data-message="${escape(message)}" data-image="${escape(image)}">
 <summary>Sharing pilot</summary><button id="share-link">Share My Card</button>
 <button id="share-image" hidden>Share image and link</button>
 <button id="copy-message">Copy message</button><output aria-live="polite"></output>
 <textarea hidden readonly aria-label="Prepared message"></textarea>
 </details><script type="module" src="/share.js"></script>` : ''}
+<a class="primary" href="/contact.vcf">Add to Contacts</a>
+<nav aria-label="Contact links">${actions}</nav>
+${card.bio ? `<p>${escape(card.bio)}</p>` : ''}${offices}</section>
 </main></body></html>`;
 }
 
