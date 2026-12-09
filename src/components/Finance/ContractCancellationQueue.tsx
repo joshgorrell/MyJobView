@@ -12,10 +12,11 @@ interface Cancellation {
   cancellation_reason: string;
   custom_reason: string | null;
   requested_end_date: string;
-  contract_end_date: string;
+  contract_end_date: string | null;
   months_remaining: number;
   monthly_rate: number;
   buyout_amount: number;
+  buyout_review_required: boolean;
   buyout_override_amount: number | null;
   buyout_override_reason: string | null;
   is_early_termination: boolean;
@@ -24,7 +25,6 @@ interface Cancellation {
   created_at: string;
   contract: {
     contract_number: string;
-    monthly_rate: number;
   };
   contact: {
     first_name: string;
@@ -33,6 +33,10 @@ interface Cancellation {
     email: string;
     phone: string;
   };
+}
+
+function needsBuyoutReview(cancellation: Cancellation) {
+  return cancellation.buyout_review_required && cancellation.buyout_override_amount == null;
 }
 
 function buyoutDue(cancellation: Cancellation) {
@@ -84,7 +88,7 @@ export function ContractCancellationQueue() {
         .from('security_contract_cancellations')
         .select(`
           *,
-          contract:security_contracts(contract_number, monthly_rate),
+          contract:security_contracts(contract_number),
           contact:contacts(first_name, last_name, full_name, email, phone)
         `)
         .order('created_at', { ascending: false });
@@ -129,7 +133,7 @@ export function ContractCancellationQueue() {
       loadCancellations();
     } catch (error) {
       console.error('Error updating cancellation:', error);
-      notify('Failed to update cancellation status', { theme: 'emerald', tone: 'error' });
+      notify(error && typeof error === 'object' && 'message' in error ? String(error.message) : 'Failed to update cancellation status', { theme: 'emerald', tone: 'error' });
     } finally {
       setProcessing(false);
     }
@@ -246,7 +250,7 @@ export function ContractCancellationQueue() {
                 </div>
                 <button
                   onClick={() => {
-                    setOverrideAmount(buyoutDue(cancellation).toFixed(2));
+                    setOverrideAmount(needsBuyoutReview(cancellation) ? '' : buyoutDue(cancellation).toFixed(2));
                     setOverrideReason(cancellation.buyout_override_reason ?? '');
                     setSelectedCancellation(cancellation);
                   }}
@@ -268,9 +272,9 @@ export function ContractCancellationQueue() {
                   )}
                 </div>
                 <div>
-                  <p className="text-xs text-gray-500 mb-1">Requested End Date</p>
+                  <p className="text-xs text-gray-500 mb-1">Cancellation Effective Date</p>
                   <p className="text-sm text-white font-medium">
-                    {new Date(cancellation.requested_end_date).toLocaleDateString()}
+                    {new Date(cancellation.requested_end_date + 'T00:00:00').toLocaleDateString()}
                   </p>
                 </div>
                 <div>
@@ -280,7 +284,7 @@ export function ContractCancellationQueue() {
                 <div>
                   <p className="text-xs text-gray-500 mb-1">Buyout Amount</p>
                   <p className="text-sm text-white font-medium">
-                    {buyoutDue(cancellation) > 0
+                    {needsBuyoutReview(cancellation) ? 'Pending Admin review' : buyoutDue(cancellation) > 0
                       ? formatCurrency(buyoutDue(cancellation))
                       : 'None'}
                   </p>
@@ -326,7 +330,7 @@ export function ContractCancellationQueue() {
                   <div>
                     <p className="text-gray-400">Contract End Date</p>
                     <p className="text-white font-medium">
-                      {new Date(selectedCancellation.contract_end_date).toLocaleDateString()}
+                      {selectedCancellation.contract_end_date ? new Date(selectedCancellation.contract_end_date + 'T00:00:00').toLocaleDateString() : '—'}
                     </p>
                   </div>
                   <div>
@@ -368,28 +372,31 @@ export function ContractCancellationQueue() {
                     )}
                   </div>
                   <div>
-                    <p className="text-gray-400">Requested End Date</p>
+                    <p className="text-gray-400">Cancellation Effective Date</p>
                     <p className="text-white">
-                      {new Date(selectedCancellation.requested_end_date).toLocaleDateString()}
+                      {new Date(selectedCancellation.requested_end_date + 'T00:00:00').toLocaleDateString()}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {selectedCancellation.is_early_termination && (
+              {(selectedCancellation.is_early_termination || selectedCancellation.buyout_review_required) && (
                 <div className="bg-orange-900 bg-opacity-20 border border-orange-600 rounded-lg p-4">
                   <div className="flex items-start gap-3">
                     <AlertTriangle className="w-6 h-6 text-orange-400 flex-shrink-0 mt-0.5" />
                     <div>
                       <h4 className="font-semibold text-orange-200 mb-2">Early termination buyout</h4>
                       <div className="flex items-center gap-2">
+                        {needsBuyoutReview(selectedCancellation) ? <span>Pending Admin review</span> : <>
                         <DollarSign className="w-5 h-5 text-orange-400" />
                         <span className="text-2xl font-bold text-orange-200">
                           {formatCurrency(buyoutDue(selectedCancellation)).replace('$', '')}
-                        </span>
+                        </span></>}
                       </div>
                       <p className="text-sm text-orange-300 mt-2">
-                        Original estimate {formatCurrency(selectedCancellation.buyout_amount)} for {selectedCancellation.months_remaining} months at {formatCurrency(selectedCancellation.monthly_rate)}/month.
+                        {selectedCancellation.buyout_review_required
+                          ? 'Review the agreement and enter the amount due. Enter $0 to waive the buyout.'
+                          : <>Original estimate {formatCurrency(selectedCancellation.buyout_amount)} for {selectedCancellation.months_remaining} months at {formatCurrency(selectedCancellation.monthly_rate)}/month.</>}
                         {selectedCancellation.buyout_override_amount != null && <span className="block mt-1">Admin override: {selectedCancellation.buyout_override_reason}</span>}
                       </p>
                     </div>
@@ -398,9 +405,10 @@ export function ContractCancellationQueue() {
               )}
 
               {profile?.role === 'admin' && ['pending', 'approved'].includes(selectedCancellation.status)
-                && selectedCancellation.buyout_amount > 0 && selectedCancellation.requested_end_date < selectedCancellation.contract_end_date && (
+                && (selectedCancellation.buyout_review_required || (selectedCancellation.buyout_amount > 0
+                  && selectedCancellation.contract_end_date && selectedCancellation.requested_end_date < selectedCancellation.contract_end_date)) && (
                   <div className="space-y-2">
-                    <label className="block text-sm text-gray-300">Override buyout amount (USD)
+                    <label className="block text-sm text-gray-300">{selectedCancellation.buyout_review_required ? 'Confirmed buyout amount (USD)' : 'Override buyout amount (USD)'}
                       <input type="number" min="0" step="0.01" value={overrideAmount} onChange={event => setOverrideAmount(event.target.value)}
                         className="mt-1 block w-full rounded-lg border border-gray-700 bg-gray-900 p-2 text-white" />
                     </label>
@@ -409,7 +417,7 @@ export function ContractCancellationQueue() {
                         className="mt-1 block w-full rounded-lg border border-gray-700 bg-gray-900 p-2 text-white" />
                     </label>
                     <button type="button" disabled={processing} onClick={() => void saveBuyoutOverride()}
-                      className="rounded-lg border border-blue-500 px-3 py-2 text-blue-200 disabled:opacity-50">Save buyout override</button>
+                      className="rounded-lg border border-blue-500 px-3 py-2 text-blue-200 disabled:opacity-50">{selectedCancellation.buyout_review_required ? 'Save buyout decision' : 'Save buyout override'}</button>
                   </div>
               )}
 
@@ -438,7 +446,7 @@ export function ContractCancellationQueue() {
                     disabled={processing}
                     className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
                   >
-                    Approve Request
+                    Approve Cancellation Form
                   </button>
                 </div>
               )}
@@ -446,7 +454,7 @@ export function ContractCancellationQueue() {
               {selectedCancellation.status === 'approved' && (
                 <button
                   onClick={() => updateCancellationStatus(selectedCancellation.id, 'completed')}
-                  disabled={processing}
+                  disabled={processing || needsBuyoutReview(selectedCancellation)}
                   className="w-full px-4 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <CheckCircle className="w-5 h-5" />

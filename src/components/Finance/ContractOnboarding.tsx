@@ -1,3 +1,4 @@
+import { ContractCancellationQueue } from './ContractCancellationQueue';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { staffSecurityOnboarding } from '../../lib/securityOnboarding';
@@ -45,7 +46,7 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
   const [showUnclassifiedOnly, setShowUnclassifiedOnly] = useState(false);
   const [selectedContract, setSelectedContract] = useState<Contract | null>(null);
   const [confirmApproveContract, setConfirmApproveContract] = useState<Contract | null>(null);
-  const [activeTab, setActiveTab] = useState<'contracts' | 'stats'>('contracts');
+  const [activeTab, setActiveTab] = useState<'contracts' | 'stats' | 'cancellations'>('contracts');
   const statusColumns: StatusColumn[] = [
     { key: 'pending_approval', label: 'Awaiting Approval', icon: CheckCircle, color: 'text-green-600', bgColor: 'bg-green-50', borderColor: 'border-green-200' },
     { key: 'approved', label: 'Approved — Awaiting Activation', icon: Shield, color: 'text-purple-600', bgColor: 'bg-purple-50', borderColor: 'border-purple-200' },
@@ -212,7 +213,7 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-1 mb-4 bg-white/10 rounded-lg p-1 w-full sm:w-fit">
+      <div className="grid grid-cols-3 gap-1 mb-4 bg-white/10 rounded-lg p-1 w-full sm:w-fit">
         <button
           onClick={() => setActiveTab('contracts')}
           className={`flex items-center justify-center gap-2 px-2 sm:px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-all ${
@@ -235,9 +236,16 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
           <BarChart2 className="w-4 h-4" />
           Account Stats
         </button>
+        <button
+          onClick={() => setActiveTab('cancellations')}
+          className={`px-2 sm:px-4 py-2 rounded-md text-xs sm:text-sm font-semibold ${activeTab === 'cancellations' ? 'bg-white text-gray-900' : 'text-gray-300 hover:text-white'}`}
+        >
+          Cancellations
+        </button>
       </div>
 
       {activeTab === 'stats' && <SecurityAccountStats />}
+      {activeTab === 'cancellations' && <ContractCancellationQueue />}
 
       {activeTab === 'contracts' && <>
       <div className="mb-4 flex flex-col sm:flex-row gap-2">
