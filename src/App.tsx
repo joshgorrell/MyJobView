@@ -1000,7 +1000,7 @@ function AppContent() {
 
       <div className={`flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden transition-all duration-300 ${phoneNavigation ? 'phone-workspace-content' : ''} ${!isStandalone && !phoneNavigation && sidebarPinned ? 'sm:pl-64' : ''}`}>
         {!isStandalone && bookmarksVisible && starredModules.length > 0 && (
-          <div className="hidden sm:block border-b border-subtle bg-canvas px-3 sm:px-4 lg:px-5 py-1.5">
+          <div className="hidden sm:block border-b border-subtle bg-canvas px-3 sm:px-4 lg:px-5 py-0.5 [@media(pointer:coarse)]:py-1.5">
             <QuickAccessNavigation activeModule={activeTab} onModuleChange={setActiveTab} />
           </div>
         )}
