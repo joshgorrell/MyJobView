@@ -534,6 +534,28 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  await db.exec(await readFile(new URL('../../supabase/migrations/20261209234000_security_activation_invoice_link.sql',import.meta.url),'utf8'));
  const linkDates=(await db.query(`select ((now() at time zone 'America/Chicago')::date)::text today,
    (date_trunc('month', now() at time zone 'America/Chicago')+interval '1 month')::date::text next_month`)).rows[0];
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209235000_draft_monitoring_first_invoice.sql',import.meta.url),'utf8'));
+ const draftFirst=async (date=null)=>(await db.query('select public.security_first_invoice($1,$2) result',[retained.id,date])).rows[0].result;
+ await role('authenticated',id(1));
+ await assert.rejects(draftFirst(linkDates.today),/Contract Management access/);
+ await role('authenticated',id(11));
+ assert.equal(await draftFirst(),null);
+ const autoFirst=await draftFirst(linkDates.today);
+ assert.equal(autoFirst.status,'draft');
+ assert.deepEqual(await draftFirst(linkDates.today),autoFirst);
+ await role('postgres');
+ const draftCoverage=(await db.query(`select i.status,i.total,i.manual_tax_verification_required,
+   l.description,l.amount,round(((c.onboarding_agreement_snapshot->>'monthly_price')::numeric -
+   coalesce((c.onboarding_agreement_snapshot->>'mail_invoice_fee')::numeric,0))
+   * ($2::date-$3::date)/($2::date-date_trunc('month',$3::date)::date),2) expected
+   from invoices i join invoice_line_items l on l.invoice_id=i.id
+   join security_contracts c on c.id=$4 where i.id=$1 order by l.sort_order limit 1`,
+   [autoFirst.invoice_id,linkDates.next_month,linkDates.today,retained.id])).rows[0];
+ assert.equal(draftCoverage.amount,draftCoverage.expected);
+ assert.ok(draftCoverage.description.includes(linkDates.today));
+ assert.equal(draftCoverage.manual_tax_verification_required,true);
+ assert.equal(draftCoverage.status,'draft');
+ await db.query('delete from invoices where id=$1',[autoFirst.invoice_id]);
  await db.query(`insert into invoices(id,organization_id,company_id,contact_id,invoice_type,tax_project_type,status,invoice_date,total,created_by)
    values ($1,$2,$2,$3,'standard','security_monitoring','draft',$4,42,$5)`,[id(930),org,contact,linkDates.today,id(11)]);
  const activationWithInvoice={...revisedActivation,monitoring_start_date:linkDates.today,first_payment_date:linkDates.today,

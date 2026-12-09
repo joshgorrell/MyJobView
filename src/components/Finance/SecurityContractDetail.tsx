@@ -48,6 +48,10 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
   const [activationInvoiceError, setActivationInvoiceError] = useState('');
   const [loadingActivationInvoices, setLoadingActivationInvoices] = useState(false);
   const [showActivationInvoice, setShowActivationInvoice] = useState(false);
+  const [firstInvoice, setFirstInvoice] = useState<{ invoice_id: string; service_start: string; status: string } | null>(null);
+  const [draftingFirstInvoice, setDraftingFirstInvoice] = useState(false);
+  const [invoiceRefresh, setInvoiceRefresh] = useState(0);
+
   const firstRecurringDate = usesMonitoringBillingHandoff ? nextRecurringInvoiceDate(monitoringStartDate, 'monthly', 1) : null;
   const scheduledPaymentDate = usesMonitoringBillingHandoff ? firstRecurringDate ?? '' : firstPaymentDate;
 
@@ -75,8 +79,50 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
     setFirstPaymentDate('');
     setConfirmActivate(false);
     setShowActivationInvoice(false);
+    setFirstInvoice(null);
     loadContractDetails();
   }, [resolvedContractId]);
+
+  const readyForFirstInvoice = canManage && usesMonitoringBillingHandoff && contractData?.status === 'approved';
+  useEffect(() => {
+    if (!readyForFirstInvoice || !resolvedContractId) return;
+    let current = true;
+    async function loadFirstInvoice() {
+      const { data, error } = await supabase.rpc('security_first_invoice', { p_contract_id: resolvedContractId });
+      if (!current) return;
+      if (error) {
+        notify(error.message, { theme: 'emerald', tone: 'error' });
+        return;
+      }
+      setFirstInvoice(data);
+      if (data) setMonitoringStartDate(data.service_start);
+    }
+    void loadFirstInvoice();
+    return () => { current = false; };
+  }, [readyForFirstInvoice, resolvedContractId, invoiceRefresh]);
+
+  async function saveBillingDates(start: string, first: string) {
+    setFirstPaymentDate(first);
+    if (!usesMonitoringBillingHandoff) {
+      setMonitoringStartDate(start);
+      return;
+    }
+    setDraftingFirstInvoice(true);
+    try {
+      const { data, error } = await supabase.rpc('security_first_invoice', {
+        p_contract_id: resolvedContractId,
+        p_service_start: start,
+      });
+      if (error) throw new Error(error.message);
+      setMonitoringStartDate(start);
+      setFirstInvoice(data);
+      if (data) setShowActivationInvoice(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not draft the first invoice.', { theme: 'emerald', tone: 'error' });
+    } finally {
+      setDraftingFirstInvoice(false);
+    }
+  }
 
   const activationContact = contractData?.contact_id;
   const activationOrganization = contractData?.organization_id;
@@ -100,13 +146,19 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
         .gt('total', 0)
         .order('invoice_number');
       if (!current) return;
-      setActivationInvoices((data ?? []).filter(invoice => invoice.invoice_type !== 'recurring' && invoice.invoice_list_category === 'Monitoring'));
+      const issued = (data ?? []).filter(invoice => invoice.invoice_type !== 'recurring' && invoice.invoice_list_category === 'Monitoring');
+      setActivationInvoices(issued);
+      if (firstInvoice && issued.some(invoice => invoice.id === firstInvoice.invoice_id)) {
+        setActivationInvoiceId(firstInvoice.invoice_id);
+      } else if (issued.length === 1) {
+        setActivationInvoiceId(issued[0].id);
+      }
       setActivationInvoiceError(error ? 'Could not load monitoring invoices.' : '');
       setLoadingActivationInvoices(false);
     }
     void loadActivationInvoices();
     return () => { current = false; };
-  }, [usesMonitoringBillingHandoff, monitoringStartDate, activationContact, activationOrganization, contractData?.status]);
+  }, [usesMonitoringBillingHandoff, monitoringStartDate, activationContact, activationOrganization, contractData?.status, firstInvoice, invoiceRefresh]);
 
   async function loadContractDetails() {
     try {
@@ -183,7 +235,7 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
 
   async function handleActivate() {
     if (editingReview) { notify('Save or cancel the field edit before completing billing setup.', { theme: 'emerald', tone: 'info' }); return; }
-    if (activating || !scheduledPaymentDate || (usesMonitoringBillingHandoff && !activationInvoiceId) || contractData?.id !== resolvedContractId) return;
+    if (activating || draftingFirstInvoice || !scheduledPaymentDate || (usesMonitoringBillingHandoff && !activationInvoiceId) || contractData?.id !== resolvedContractId) return;
     setActivating(true);
     try {
       await staffSecurityOnboarding('activate', resolvedContractId, {
@@ -1058,10 +1110,15 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
               {canManage && contractData.status === 'approved' && <>
                 <SecurityActivationDates startDate={monitoringStartDate} firstPaymentDate={firstPaymentDate}
                   calendarFirst={usesMonitoringBillingHandoff} onEditing={setEditingActivationDates}
-                  onChange={(start,first)=>{setMonitoringStartDate(start);setFirstPaymentDate(first);}} />
+                  saving={draftingFirstInvoice} onChange={saveBillingDates} />
                 {usesMonitoringBillingHandoff && (
                   <div className="space-y-2">
-                    <p className="text-sm text-gray-700">Issue the first invoice in Invoices for service from the monitoring start date through month-end, then link it here.</p>
+                    <p className="text-sm text-gray-700">Save the service start date to draft the prorated invoice through month-end. Review and bill it before starting recurring billing.</p>
+                    {firstInvoice && (
+                      <button type="button" onClick={() => setShowActivationInvoice(true)} className="text-sm text-blue-700 hover:underline">
+                        {firstInvoice.status === 'draft' ? 'Review and Bill First Invoice' : 'Open First Invoice'}
+                      </button>
+                    )}
                     <label className="block text-sm text-gray-800">
                       Prorated First Invoice
                       <select value={activationInvoiceId} onChange={event => setActivationInvoiceId(event.target.value)}
@@ -1072,7 +1129,7 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
                           <option value={invoice.id} key={invoice.id}>{invoice.invoice_number ?? 'Invoice'} · {formatCurrency(invoice.total)}</option>
                         ))}
                       </select>
-                      {!loadingActivationInvoices && monitoringStartDate && !activationInvoices.length && (
+                      {!loadingActivationInvoices && monitoringStartDate && !activationInvoices.length && !firstInvoice && (
                         <span className="mt-1 block text-gray-600">{activationInvoiceError || 'Select Security Monitoring as the Tax Scenario when issuing the first invoice.'}</span>
                       )}
                     </label>
@@ -1085,8 +1142,8 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
                 </button>
               )}
               {canManage && contractData.status === 'approved' && (
-                <button type="button" disabled={activating || editingReview || editingActivationDates || !monitoringStartDate || !scheduledPaymentDate || (usesMonitoringBillingHandoff && !activationInvoiceId)} onClick={() => setConfirmActivate(true)} className="w-full rounded-lg bg-blue-700 p-3 text-white disabled:opacity-50">
-                  {activating ? 'Saving…' : usesMonitoringBillingHandoff ? 'Complete Billing Setup' : 'Activate Contract'}
+                <button type="button" disabled={activating || draftingFirstInvoice || editingReview || editingActivationDates || !monitoringStartDate || !scheduledPaymentDate || (usesMonitoringBillingHandoff && !activationInvoiceId)} onClick={() => setConfirmActivate(true)} className="w-full rounded-lg bg-blue-700 p-3 text-white disabled:opacity-50">
+                  {activating ? 'Saving…' : usesMonitoringBillingHandoff ? 'Start Recurring Billing' : 'Activate Contract'}
                 </button>
               )}
               {!contractData.customer_completed_at && ['draft','pending_customer','rejected'].includes(contractData.status) && <button type="button" disabled={sending} onClick={()=>setConfirmSendInvitation(true)} className="w-full bg-blue-700 text-white rounded-lg p-3">Send Invitation</button>}
@@ -1301,21 +1358,21 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
 
       <ConfirmModal
         isOpen={confirmActivate}
-        title={usesMonitoringBillingHandoff ? 'Complete Billing Setup' : 'Activate Contract'}
+        title={usesMonitoringBillingHandoff ? 'Start Recurring Billing' : 'Activate Contract'}
         message={usesMonitoringBillingHandoff
           ? `Confirm that monitoring is live at the monitoring station and service began on ${monitoringStartDate}. The linked invoice covers the rest of that month. Recurring billing starts ${scheduledPaymentDate}.`
           : `Service starts ${monitoringStartDate}. First payment is scheduled for ${scheduledPaymentDate}, subject to advance notice. Activate this contract?`}
         variant="neutral"
-        confirmLabel={usesMonitoringBillingHandoff ? 'Complete Billing Setup' : 'Activate'}
+        confirmLabel={usesMonitoringBillingHandoff ? 'Start Recurring Billing' : 'Activate'}
         onConfirm={() => {
           setConfirmActivate(false);
           handleActivate();
         }}
         onCancel={() => setConfirmActivate(false)}
       />
-      {showActivationInvoice && contractData.activation_invoice_id && (
-        <InvoiceDetailModal invoiceId={contractData.activation_invoice_id}
-          onClose={() => setShowActivationInvoice(false)} />
+      {showActivationInvoice && (contractData.activation_invoice_id || firstInvoice?.invoice_id) && (
+        <InvoiceDetailModal invoiceId={contractData.activation_invoice_id || firstInvoice?.invoice_id}
+          onClose={() => { setShowActivationInvoice(false); setInvoiceRefresh(value => value + 1); }} />
       )}
     </div>
     </>
