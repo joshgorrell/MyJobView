@@ -54,14 +54,12 @@ export function PurchasingDocumentModal({
     [loading, setLoading] = useState(true);
   const { profile } = useAuth();
   const [replacing, setReplacing] = useState<Line | null>(null);
-  const canReplaceStock = (profile?.can_create_purchase_orders === true || profile?.role === 'admin')
+  const canReplace = (profile?.can_create_purchase_orders === true || profile?.role === 'admin')
     && doc?.document_type === 'po'
     && ['draft', 'submitted', 'sent', 'partial'].includes(doc.status);
 
   function canReplaceLine(line: Line) {
-    return canReplaceStock && !Number(line.quantity_received)
-      && !line.product_request_item_id && !line.sales_order_id && !line.work_order_id
-      && !line.project_id && !line.service_request_id && (!line.job_reference || line.job_reference === 'Stock');
+    return canReplace && !Number(line.quantity_received);
   }
   const [activeDocumentId, setActiveDocumentId] = useState(documentId);
   const retry = useRef(crypto.randomUUID());
@@ -414,7 +412,7 @@ export function PurchasingDocumentModal({
               </label>
             )}
             {replacing && profile?.organization_id && (
-              <StockItemReplacement
+              <POItemReplacement
                 key={replacing.id}
                 line={replacing}
                 organizationId={profile.organization_id}
@@ -656,7 +654,7 @@ export function PurchasingDocumentModal({
 
 type ReplacementProduct = { id: string; name: string; sku: string | null; cost: number | null };
 
-function StockItemReplacement({ line, organizationId, onCancel, onSaved }: {
+function POItemReplacement({ line, organizationId, onCancel, onSaved }: {
   line: Line;
   organizationId: string;
   onCancel: () => void;
@@ -697,17 +695,25 @@ function StockItemReplacement({ line, organizationId, onCancel, onSaved }: {
     setSaving(true);
     setError('');
     try {
+      const { data, error: previewError } = await supabase.rpc('preview_po_item_replacement', { p_po_item_id: line.id });
+      if (previewError) { setError(previewError.message); return; }
+      const jobs: Array<{ order_number: string; quantity: number; current_unit_cost: number | null }> = data || [];
+      const jobSummary = jobs.map((job) => {
+        const costChange = (Number(cost) - Number(job.current_unit_cost ?? 0)) * job.quantity;
+        return `${job.order_number}: ${job.quantity} units at ${formatCurrency(Number(job.current_unit_cost ?? 0))} → ${formatCurrency(Number(cost))} each. Projected profit change ${formatCurrency(-costChange)}.`;
+      }).join(' ');
       if (!(await requestConfirmation(
-        `Replace ${line.model_number || line.product_name} with ${product.sku || product.name} for all ${line.quantity} units? Unit cost changes from ${formatCurrency(line.unit_price)} to ${formatCurrency(Number(cost))}.`,
+        `Replace ${line.model_number || line.product_name} with ${product.sku || product.name} for all ${line.quantity} units? Unit cost changes from ${formatCurrency(line.unit_price)} to ${formatCurrency(Number(cost))}. ${jobSummary}`,
         { theme: 'amber' },
       ))) return;
-      const { error: saveError } = await supabase.rpc('replace_unreceived_po_stock_item', {
+      const { error: saveError } = await supabase.rpc('replace_unreceived_po_item', {
         p_po_item_id: line.id,
         p_expected_product_id: line.product_id ?? null,
         p_expected_unit_cost: line.unit_price,
         p_expected_quantity: line.quantity,
         p_replacement_id: product.id,
         p_unit_cost: Number(cost),
+        p_confirmed_jobs: jobs,
       });
       if (saveError) { setError(saveError.message); return; }
       onSaved();
@@ -719,7 +725,7 @@ function StockItemReplacement({ line, organizationId, onCancel, onSaved }: {
   }
 
   return (
-    <section className="space-y-3 rounded border border-blue-200 bg-blue-50 p-4" aria-label="Replace stock item">
+    <section className="space-y-3 rounded border border-blue-200 bg-blue-50 p-4" aria-label="Replace PO item">
       <h3 className="font-semibold">Replace {line.model_number || line.product_name}</h3>
       <p className="text-sm">{line.quantity} units · Current unit cost {formatCurrency(line.unit_price)}</p>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

@@ -74,9 +74,14 @@ const replacementProduct = "60000000-0000-0000-0000-000000000002";
 await db.exec(`
   alter table products add column name text, add column sku text;
   insert into products(id,organization_id,name,sku) values('${replacementProduct}','${org}','Replacement model','NEW-1');
-  create table po_line_allocations(po_item_id uuid);
+  alter table sales_orders add column organization_id uuid, add column order_number text, add column proposal_id uuid, add column status text;
+  create table proposal_line_items(id uuid primary key,organization_id uuid,proposal_id uuid,product_id uuid,quantity numeric,cost numeric,is_hidden boolean);
+  create table po_line_allocations(po_item_id uuid,organization_id uuid,sales_order_id uuid,proposal_line_item_id uuid,quantity numeric);
 `);
 await db.exec(await readFile("supabase/migrations/20261209021500_purchasing_stock_item_substitution.sql", "utf8"));
+await db.exec(await readFile("supabase/migrations/20261209023500_purchasing_job_item_substitution.sql", "utf8"));
+await db.exec(`create trigger protect_allocated_po_line_identity_write before update of product_id, po_id, organization_id
+ on po_items for each row execute function protect_allocated_po_line_identity()`);
 
 await db.exec(
   "grant usage on schema public,auth to authenticated;grant select on profiles,vendors,warehouses,company_offices,product_requests,product_request_items to authenticated;grant all on purchase_orders,po_items to authenticated;set role authenticated",
@@ -346,7 +351,7 @@ await db.exec(`set test.actor='${staff}'`);
 await db.exec("reset role");
 await db.query("insert into po_line_allocations(po_item_id) values($1)", [stockLine]);
 await db.exec("set role authenticated");
-await assert.rejects(substitute(stockLine), /linked to a job or request/);
+await assert.rejects(substitute(stockLine), /no complete sales order allocation/);
 await db.exec("reset role");
 await db.query("delete from po_line_allocations where po_item_id=$1", [stockLine]);
 await db.exec("set role authenticated");
@@ -428,6 +433,35 @@ const overridePO=(await db.query('select convert_purchase_quote($1,$2,true) id',
 assert.equal((await db.query('select discontinued_override_by from po_items where po_id=$1',[overridePO])).rows[0].discontinued_override_by,staff);
 await db.exec('reset role');await db.query('update products set is_active=false where id=$1',[product]);await db.exec('set role authenticated');
 await assert.rejects(db.query('select create_request_purchase_document($1,$2,$3,false,$4,$5)',[stockPayload,[va],warehouse,{office_id:office,discontinued_override:true},'a0000000-0000-0000-0000-000000000021']),/Archived/);
+const jobPO = "a0000000-0000-0000-0000-000000000032";
+const approval = "a0000000-0000-0000-0000-000000000033";
+const approvedLine = "a0000000-0000-0000-0000-000000000034";
+await db.query("select create_request_purchase_document($1,$2,$3,false,$4,$5)", [
+  [{ product_id: replacementProduct, product_name: "Original model", quantity: 2, unit_price: 7.5, job_reference: "SO-1" }],
+  [va], warehouse, { office_id: office }, jobPO,
+]);
+const jobLine = (await db.query("select id from po_items where po_id=$1", [jobPO])).rows[0].id;
+await db.exec("reset role");
+await db.query("update products set is_active=true,is_discontinued=false,name='New model',sku='NEW-2' where id=$1", [product]);
+await db.query("insert into sales_orders(organization_id,order_number,proposal_id,status,id) values($1,'SO-1',$2,'open',$3)", [org, approval, jobs[0]]);
+await db.query("insert into proposal_line_items values($1,$2,$3,$4,2,7.5,false)", [approvedLine,org,approval,replacementProduct]);
+await db.query("insert into po_line_allocations values($1,$2,$3,$4,2)", [jobLine,org,jobs[0],approvedLine]);
+await db.exec("set role authenticated");
+await db.query("update purchase_orders set status='submitted' where id=$1", [jobPO]);
+const preview = (await db.query("select preview_po_item_replacement($1) jobs", [jobLine])).rows[0].jobs;
+assert.equal(preview[0].order_number, "SO-1");
+assert.equal(preview[0].current_unit_cost, 7.5);
+const replaceJob = (confirmation) => db.query("select replace_unreceived_po_item($1,$2,7.5,2,$3,11,$4)",
+  [jobLine,replacementProduct,product,JSON.stringify(confirmation)]);
+await assert.rejects(replaceJob([]), /allocations or costs changed/);
+await replaceJob(preview);
+assert.deepEqual((await db.query("select * from get_sales_order_po_replacements($1)", [jobs[0]])).rows, [
+  { line_id: approvedLine, product_id: product, product_name: "New model", model_number: "NEW-2", unit_cost: "11" },
+]);
+await db.exec("reset role");
+assert.deepEqual((await db.query("select product_id,cost from proposal_line_items where id=$1", [approvedLine])).rows[0],
+  { product_id: replacementProduct, cost: "7.5" });
+await db.exec("set role authenticated");
 await db.exec(`set test.actor='${viewer}'`);
 assert.equal(
   (await db.query("select count(*) n from purchase_orders")).rows[0].n,

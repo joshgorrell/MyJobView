@@ -15,7 +15,7 @@ interface SalesOrderProductsTabProps {
   order: SalesOrderFull;
 }
 
-type ProductLineItem = GridLineItem;
+type ProductLineItem = GridLineItem & { poReplacement?: boolean };
 
 interface Room {
   id: string;
@@ -150,7 +150,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
   async function loadData() {
     try {
-      const [roomsRes, itemsRes] = await Promise.all([
+      const [roomsRes, itemsRes, replacementsRes] = await Promise.all([
         supabase
           .from('proposal_rooms')
           .select('id, name, sort_order')
@@ -168,6 +168,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
           `)
           .eq('proposal_id', order.proposal_id)
           .order('sort_order'),
+        supabase.rpc('get_sales_order_po_replacements', { p_sales_order_id: order.id }),
       ]);
 
       if (roomsRes.error) throw roomsRes.error;
@@ -176,14 +177,25 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
       const roomMap: Record<string, string> = {};
       (roomsRes.data || []).forEach((r: any) => { roomMap[r.id] = r.name; });
 
+      if (replacementsRes.error) throw replacementsRes.error;
+      const replacements = new Map<string, { product_id: string; product_name: string; model_number: string; unit_cost: number }>(
+        (replacementsRes.data || []).map((replacement) => [replacement.line_id, replacement]),
+      );
       const allItems: ProductLineItem[] = (itemsRes.data || []).map((item: any) => {
         const prod = Array.isArray(item.products) ? item.products[0] ?? null : item.products;
         if (prod) {
           prod.vendors = Array.isArray(prod.vendors) ? prod.vendors[0] ?? null : prod.vendors;
         }
+        const replacement = replacements.get(item.id);
         return {
           ...item,
-          products: prod,
+          description: replacement?.product_name ?? item.description,
+          product_id: replacement?.product_id ?? item.product_id,
+          cost: replacement?.unit_cost ?? item.cost,
+          poReplacement: Boolean(replacement),
+          products: replacement
+            ? { name: replacement.product_name, sku: replacement.model_number, vendor: null, cost: replacement.unit_cost }
+            : prod,
           labor_phases: Array.isArray(item.labor_phases) ? item.labor_phases[0] ?? null : item.labor_phases,
           proposal_classes: Array.isArray(item.proposal_classes) ? item.proposal_classes[0] ?? null : item.proposal_classes,
           _roomName: item.room_id ? (roomMap[item.room_id] ?? null) : null,
@@ -259,7 +271,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
   }
 
   async function submitPartRequest(item: ProductLineItem) {
-    if (!item.product_id || !item.quantity) return;
+    if (!item.product_id || !item.quantity || item.poReplacement) return;
     setRequestSaving(true);
     try {
       const { data: userData } = await supabase.auth.getUser();
@@ -304,7 +316,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
   }
 
   async function submitBulkPartRequest(selected: ProductLineItem[]) {
-    const requestable = selected.filter(i => i.product_id && i.quantity && isVisibleItem(i) && !i.is_hidden);
+    const requestable = selected.filter(i => i.product_id && i.quantity && !i.poReplacement && isVisibleItem(i) && !i.is_hidden);
     if (requestable.length === 0) {
       notify('No requestable products selected.', { theme: 'violet', tone: 'warning' });
       return;
@@ -998,7 +1010,8 @@ function CleanItemRow({
             </div>
           )}
           {/* Stock indicator and request button */}
-          {item.product_id && item.quantity && !isLaborOnly && (
+          {item.poReplacement && <span className="text-xs text-blue-400">PO substitution</span>}
+          {!item.poReplacement && item.product_id && item.quantity && !isLaborOnly && (
             <div className="mt-1.5 flex items-center justify-end gap-2">
               {(() => {
                 const onHand = stockMap[item.product_id!] || 0;
