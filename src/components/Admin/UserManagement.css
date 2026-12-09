@@ -76,7 +76,7 @@
 .mjv-user-section-nav { border-bottom-width: 1px; }
 .mjv-user-section-links { display: none; }
 @container user-workspace (width >= 760px) {
-  .mjv-user-workspace-layout { display: grid; grid-template-columns: 12rem minmax(0, 1fr); }
+  .mjv-user-workspace-layout { display: grid; grid-template-columns: 10rem minmax(0, 1fr); }
   .mjv-user-section-nav { border-bottom: 0; border-inline-end-width: 1px; }
   .mjv-user-section-links { display: block; position: sticky; top: 1rem; }
   .mjv-user-section-picker { display: none; }
@@ -106,9 +106,23 @@
     z-index: 15;
   }
   .mjv-user-section-links {
-    top: 10.5rem;
+    top: 5rem;
   }
   .mjv-user-workspace-layout :is(h3, [role="alert"]) {
-    scroll-margin-top: 10.5rem;
+    scroll-margin-top: 5rem;
   }
+}
+
+.mjv-permission-grid { container: permission-grid / inline-size; }
+.mjv-permission-grid-heading { display: none; }
+.mjv-permission-grid-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mjv-permission-grid-wide { grid-column: 1 / -1; }
+@container permission-grid (min-width: 36rem) {
+  .mjv-permission-grid-heading { display: grid; }
+  .mjv-permission-grid-row,
+  .mjv-permission-grid-heading {
+    grid-template-columns: minmax(0, 1fr) 5.5rem 5rem minmax(7rem, 10rem);
+  }
+  .mjv-permission-grid-wide { grid-column: auto; }
+  .mjv-permission-grid-label { display: none; }
 }

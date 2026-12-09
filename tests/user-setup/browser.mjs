@@ -260,6 +260,13 @@ try {
   await page.getByLabel('Can be assigned as a sales representative', { exact: true }).check();
   await page.getByRole('button', { name: /^Pipeline · / }).click();
   const pagePermission = page.getByLabel('Individual access for Pipeline Module 1', { exact: true });
+  const permissionRow = pagePermission.locator('xpath=../..');
+  await permissionRow.getByText('Role default allows access', { exact: true }).waitFor({ state: 'attached' });
+  await permissionRow.getByText('Effective access: Allowed', { exact: true }).waitFor({ state: 'attached' });
+  await pagePermission.selectOption('deny');
+  await permissionRow.getByText('Effective access: Denied', { exact: true }).waitFor({ state: 'attached' });
+  await pagePermission.selectOption('default');
+  await permissionRow.getByText('Effective access: Allowed', { exact: true }).waitFor({ state: 'attached' });
   await pagePermission.selectOption('deny');
   assert.equal(await page.evaluate(() => window.calls.some(c => c.rpc === 'set_user_page_permissions')), false);
   await selectEditorSection('Employment & Pay', 'pay');

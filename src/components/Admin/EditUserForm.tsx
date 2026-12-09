@@ -1,3 +1,4 @@
+import { PermissionToggle } from './PermissionStatus';
 import { formatBirthDate, parseBirthDate, displayBirthDate } from '../../utils/birthDate';
 import { SalesCompensationFields, defaultSalesCompensation, validateSalesCompensation, type SalesCompensationValues } from './SalesCompensationFields';
 import { UserModuleAccess } from './UserModuleAccess';
@@ -996,25 +997,21 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
     'mt-1 w-4 h-4 text-cyan-500 bg-surface border-subtle rounded focus:ring-2 focus:ring-cyan-500';
 
   return (
-    <div ref={editorScrollRef} className="mjv-user-workspace mjv-user-record rounded-xl border border-subtle bg-canvas text-primary">
-      <header className="mjv-user-record-header space-y-2 border-b border-subtle bg-surface p-4 sm:space-y-4 sm:p-6">
-        <button type="button" aria-label="Close Edit User" onClick={() => void leaveWorkspace()} className="mjv-user-control inline-flex items-center gap-2 text-sm font-medium">
-          <ArrowLeft className="size-4" aria-hidden /> Back to users
+    <div ref={editorScrollRef} className="mjv-user-workspace mjv-user-record mx-auto max-w-6xl rounded-xl border border-subtle bg-canvas text-primary">
+      <header className="mjv-user-record-header flex flex-wrap items-center gap-3 border-b border-subtle bg-surface px-3 py-2.5 sm:px-4">
+        <button type="button" aria-label="Close Edit User" title="Back to users" onClick={() => void leaveWorkspace()} className="mjv-user-control inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-subtle bg-canvas hover:bg-elevated">
+          <ArrowLeft className="size-4" aria-hidden />
         </button>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">
-            {user.avatar_url ? <img src={user.avatar_url} alt="" className="size-12 shrink-0 rounded-full object-cover" /> :
-              <UserCircle className="size-12 shrink-0 text-muted" aria-hidden />}
-            <div className="min-w-0">
-              <h2 className="text-2xl font-semibold">{user.full_name}</h2>
-              <p className="text-sm text-muted">{user.email}</p>
-            </div>
-          </div>
-          {accountActions}
+        {user.avatar_url ? <img src={user.avatar_url} alt="" className="hidden size-9 shrink-0 rounded-full object-cover sm:block" /> :
+          <UserCircle className="hidden size-9 shrink-0 text-muted sm:block" aria-hidden />}
+        <div className="min-w-0 flex-[1_1_11rem]">
+          <h2 className="text-lg font-semibold leading-tight">{user.full_name}</h2>
+          <p className="text-xs text-muted">{user.email}</p>
         </div>
+        {accountActions}
       </header>
       <div className="mjv-user-workspace-layout">
-        <nav aria-label="User sections" className="mjv-user-section-nav border-subtle bg-canvas p-3">
+        <nav aria-label="User sections" className="mjv-user-section-nav border-subtle bg-canvas p-2">
           <label className="mjv-user-section-picker text-sm">
             <span className="sr-only">User section</span>
             <select aria-label="User section" className="mjv-user-control w-full rounded-lg border border-subtle bg-canvas px-3" value={activeTab} onChange={event => onSectionChange(event.target.value as UserSection)}>
@@ -1029,8 +1026,8 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
             >{label}</button>)}
           </div>
         </nav>
-        <div className="min-w-0 max-w-4xl">
-          <h3 ref={sectionHeading} tabIndex={-1} className="px-4 pt-4 text-lg font-semibold sm:px-6">{userSections.find(item => item.key === activeTab)?.label}</h3>
+        <div className="min-w-0 max-w-5xl">
+          <h3 ref={sectionHeading} tabIndex={-1} className="px-3 pt-3 text-base font-semibold sm:px-4">{userSections.find(item => item.key === activeTab)?.label}</h3>
           {requiredSetupIssues[activeTab] && <p className="px-4 pt-2 text-sm text-muted sm:px-6">{requiredSetupIssues[activeTab]}</p>}
         {/* Messages */}
         {(error || accessMessage) && (
@@ -1060,7 +1057,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
           onSubmit={handleSubmit}
           className="w-full"
         >
-          <fieldset disabled={loading || dataLoading} className="min-w-0 p-4 sm:p-6 space-y-5">
+          <fieldset disabled={loading || dataLoading} className="min-w-0 p-3 sm:p-4 space-y-4">
             {activeTab === 'notifications' && (
               <UserNotifications
                 value={{
@@ -1306,7 +1303,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                     ['can_see_all_review_requests', 'See All Company Review Requests', 'View company-wide request history instead of only this user’s requests.'],
                   ].map(([key, label, description]) => (
                     <label key={key} className="flex items-start gap-3 rounded-lg border border-subtle bg-surface p-3 cursor-pointer">
-                      <input type="checkbox" className={checkboxClass} checked={Boolean((formData as any)[key])} onChange={e => setFormData({ ...formData, [key]: e.target.checked })} />
+                      <PermissionToggle checked={Boolean((formData as any)[key])} onChange={e => setFormData({ ...formData, [key]: e.target.checked })} />
                       <span><span className="block font-medium text-primary">{label}</span><span className="block text-xs text-muted mt-1">{description}</span></span>
                     </label>
                   ))}
@@ -1398,16 +1395,9 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                         key={key}
                         className="flex items-start gap-3 cursor-pointer bg-surface border border-subtle rounded-lg p-3 hover:border-subtle transition-colors"
                       >
-                        <input
-                          type="checkbox"
-                          checked={(formData as any)[key]}
-                          onChange={(e) =>
-                            setFormData({
-                              ...formData,
-                              [key]: e.target.checked,
-                            })
-                          }
-                          className={checkboxClass}
+                        <PermissionToggle
+                          checked={Boolean((formData as any)[key])}
+                          onChange={event => setFormData(previous => ({ ...previous, [key]: event.target.checked }))}
                         />
                         <div className="flex-1">
                           <div className="flex items-center gap-2">
