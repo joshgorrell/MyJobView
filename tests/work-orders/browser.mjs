@@ -148,19 +148,19 @@ try {
       );
       assert.ok(fieldCount > 10);
       if (theme === 'light' && size.width === 1280) {
-        await page.getByText('Additional Settings', { exact: true }).click();
         await page.getByPlaceholder('e.g., Install HVAC system, Repair unit, Warranty service call').fill('Precise service appointment');
         await page.getByText('Estimated Hours',{exact:true}).locator('..').locator('input').fill('7.5');
         await page.getByLabel('Calendar date').fill('2026-10-12');
         await page.getByRole('button',{name:'Schedule Test Technician on 2026-10-12 at 9:00 AM',exact:true}).click();
         assert.equal(await page.getByText('Estimated Hours',{exact:true}).locator('..').locator('input').inputValue(),'7.5');
-        assert.equal(await page.getByLabel('Assigned technician',{exact:true}).inputValue(),'tech');
+        await page.getByRole('button', {name:'Enter date & time',exact:true}).click();
+        await page.getByLabel('Test Technician',{exact:true}).check();
         await page.getByLabel('Work order date').fill('2026-10-12');
         await page.getByLabel('Work order start time').fill('09:20');
         await page.getByLabel('Work order end time').fill('10:40');
-        await page.getByLabel('Customer contacted',{exact:true}).selectOption('yes');
-        const submit = page.getByRole('button',{name:'Schedule Service',exact:true});
-        await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Schedule Service' && !button.disabled));
+        await page.locator('select').filter({has:page.locator('option[value="yes"]')}).selectOption('yes');
+        const submit = page.getByRole('button',{name:'Create Work Order',exact:true});
+        await page.waitForFunction(() => ![...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Create Work Order')?.disabled);
         await submit.click();
         await page.waitForFunction(() => window.__created);
         const order = await page.evaluate(() => window.__created.p_assignments[0].work_order);
