@@ -30,7 +30,6 @@ export function ProfileAvatar({ onOpenPreferences, phone = false, businessCardPh
     <button
       type="button"
       onClick={() => {
-        sessionStorage.setItem('mjv-preferences-tab', 'business-card');
         window.dispatchEvent(new Event('mjv-open-profile-settings'));
         onOpenPreferences();
       }}

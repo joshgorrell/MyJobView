@@ -28,7 +28,13 @@ try{
  await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'fixtures',setup(b){b.onResolve({filter:/(?:^|\/)supabase(?:\.ts)?$|AuthContext$|lib\/pushNotifications$|BusinessCard\/UserBusinessCardEditor$|Rewards\/RewardsDashboard$|DepartmentContext$|lib\/flow\/useFlow$|Shared\/Toast$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture,resolveDir:process.cwd()}));}}]});
  const css=(await readdir('dist/assets')).find(x=>x.startsWith('index-')&&x.endsWith('.css'));await writeFile(join(dir,'style.css'),Buffer.concat([await readFile('dist/assets/'+css),await readFile(join(dir,'app.css'))]));await writeFile(join(dir,'index.html'),'<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>');await new Promise(r=>server.listen(0,'127.0.0.1',r));
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined,headless:true,args:['--no-sandbox']});const page=await browser.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack)});
- for(const width of [320,375,390,430,1280]){await page.setViewportSize({width,height:900});await page.goto('http://127.0.0.1:'+server.address().port);await page.getByRole('heading',{name:'Appearance',exact:true}).waitFor();
+ for(const width of [320,375,390,430,1280]){await page.setViewportSize({width,height:900});await page.goto('http://127.0.0.1:'+server.address().port);const tabs = page.getByRole('navigation', { name: 'Preferences sections' });
+ const firstTab = tabs.getByRole('button').first();
+ await firstTab.waitFor();
+ assert.equal(await firstTab.innerText(), 'Business Card');
+ assert.equal(await firstTab.getAttribute('aria-pressed'), 'true');
+ await tabs.getByRole('button', { name: 'Appearance', exact: true }).click();
+ await page.getByRole('heading',{name:'Appearance',exact:true}).waitFor();
  for(const theme of ['classic','light','dark','mjv','newspaper']){await page.getByRole('button',{name:theme==='classic'?/Classic Gradient/:new RegExp('^'+theme,'i')}).click();await page.waitForFunction(()=>!document.querySelector('[aria-label="Color theme"]').getAttribute('aria-busy')||document.querySelector('[aria-label="Color theme"]').getAttribute('aria-busy')==='false');
  assert.equal(await page.locator('[aria-label="Color theme"] [aria-pressed="true"]').count(),1);
  const typography=await page.locator('h1,h2,h3').evaluateAll(els=>els.filter(el=>!el.closest('[data-theme-fixed]')).map(el=>({tag:el.tagName,size:getComputedStyle(el).fontSize,font:getComputedStyle(el).fontFamily,weight:getComputedStyle(el).fontWeight})));
