@@ -1,0 +1,30 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+const [directory, lookupPath, output] = process.argv.slice(2);
+if (!directory || !lookupPath || !output) {
+  throw new Error('Provide generated artwork directory, approved card lookup JSON, and Worker output directory.');
+}
+const worker = await readFile(new URL('./worker.mjs', import.meta.url), 'utf8');
+const script = await readFile(new URL('./share.js', import.meta.url), 'utf8');
+const preview = await readFile(join(directory, 'business-card.jpg'));
+const contact = await readFile(join(directory, 'contact.jpg'));
+const card = JSON.parse(await readFile(lookupPath, 'utf8'));
+if (!card.avatar || !card.logo || card.name !== 'Josh Gorrell' || card.company !== 'Electronic Life') {
+  throw new Error('Expected the approved active Electronic Life pilot card.');
+}
+const version = createHash('sha256').update(preview).digest('hex').slice(0, 16);
+const artwork = {
+  imagePath: `/preview-${version}.jpg`,
+  preview: preview.toString('base64'),
+  photo: contact.toString('base64'),
+  avatarSource: card.avatar,
+  logoSource: card.logo,
+  name: card.name,
+  title: card.title,
+  company: card.company,
+  script,
+};
+await mkdir(output, { recursive: true });
+await writeFile(join(output, 'index.js'), `${worker}\nexport default makeWorker(${JSON.stringify(artwork)});\n`);

@@ -1,0 +1,166 @@
+const store = 'https://bqtsuzvuvqvgidipbsis.supabase.co';
+const cardEndpoint = store + '/functions/v1/business-card-pilot';
+const security = {
+  'Cache-Control': 'no-store',
+  'X-Robots-Tag': 'noindex',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' https:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+};
+const escape = (value = '') => String(value ?? '').replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[c]);
+const vText = (value) => String(value ?? '').replace(/\\/g, '\\\\')
+  .replace(/\r\n|[\r\n]/g, '\\n').replace(/([;,])/g, '\\$1');
+const tel = (value) => String(value ?? '').trim().replace(/[^+0-9]/g, '');
+function https(value) {
+  if (!value) return '';
+  try {
+    const url = new URL(value.includes('://') ? value : `https://${value}`);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+export function fold(line) {
+  const encoder = new TextEncoder();
+  let result = '', bytes = 0;
+  for (const char of line) {
+    const count = encoder.encode(char).length;
+    if (bytes + count > 75) {
+      result += '\r\n ';
+      bytes = 1;
+    }
+    result += char;
+    bytes += count;
+  }
+  return result;
+}
+
+export function vcard(card, url, photo) {
+  const [given, ...rest] = card.name.trim().split(/\s+/);
+  const office = card.offices?.find(item => item.address_line1);
+  const address = office && [
+    '', '', [office.address_line1, office.address_line2].filter(Boolean).join(' '),
+    office.city, office.state, office.zip, '',
+  ].map(vText).join(';');
+  const lines = [
+    'BEGIN:VCARD', 'VERSION:3.0',
+    `FN:${vText(card.name)}`,
+    `N:${vText(card.last || rest.join(' '))};${vText(card.first || given)};;;`,
+    card.company && `ORG:${vText(card.company)}`,
+    card.title && `TITLE:${vText(card.title)}`,
+    tel(card.phone) && `TEL;TYPE=CELL:${tel(card.phone)}`,
+    card.email && `EMAIL;TYPE=INTERNET,WORK:${vText(card.email)}`,
+    https(card.website) && `URL;TYPE=WORK:${vText(https(card.website))}`,
+    `URL:${vText(url)}`,
+    address && `ADR;TYPE=WORK:${address}`,
+    photo && `PHOTO;ENCODING=b;TYPE=JPEG:${photo}`,
+    'END:VCARD',
+  ];
+  return lines.filter(Boolean).map(fold).join('\r\n') + '\r\n';
+}
+
+function render(card, url, image, isSharePage) {
+  const title = `${card.name} | ${card.company}`;
+  const description = [card.title, card.company].filter(Boolean).join(' · ');
+  const message = `Great meeting you! This is ${card.name} with ${card.company}. Here’s my contact information.\n\n${url}`;
+  const actions = [
+    [tel(card.phone) && `tel:${tel(card.phone)}`, 'Call'],
+    [tel(card.phone) && `sms:${tel(card.phone)}`, 'Text'],
+    [card.email && `mailto:${encodeURIComponent(card.email)}`, 'Email'],
+    [https(card.website), 'Website'], [https(card.linkedin), 'LinkedIn'],
+  ].filter(([href]) => href).map(([href, label]) => `<a href="${escape(href)}">${label}</a>`).join('');
+  const img = (src, alt, classname) => src ? `<img class="${classname}" src="${escape(src)}" alt="${escape(alt)}">` : '';
+  const offices = (card.offices ?? []).map(office => {
+    const city = [office.city, [office.state, office.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    const address = [office.address_line1, office.address_line2, city].filter(Boolean);
+    return address.length ? `<address>${[office.office_name, ...address].filter(Boolean).map(escape).join('<br>')}</address>` : '';
+  }).join('');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escape(title)}</title>
+<meta name="description" content="${escape(description)}">
+<link rel="canonical" href="${escape(url)}">
+${https(card.logo) ? `<link rel="icon" href="${escape(https(card.logo))}">` : ''}
+<meta property="og:type" content="website">
+<meta property="og:title" content="${escape(title)}">
+<meta property="og:description" content="${escape(description)}">
+<meta property="og:site_name" content="${escape(card.company)}">
+<meta property="og:url" content="${escape(url)}">
+${image ? `<meta property="og:image" content="${escape(image)}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">` : ''}
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf1f6;color:#142337;font:16px/1.5 system-ui,sans-serif}
+main{max-width:31rem;margin:clamp(0px,4vw,44px) auto;background:white;border-radius:16px;overflow:hidden;box-shadow:0 8px 32px #13223812}
+header,section,details{padding:16px 24px}header{background:#f6f8fb}.logo{width:min(215px,65%);height:auto;display:block}
+.banner{width:100%;height:84px;object-fit:cover;display:block}.avatar{width:96px;height:96px;object-fit:cover;border-radius:50%}
+h1{font-size:1.9rem;line-height:1.15;margin:6px 0}p{margin:0 0 14px;overflow-wrap:anywhere}
+a,button{color:#124878}.primary{display:block;text-align:center;background:#153f64;color:white;padding:12px;border-radius:9px;text-decoration:none;font-weight:650}
+nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:10px}nav a{padding:6px 0}
+address{font-style:normal;margin-top:12px}details{border-top:1px solid #e4e9ef}summary{cursor:pointer}
+button,textarea{font:inherit;margin-top:8px}button{background:#f3f7fb;border:1px solid #a9bbcd;border-radius:6px;padding:8px}
+output{display:block}textarea{width:100%}
+</style></head><body><main>
+<header>${img(https(card.logo), card.company, 'logo')}</header>
+${img(https(card.banner), '', 'banner')}
+<section>${img(https(card.avatar), card.name, 'avatar')}
+<h1>${escape(card.name)}</h1><p>${escape(description)}</p>
+<a class="primary" href="/contact.vcf">Add to Contacts</a>
+<nav aria-label="Contact links">${actions}</nav>
+${card.bio ? `<p>${escape(card.bio)}</p>` : ''}${offices}</section>
+${isSharePage ? `<details id="share-tools" open hidden data-message="${escape(message)}" data-image="${escape(image)}">
+<summary>Sharing pilot</summary><button id="share-link">Share My Card</button>
+<button id="share-image" hidden>Share image and link</button>
+<button id="copy-message">Copy message</button><output aria-live="polite"></output>
+<textarea hidden readonly aria-label="Prepared message"></textarea>
+</details><script type="module" src="/share.js"></script>` : ''}
+</main></body></html>`;
+}
+
+export function makeWorker(artwork) {
+  return {
+    async fetch(request) {
+      const requestUrl = new URL(request.url);
+      const { pathname, origin } = requestUrl;
+      if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: security });
+      if (!['/', '/share', '/share.js', '/contact.vcf', artwork.imagePath].includes(pathname)) {
+        return new Response('Business card unavailable', { status: 404, headers: security });
+      }
+      const respond = (body, headers, status = 200) => new Response(request.method === 'HEAD' ? null : body, {
+        status, headers: { ...security, ...headers },
+      });
+      if (pathname === '/share.js') return respond(artwork.script, { 'Content-Type': 'text/javascript; charset=utf-8' });
+
+      let card;
+      try {
+        const lookup = await fetch(cardEndpoint, { signal: AbortSignal.timeout(7000) });
+        if (lookup.status === 404) return respond('This business card is no longer available.', {}, 404);
+        if (!lookup.ok) throw new Error('Lookup unavailable');
+        card = await lookup.json();
+      } catch {
+        return respond('This business card is temporarily unavailable.', {}, 503);
+      }
+
+      const matchesPhoto = card.avatar === artwork.avatarSource;
+      const matchesImage = matchesPhoto && card.logo === artwork.logoSource
+        && card.name === artwork.name && card.title === artwork.title && card.company === artwork.company;
+      const imageUrl = matchesImage ? origin + artwork.imagePath : '';
+      if (pathname === artwork.imagePath) {
+        return matchesImage
+          ? respond(Uint8Array.from(atob(artwork.preview), c => c.charCodeAt(0)), { 'Content-Type': 'image/jpeg' })
+          : respond('Business card image unavailable', {}, 404);
+      }
+      if (pathname === '/contact.vcf') {
+        return respond(vcard(card, origin + '/', matchesPhoto ? artwork.photo : ''), {
+          'Content-Type': 'text/vcard; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="business-card.vcf"',
+        });
+      }
+      return respond(render(card, origin + '/', imageUrl, pathname === '/share'), { 'Content-Type': 'text/html; charset=utf-8' });
+    },
+  };
+}

@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fold, makeWorker, vcard } from './worker.mjs';
+
+const card = {
+  name: 'José O’Brien', first: 'José', last: 'O’Brien', company: 'A & B',
+  title: 'Title\r\nINJECT:ignored', email: 'name@example.com', phone: '+1 (555) 012-3456',
+  website: 'example.com', avatar: 'https://example.com/avatar.jpg',
+  logo: 'https://example.com/logo.png',
+  offices: [{ office_name: 'Office', address_line1: '1, Main', city: 'Topeka', state: 'KS', zip: '66601' }],
+};
+const origin = 'https://pilot.example';
+const photo = Buffer.alloc(500, 65).toString('base64');
+
+test('contact file folds UTF-8 and embeds a JPEG by value', () => {
+  const long = 'é'.repeat(80);
+  const lines = fold(long).split('\r\n');
+  assert(lines.every(line => Buffer.byteLength(line) <= 75));
+  assert.equal(lines.join('').replaceAll(' ', ''), long);
+  const contact = vcard(card, origin + '/', photo);
+  assert(contact.split('\r\n').every(line => Buffer.byteLength(line) <= 75));
+  const unfolded = contact.replaceAll('\r\n ', '');
+  assert(unfolded.includes('N:O’Brien;José;;;\r\n'));
+  assert(unfolded.includes('TEL;TYPE=CELL:+15550123456\r\n'));
+  assert(unfolded.includes(`PHOTO;ENCODING=b;TYPE=JPEG:${photo}\r\n`));
+  assert(unfolded.includes('ADR;TYPE=WORK:;;1\\, Main;Topeka;KS;66601;\r\n'));
+  assert(!unfolded.includes('\r\nINJECT:'));
+  assert(!vcard({ name: 'Single' }, origin, '').includes('TEL;'));
+});
+
+test('public routes render initial metadata and recheck availability for assets', async (t) => {
+  const imagePath = '/preview-version.jpg';
+  const worker = makeWorker({
+    imagePath, preview: 'QQ==', photo, name: card.name, title: card.title, company: card.company,
+    avatarSource: card.avatar, logoSource: card.logo, script: '',
+  });
+  let active = true;
+  let record = card;
+  t.mock.method(globalThis, 'fetch', () => active ? Response.json(record) : new Response(null, { status: 404 }));
+  const get = (path) => worker.fetch(new Request(origin + path));
+  const page = await get('/');
+  assert.match(page.headers.get('content-type'), /text\/html/);
+  const html = await page.text();
+  assert(html.includes('A &amp; B'));
+  assert(html.includes(`property="og:image" content="${origin}${imagePath}"`));
+  assert(!html.includes('id="share-tools"'));
+  const share = await (await get('/share')).text();
+  assert(share.includes('Share My Card'));
+  assert(share.includes(`rel="canonical" href="${origin}/"`));
+  assert.equal((await get(imagePath)).headers.get('content-type'), 'image/jpeg');
+  assert.match((await get('/contact.vcf')).headers.get('content-type'), /text\/vcard/);
+  record = { ...card, avatar: 'https://example.com/updated.jpg' };
+  assert.equal((await get(imagePath)).status, 404);
+  assert(!(await (await get('/contact.vcf')).text()).includes('PHOTO;'));
+  active = false;
+  for (const path of ['/', '/share', imagePath, '/contact.vcf']) {
+    assert.equal((await get(path)).status, 404);
+  }
+});
