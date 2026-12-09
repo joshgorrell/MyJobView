@@ -4022,7 +4022,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                               <td key={column} className="proposal-room-column py-3 px-3 text-right text-xs tabular-nums">
                                 {total && (
                                   <dl>
-                                    <dt className="text-muted">{total.label}</dt>
+                                    <dt className="sr-only">{total.label}</dt>
                                     <dd className={column === 'lineTotal' ? 'font-semibold text-primary' : undefined}>
                                       {formatCurrency(total.value)}
                                     </dd>
