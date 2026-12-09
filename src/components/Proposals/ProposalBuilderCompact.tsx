@@ -6226,7 +6226,6 @@ lineTotal: (
             expectedStatus={proposal.status}
             proposalNumber={proposal.proposal_number}
             contactEmail={proposal.contacts?.email || ''}
-            depositAmount={proposal.deposit_amount_due || 0}
             onClose={() => setShowManualApprovalModal(false)}
             onSuccess={(salesOrderId) => {
               setShowManualApprovalModal(false);
