@@ -23,6 +23,7 @@ function harness(path, globals = {}, imports = {}) {
       if (name.endsWith('/ContactLogModal')) return {ContactLogModal:'ContactLogModal'};
       if (name.endsWith('/ContactLogHistory')) return {ContactLogHistory:'ContactLogHistory'};
       if (name.endsWith('/CompactRequestRow')) return {CompactRequestRow:'CompactRequestRow'};
+      if (name.endsWith('/ServiceScheduleDialog')) return {ServiceScheduleDialog:'ServiceScheduleDialog'};
       if (name.endsWith('/SupportPhotos')) return {SupportPhotos:'SupportPhotos'};
       if (name.endsWith('/SupportRequestItems')) return {SupportRequestItems:'SupportRequestItems'};
       if (name.endsWith('.css')) return {};
@@ -50,7 +51,7 @@ const h=harness('src/components/Dispatch/ServiceRequestQueue.tsx',{alert:msg=>{t
 let tree=h.render({},'ServiceRequestQueue');for(const effect of h.effects.splice(0))effect();await new Promise(resolve=>setTimeout(resolve,0));const render=()=>{tree=h.render({},'ServiceRequestQueue');};render();
 const button=name=>nodes(tree).find(n=>n.type==='button'&&(n.props['aria-label']===name||text(n)===name));
 assert.equal(nodes(tree).filter(n=>n.props?.['data-testid']?.startsWith('service-request-')).length,2);
-button('Expand request').props.onClick({stopPropagation(){}});render();assert.ok(!text(tree).includes('Full Description'));assert.ok(button('Collapse request'));assert.ok(button('Schedule Work Order'));
+button('Expand request').props.onClick({stopPropagation(){}});render();assert.ok(!text(tree).includes('Full Description'));assert.ok(button('Collapse request'));assert.ok(button('Schedule Service'));
 button('Log Contact / Note').props.onClick({stopPropagation(){}});render();
 const contactLog=nodes(tree).find(n=>n.type==='ContactLogModal');
 const priorLoads=requestLoads;
@@ -58,7 +59,7 @@ contactLog.props.onSaved();await new Promise(resolve=>setTimeout(resolve,0));ren
 assert.equal(requestLoads,priorLoads+1,'Saving a contact log refreshes the queue');
 assert.equal(nodes(tree).find(n=>n.type==='ContactLogHistory').props.refreshKey,1,'Saving also refreshes the expanded contact history');
 contactLog.props.onClose();render();
-button('Schedule Work Order').props.onClick({stopPropagation(){}});render();let scheduler=nodes(tree).find(n=>n.type==='Scheduler');assert.equal(scheduler.props.serviceRequest.id,'one');assert.equal(scheduler.props.serviceRequest.contact_id,'c1');scheduler.props.onClose();render();
+button('Schedule Service').props.onClick({stopPropagation(){}});render();let scheduler=nodes(tree).find(n=>n.type==='Scheduler');assert.equal(scheduler.props.serviceRequest.id,'one');assert.equal(scheduler.props.serviceRequest.contact_id,'c1');scheduler.props.onClose();render();
 button('Collapse request').props.onClick({stopPropagation(){}});render();
 const checkboxes=()=>nodes(tree).filter(n=>n.type==='input'&&n.props.type==='checkbox');checkboxes()[0].props.onChange({stopPropagation(){}});render();assert.equal(checkboxes().length,1,'Other customer must not be selectable for a combined work order');
 button('Filters').props.onClick();render();assert.equal(nodes(tree).filter(n=>n.type==='select').length,2);

@@ -1,7 +1,7 @@
 export interface ScheduleSelection { date: string; start: string; end: string }
 export interface CalendarBooking {
   id: string; technicianId: string; date: string; start: string; end: string;
-  title: string; kind: 'work_order' | 'appointment' | 'time_off'; canMove?: boolean;
+  title: string; detail?: string; workType?: string; private?: boolean; kind: 'work_order' | 'appointment' | 'time_off'; canMove?: boolean;
 }
 export function dateKey(date: Date): string {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
