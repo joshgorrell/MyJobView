@@ -32,14 +32,15 @@ export const supabase = {
     async invoke(name, { body }) {
       window.checkoutCalls.push({ name, body });
       if (name === 'mjv-pay-recurring-enrollment') {
-        if (body.action === 'status') return { data: { canEnroll: true, authorizations: [] } };
+        if (body.action === 'status') return { data: { canEnroll: true, canEnrollAch: true, authorizations: [] } };
         if (body.action === 'prepare') return { data: {
           clientSecret: 'seti_fixture_secret_setup', setupIntentId: 'seti_fixture', customerId: 'cus_fixture',
           connectedAccountId: 'acct_fixture', publishableKey: 'pk_test_fixture',
         } };
         if (body.action === 'enroll') {
           if (!window.verifiedOnce) { window.verifiedOnce = true; return { error: { message: 'Retry recording' } }; }
-          return { data: { authorizationId: 'fake-authorization' } };
+          return { data: { authorizationId: 'fake-authorization',
+            bank: body.paymentType === 'ach' ? { name: 'Fixture Bank', last4: '1234' } : null } };
         }
         if (body.action === 'revoke') return { data: { revoked: true } };
       }
@@ -84,7 +85,12 @@ const { outputFiles: [bundle] } = await build({
         export async function loadStripe(key, options) {
           window.stripeSetup = { key, options, confirms: 0 };
           return {
-            elements: () => ({ create: () => ({ mount(host) { host.textContent = 'Mock card element'; }, unmount() {} }) }),
+            elements: () => ({ create: type => ({ mount(host) { host.textContent = type === 'payment' ? 'Mock bank element' : 'Mock card element'; }, unmount() {} }) }),
+            async confirmSetup(options) {
+              if (options.redirect !== 'if_required') throw Error('Unexpected Stripe redirect mode');
+              window.stripeSetup.confirms++;
+              return { setupIntent: { id: 'seti_fixture', status: 'succeeded' } };
+            },
             async confirmCardSetup() {
               window.stripeSetup.confirms++;
               return { setupIntent: { id: 'seti_fixture', status: 'succeeded' } };
@@ -127,7 +133,7 @@ try {
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Clear (1)' }).click();
 
-  const recurring = page.getByRole('region', { name: 'MJV Pay recurring cards (sandbox)' });
+  const recurring = page.getByRole('region', { name: 'MJV Pay recurring payments (sandbox)' });
   await recurring.getByRole('textbox', { name: 'Maximum per recurring invoice (USD)' }).fill('12.34');
   assert.equal(await recurring.getByRole('button', { name: 'Enter test card' }).isEnabled(), false);
   await recurring.getByRole('checkbox').check();
@@ -136,7 +142,7 @@ try {
   await recurring.getByRole('button', { name: 'Save recurring authorization' }).click();
   await recurring.getByRole('alert').waitFor();
   await recurring.getByRole('button', { name: 'Save recurring authorization' }).click();
-  await recurring.getByText('Sandbox recurring card authorization saved.').waitFor();
+  await recurring.getByText('Sandbox recurring payment authorization saved.').waitFor();
   assert.deepEqual(await page.evaluate(() => window.stripeSetup),
     { key: 'pk_test_fixture', options: { stripeAccount: 'acct_fixture' }, confirms: 1 });
   const consentCalls = await page.evaluate(() => window.checkoutCalls.filter(call =>
@@ -144,8 +150,22 @@ try {
   assert.equal(consentCalls.length, 3);
   assert.ok(consentCalls.every(call => call.accepted && call.maxAmountCents === 1234 && call.requestId === consentCalls[0].requestId));
   await recurring.getByRole('button', { name: 'Revoke authorization' }).click();
-  await recurring.getByText('Sandbox recurring card authorization revoked.').waitFor();
+  await recurring.getByText('Sandbox recurring payment authorization revoked.').waitFor();
   assert.equal(await recurring.getByRole('button', { name: 'Revoke authorization' }).count(), 0);
+
+  await recurring.getByRole('textbox', { name: 'Maximum per recurring invoice (USD)' }).fill('18.00');
+  await recurring.getByRole('checkbox').check();
+  await recurring.getByRole('combobox', { name: 'Payment method' }).selectOption('ach');
+  assert.equal(await recurring.getByRole('button', { name: 'Enter test bank account' }).isEnabled(), false);
+  await recurring.getByRole('checkbox').check();
+  await recurring.getByRole('button', { name: 'Enter test bank account' }).click();
+  await recurring.getByText('Mock bank element').waitFor();
+  await recurring.getByRole('button', { name: 'Save recurring authorization' }).click();
+  await recurring.getByText('Fixture Bank •••• 1234').waitFor();
+  const bankCalls = await page.evaluate(() => window.checkoutCalls.filter(call =>
+    call.name === 'mjv-pay-recurring-enrollment' && call.body.paymentType === 'ach').map(call => call.body));
+  assert.deepEqual(bankCalls.map(call => call.action), ['prepare', 'enroll']);
+  assert.ok(bankCalls.every(call => call.accepted && call.maxAmountCents === 1800 && call.requestId === bankCalls[0].requestId));
 
   await page.getByRole('checkbox', { name: 'Select invoice Sandbox invoice', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Select invoice Second sandbox invoice', exact: true }).check();

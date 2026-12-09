@@ -40,3 +40,7 @@ Historical PRs #33, #78, #88, #96, #100, #955 and #1133 were reviewed alongside 
 - Deployed end-to-end launch acceptance is **0 of 51**. Read-only hosted configuration checks and mocked regression results do not count toward that checklist.
 - Run the 51 scenarios from the approved scope in the existing MJV environment before production release. Use test-only agreements, Stripe sandbox and controlled test recipients. Verify isolation from production accounting, commissions, reporting and communications before exercising the scheduled billing entry point.
 - After a failed pilot, pause future AutoPay on the affected contract, reconcile any existing payment attempt by its persisted identifiers and verify accounting before re-enabling or retrying. Preserve notices, signed records, invoices and accounting evidence. Leave the monitoring account active unless operations approves a service change.
+
+## Shared MJVPay ACH follow-up
+
+The follow-up adds instant bank verification and recurring ACH to the shared Connect sandbox path. A verified Stripe mandate is required before any debit. The existing invoice reservation and payment ledger track processing, terminal failures and settlement. The worker can recheck its own recurring payment reservation without reopening customer checkout. The shared eligibility query continues to exclude security invoices. Still required for monitoring are contract-scoped enrollment for invitation and staff entry, notice-gated collection, sandbox isolation for the full agreement lifecycle, and merchant acceptance.

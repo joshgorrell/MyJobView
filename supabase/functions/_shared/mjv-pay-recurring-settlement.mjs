@@ -1,5 +1,5 @@
 import { connectAccountFetch } from './mjv-pay-direct.mjs';
-import { retrieveRecurringSettlement } from './stripe-recurring-settlement.mjs';
+import { RecurringSettlementFailedError, retrieveRecurringSettlement } from './stripe-recurring-settlement.mjs';
 
 export async function settleMjvPayRecurring({ db, secret, organizationId, attemptId, expectedIntentId, expectedAccountId, fetcher = fetch }) {
   const args = { p_org: organizationId, p_attempt: attemptId };
@@ -14,9 +14,20 @@ export async function settleMjvPayRecurring({ db, secret, organizationId, attemp
   if (receiptError) throw receiptError;
   if (receipt) return receipt;
 
-  const evidence = await retrieveRecurringSettlement({
-    ...context, secret, allowInactive: true, fetcher: connectAccountFetch(attempt.merchant_account_id, fetcher),
-  });
+  let evidence;
+  try {
+    evidence = await retrieveRecurringSettlement({
+      ...context, secret, allowInactive: true, fetcher: connectAccountFetch(attempt.merchant_account_id, fetcher),
+    });
+  } catch (error) {
+    if (error instanceof RecurringSettlementFailedError) {
+      const { data: recorded, error: recordError } = await db.rpc('record_mjv_pay_recurring_ach_failure', {
+        ...args, p_intent: attempt.payment_intent_id, p_status: error.status,
+      });
+      if (recordError || !recorded) throw Error('Recurring payment failure requires review');
+    }
+    throw error;
+  }
   const { data: paymentId, error: settlementError } = await db.rpc('record_sandbox_recurring_settlement', {
     ...args, p_intent: evidence.paymentIntentId, p_method: evidence.method, p_details: evidence.details,
   });
