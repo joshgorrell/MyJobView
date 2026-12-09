@@ -4,6 +4,13 @@ import { AlertTriangle, CheckCircle, XCircle, DollarSign, User, FileText, Eye } 
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatCurrency } from '../../lib/utils';
+import { InvoiceDetailModal } from '../Invoices/InvoiceDetailModal';
+import { getProjectTypeDisplayName, type TaxProjectType } from '../../lib/taxCalculations';
+
+const buyoutTaxScenarios: TaxProjectType[] = [
+  'original_construction', 'remodel', 'general_installation_repair', 'exempt_project',
+  'design_services', 'maintenance_agreement', 'membership', 'security_monitoring',
+];
 
 interface Cancellation {
   id: string;
@@ -53,6 +60,42 @@ export function ContractCancellationQueue() {
   const [notes, setNotes] = useState('');
   const [overrideAmount, setOverrideAmount] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
+
+  const [invoiceId, setInvoiceId] = useState<string | null>(null);
+  const [taxSetupId, setTaxSetupId] = useState<string | null>(null);
+  const [taxClasses, setTaxClasses] = useState<Array<{ id: string; label: string }>>([]);
+  const [taxClassId, setTaxClassId] = useState('');
+  const [taxScenario, setTaxScenario] = useState('');
+  const canManageBilling = ['admin', 'manager', 'service_manager', 'finance'].includes(profile?.role ?? '');
+
+  async function prepareBuyoutInvoice(create: boolean) {
+    if (!selectedCancellation || processing) return;
+    setProcessing(true);
+    try {
+      const { data, error } = await supabase.rpc('security_buyout_invoice', {
+        p_cancellation_id: selectedCancellation.id,
+        p_tax_classification_id: create ? taxClassId : null,
+        p_tax_project_type: create ? taxScenario : null,
+      });
+      if (error) throw new Error(error.message);
+      if (data) {
+        setTaxSetupId(null);
+        setInvoiceId(data);
+        return;
+      }
+      const { data: classes, error: taxError } = await supabase.from('tax_classifications')
+        .select('id,label').eq('is_active', true).order('sort_order');
+      if (taxError) throw new Error(taxError.message);
+      setTaxClasses(classes ?? []);
+      setTaxClassId('');
+      setTaxScenario('');
+      setTaxSetupId(selectedCancellation.id);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Unable to prepare the buyout invoice.', { theme: 'emerald', tone: 'error' });
+    } finally {
+      setProcessing(false);
+    }
+  }
 
   async function saveBuyoutOverride() {
     if (!selectedCancellation || processing) return;
@@ -252,6 +295,7 @@ export function ContractCancellationQueue() {
                   onClick={() => {
                     setOverrideAmount(needsBuyoutReview(cancellation) ? '' : buyoutDue(cancellation).toFixed(2));
                     setOverrideReason(cancellation.buyout_override_reason ?? '');
+                    setTaxSetupId(null);
                     setSelectedCancellation(cancellation);
                   }}
                   className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
@@ -299,7 +343,7 @@ export function ContractCancellationQueue() {
         </div>
       )}
 
-      {selectedCancellation && (
+      {selectedCancellation && !invoiceId && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-gray-800 rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
             <div className="sticky top-0 bg-gray-800 border-b border-gray-700 px-6 py-4 flex items-center justify-between">
@@ -421,6 +465,45 @@ export function ContractCancellationQueue() {
                   </div>
               )}
 
+              {canManageBilling && selectedCancellation.status === 'completed'
+                && (selectedCancellation.buyout_override_amount ?? 0) > 0 && (
+                  <div className="space-y-3 rounded-lg border border-gray-700 p-4">
+                    <h4 className="font-semibold text-white">Buyout Invoice</h4>
+                    {taxSetupId === selectedCancellation.id ? (
+                      <>
+                        <p className="text-sm text-gray-300">Choose the applicable tax settings. Review the draft before submitting it.</p>
+                        <label className="block text-sm text-gray-300">Tax Scenario
+                          <select value={taxScenario} onChange={event => setTaxScenario(event.target.value)}
+                            className="mt-1 block w-full rounded-lg border border-gray-700 bg-gray-900 p-2 text-white">
+                            <option value="">Select a scenario</option>
+                            {buyoutTaxScenarios.map(scenario => (
+                              <option key={scenario} value={scenario}>{getProjectTypeDisplayName(scenario)}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="block text-sm text-gray-300">Tax Classification
+                          <select value={taxClassId} onChange={event => setTaxClassId(event.target.value)}
+                            className="mt-1 block w-full rounded-lg border border-gray-700 bg-gray-900 p-2 text-white">
+                            <option value="">Select a classification</option>
+                            {taxClasses.map(taxClass => <option key={taxClass.id} value={taxClass.id}>{taxClass.label}</option>)}
+                          </select>
+                        </label>
+                        {taxClasses.length === 0 && <p className="text-sm text-amber-300">Configure an active tax classification before drafting the invoice.</p>}
+                        <button type="button" disabled={processing || !taxClassId || !taxScenario}
+                          onClick={() => void prepareBuyoutInvoice(true)}
+                          className="rounded-lg bg-blue-600 px-3 py-2 text-sm text-white disabled:opacity-50">
+                          Create Draft
+                        </button>
+                      </>
+                    ) : (
+                      <button type="button" disabled={processing} onClick={() => void prepareBuyoutInvoice(false)}
+                        className="rounded-lg border border-blue-500 px-3 py-2 text-sm text-blue-200 disabled:opacity-50">
+                        Open or Prepare Invoice
+                      </button>
+                    )}
+                  </div>
+              )}
+
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-2">Internal Notes</label>
                 <textarea
@@ -465,6 +548,7 @@ export function ContractCancellationQueue() {
           </div>
         </div>
       )}
+      {invoiceId && <InvoiceDetailModal invoiceId={invoiceId} onClose={() => setInvoiceId(null)} onDeleted={() => setInvoiceId(null)} />}
     </div>
   );
 }

@@ -418,5 +418,51 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  assert.equal((await readCancellation(retained.id)).final_billing_date,dates.early);
  assert.equal((await readCancellation(retained.id)).status,'active');
  await assert.rejects(setRequestStatus(early,'pending'),/cannot be reopened/);
+ // Run the buyout wrapper against the same atomic invoice writer used by Finance.
+ await role('postgres');
+ await db.exec(`CREATE FUNCTION public.get_user_org_id() RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER AS
+   $$ SELECT organization_id FROM public.profiles WHERE id=auth.uid() $$;
+   CREATE FUNCTION public.can_view_all_org_invoices() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS
+   $$ SELECT EXISTS(SELECT 1 FROM public.profiles WHERE id=auth.uid() AND role IN ('admin','manager','service_manager','finance')) $$;
+   ALTER TABLE invoices ADD COLUMN project_id uuid,ADD COLUMN sales_order_id uuid,
+     ADD COLUMN customer_visible_on_submit boolean,ADD COLUMN tax_amount numeric,ADD COLUMN amount_paid numeric,
+     ADD COLUMN tax_rate numeric,ADD COLUMN payment_terms text,ADD COLUMN billing_address_line2 text,
+     ADD COLUMN bill_to_contact_id uuid,ADD COLUMN manual_tax_verification_required boolean DEFAULT false;
+   ALTER TABLE invoice_line_items ADD COLUMN product_id uuid,ADD COLUMN sku text,ADD COLUMN cost numeric,
+     ADD COLUMN source_type text,ADD COLUMN notes text,ADD COLUMN notes_visible_on_invoice boolean;
+   SET session_replication_role=replica;`);
+ await db.query('update security_contracts set final_billing_date=null where id=$1',[retained.id]);
+ await db.exec('SET session_replication_role=origin');
+ const manualInvoices=await readFile(new URL('../../supabase/migrations/20261119203000_fix_manual_exempt_invoice.sql',import.meta.url),'utf8');
+ await db.exec(manualInvoices.slice(manualInvoices.indexOf('CREATE FUNCTION public.create_manual_invoice_atomic')));
+ const verifiedTax=await readFile(new URL('../../supabase/migrations/20261120190000_require_verified_manual_invoice_tax.sql',import.meta.url),'utf8');
+ await db.exec(verifiedTax.slice(verifiedTax.indexOf('DO $migration$'),verifiedTax.indexOf('REVOKE EXECUTE')));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209231000_security_buyout_draft_invoice.sql',import.meta.url),'utf8'));
+ await db.query('insert into tax_classifications values ($1,$2,true,$3)',[id(999),id(998),'Another dealer']);
+ const buyoutInvoice=async (request,taxClass=null,scenario=null)=>(await db.query('select public.security_buyout_invoice($1,$2,$3) id',
+   [request,taxClass,scenario])).rows[0].id;
+ await role('authenticated',id(11));
+ assert.equal(await buyoutInvoice(early),null,'Lookup leaves a waiver without a draft');
+ await assert.rejects(buyoutInvoice(early,id(20),'security_monitoring'),/positive Admin-confirmed/);
+ const payable=await recordForm(dates.early);
+ await assert.rejects(buyoutInvoice(payable,id(20),'security_monitoring'),/completed cancellation/);
+ await db.query('update security_contract_cancellations set buyout_override_amount=82.53,buyout_override_reason=$2 where id=$1',
+   [payable,'Confirmed from agreement']);
+ await setRequestStatus(payable,'approved');
+ await setRequestStatus(payable,'completed');
+ await role('authenticated',id(1));
+ await assert.rejects(buyoutInvoice(payable),/Contract Management and Billing/);
+ await role('authenticated',id(11));
+ assert.equal(await buyoutInvoice(payable),null,'Lookup does not create an invoice');
+ await assert.rejects(buyoutInvoice(payable,id(999),'security_monitoring'),/active dealer tax classification/);
+ const buyoutDraft=await buyoutInvoice(payable,id(20),'security_monitoring');
+ assert.equal(await buyoutInvoice(payable),buyoutDraft);
+ assert.equal(await buyoutInvoice(payable,id(20),'security_monitoring'),buyoutDraft,'Creation retries return the existing invoice');
+ await role('postgres');
+ const buyoutDraftData=(await db.query(`select i.status,i.contact_id,i.subtotal,i.amount_paid,i.manual_tax_verification_required,
+   i.tax_project_type,l.amount,l.tax_classification_id,l.quantity from invoices i
+   join invoice_line_items l on l.invoice_id=i.id where i.id=$1`,[buyoutDraft])).rows;
+ assert.deepEqual(buyoutDraftData,[{status:'draft',contact_id:contact,subtotal:'82.53',amount_paid:'0',
+   manual_tax_verification_required:true,tax_project_type:'security_monitoring',amount:'82.53',tax_classification_id:id(20),quantity:'1'}]);
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }
