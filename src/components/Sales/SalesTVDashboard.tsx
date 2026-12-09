@@ -1,3 +1,4 @@
+import { useTvBuildRefresh } from '../TV/useTvBuildRefresh';
 import { SalesTvView } from './SalesTvView';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -18,6 +19,7 @@ const formatSalesTvError = (error: unknown): string => {
 };
 
 export default function SalesTVDashboard() {
+  useTvBuildRefresh();
   const { profile } = useAuth();
   return <SalesTVForDealer key={profile?.organization_id ?? 'none'} />;
 }
