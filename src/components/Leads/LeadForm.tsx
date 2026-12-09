@@ -463,9 +463,9 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
 
   return (
     <QuickActionModal
+      responsiveQuickAction
       pageScroll
       title={review.selected ? "Review existing record" : "New Lead"}
-      subtitle="Add a new sales opportunity"
       icon={<Users className="w-5 h-5 text-primary" />}
       accentColor="from-emerald-600 to-teal-700"
       onClose={handleClose}
