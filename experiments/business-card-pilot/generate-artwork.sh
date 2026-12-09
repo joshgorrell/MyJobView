@@ -20,3 +20,13 @@ convert "$scratch/background.jpg" -gravity northwest -fill '#f6f8fb' -draw 'roun
   -fill white -font DejaVu-Sans-Bold -pointsize 64 -annotate +78+303 'Josh Gorrell' \
   -fill '#b9d9f2' -font DejaVu-Sans -pointsize 38 -annotate +80+390 'President' \
   -strip -quality 90 "$output/business-card.jpg"
+
+
+convert "$banner" -resize '1200x630^' -gravity center -extent 1200x630 \
+  -fill '#f6f8fb' -colorize 88% "$scratch/light-background.jpg"
+convert "$scratch/light-background.jpg" -gravity northwest -fill white -draw 'roundrectangle 64,67 585,244 26,26' \
+  "$scratch/logo.png" -gravity northwest -geometry +112+107 -composite \
+  "$scratch/avatar.png" -geometry +790+155 -composite \
+  -fill '#142337' -font DejaVu-Sans-Bold -pointsize 64 -annotate +78+303 'Josh Gorrell' \
+  -fill '#355473' -font DejaVu-Sans -pointsize 38 -annotate +80+390 'President' \
+  -strip -quality 90 "$output/business-card-light.jpg"

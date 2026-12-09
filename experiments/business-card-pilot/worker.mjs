@@ -64,7 +64,7 @@ export function vcard(card, url, photo) {
   return lines.filter(Boolean).map(fold).join('\r\n') + '\r\n';
 }
 
-function render(card, url, image, avatar, banner, isSharePage) {
+function render(card, url, image, avatar, banner, isSharePage, theme, editAppearance) {
   const title = `${card.name} | ${card.company}`;
   const description = [card.title, card.company].filter(Boolean).join(' · ');
   const message = `Great meeting you! This is ${card.name} with ${card.company}. Here’s my contact information.\n\n${url}`;
@@ -108,7 +108,13 @@ button,textarea{font:inherit;margin-top:8px}button{background:#f3f7fb;border:1px
 output{display:block}textarea{width:100%}
 header{position:relative}.send-icon{position:absolute;top:50%;right:20px;transform:translateY(-50%);width:44px;height:44px;margin:0;padding:0;border:0;background:transparent;cursor:pointer}
 .send-icon svg{display:block;margin:auto}
-</style></head><body><main>
+body.dark{color-scheme:dark;background:#0b111b;color:#edf3fb}
+.dark main{background:#151f30;box-shadow:0 8px 32px #0006}.dark header{background:#111a29}
+.dark header .logo{background:#f6f8fb;padding:6px 10px;border-radius:8px}
+.dark a,.dark button{color:#a5d7ff}.dark .primary{background:#91c8f4;color:#102237}
+.dark details{border-color:#37475e}.dark button:not(.send-icon){background:#202e43;border-color:#536681}
+.theme-picker{display:flex;gap:16px;align-items:center;margin:0 0 16px}
+</style></head><body class="${theme}"><main>
 <header>${img(https(card.logo), card.company, 'logo')}
 ${isSharePage ? `<button type="button" id="send-card" class="send-icon" aria-label="Text My Card" title="Text My Card" hidden>
 <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 7 17m15-15-5 20-5-10-10-5 20-5Z"/></svg>
@@ -116,6 +122,10 @@ ${isSharePage ? `<button type="button" id="send-card" class="send-icon" aria-lab
 ${img(banner, '', 'banner')}
 <section>${img(avatar, card.name, 'avatar')}
 <h1>${escape(card.name)}</h1><p>${escape(description)}</p>
+${editAppearance ? `<nav class="theme-picker" aria-label="Card theme">
+<a href="/share?edit=appearance" ${theme === 'light' ? 'aria-current="true"' : ''}>Light</a>
+<a href="/share?edit=appearance&amp;theme=dark" ${theme === 'dark' ? 'aria-current="true"' : ''}>Dark</a>
+</nav>` : ''}
 ${isSharePage ? `<div id="share-tools" data-message="${escape(message)}">
 <output aria-live="polite"></output>
 <textarea hidden readonly aria-label="Prepared message"></textarea>
@@ -137,7 +147,10 @@ export function makeWorker(artwork) {
       const requestUrl = new URL(request.url);
       const { pathname, origin } = requestUrl;
       if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: security });
-      if (!['/', '/share', '/share.js', '/contact.js', '/contact.vcf', artwork.imagePath].includes(pathname)) {
+      const theme = requestUrl.searchParams.get('theme') === 'dark' ? 'dark' : 'light';
+      const editAppearance = pathname === '/share' && requestUrl.searchParams.get('edit') === 'appearance';
+      const previewRequest = [artwork.imagePath, artwork.darkImagePath].includes(pathname);
+      if (!previewRequest && !['/', '/share', '/share.js', '/contact.js', '/contact.vcf'].includes(pathname)) {
         return new Response('Business card unavailable', { status: 404, headers: security });
       }
       const respond = (body, headers, status = 200) => new Response(request.method === 'HEAD' ? null : body, {
@@ -160,10 +173,11 @@ export function makeWorker(artwork) {
       const matchesPhoto = card.avatarVersion === artwork.avatarVersion;
       const matchesImage = matchesPhoto && card.logo === artwork.logoSource
         && card.name === artwork.name && card.title === artwork.title && card.company === artwork.company;
-      const imageUrl = matchesImage ? origin + artwork.imagePath : '';
-      if (pathname === artwork.imagePath) {
+      const imageUrl = matchesImage ? origin + (theme === 'dark' ? artwork.darkImagePath : artwork.imagePath) : '';
+      if (previewRequest) {
+        const bytes = pathname === artwork.darkImagePath ? artwork.darkPreview : artwork.preview;
         return matchesImage
-          ? respond(Uint8Array.from(atob(artwork.preview), c => c.charCodeAt(0)), { 'Content-Type': 'image/jpeg' })
+          ? respond(Uint8Array.from(atob(bytes), c => c.charCodeAt(0)), { 'Content-Type': 'image/jpeg' })
           : respond('Business card image unavailable', {}, 404);
       }
       if (pathname === '/contact.vcf') {
@@ -173,7 +187,7 @@ export function makeWorker(artwork) {
           'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="business-card.vcf"`,
         });
       }
-      return respond(render(card, origin + '/', imageUrl, matchesPhoto ? 'data:image/jpeg;base64,' + artwork.photo : '', https(card.banner) || artwork.banner, pathname === '/share'), { 'Content-Type': 'text/html; charset=utf-8' });
+      return respond(render(card, origin + (theme === 'dark' ? '/?theme=dark' : '/'), imageUrl, matchesPhoto ? 'data:image/jpeg;base64,' + artwork.photo : '', https(card.banner) || artwork.banner, pathname === '/share', theme, editAppearance), { 'Content-Type': 'text/html; charset=utf-8' });
     },
   };
 }
