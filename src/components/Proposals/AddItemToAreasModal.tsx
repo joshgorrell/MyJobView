@@ -22,6 +22,7 @@ interface AddItemToAreasModalProps {
   rooms: ProposalRoom[];
   activeAreaId?: string;
   defaultAreaIds?: string[];
+  initialCatalogItem?: { productId: string; quantity: number };
   onClose: () => void;
   onItemsAdded: () => void;
   onRoomsUpdate?: (rooms: ProposalRoom[]) => void;
@@ -78,6 +79,7 @@ export default function AddItemToAreasModal({
   rooms: initialRooms,
   activeAreaId,
   defaultAreaIds,
+  initialCatalogItem,
   onClose,
   onItemsAdded,
   onRoomsUpdate,
@@ -147,7 +149,7 @@ export default function AddItemToAreasModal({
   });
 
   useEffect(() => {
-    loadAll();
+    void loadAll(initialCatalogItem);
   }, []);
 
   useEffect(() => {
@@ -172,12 +174,14 @@ export default function AddItemToAreasModal({
     }
   }
 
-  async function loadAll() {
-    const [prodsRes, phasesRes, classesRes, itemsRes] = await Promise.all([
+  async function loadAll(prefill?: AddItemToAreasModalProps['initialCatalogItem']) {
+    const [prodsRes, phasesRes, classesRes, itemsRes, prefillRes] = await Promise.all([
       supabase.from('products').select('*, catalog_category:product_categories!products_category_id_fkey(name), catalog_subcategory:product_subcategories!products_subcategory_id_fkey(name), default_vendor:vendors!products_default_vendor_id_fkey(vendor_name)').eq('is_active', true).order('sku'),
       supabase.from('labor_phases').select('id, name, default_price').eq('is_active', true).order('sort_order'),
       supabase.from('proposal_classes').select('id, name, color').eq('is_active', true).order('name'),
       supabase.from('proposal_line_items').select('room_id, product_id').eq('proposal_id', proposalId).is('parent_item_id', null),
+      prefill && profile?.organization_id ? supabase.from('products').select('*').eq('organization_id', profile.organization_id)
+        .eq('id', prefill.productId).eq('is_active', true).maybeSingle() : null,
     ]);
     const loadedProducts = (prodsRes.data || []).map(p => ({ ...p, ...catalogTaxonomy(p) })) as (Product & CatalogTaxonomy)[];
     if (prodsRes.data) setProducts(loadedProducts);
@@ -191,6 +195,13 @@ export default function AddItemToAreasModal({
         byRoom[key].push({ product_id: it.product_id });
       }
       setRoomLineItems(byRoom);
+    }
+    if (prefill) {
+      if (prefillRes?.data && !prefillRes.error && !phasesRes.error) {
+        handleProductSelect(prefillRes.data as Product, prefill.quantity, phasesRes.data || []);
+      } else {
+        notify('This catalog suggestion could not be loaded. Select a current catalog product.', { theme: 'violet', tone: 'error' });
+      }
     }
     setLoading(false);
     return loadedProducts;
@@ -246,18 +257,18 @@ export default function AddItemToAreasModal({
 
   const [additionalLabor, setAdditionalLabor] = useState<AdditionalLaborPhase[]>([]);
 
-  function handleProductSelect(product: Product) {
+  function handleProductSelect(product: Product, quantity = 1, availablePhases = laborPhases) {
     setSelectedPackage(null);
     setSelectedProduct(product);
     setAdditionalLabor(product.additional_labor_phases || []);
     const basePrice = product.unit_price || (product as any).our_price || 0;
     const phase = product.labor_phase_id
-      ? laborPhases.find(p => p.id === product.labor_phase_id)
+      ? availablePhases.find(p => p.id === product.labor_phase_id)
       : null;
 
     setForm({
       description: product.description || '',
-      quantity: 1,
+      quantity,
       unit: product.unit || 'ea',
       unit_price: basePrice,
       cost: product.cost || 0,

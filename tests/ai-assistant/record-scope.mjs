@@ -19,6 +19,11 @@ const fixtures = {
   sales_orders: [{ id: orderId, proposal_id: proposalId }],
   proposal_rooms: [room('kitchen', 'Kitchen'), room('patio', 'Patio')],
   labor_phases: [{ id: 'install', name: 'Install' }, { id: 'program', name: 'Programming' }],
+  proposal_settings: [{ scope_of_work: 'Drywall patching is customer-supplied.' }],
+  products: [
+    { id: 'catalog-pair', name: 'Ceiling speaker', unit: 'pair', our_price: 120 },
+    { id: 'catalog-each', name: 'Ceiling speaker', unit: 'ea', our_price: 65 },
+  ],
   proposal_line_items: [
     line('kit', 'kitchen', 2, 'ea'),
     line('speaker-pair', 'kitchen', 4, 'pair', { parent_item_id: 'kit' }),
@@ -54,11 +59,18 @@ function database() {
       const query = {
         select: () => query,
         order: () => query,
+        or: filter => {
+          assert.equal(table, 'products');
+          if (filter.includes('Missing amplifier')) rows = [];
+          return query;
+        },
+        limit: async limit => ({ ...result(), data: rows.slice(0, limit) }),
         eq: (key, value) => {
           if (key === 'organization_id') {
             assert.equal(value, 'org-1');
             tenantChecked = true;
-          } else if (key === 'id') rows = rows.filter(row => row.id === value);
+          } else if (key === 'is_active') assert.equal(value, true);
+          else if (key === 'id') rows = rows.filter(row => row.id === value);
           else if (key === 'proposal_id') assert.equal(value, proposalId);
           else if (key === 'sales_order_id') assert.equal(value, orderId);
           else assert.fail(`Unexpected filter ${key}`);
@@ -126,4 +138,28 @@ test('unavailable records and denied modules never reach the AI provider', async
   assert.equal((await answerRecordQuestion(database(), 'org-1', request, ['Test'], 'key', () => false, {})).status, 403);
   assert.equal((await answerRecordQuestion(database(), 'org-1', { ...request, id: orderId }, ['Test'], 'key', () => true, {})).status, 403);
   assert.equal(provider.mock.callCount(), 0);
+});
+
+
+test('written scope is cited and addition requests use only current catalog matches in the requested unit', async t => {
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const { record } = JSON.parse(JSON.parse(init.body).messages[1].content);
+    assert.equal(record.written_scope[0].text, 'Drywall patching is customer-supplied.');
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      message: 'Review the catalog suggestions.', refs: ['S1', 'S99'],
+      additions: [
+        { product: 'Ceiling speaker', quantity: 2, unit: 'pairs', room_id: 'kitchen' },
+        { product: 'Missing amplifier', quantity: 1, room_id: 'patio', product_id: 'forged-id' },
+        { product: 'Ceiling speaker', quantity: 2, room_id: 'foreign-room' },
+        { product: 'Ceiling speaker', quantity: -2, room_id: 'patio' },
+      ],
+    }) } }] });
+  });
+  const result = await (await answerRecordQuestion(database(), 'org-1', { kind: 'proposal', id: proposalId },
+    ['Add two pairs of ceiling speakers to Kitchen and an amplifier to Patio.'], 'test-key', () => true, {})).json();
+  assert.deepEqual(result.references, [{ kind: 'scope', id: proposalId, label: 'Scope of Work', text: 'Drywall patching is customer-supplied.' }]);
+  assert.deepEqual(result.additions.map(item => [item.requested, item.room, item.quantity, item.candidates.map(candidate => candidate.id)]), [
+    ['Ceiling speaker', 'Kitchen', 2, ['catalog-pair']],
+    ['Missing amplifier', 'Patio', 1, []],
+  ]);
 });

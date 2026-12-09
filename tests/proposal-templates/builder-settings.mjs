@@ -444,6 +444,7 @@ const newUnassigned = { id: 'new', quantity: 2, unit_price: 40, line_total: 80, 
 const changeEvents = [];
 const changeContext = vm.createContext({
   isCoMode: true, changeOrderId: 'change', rooms: [], unassignedItems: [existingUnassigned],
+  setAskAddition(value) { changeEvents.push(['ask-addition', value]); },
   setShowAddItemToAreasModal() {},
   async loadData() { return { rooms: [], unassignedItems: [existingUnassigned, newUnassigned] }; },
   async loadCOLineItems() { return []; },
@@ -456,6 +457,7 @@ const changeContext = vm.createContext({
 });
 await vm.runInContext(addCallback + '\naddItems()', changeContext);
 assert.deepEqual(changeEvents, [
+  ['ask-addition', null],
   ['change', 'new', 'add', 80, 15, 0.5, 15, 'trim', 'Unassigned'],
   ['totals', 'change'],
   ['refresh'],

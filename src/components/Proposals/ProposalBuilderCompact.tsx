@@ -1,4 +1,4 @@
-import { AskMJV, revealAskMJVTarget } from '../AIAssistant/AskMJV';
+import { AskMJV, revealAskMJVTarget, type AskMJVAddition } from '../AIAssistant/AskMJV';
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { proposalPresentation, proposalStatusLabel } from '../../lib/proposalPresentation';
@@ -531,6 +531,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [laborHoursExpanded, setLaborHoursExpanded] = useState(false);
   const [addedLaborChoice,setAddedLaborChoice]=useState<((scope:'parts_only'|'parts_and_labor')=>void)|null>(null);
   const [showModifiersModal, setShowModifiersModal] = useState(false);
+  const [askAddition, setAskAddition] = useState<AskMJVAddition | null>(null);
   const [showAddItemToAreasModal, setShowAddItemToAreasModal] = useState(false);
   const [_showQuickAddProduct, _setShowQuickAddProduct] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true); // Start collapsed for max screen space
@@ -2957,7 +2958,12 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 </div>
               </div>
               {!isCoMode && <AskMJV key={proposalId} kind="proposal" id={proposalId} getDraft={getAskDraft}
-                onReference={reference => locateAskLine(reference.id)} />}
+                onReference={reference => locateAskLine(reference.id)}
+                onReviewAdditions={!presentation.locked ? ([item]) => {
+                  if (!item || !rooms.some(room => room.id === item.roomId)) return;
+                  setAskAddition(item);
+                  setShowAddItemToAreasModal(true);
+                } : undefined} />}
           </div>
 
           {/* Right: Badges + All Actions */}
@@ -4818,9 +4824,11 @@ lineTotal: (
         <Suspense fallback={null}><AddItemToAreasModal
           proposalId={proposalId}
           rooms={rooms}
-          defaultAreaIds={Array.from(liveAreaIds).filter(id => id !== '__unassigned__')}
-          onClose={() => setShowAddItemToAreasModal(false)}
+          defaultAreaIds={askAddition ? [askAddition.roomId] : Array.from(liveAreaIds).filter(id => id !== '__unassigned__')}
+          initialCatalogItem={askAddition ?? undefined}
+          onClose={() => { setAskAddition(null); setShowAddItemToAreasModal(false); }}
           onItemsAdded={async () => {
+            setAskAddition(null);
             setShowAddItemToAreasModal(false);
             if (isCoMode && changeOrderId) {
               const existingIds = new Set([
