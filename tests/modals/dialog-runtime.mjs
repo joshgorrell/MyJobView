@@ -116,10 +116,17 @@ nodes(retailTree).find(node => node.props?.placeholder === 'Description *').prop
 retailTree = retail.render(retailProps, 'CreateInvoiceModal');
 nodes(retailTree).find(node => node.type === 'button' && text(node) === 'Save Draft').props.onClick({ preventDefault() {} });
 await retail.settle(retailProps, 'CreateInvoiceModal');
+assert.equal(retailSaves.length, 0, 'A standalone invoice needs a designation before saving');
+retailTree = retail.render(retailProps, 'CreateInvoiceModal');
+nodes(retailTree).find(node => node.props?.id === 'invoice-designation').props.onChange({ target: { value: 'retail' } });
+retailTree = retail.render(retailProps, 'CreateInvoiceModal');
+nodes(retailTree).find(node => node.type === 'button' && text(node) === 'Save Draft').props.onClick({ preventDefault() {} });
+await retail.settle(retailProps, 'CreateInvoiceModal');
 assert.equal(warnings.length, 1);
 assert.equal(warnings[0].rate, 0.0935);
 assert.equal(warnings[0].fallback, true);
-assert.equal(retailSaves[0].name, 'create_manual_invoice_atomic');
+assert.equal(retailSaves[0].name, 'create_designated_manual_invoice');
+assert.equal(retailSaves[0].payload.p_designation, 'retail');
 assert.equal(retailSaves[0].payload.p_invoice.billing_zip, null);
 assert.equal(retailSaves[0].payload.p_invoice.jobsite_zip, '66603');
 assert.equal(retailSaves[0].payload.p_invoice.tax_rate, 0.0935);

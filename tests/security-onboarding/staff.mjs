@@ -418,5 +418,111 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  assert.equal((await readCancellation(retained.id)).final_billing_date,dates.early);
  assert.equal((await readCancellation(retained.id)).status,'active');
  await assert.rejects(setRequestStatus(early,'pending'),/cannot be reopened/);
+ // Run the buyout wrapper against the same atomic invoice writer used by Finance.
+ await role('postgres');
+ await db.exec(`CREATE FUNCTION public.get_user_org_id() RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER AS
+   $$ SELECT organization_id FROM public.profiles WHERE id=auth.uid() $$;
+   CREATE FUNCTION public.can_view_all_org_invoices() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS
+   $$ SELECT EXISTS(SELECT 1 FROM public.profiles WHERE id=auth.uid() AND role IN ('admin','manager','service_manager','finance')) $$;
+   ALTER TABLE invoices ALTER COLUMN organization_id SET DEFAULT public.get_user_org_id();
+   ALTER TABLE invoices ADD COLUMN project_id uuid,ADD COLUMN sales_order_id uuid,
+     ADD COLUMN customer_visible_on_submit boolean,ADD COLUMN tax_amount numeric,ADD COLUMN amount_paid numeric,
+     ADD COLUMN tax_rate numeric,ADD COLUMN payment_terms text,ADD COLUMN billing_address_line2 text,
+     ADD COLUMN bill_to_contact_id uuid,ADD COLUMN portal_visible boolean,ADD COLUMN manual_tax_verification_required boolean DEFAULT false;
+   ALTER TABLE invoice_line_items ADD COLUMN product_id uuid,ADD COLUMN sku text,ADD COLUMN cost numeric,
+     ADD COLUMN source_type text,ADD COLUMN notes text,ADD COLUMN notes_visible_on_invoice boolean;
+   SET session_replication_role=replica;`);
+ await db.query('update security_contracts set final_billing_date=null where id=$1',[retained.id]);
+ await db.exec('SET session_replication_role=origin');
+ const manualInvoices=await readFile(new URL('../../supabase/migrations/20261119203000_fix_manual_exempt_invoice.sql',import.meta.url),'utf8');
+ await db.exec(manualInvoices.slice(manualInvoices.indexOf('CREATE FUNCTION public.create_manual_invoice_atomic')));
+ const verifiedTax=await readFile(new URL('../../supabase/migrations/20261120190000_require_verified_manual_invoice_tax.sql',import.meta.url),'utf8');
+ await db.exec(verifiedTax.slice(verifiedTax.indexOf('DO $migration$'),verifiedTax.indexOf('REVOKE EXECUTE')));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209231000_security_buyout_draft_invoice.sql',import.meta.url),'utf8'));
+ await db.query('insert into tax_classifications values ($1,$2,true,$3)',[id(999),id(998),'Another dealer']);
+ const buyoutInvoice=async (request,taxClass=null,scenario=null,discount=null)=>(await db.query(
+   'select public.security_buyout_invoice($1,$2,$3,$4) result',[request,taxClass,scenario,discount])).rows[0].result;
+ await role('authenticated',id(11));
+ await assert.rejects(buyoutInvoice(early),/positive Admin-confirmed/);
+ const payable=await recordForm(dates.early);
+ await assert.rejects(buyoutInvoice(payable),/completed cancellation/);
+ await db.query('update security_contract_cancellations set buyout_override_amount=82.53,buyout_override_reason=$2 where id=$1',
+   [payable,'Confirmed from agreement']);
+ await setRequestStatus(payable,'approved');
+ await setRequestStatus(payable,'completed');
+ await role('postgres');
+ const buyoutDraft=(await db.query('select invoice_id from private.security_buyout_invoices where cancellation_id=$1',[payable])).rows[0].invoice_id;
+ await role('postgres',id(11));
+ await assert.rejects(db.query("update invoices set status='submitted' where id=$1",[buyoutDraft]),/review the buyout tax settings/);
+ await role('authenticated',id(1));
+ await assert.rejects(buyoutInvoice(payable),/Only a dealer Admin/);
+ await role('authenticated',id(11));
+ assert.deepEqual(await buyoutInvoice(payable),{invoice_id:buyoutDraft,review_tax:true,discounted:false});
+ await assert.rejects(buyoutInvoice(payable,id(999),'security_monitoring'),/active dealer tax classification/);
+ assert.deepEqual(await buyoutInvoice(payable,id(20),'security_monitoring'),{invoice_id:buyoutDraft,review_tax:false,discounted:false});
+ assert.equal((await buyoutInvoice(payable)).invoice_id,buyoutDraft,'Repeated lookups return the same invoice');
+ await role('postgres');
+ const buyoutDraftData=(await db.query(`select i.status,i.contact_id,i.subtotal,i.amount_paid,i.manual_tax_verification_required,
+   i.tax_project_type,l.amount,l.tax_classification_id,l.quantity from invoices i
+   join invoice_line_items l on l.invoice_id=i.id where i.id=$1`,[buyoutDraft])).rows;
+ assert.deepEqual(buyoutDraftData,[{status:'draft',contact_id:contact,subtotal:'82.53',amount_paid:'0',
+   manual_tax_verification_required:true,tax_project_type:'security_monitoring',amount:'82.53',tax_classification_id:id(20),quantity:'1'}]);
+ await role('authenticated',id(11));
+ assert.deepEqual(await buyoutInvoice(payable,null,null,'Customer accommodation'),{invoice_id:buyoutDraft,review_tax:false,discounted:true});
+ await buyoutInvoice(payable,null,null,'Repeated request');
+ await role('postgres');
+ assert.deepEqual((await db.query(`select i.status,i.amount_due,b.discount_reason,b.discounted_by,
+   (select sum(amount) from invoice_line_items where invoice_id=i.id) as line_total
+   from invoices i join private.security_buyout_invoices b on b.invoice_id=i.id where i.id=$1`,[buyoutDraft])).rows[0],
+   {status:'void',amount_due:'0',discount_reason:'Customer accommodation',discounted_by:id(11),line_total:'0.00'});
+ await role('postgres',id(11));
+ await assert.rejects(db.query("update invoices set status='submitted' where id=$1",[buyoutDraft]),/review the buyout tax settings/);
+ // Labels use actual billing relationships and remain scoped to the invoice viewer.
+ await db.exec(`ALTER TABLE invoices ADD COLUMN work_order_billing_request_id uuid;
+   CREATE TABLE recurring_invoices(invoice_id uuid,subscription_id uuid,organization_id uuid);
+   CREATE TABLE recurring_subscriptions(id uuid,organization_id uuid,contact_id uuid,plan_id uuid);
+   CREATE TABLE recurring_plans(id uuid,organization_id uuid,plan_type text);
+   CREATE TABLE work_order_invoice_links(invoice_id uuid,organization_id uuid,work_order_id uuid);
+   CREATE TABLE work_orders(id uuid,company_id uuid,work_order_type_id uuid,type text);
+   CREATE TABLE work_order_options(id uuid,organization_id uuid,behavior text);
+   CREATE TABLE invoice_staff_assignments(invoice_id uuid PRIMARY KEY,invoice_kind text);`);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209232000_invoice_list_categories.sql',import.meta.url),'utf8'));
+ const seedInvoice=async (value,type='standard',taxScenario=null)=>{
+   await db.query('insert into invoices(id,organization_id,company_id,contact_id,invoice_type,tax_project_type,created_by) values ($1,$2,$2,$3,$4,$5,$6)',
+     [value,org,contact,type,taxScenario,id(11)]);
+ };
+ await seedInvoice(id(901),'progress');
+ await seedInvoice(id(902));
+ await seedInvoice(id(903));
+ await seedInvoice(id(904),'recurring');
+ await seedInvoice(id(905),'recurring','security_monitoring');
+ await seedInvoice(id(906));
+ await db.query('insert into work_orders values ($1,$2,null,$3)',[id(910),org,'service']);
+ await db.query('insert into work_order_invoice_links values ($1,$2,$3)',[id(902),org,id(910)]);
+ await db.query('insert into invoice_staff_assignments values ($1,$2)',[id(903),'retail']);
+ await db.query('insert into recurring_plans values ($1,$2,$3)',[id(911),org,'vip']);
+ await db.query('insert into recurring_subscriptions values ($1,$2,$3,$4)',[id(912),org,contact,id(911)]);
+ await db.query('insert into recurring_invoices values ($1,$2,$3)',[id(904),id(912),org]);
+ const invoiceCategory=async (value)=>(await db.query('select public.invoice_list_category(i) category from invoices i where id=$1',[value])).rows[0].category;
+ assert.deepEqual(await Promise.all([buyoutDraft,id(901),id(902),id(903),id(904),id(905),id(906)].map(invoiceCategory)),
+   ['Contract Buyout','Project','Service','Retail','VIP','Monitoring','Standard']);
+ await role('postgres',id(1));
+ assert.equal(await invoiceCategory(buyoutDraft),null);
+ await role('postgres',id(11));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209233000_require_manual_invoice_designation.sql',import.meta.url),'utf8'));
+ const manualHeader={contact_id:contact,total:45,subtotal:45,tax_project_type:'general_installation_repair'};
+ const manualLines=[{description:'Manual charge',quantity:1,unit_price:45,amount:45}];
+ const createDesignated=(header,designation)=>db.query('select public.create_designated_manual_invoice($1,$2,$3) id',
+   [JSON.stringify(header),JSON.stringify(manualLines),designation]);
+ const invoiceCount=async ()=>(await db.query('select count(*) from invoices')).rows[0].count;
+ const beforeDesignation=await invoiceCount();
+ await assert.rejects(createDesignated(manualHeader,null),/Select Retail or Service/);
+ assert.equal(await invoiceCount(),beforeDesignation);
+ const designated=(await createDesignated(manualHeader,'retail')).rows[0].id;
+ assert.equal(await invoiceCategory(designated),'Retail');
+ const serviceDraft=(await createDesignated(manualHeader,'service')).rows[0].id;
+ assert.equal(await invoiceCategory(serviceDraft),'Service');
+ const projectDraft=(await createDesignated({...manualHeader,project_id:id(939)},null)).rows[0].id;
+ assert.equal(await invoiceCategory(projectDraft),'Project');
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }
