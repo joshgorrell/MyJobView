@@ -74,13 +74,16 @@ Deno.serve(async (req: Request) => {
     const { data: context, error: contextError } = await db.rpc('read_mjv_pay_recurring_context', args);
     if (contextError || context?.attempt.execution_state !== 'claimed') throw Error('Invalid claim');
     const accountId = context.attempt.merchant_account_id;
-    await readConnectPaymentMethods({ secret, accountId });
+    const paymentType = context.authorization.payment_type ?? 'card';
+    const methods = await readConnectPaymentMethods({ secret, accountId });
+    if (!methods.includes(paymentType)) throw Error('Recurring payment capability unavailable');
     // Re-read consent and invoice eligibility after the provider capability check.
     const { data: fresh, error: freshError } = await db.rpc('read_mjv_pay_recurring_context', args);
     if (freshError || fresh?.attempt.execution_state !== 'claimed' ||
         fresh.attempt.merchant_account_id !== accountId ||
         fresh.attempt.authorization_id !== context.attempt.authorization_id ||
-        fresh.attempt.amount_cents !== context.attempt.amount_cents) throw Error('Recurring eligibility changed');
+        fresh.attempt.amount_cents !== context.attempt.amount_cents ||
+        (fresh.authorization.payment_type ?? 'card') !== paymentType) throw Error('Recurring eligibility changed');
     const result = await executeSandboxRecurringCharge({ ...fresh, secret, fetcher: connectAccountFetch(accountId) });
     const { error: bindError } = await db.rpc('bind_sandbox_stripe_recurring_result', {
       ...args, p_intent: result.paymentIntentId, p_status: result.status,
