@@ -76,11 +76,12 @@ await db.exec(`
   insert into products(id,organization_id,name,sku) values('${replacementProduct}','${org}','Replacement model','NEW-1');
   alter table sales_orders add column organization_id uuid, add column order_number text, add column proposal_id uuid, add column status text;
   create table proposal_line_items(id uuid primary key,organization_id uuid,proposal_id uuid,product_id uuid,quantity numeric,cost numeric,is_hidden boolean);
-  create table po_line_allocations(po_item_id uuid,organization_id uuid,sales_order_id uuid,proposal_line_item_id uuid,quantity numeric);
+  create table po_line_allocations(po_item_id uuid,organization_id uuid,sales_order_id uuid,proposal_line_item_id uuid,quantity numeric,id uuid default gen_random_uuid(),product_id uuid);
 `);
 await db.exec(await readFile("supabase/migrations/20261209021500_purchasing_stock_item_substitution.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261209023500_purchasing_job_item_substitution.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261209111500_purchasing_partial_stock_substitution.sql", "utf8"));
+await db.exec(await readFile("supabase/migrations/20261209123500_purchasing_partial_job_substitution.sql", "utf8"));
 await db.exec(`create trigger protect_allocated_po_line_identity_write before update of product_id, po_id, organization_id
  on po_items for each row execute function protect_allocated_po_line_identity()`);
 
@@ -478,6 +479,33 @@ assert.deepEqual((await db.query("select * from get_sales_order_po_replacements(
 await db.exec("reset role");
 assert.deepEqual((await db.query("select product_id,cost from proposal_line_items where id=$1", [approvedLine])).rows[0],
   { product_id: replacementProduct, cost: "7.5" });
+await db.exec("set role authenticated");
+const splitJobPO = "a0000000-0000-0000-0000-000000000035";
+const splitApprovedLine = "a0000000-0000-0000-0000-000000000036";
+await db.query("select create_request_purchase_document($1,$2,$3,false,$4,$5)", [
+  [{ product_id: replacementProduct, product_name: "Original model", quantity: 3, unit_price: 7.5, job_reference: "SO-1" }],
+  [va], warehouse, { office_id: office }, splitJobPO,
+]);
+const splitJobLine = (await db.query("select id from po_items where po_id=$1", [splitJobPO])).rows[0].id;
+await db.exec("reset role");
+await db.query("insert into proposal_line_items values($1,$2,$3,$4,3,7.5,false)", [splitApprovedLine,org,approval,replacementProduct]);
+await db.exec("create trigger validate_job_split before insert or update on po_line_allocations for each row execute function validate_po_line_allocation()");
+await db.query("insert into po_line_allocations(po_item_id,organization_id,sales_order_id,proposal_line_item_id,quantity,product_id) values($1,$2,$3,$4,3,$5)", [splitJobLine,org,jobs[0],splitApprovedLine,replacementProduct]);
+await db.exec("set role authenticated");
+await db.query("update purchase_orders set status='submitted' where id=$1", [splitJobPO]);
+await db.query("select receive_purchase_document($1,$2,$3)", [splitJobPO,[{id:splitJobLine,quantity:1}],"b0000000-0000-0000-0000-000000000035"]);
+const splitPreview = (await db.query("select preview_po_item_replacement($1) jobs", [splitJobLine])).rows[0].jobs;
+await db.query("select replace_open_po_item($1,$2,7.5,3,$3,12,$4,1)", [splitJobLine,replacementProduct,product,JSON.stringify(splitPreview)]);
+const splitEquipment = (await db.query("select * from get_sales_order_po_split_equipment($1)", [jobs[0]])).rows[0];
+assert.match(splitEquipment.equipment, /1 × Original model \/ 2 × NEW-2/);
+assert.equal(Number(splitEquipment.unit_cost), 10.5);
+const expectedReceipt = (await db.query("select id,product_id from po_items where po_id=$1 and id<>$2", [splitJobPO,splitJobLine])).rows[0];
+assert.equal(expectedReceipt.product_id,product);
+await db.query("select receive_purchase_document($1,$2,$3)", [splitJobPO,[{id:expectedReceipt.id,quantity:2}],"b0000000-0000-0000-0000-000000000036"]);
+assert.equal((await db.query("select status from purchase_orders where id=$1", [splitJobPO])).rows[0].status,"received");
+
+await db.exec("reset role");
+assert.deepEqual((await db.query("select quantity from po_line_allocations where proposal_line_item_id=$1 order by quantity", [splitApprovedLine])).rows, [{quantity:"1"},{quantity:"2"}]);
 await db.exec("set role authenticated");
 await db.exec(`set test.actor='${viewer}'`);
 assert.equal(
