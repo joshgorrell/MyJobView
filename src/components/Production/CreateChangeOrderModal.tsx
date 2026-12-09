@@ -64,9 +64,8 @@ interface Product {
   name: string;
   description: string;
   sku?: string | null;
-  retail_price: number;
-  unit_price?: number;
-  our_price?: number;
+  unit_price?: number | null;
+  our_price?: number | null;
   item_type?: string;
 }
 
@@ -228,7 +227,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     try {
       const { data, error } = await supabase
         .from('products')
-        .select('id, name, description, sku, retail_price, item_type')
+        .select('id, name, description, sku, our_price, unit_price, item_type')
         .order('name');
 
       if (error) throw error;
@@ -387,7 +386,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
       try {
         const ids = [...new Set(items.map(item => item.productId))];
         const { data, error } = await supabase.from('products')
-          .select('id, name, description, sku, retail_price, our_price, unit_price, item_type, is_taxable')
+          .select('id, name, description, sku, our_price, unit_price, item_type, is_taxable')
           .eq('organization_id', organizationId).eq('is_active', true).in('id', ids);
         if (error || data?.length !== ids.length) throw new Error('A selected catalog product is unavailable.');
         const catalog = new Map(data.map(product => [product.id, product]));
@@ -398,7 +397,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
             new_quantity: item.quantity, new_unit_price: 0, new_total: 0, change_amount: 0,
             is_taxable: product.is_taxable ?? true, sort_order: index,
             install_location: item.room, room_name: item.room,
-          }, { ...product, description: product.description || '', retail_price: product.retail_price ?? product.our_price ?? product.unit_price ?? 0 });
+          }, { ...product, description: product.description || '' });
         }));
         if (active) {
           setLineItems(lines);
@@ -475,7 +474,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
 
   async function loadCatalogLine(line: LineItem, product: Product) {
     const qty = line.new_quantity || 1;
-    const unitPrice = Number(product.retail_price ?? product.our_price ?? product.unit_price ?? 0);
+    const unitPrice = Number(product.our_price ?? product.unit_price ?? 0);
     const newTotal = qty * unitPrice;
 
     const item: LineItem = {
@@ -544,7 +543,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
           is_default_selected,
           sort_order,
           accessory:products!product_accessories_accessory_product_id_fkey(
-            id, name, description, retail_price, our_price, item_type, default_labor_hours, labor_phase_id, labor_phases(name,default_price)
+            id, name, description, our_price, unit_price, item_type, default_labor_hours, labor_phase_id, labor_phases(name,default_price)
           )
         `)
         .eq('parent_product_id', productId)
@@ -1333,7 +1332,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                                   <option value="">Select product...</option>
                                   {products.map(p => (
                                     <option key={p.id} value={p.id}>
-                                      {p.sku ? `${p.sku} · ` : ''}{p.name} - ${p.retail_price.toFixed(2)}
+                                      {p.sku ? `${p.sku} · ` : ''}{p.name} - ${Number(p.our_price ?? p.unit_price ?? 0).toFixed(2)}
                                     </option>
                                   ))}
                                 </select>
@@ -1912,7 +1911,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
           onRemovePrimaryOnly={() => removeItemAndReindex(removeDialogIndex, 'primary_only')}
         />
       )}
-      {browseProductIndex !== null && <ProductSelector showCreateActions={false} priceField="retail_price"
+      {browseProductIndex !== null && <ProductSelector showCreateActions={false} priceField="our_price"
         onClose={() => setBrowseProductIndex(null)}
         onSelect={(product: CatalogProduct | null) => {
           const index = browseProductIndex;

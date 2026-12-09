@@ -14,7 +14,7 @@ interface ProductSelectorProps {
   onSelect: (product: Product | null, customData?: Partial<Product>) => void;
   onClose: () => void;
   showCreateActions?: boolean;
-  priceField?: 'unit_price' | 'retail_price';
+  priceField?: 'unit_price' | 'retail_price' | 'our_price';
 }
 
 export default function ProductSelector({ onSelect, onClose, showCreateActions = true, priceField = 'unit_price' }: ProductSelectorProps) {
@@ -187,7 +187,7 @@ export default function ProductSelector({ onSelect, onClose, showCreateActions =
                           <span>{product.unit}</span>
                         </div>
                         <div className="text-lg font-bold text-white">
-                          ${Number(priceField === 'retail_price' ? (product as any).retail_price ?? product.our_price ?? product.unit_price : product.unit_price).toFixed(2)}
+                          ${Number(priceField === 'retail_price' ? (product as any).retail_price ?? product.our_price ?? product.unit_price : priceField === 'our_price' ? product.our_price ?? product.unit_price : product.unit_price).toFixed(2)}
                         </div>
                       </div>
                     </button>

@@ -297,7 +297,7 @@ If the latest user explicitly wants to ADD catalog equipment to an editable prop
     const exact = JSON.stringify(literal);
     const contains = JSON.stringify(`%${literal}%`);
     const { data, error } = await db.from("products")
-      .select("id, name, sku, manufacturer_model_number, unit, unit_price, our_price, retail_price, thumbnail_url")
+      .select("id, name, sku, manufacturer_model_number, unit, unit_price, our_price, thumbnail_url")
       .eq("organization_id", org).eq("is_active", true)
       .or(`sku.ilike.${exact},manufacturer_model_number.ilike.${exact},name.ilike.${contains}`)
       .order("name").order("id").limit(12);
@@ -307,7 +307,7 @@ If the latest user explicitly wants to ADD catalog equipment to an editable prop
       candidates: (data ?? []).filter(item => !requestedUnit || normalizedUnit(item.unit || "") === requestedUnit)
         .map(item => ({ id: item.id, name: item.name, model: item.manufacturer_model_number || item.sku,
           unit: item.unit, price: salesOrder
-            ? item.retail_price ?? item.our_price ?? item.unit_price
+            ? item.our_price ?? item.unit_price
             : item.unit_price || item.our_price || null,
           thumbnail: item.thumbnail_url })),
     });
