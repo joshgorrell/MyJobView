@@ -36,6 +36,7 @@ const ReactivateProposalModal = lazy(() => import('./ReactivateProposalModal').t
 const ProposalQA = lazy(() => import('./ProposalQA').then(m => ({ default: m.ProposalQA })));
 import MatchingItemActionDialog from './MatchingItemActionDialog';
 import { proposalSubstitutionUpdate } from './proposalItemChanges';
+import { insertProposalItemsAtEnd } from './insertProposalItemsAtEnd';
 import { orderProposalGroup } from './proposalGroupOrder';
 import BulkUpdateConfirmationModal from './BulkUpdateConfirmationModal';
 import BulkUpdateProjectInfoModal from './BulkUpdateProjectInfoModal';
@@ -1171,7 +1172,9 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
           )
         `)
         .eq('proposal_id', proposalId)
-        .order('sort_order');
+        .order('sort_order', { nullsFirst: true })
+        .order('created_at')
+        .order('id');
 
       console.log('Items response:', itemsRes);
 
@@ -1774,43 +1777,29 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         .flatMap(room => room.line_items)
         .filter(item => selectedItems.has(item.id));
 
-      // Copy each item to each target room
-      for (const targetRoomId of targetRoomIds) {
-        const targetRoom = rooms.find(r => r.id === targetRoomId);
-        if (!targetRoom) continue;
+      const copies = targetRoomIds
+        .filter(roomId => rooms.some(room => room.id === roomId))
+        .flatMap(roomId => selectedItemsArray.map(item => ({
+          proposal_id: proposalId,
+          room_id: roomId,
+          product_id: item.product_id,
+          description: item.description,
+          quantity: item.quantity,
+          cost: item.cost,
+          unit: item.unit,
+          line_total: item.line_total,
+          is_custom: item.is_custom,
+          unit_price: item.unit_price,
+          labor_hours: item.labor_hours,
+          labor_rate: item.labor_rate,
+          task_notes: item.task_notes,
+          show_task_notes: item.show_task_notes,
+          is_taxable: item.is_taxable,
+          labor_phase_id: item.labor_phase_id,
+          class_id: item.class_id
+        })));
 
-        const maxSortOrder = targetRoom.line_items.length;
-
-        for (let i = 0; i < selectedItemsArray.length; i++) {
-          const item = selectedItemsArray[i];
-          const newItem = {
-            proposal_id: proposalId,
-            room_id: targetRoomId,
-            product_id: item.product_id,
-            description: item.description,
-            quantity: item.quantity,
-            cost: item.cost,
-            unit: item.unit,
-            line_total: item.line_total,
-            is_custom: item.is_custom,
-            unit_price: item.unit_price,
-            labor_hours: item.labor_hours,
-            labor_rate: item.labor_rate,
-            sort_order: maxSortOrder + i,
-            task_notes: item.task_notes,
-            show_task_notes: item.show_task_notes,
-            is_taxable: item.is_taxable,
-            labor_phase_id: item.labor_phase_id,
-            class_id: item.class_id
-          };
-
-          const { error } = await supabase
-            .from('proposal_line_items')
-            .insert(newItem);
-
-          if (error) throw error;
-        }
-      }
+      await insertProposalItemsAtEnd(proposalId, copies);
 
       // Clear selection and reload
       setSelectedItems(new Set());

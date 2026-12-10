@@ -11,6 +11,7 @@ import { Product, ProposalRoom } from '../../lib/types';
 import SinglePageProductForm from '../Products/SinglePageProductForm';
 import ProductSelector from './ProductSelector';
 import { loadSearchPackages, matchesPackageSearch, type ProductPackage } from './InlineProductSearch';
+import { insertProposalItemsAtEnd } from './insertProposalItemsAtEnd';
 import { buildPackageProposalRows } from './packageProposalRows';
 import ProductDetailPanel, { ProposalClassPicker, type ProductDetailPanelData } from '../Products/ProductDetailPanel';
 import { CatalogTaxonomyFilters, catalogTaxonomy, type CatalogTaxonomy } from '../Products/CatalogTaxonomyFilters';
@@ -467,12 +468,11 @@ export default function AddItemToAreasModal({
           is_customer_supplied: form.is_customer_supplied,
           is_custom: false,
           display_mode: pendingAccessories.length > 0 ? form.display_mode : null,
-          sort_order: 9999,
         };
         rows.push(mainItem);
         // Standard labor lines carry the phase and rate through the existing
         // proposal approval and project workflow.
-        rows.push(...phaseLines.map((phase, index) => ({
+        rows.push(...phaseLines.map(phase => ({
           proposal_id: proposalId,
           room_id: roomId,
           description: `${form.description || selectedProduct.name || selectedProduct.sku} — ${phase.name}`,
@@ -490,11 +490,10 @@ export default function AddItemToAreasModal({
           is_taxable: form.is_taxable,
           is_hidden: form.is_hidden,
           is_custom: true,
-          sort_order: 9999 + index + 1,
         })));
 
         if (pendingAccessories.length > 0) {
-          const accItems = pendingAccessories.map((a, i) => ({
+          const accItems = pendingAccessories.map(a => ({
             proposal_id: proposalId,
             room_id: roomId,
             product_id: a.product.id,
@@ -505,15 +504,13 @@ export default function AddItemToAreasModal({
             unit_price: a.unit_price,
             cost: a.cost,
             line_total: a.quantity * a.unit_price,
-            sort_order: 10000 + i,
             is_custom: false,
           }));
           rows.push(...accItems);
         }
       }
       // One database statement: either every room and its accessories are inserted, or none.
-      const { error } = await supabase.from('proposal_line_items').insert(rows, { defaultToNull: false });
-      if (error) throw error;
+      await insertProposalItemsAtEnd(proposalId, rows, { defaultToNull: false });
       setSaved(true);
       setSaving(false);
       setTimeout(() => { onItemsAdded(); }, 600);
@@ -530,8 +527,7 @@ export default function AddItemToAreasModal({
     setSaving(true);
     try {
       const rows = buildPackageProposalRows(selectedPackage, proposalId, Array.from(selectedRooms), packageClass);
-      const { error } = await supabase.from('proposal_line_items').insert(rows);
-      if (error) throw error;
+      await insertProposalItemsAtEnd(proposalId, rows);
       setSaved(true);
       setTimeout(onItemsAdded, 600);
     } catch (error: any) {
