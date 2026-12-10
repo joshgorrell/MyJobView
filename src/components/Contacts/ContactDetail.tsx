@@ -3,7 +3,7 @@ import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import Flow from '../Flow/Flow';
 import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { ArrowLeft, Mail, Phone, Building2, Tag, Calendar, User, CreditCard as Edit2, Save, X, Trash2, AlertCircle, Camera, MapPin, CheckCircle2, MessageSquare, Hash, Send, Shield, DollarSign, Clock, ListTodo, Plus, Video, Receipt, Target, Sparkles, UserCheck, Flame, Thermometer, ExternalLink, Zap, ChevronDown } from 'lucide-react';
+import { ArrowLeft, Mail, Phone, Building2, Tag, Calendar, User, CreditCard as Edit2, Save, X, Trash2, AlertCircle, Camera, MapPin, CheckCircle2, MessageSquare, Hash, Shield, DollarSign, Clock, ListTodo, Plus, Video, Receipt, Target, Sparkles, UserCheck, Flame, Thermometer, ExternalLink, Zap, ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Contact, ContactTag, Profile, CompanyOffice, Task, DiscussionPost } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
@@ -1514,7 +1514,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
                   )}
                 </div>
           )}
-          <ContactHistory key={contact.id} contactId={contact.id} organizationId={profile?.organization_id}
+          <ContactHistory key={`history-${contact.id}`} contactId={contact.id} organizationId={profile?.organization_id}
             initialFilter={historyFilter} visible={activeTab === 'history'} revision={historyRevision}
             onCounts={updateHistoryCounts} onNavigateToProposal={onNavigateToProposal}
             onOpenActivity={setActiveTab} />
@@ -1660,7 +1660,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           </OverviewSection>
             </div>
           )}
-          <ContactPaymentsCredits key={contact.id} contactId={contact.id} visible={activeTab === 'payments_credits'}
+          <ContactPaymentsCredits key={`payments-${contact.id}`} contactId={contact.id} visible={activeTab === 'payments_credits'}
             revision={historyRevision} onCount={setPaymentCount} />
           {activeTab === 'flow' ? (<Flow contactId={contact.id} />) : activeTab === 'overview' ? (
             <div className="space-y-4">
