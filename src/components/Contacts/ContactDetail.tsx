@@ -1143,7 +1143,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
       </button>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-        <div className="border-b border-subtle px-3 py-2.5 sm:px-4">
+        <div className="border-b border-subtle px-3 py-2 sm:px-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 flex-1 basis-52">
               {editing ? (
@@ -1440,7 +1440,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           </div>
         </div>
 
-        <div className="p-3 sm:p-4">
+        <div className={activeTab === 'overview' && !editing ? "px-3 py-3 sm:px-4" : "p-3 sm:p-4"}>
           {activeTab === 'history' && historyFilter === 'invoice' && (
                 <div className="mt-3 pt-3 border-t border-gray-100">
                   <div className="flex items-center justify-between mb-2">
@@ -2887,7 +2887,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           )}
         </div>
 
-        <div className="px-4 sm:px-6 pb-4 pt-2 border-t border-gray-100 mt-2">
+        <div className="border-t border-subtle px-4 py-1.5 sm:px-6">
           <p className="text-xs text-gray-400">
             Contact record created {new Date(contact.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}{' '}
             at {new Date(contact.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
