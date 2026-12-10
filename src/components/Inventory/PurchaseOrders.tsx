@@ -164,7 +164,8 @@ export function PurchaseOrders() {
       if (error) throw error;
 
       setOrders((data || []).map((po: any) => {
-        const items = Array.isArray(po.po_items) ? po.po_items : [];
+        const items: Array<{ quantity: number; quantity_received: number | null }> =
+          Array.isArray(po.po_items) ? po.po_items : [];
         return {
           id: po.id,
           po_number: po.po_number,
@@ -178,8 +179,8 @@ export function PurchaseOrders() {
           archived_at: po.archived_at,
           total: Number(po.total || 0),
           items_count: items.length,
-          units_ordered: items.reduce((sum: number, item: any) => sum + Number(item.quantity || 0), 0),
-          units_received: items.reduce((sum: number, item: any) => sum + Number(item.quantity_received || 0), 0),
+          units_ordered: items.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+          units_received: items.reduce((sum, item) => sum + Number(item.quantity_received || 0), 0),
           fully_received: items.length > 0 && items.every(
             (item) => Number(item.quantity_received ?? 0) === Number(item.quantity),
           ),
