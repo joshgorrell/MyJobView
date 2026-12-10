@@ -68,8 +68,8 @@ export function PortalProposals({ isEmbedded = false }: PortalProposalsProps = {
       const urlContactId = urlParams.get('contact');
       const urlName = urlParams.get('name');
 
-      const impersonatingContactId = localStorage.getItem('admin_impersonating_contact');
-      const impersonatingNameStorage = localStorage.getItem('admin_impersonating_name');
+      const impersonatingContactId = sessionStorage.getItem('admin_impersonating_contact');
+      const impersonatingNameStorage = sessionStorage.getItem('admin_impersonating_name');
 
       let targetContactId: string | null = null;
 

@@ -114,7 +114,7 @@ export function PortalVIPBenefits() {
   const [plans, setPlans] = useState<VIPPlan[]>([]);
   const [loadingPlans, setLoadingPlans] = useState(true);
 
-  const impersonatingName = localStorage.getItem('admin_impersonating_name');
+  const impersonatingName = sessionStorage.getItem('admin_impersonating_name');
 
   useEffect(() => {
     supabase

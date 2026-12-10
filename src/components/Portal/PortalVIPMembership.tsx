@@ -139,7 +139,7 @@ export function PortalVIPMembership({ contactId: propContactId }: PortalVIPMembe
   const getContactId = async () => {
     if (propContactId) return propContactId;
 
-    const impersonatingContactId = localStorage.getItem('admin_impersonating_contact');
+    const impersonatingContactId = sessionStorage.getItem('admin_impersonating_contact');
     if (impersonatingContactId) return impersonatingContactId;
 
     const { data: { user } } = await supabase.auth.getUser();
@@ -334,7 +334,7 @@ export function PortalVIPMembership({ contactId: propContactId }: PortalVIPMembe
     );
   }
 
-  const impersonatingName = localStorage.getItem('admin_impersonating_name');
+  const impersonatingName = sessionStorage.getItem('admin_impersonating_name');
 
   return (
     <div className="min-h-screen bg-gray-50">

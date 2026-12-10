@@ -6,22 +6,25 @@ interface PortalPreviewModalProps {
   contactId: string;
   contactName: string;
   onClose: () => void;
+  readOnly?: boolean;
   defaultModule?: 'dashboard' | 'proposals' | 'projects' | 'appointments' | 'invoices' | 'messages' | 'vip' | 'punchlist';
 }
 
-export function PortalPreviewModal({ contactId, contactName, onClose, defaultModule = 'dashboard' }: PortalPreviewModalProps) {
+export function PortalPreviewModal({ contactId, contactName, onClose, readOnly = false, defaultModule = 'dashboard' }: PortalPreviewModalProps) {
   const prevContactId = useRef<string | null>(null);
 
   // Set localStorage synchronously before PortalDashboard renders so it always
   // sees the impersonation key on its first render, preventing a flash.
   if (prevContactId.current !== contactId) {
-    localStorage.setItem('admin_impersonating_contact', contactId);
+    sessionStorage.setItem('admin_impersonating_contact', contactId);
+    sessionStorage.setItem('admin_impersonating_name', contactName);
     prevContactId.current = contactId;
   }
 
   useEffect(() => {
     return () => {
-      localStorage.removeItem('admin_impersonating_contact');
+      sessionStorage.removeItem('admin_impersonating_contact');
+      sessionStorage.removeItem('admin_impersonating_name');
       prevContactId.current = null;
     };
   }, []);
@@ -42,7 +45,7 @@ export function PortalPreviewModal({ contactId, contactName, onClose, defaultMod
           </button>
         </div>
         <div className="flex-1 overflow-auto bg-gray-950">
-          <PortalDashboard defaultModule={defaultModule} />
+          <div {...(readOnly ? { inert: '' } : {})}><PortalDashboard defaultModule={defaultModule} /></div>
         </div>
       </div>
     </div>

@@ -77,7 +77,7 @@ export function PortalSalesOrderBillingView({ salesOrderId, contractTotal }: Por
 
   async function loadBillingData() {
     try {
-      const impersonatingContactId = localStorage.getItem('admin_impersonating_contact');
+      const impersonatingContactId = sessionStorage.getItem('admin_impersonating_contact');
       let contactId: string | null = null;
 
       if (impersonatingContactId) {

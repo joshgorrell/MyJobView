@@ -162,7 +162,12 @@ function ContactAccountCredits({ contactId }: { contactId: string }) {
 }
 
 
-export function ContactPaymentsCredits({ contactId }: { contactId: string }) {
+export function ContactPaymentsCredits({ contactId, visible = true, revision = 0, onCount }: {
+  contactId: string;
+  visible?: boolean;
+  revision?: number;
+  onCount?: (count: number | undefined) => void;
+}) {
   const {profile}=useAuth();
   const organizationId=profile?.organization_id;
   const [payments, setPayments] = useState<Array<{id: string; invoice_id: string; amount: number; payment_date: string; payment_method: string | null; reference_number: string | null}>>([]);
@@ -174,6 +179,7 @@ export function ContactPaymentsCredits({ contactId }: { contactId: string }) {
     async function load() {
       setLoading(true);
       setError(false);
+      onCount?.(undefined);
       if(!organizationId){setError(true);setLoading(false);return;}
       const rows: Array<{ id: string; invoice_number: string }> = [];
       for (let page = 0; ; page += 1) {
@@ -190,7 +196,7 @@ export function ContactPaymentsCredits({ contactId }: { contactId: string }) {
         if (batch.length < 500) break;
       }
       setInvoices(Object.fromEntries(rows.map(row => [row.id, row.invoice_number])));
-      if (!rows.length) { setPayments([]); setLoading(false); return; }
+      if (!rows.length) { setPayments([]); onCount?.(0); setLoading(false); return; }
       // Supabase PostgREST limits IN-list size and returns at most 1,000 rows
       // by default. Fetch in bounded batches so older payments aren't hidden.
       const invoiceIds = rows.map(row => row.id);
@@ -215,11 +221,13 @@ export function ContactPaymentsCredits({ contactId }: { contactId: string }) {
       if (cancelled) return;
       allPayments.sort((a, b) => b.payment_date.localeCompare(a.payment_date) || b.id.localeCompare(a.id));
       setPayments(allPayments);
+      onCount?.(allPayments.length);
       setLoading(false);
     }
     void load().catch(() => {if(!cancelled){setError(true);setLoading(false);}});
     return () => { cancelled = true; };
-  }, [contactId,organizationId]);
+  }, [contactId, organizationId, revision, onCount]);
+  if (!visible) return null;
   return <div className="space-y-6">
     <ContactAccountCredits key={contactId} contactId={contactId} />
     <section className="border-t border-gray-200 pt-5">
@@ -229,7 +237,7 @@ export function ContactPaymentsCredits({ contactId }: { contactId: string }) {
         : payments.length === 0 ? <p className="text-sm text-gray-500">No invoice payments recorded.</p>
         : <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg">
           {payments.map(payment => <div key={payment.id} className="p-3 flex flex-wrap items-center justify-between gap-2">
-            <div><div className="text-sm font-medium text-gray-900">{new Date(payment.payment_date + 'T12:00:00').toLocaleDateString()} · Invoice #{invoices[payment.invoice_id] || '—'}</div>
+            <div><div className="text-sm font-medium text-primary">{new Date(payment.payment_date + 'T12:00:00').toLocaleDateString()} · <a className="text-info hover:underline" href={`/invoices?id=${encodeURIComponent(payment.invoice_id)}`}>Invoice #{invoices[payment.invoice_id] || '—'}</a></div>
               <div className="text-xs text-gray-500">{payment.payment_method || 'Payment'}{payment.reference_number ? ` · ${payment.reference_number}` : ''}</div></div>
             <strong className="text-sm text-gray-900">{formatCurrency(Number(payment.amount))}</strong>
           </div>)}
