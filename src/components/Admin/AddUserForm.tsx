@@ -76,8 +76,8 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
   const [dataLoading, setDataLoading] = useState(true);
   const [draftMessage, setDraftMessage] = useState('');
   function saveDraft() {
-    const { password, ...safeProfile } = formData;
-    void password;
+    const { password, birth_date, ...safeProfile } = formData;
+    void password; void birth_date;
     if (!draftKey) return;
     sessionStorage.setItem(
       draftKey,
@@ -91,7 +91,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
         pageChanges: [...pageChanges],
       }),
     );
-    setDraftMessage('Draft saved for this browser session. Password must be re-entered.');
+    setDraftMessage('Draft saved for this browser session. Password and date of birth must be re-entered.');
   }
   const [activeTab, setActiveTab] = useState<AddUserStep>('profile');
   const [createdId, setCreatedId] = useState<string | null>(null);
@@ -175,7 +175,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
       if (draft) {
         try {
           const d = JSON.parse(draft);
-          setFormData((prev) => ({ ...prev, ...d.profile, password: '' }));
+          setFormData((prev) => ({ ...prev, ...d.profile, password: '', birth_date: '' }));
           setEmployeeForm((prev) => ({ ...prev, ...d.employee }));
           if (d.salesCompensation) setSalesCompensation(d.salesCompensation);
           setClassification(d.classification || '');
@@ -199,9 +199,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
   }, []);
 
   useEffect(() => {
-    if (formData.role_id) {
-      loadRoleDeptAccess(formData.role_id, formData.additional_role_ids);
-    }
+    void loadRoleDeptAccess(formData.role_id, formData.additional_role_ids);
   }, [formData.role_id, formData.additional_role_ids]);
 
   async function loadRoles() {
@@ -215,7 +213,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
         if (salesRole) {
           setFormData((prev) => ({
             ...prev,
-            role_id: prev.role_id || salesRole.id,
+            role_id: prev.role_id || (String(prev.role) === 'no_role' ? '' : salesRole.id),
           }));
         }
       }
@@ -275,7 +273,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
     try {
       const [modulesResult, grantsResult] = await Promise.all([
         supabase.from('department_modules').select('*').eq('is_active', true),
-        additionalRoles.length
+        !roleId ? Promise.resolve({ data: [], error: null }) : additionalRoles.length
           ? supabase.from('role_module_access').select('module_id, has_access, roles!inner(is_active)').in('role_id', [roleId, ...additionalRoles]).eq('roles.is_active', true)
           : supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId),
       ]);
@@ -336,7 +334,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
     }
 
     const hasDeptAccess = departments.some((d) => getEffectiveDeptAccess(d.id));
-    if (!hasDeptAccess) {
+    if (!hasDeptAccess && String(formData.role) !== 'no_role') {
       setError('At least one department must be enabled.');
       setLoading(false);
       return;
@@ -394,7 +392,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
           last_name: formData.last_name || null,
           username: username,
           role: formData.role,
-          role_id: formData.role_id,
+          role_id: formData.role_id || null,
           additional_role_ids: formData.additional_role_ids,
           email_leads: formData.email_leads,
           is_sales_rep: formData.is_sales_rep,
@@ -727,13 +725,13 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                   value={formData.role_id}
                   onChange={(e) => {
                     const selectedRole = roles.find((r) => r.id === e.target.value);
-                    const roleKey = (selectedRole?.role_key as any) || 'sales';
+                    const roleKey = (selectedRole?.role_key as any) || 'no_role';
                     // Auto-set can_view_prospects for sales, admin, and manager roles
                     const canViewProspects = ['sales', 'admin', 'manager'].includes(roleKey);
                     setFormData({
                       ...formData,
                       role_id: e.target.value,
-                        additional_role_ids: formData.additional_role_ids.filter(id => id !== e.target.value),
+                        additional_role_ids: e.target.value ? formData.additional_role_ids.filter(id => id !== e.target.value) : [],
                       role: roleKey,
                       can_create_proposals: ['admin', 'manager', 'sales'].includes(roleKey),
                       can_create_work_orders: ['admin', 'manager'].includes(roleKey),
@@ -752,6 +750,7 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                       can_view_lost_opportunity_submissions: roleKey === 'admin',
                       can_create_purchase_orders: ['admin', 'manager', 'finance'].includes(roleKey),
                       can_view_prospects: canViewProspects,
+                      ...(roleKey === 'no_role' ? { can_edit_contacts: false, has_calendar_access: false, is_sales_rep: false, is_technician: false } : {}),
                     });
                     setEmployeeForm((prev) => ({
                       ...prev,
@@ -760,15 +759,15 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
                   }}
                   className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
                 >
-                  {roles.length === 0 && <option>Loading roles...</option>}
+                  <option value="">No role — individual access</option>
                   {roles.map((role) => (
                     <option key={role.id} value={role.id}>
                       {role.display_name}
                     </option>
                   ))}
                 </select>
-                  <AdditionalUserRoles roles={roles} primaryRoleId={formData.role_id} value={formData.additional_role_ids}
-                    onChange={additional_role_ids => setFormData(previous => ({ ...previous, additional_role_ids }))} />
+                  {formData.role_id && <AdditionalUserRoles roles={roles} primaryRoleId={formData.role_id} value={formData.additional_role_ids}
+                    onChange={additional_role_ids => setFormData(previous => ({ ...previous, additional_role_ids }))} />}
 
                 {formData.role_id && roles.length > 0 && (
                   <p className="text-xs text-muted mt-1">
@@ -1522,3 +1521,4 @@ export function AddUserForm({ onClose, onSuccess }: AddUserFormProps) {
     </div>
   );
 }
+

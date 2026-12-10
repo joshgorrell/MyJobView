@@ -199,6 +199,7 @@ export interface LeadWithDetails extends Lead {
 }
 
 export interface BusinessCard {
+  organization_id?: string | null;
   banner_url?: string | null;
   id: string;
   user_id: string | null;
@@ -718,3 +719,4 @@ export function calculateAnnualDiscount(
   }
   return 0;
 }
+

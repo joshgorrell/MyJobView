@@ -1,7 +1,6 @@
 import './UserManagement.css';
-import { PermissionStatus } from './PermissionStatus';
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { X, Check, ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import {
   effectiveModuleAccess,
@@ -73,7 +72,7 @@ export function UserModuleAccess({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [reload, setReload] = useState(0);
-  const [dialog, setDialog] = useState<"revoke" | "role" | "bulk" | null>(null);
+  const [dialog, setDialog] = useState<"grant" | "revoke" | "role" | "bulk" | null>(null);
   const [bulkEditing, setBulkEditing] = useState(false);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
@@ -146,8 +145,8 @@ export function UserModuleAccess({
   const effectiveRole = previewRole || role;
   const effectiveClassification = previewClassification ?? classification;
   const pages = uniquePermissionModules(modules);
-  const selectedIds = new Set(roleSet.split(","));
-  const savedIds = new Set(savedRoleSet.split(","));
+  const selectedIds = new Set(roleSet.split(",").filter(Boolean));
+  const savedIds = new Set(savedRoleSet.split(",").filter(Boolean));
   const roleAccess = combineRolePageGrants(grantsByRole.filter(grant => selectedIds.has(grant.role_id)));
   const access = (key: string, inherited = false) => {
     if (key === "my_time_off" && effectiveClassification !== "employee") return false;
@@ -212,7 +211,7 @@ export function UserModuleAccess({
 
   const eligibleKeys = pages.map((m) => m.module_key).filter((key) => !locked(key));
   const selectedKeys = eligibleKeys.filter((key) => selection.has(key));
-  const desired = (key: string) => dialog === "revoke" ? false : dialog === "role" ? access(key, true) : selection.has(key);
+  const desired = (key: string) => dialog === "grant" ? true : dialog === "revoke" ? false : dialog === "role" ? access(key, true) : selection.has(key);
   const toGrant = eligibleKeys.filter((key) => desired(key) && !access(key));
   const toRevoke = eligibleKeys.filter((key) => !desired(key) && access(key));
 
@@ -224,7 +223,7 @@ export function UserModuleAccess({
         onStage(selectedKeys, true);
         onStage(eligibleKeys.filter((key) => !selection.has(key)), false);
       } else {
-        onStage(eligibleKeys, mode === "role" ? null : false);
+        onStage(eligibleKeys, mode === "role" ? null : mode === "grant");
       }
       setDialog(null);
       setBulkEditing(false);
@@ -246,7 +245,7 @@ export function UserModuleAccess({
         const { error: failure } = await supabase.rpc("set_user_page_permissions", {
           p_user_id: userId,
           p_module_keys: eligibleKeys,
-          p_has_access: mode === "role" ? null : false,
+          p_has_access: mode === "role" ? null : mode === "grant",
         });
         if (failure) throw failure;
       }
@@ -305,7 +304,7 @@ export function UserModuleAccess({
         </div>
       )}
       <p className="text-sm text-muted">
-        Pages inherit role defaults. Individual exceptions survive role changes.
+        Check a page or department to grant access; uncheck to revoke. Role access is inherited until you override it.
         {onStage ? null : " Individual page changes save immediately."}
       </p>
       {!signInEnabled && <p className="rounded-lg border border-subtle bg-surface p-3 text-sm text-secondary">
@@ -326,7 +325,15 @@ export function UserModuleAccess({
         </section>
       )}
       {ready && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="rounded-xl border border-subtle bg-surface p-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><strong className="text-lg text-success">{pages.filter(p => access(p.module_key)).length}</strong><span className="text-sm text-muted"> / {pages.length} pages accessible</span></div>
+            <div className="flex gap-1">
+              <button type="button" className="min-h-10 px-3 text-sm rounded-lg border border-subtle" onClick={() => setExpanded(new Set(departments.map(d => d.id)))}>Expand all</button>
+              <button type="button" className="min-h-10 px-3 text-sm rounded-lg border border-subtle" onClick={() => setExpanded(new Set())}>Collapse all</button>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
           <input aria-label="Search page permissions" type="search" value={query} onChange={event => setQuery(event.target.value)}
             onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}
             placeholder="Search pages, departments, or roles" className="min-h-11 min-w-0 flex-[1_1_14rem] rounded-lg border border-subtle bg-surface px-3 text-sm" />
@@ -335,11 +342,14 @@ export function UserModuleAccess({
             Overrides only
           </label>
           {filtering && <button type="button" className="min-h-11 px-2 text-sm underline" onClick={() => { setQuery(""); setOverridesOnly(false); }}>Clear filters</button>}
+          </div>
         </div>
       )}
       {effectiveRole !== "admin" && !loading && loadedFor === identity && (
         <div className="space-y-2 border-b border-subtle pb-3" aria-label="Bulk page permissions">
           <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={saving || !eligibleKeys.length} onClick={() => setDialog("grant")}
+              className="min-h-10 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">Grant All</button>
             <button type="button" disabled={saving || !eligibleKeys.length} onClick={() => setDialog("revoke")}
               className="min-h-10 rounded-lg border border-subtle px-3 text-sm text-danger hover:bg-dangerSoft disabled:opacity-50">Revoke All</button>
             <button type="button" disabled={saving || !eligibleKeys.length} onClick={() => setDialog("role")}
@@ -369,7 +379,7 @@ export function UserModuleAccess({
             className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-xl bg-canvas text-primary border border-subtle p-4 sm:p-6 space-y-4">
             <h3 className="text-lg font-semibold">Review Page Permission Changes</h3>
             <p className="text-sm text-secondary">
-              {dialog === "revoke" ? `Revoke all ${eligibleKeys.length} eligible pages for ${userName}, overriding role defaults.`
+              {dialog === "grant" ? `Grant all ${eligibleKeys.length} eligible pages to ${userName}.` : dialog === "revoke" ? `Revoke all ${eligibleKeys.length} eligible pages for ${userName}, overriding role defaults.`
                 : dialog === "role" ? `Replace ${userName}'s page exceptions with the saved defaults for their assigned role.`
                 : `Apply the selected page permissions for ${userName}. Unchecked eligible pages will be revoked.`}
               {" "}Administrator-only and universal pages are unchanged. Separate action permissions are unaffected.
@@ -384,7 +394,7 @@ export function UserModuleAccess({
             {error && <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-600">{error}</p>}
             <div className="flex flex-wrap justify-end gap-2">
               <button type="button" disabled={saving} onClick={() => setDialog(null)} className="min-h-11 px-4 rounded border border-subtle">{dialog === "bulk" ? "Back to Editing" : "Cancel"}</button>
-              <button type="button" disabled={saving} onClick={() => void applyReviewed()} className="min-h-11 px-4 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium transition-colors disabled:opacity-50">{saving ? "Saving…" : dialog === "revoke" ? "Confirm Revoke All" : dialog === "role" ? "Apply Role Permissions" : "Confirm & Apply"}</button>
+              <button type="button" disabled={saving} onClick={() => void applyReviewed()} className="min-h-11 px-4 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium transition-colors disabled:opacity-50">{saving ? "Saving…" : dialog === "grant" ? "Confirm Grant All" : dialog === "revoke" ? "Confirm Revoke All" : dialog === "role" ? "Apply Role Permissions" : "Confirm & Apply"}</button>
             </div>
           </div>
         </div>
@@ -414,13 +424,29 @@ export function UserModuleAccess({
         {ready && departments.map((d) => {
           const list = visiblePages.filter((m) => m.department_id === d.id);
           const open = filtering || expanded.has(d.id);
+          const deptKeys = pages.filter(m => m.department_id === d.id && !locked(m.module_key)).map(m => m.module_key);
+          const deptCount = deptKeys.filter(key => bulkEditing ? selection.has(key) : access(key)).length;
+          const deptChecked = deptKeys.length > 0 && deptCount === deptKeys.length;
+          const deptMixed = deptCount > 0 && !deptChecked;
+          function toggleDepartment() {
+            if (bulkEditing) setSelection(previous => {
+              const next = new Set(previous);
+              for (const key of deptKeys) deptChecked ? next.delete(key) : next.add(key);
+              return next;
+            });
+            else void change(deptKeys, !deptChecked);
+          }
           if (!list.length) return null;
           return (
             <section
               key={d.id}
               className="rounded-lg border border-subtle overflow-hidden"
             >
-              <div className="bg-surface px-3">
+              <div className={`flex items-center gap-3 px-3 ${deptChecked ? 'bg-emerald-500/10' : 'bg-surface'}`}>
+                <button type="button" role="checkbox" aria-label={`Access to ${d.display_name} department`} aria-checked={deptMixed ? 'mixed' : deptChecked} disabled={!deptKeys.length} onClick={toggleDepartment}
+                  className={`size-9 shrink-0 rounded-lg border flex items-center justify-center ${deptCount ? 'bg-emerald-700 border-emerald-700 text-white' : 'border-subtle bg-canvas text-muted'}`}>
+                  {deptChecked ? <Check size={18} /> : deptMixed ? <span aria-hidden>−</span> : null}
+                </button>
                 <button
                   type="button"
                   aria-expanded={open}
@@ -432,9 +458,9 @@ export function UserModuleAccess({
                       return next;
                     })
                   }
-                  className="min-h-11 w-full text-left text-sm font-semibold"
+                  className="min-h-12 flex-1 flex items-center gap-2 text-left text-sm font-semibold"
                 >
-                  {d.display_name} ·{" "}
+                  {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />} {d.display_name} ·{" "}
                   {list.filter((m) => access(m.module_key)).length}/
                   {list.length} pages
                 </button>
@@ -442,83 +468,29 @@ export function UserModuleAccess({
               </div>
               {open && (
                 <div className="divide-y divide-subtle">
-                  <div aria-hidden className="mjv-permission-grid-heading gap-2 px-3 py-2 text-xs font-medium text-secondary">
-                    <span>Page</span><span>Role default</span><span>Effective</span><span>{bulkEditing ? 'Select page' : 'Individual access'}</span>
-                  </div>
-                  {list.map((m) => (
-                    <div
-                      key={m.id}
-                      className="mjv-permission-grid-row grid items-center gap-2 px-3 py-2"
-                    >
-                      <div className="mjv-permission-grid-wide min-w-0">
-                        <p className="text-sm font-medium">
-                          {permissionLabel(m.module_key, m.display_name)}
-                          {hasOverride(m.module_key) && (
-                            <span className="ml-2 text-xs text-amber-600">
-                              Individual exception
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-xs text-secondary">
-                          {m.module_key === "my_time_off" &&
-                          effectiveClassification !== "employee"
-                            ? "Employees only."
-                            : m.module_key === "settings"
-                              ? "Administrator role required."
-                              : onStage && grantingRoles(m.module_key).length
-                                ? `Granted by ${grantingRoles(m.module_key).join(", ")}`
-                                : null}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="mjv-permission-grid-label text-xs text-muted">Role default</span>
-                        <PermissionStatus allowed={access(m.module_key, true)} label={access(m.module_key, true) ? 'Role default allows access' : 'Role default denies access'} />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="mjv-permission-grid-label text-xs text-muted">Effective</span>
-                        <PermissionStatus allowed={access(m.module_key)} label={access(m.module_key) ? 'Effective access: Allowed' : 'Effective access: Denied'} />
-                      </div>
-                      <div className="mjv-permission-grid-wide flex min-w-0 items-center gap-2">
-                        {!onStage && !bulkEditing && hasOverride(m.module_key) && !locked(m.module_key) && (
-                          <button
-                            type="button"
-                            onClick={() => change([m.module_key], null)}
-                            className="min-h-11 text-xs px-2 underline"
-                          >
-                            Use Role Default
-                          </button>
-                        )}
-                        {bulkEditing && !locked(m.module_key) ? (
-                          <input type="checkbox" aria-label={`Select ${permissionLabel(m.module_key, m.display_name)}`}
-                            checked={selection.has(m.module_key)} onChange={(e) => setSelection((current) => {
-                              const next = new Set(current);
-                              if (e.target.checked) next.add(m.module_key); else next.delete(m.module_key);
-                              return next;
-                            })} className="h-5 w-5" />
-                        ) : onStage && !locked(m.module_key) ? (
-                          <select aria-label={`Individual access for ${permissionLabel(m.module_key, m.display_name)}`}
-                            value={individualAccess(m.module_key)}
-                            onChange={event => void change([m.module_key], event.target.value === "default" ? null : event.target.value === "allow")}
-                            className="min-h-10 w-full min-w-0 rounded-lg border border-subtle bg-surface px-2 text-xs">
-                            <option value="default">Role default · {access(m.module_key, true) ? 'Allow' : 'Deny'}</option>
-                            <option value="allow">Allow</option>
-                            <option value="deny">Deny</option>
-                          </select>
-                        ) : <button
-                          type="button"
-                          aria-label={`Access ${permissionLabel(m.module_key, m.display_name)}`}
-                          aria-pressed={access(m.module_key)}
-                          disabled={locked(m.module_key)}
-                          onClick={() =>
-                            change([m.module_key], !access(m.module_key))
-                          }
-                          className={`min-h-11 px-3 text-sm rounded ${access(m.module_key) ? "bg-green-600 text-white" : "bg-elevated border border-subtle"}`}
-                        >
-                          {access(m.module_key) ? "Allowed" : "Not Allowed"}
-                        </button>}
-                      </div>
-                    </div>
-                  ))}
+                  {list.map((m) => {
+                    const key = m.module_key;
+                    const allowed = bulkEditing && !locked(key) ? selection.has(key) : access(key);
+                    const label = permissionLabel(key, m.display_name);
+                    return <div key={m.id} className={`flex items-center gap-2 px-3 py-2 ${allowed ? 'bg-emerald-500/10' : 'bg-surface/30'}`}>
+                      <button type="button" role="checkbox" aria-label={`Access ${label}`} aria-checked={allowed} disabled={locked(key)}
+                        className="flex flex-1 min-w-0 items-center gap-3 text-left min-h-11 disabled:opacity-70"
+                        onClick={() => {
+                          if (bulkEditing) setSelection(previous => {
+                            const next = new Set(previous);
+                            allowed ? next.delete(key) : next.add(key);
+                            return next;
+                          });
+                          else void change([key], !allowed);
+                        }}>
+                        <span aria-hidden className={`size-7 rounded-md border flex items-center justify-center shrink-0 ${allowed ? 'bg-emerald-700 border-emerald-700 text-white' : 'border-subtle bg-canvas text-muted'}`}>{allowed && <Check size={18} />}</span>
+                        <span className="min-w-0"><span className="block text-sm font-medium">{label}</span>
+                          <span className="block text-xs text-muted">{locked(key) ? 'Managed by system' : hasOverride(key) ? (allowed ? 'Individual grant' : 'Individual restriction') : grantingRoles(key).length ? `Inherited · ${grantingRoles(key).join(', ')}` : 'No role access'}</span>
+                        </span>
+                      </button>
+                      {!bulkEditing && !locked(key) && hasOverride(key) && <button type="button" aria-label={`Use role default for ${label}`} title="Use role default" onClick={() => void change([key], null)} className="min-h-11 px-2 text-xs text-muted flex gap-1 items-center"><RotateCcw size={14} /> Reset</button>}
+                    </div>;
+                  })}
                 </div>
               )}
             </section>
@@ -542,3 +514,4 @@ export function UserModuleAccess({
     </div>
   );
 }
+

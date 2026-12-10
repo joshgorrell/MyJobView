@@ -192,3 +192,15 @@ for (const payload of [
   assert.equal(rejected.calls.length, 0);
   assert.ok(rejected.body.error);
 }
+
+
+const roleless = await scenario({ payload: { role: 'no_role', role_id: null } });
+assert.equal(roleless.body.success, true);
+assert.equal(roleless.updated.role, 'no_role');
+assert.equal(roleless.updated.role_id, null);
+assert.equal(roleless.updated.can_create_proposals, false);
+assert.equal(roleless.updated.can_edit_contacts, false);
+assert.equal(roleless.updated.has_calendar_access, false);
+const invalidRoleless = await scenario({ payload: { role: 'no_role', role_id: null, additional_role_ids: ['tech'] } });
+assert.equal(invalidRoleless.calls.length, 0);
+assert.ok(invalidRoleless.body.error);

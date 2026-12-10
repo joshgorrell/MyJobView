@@ -126,3 +126,16 @@
   .mjv-permission-grid-wide { grid-column: auto; }
   .mjv-permission-grid-label { display: none; }
 }
+
+
+
+/* Keep the permission workspace scannable and touch-friendly on phones and tablets. */
+.mjv-permission-grid [role="checkbox"] { cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.mjv-permission-grid [role="checkbox"]:disabled { cursor: default; }
+.mjv-permission-grid [role="checkbox"]:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+@container user-workspace (width >= 760px) {
+  .mjv-user-workspace-layout { grid-template-columns: 9rem minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mjv-permission-grid [role="checkbox"] { transition: none; }
+}

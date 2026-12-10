@@ -49,7 +49,7 @@ export function InviteUserForm({ onClose, onFullSetup, onSuccess }: {
     return () => { active = false; };
   }, []);
 
-  const role = roles.find(item => item.id === primaryId);
+  const role = primaryId === 'no_role' ? { id: '', role_key: 'no_role', display_name: 'No role — individual access' } : roles.find(item => item.id === primaryId);
 
   async function createUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -63,7 +63,7 @@ export function InviteUserForm({ onClose, onFullSetup, onSuccess }: {
     try {
       const { data, error: createError } = await supabase.functions.invoke('create-user', {
         body: {
-          ...identity, password_setup_by_email: true, role: role.role_key, role_id: role.id,
+          ...identity, password_setup_by_email: true, role: role.role_key, role_id: role.id || null,
           additional_role_ids: additionalIds, office_ids: officeId ? [officeId] : [], ...pickers,
         },
       });
@@ -112,10 +112,11 @@ export function InviteUserForm({ onClose, onFullSetup, onSuccess }: {
               <label className="space-y-1 text-sm">Primary role<select aria-label="Primary role" className={field} required value={primaryId} onChange={e => {
                 const selected = roles.find(item => item.id === e.target.value);
                 setPrimaryId(e.target.value);
-                setAdditionalIds(previous => previous.filter(id => id !== e.target.value));
+                setAdditionalIds(previous => e.target.value === "no_role" ? [] : previous.filter(id => id !== e.target.value));
                 setPickers({ is_technician: selected?.role_key === 'tech', is_sales_rep: selected?.role_key === 'sales' });
               }}>
                 <option value="">{loading ? 'Loading roles…' : 'Choose role'}</option>
+                <option value="no_role">No role — individual access</option>
                 {roles.map(item => <option key={item.id} value={item.id}>{item.display_name}</option>)}
               </select></label>
               <label className="space-y-1 text-sm">Office<select aria-label="Office" className={field} value={officeId} onChange={e => setOfficeId(e.target.value)}>
@@ -123,7 +124,8 @@ export function InviteUserForm({ onClose, onFullSetup, onSuccess }: {
                 {offices.map(office => <option key={office.id} value={office.id}>{office.office_name}</option>)}
               </select></label>
             </div>
-            {role && <AdditionalUserRoles roles={roles} primaryRoleId={primaryId} value={additionalIds} onChange={setAdditionalIds} />}
+            {role && !role.id && <p className="rounded-lg bg-surface p-3 text-sm text-secondary">No inherited page access. Use Full setup to choose individual pages now, or open the user after creation.</p>}
+            {role?.id && <AdditionalUserRoles roles={roles} primaryRoleId={primaryId} value={additionalIds} onChange={setAdditionalIds} />}
             {role && <UserPickerEligibility value={pickers} onChange={(key, enabled) => setPickers(previous => ({ ...previous, [key]: enabled }))} />}
           </fieldset>
           <footer className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-subtle bg-canvas p-3">
@@ -141,3 +143,4 @@ export function InviteUserForm({ onClose, onFullSetup, onSuccess }: {
     </div>
   );
 }
+

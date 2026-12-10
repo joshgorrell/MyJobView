@@ -29,7 +29,7 @@ export function ManagedUserBusinessCard({ user }: { user: Profile }) {
       }
       try {
         const [cards, branding, dealer] = await Promise.all([
-          supabase.from('business_cards').select('*').eq('organization_id', organizationId).eq('user_id', id)
+          supabase.from('business_cards').select('*').eq('user_id', id).or(`organization_id.eq.${organizationId},organization_id.is.null`)
             .order('is_active', { ascending: false }).order('updated_at', { ascending: false }).order('id'),
           supabase.from('company_settings').select('company_name, website, company_logo_url, business_card_banner_url, business_card_use_shared_banner').eq('organization_id', organizationId).maybeSingle(),
           supabase.from('organizations').select('subdomain').eq('id', organizationId).maybeSingle(),
@@ -97,3 +97,4 @@ export function ManagedUserBusinessCard({ user }: { user: Profile }) {
     </section>
   );
 }
+
