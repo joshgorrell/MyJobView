@@ -6127,9 +6127,15 @@ lineTotal: (
             proposalNumber={proposal.proposal_number}
             contactEmail={proposal.contacts?.email || ''}
             onClose={() => setShowManualApprovalModal(false)}
-            onSuccess={(salesOrderId) => {
+            onSuccess={(salesOrderId, acceptanceBillingPhase) => {
               setShowManualApprovalModal(false);
               if (salesOrderId && onNavigateToSalesOrder) {
+                if (acceptanceBillingPhase) {
+                  const url = new URL(window.location.href);
+                  url.searchParams.set('orderTab', 'billing');
+                  url.searchParams.set('acceptanceInvoice', `${salesOrderId}:${acceptanceBillingPhase}`);
+                  window.history.replaceState(window.history.state, '', url);
+                }
                 onNavigateToSalesOrder(salesOrderId);
               } else {
                 loadData();

@@ -1,5 +1,6 @@
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
-import { useState, useEffect, useRef } from 'react';
+import { notify } from '../../lib/feedback';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -170,7 +171,9 @@ export function SalesOrderBillingTab({ order, changeOrders, onRefresh }: SalesOr
 
       if (!phases || phases.length === 0) {
         // No custom billing phases — synthesize deposit + balance rows if a deposit was configured
-        const depositAmount = order.proposal?.deposit_amount;
+        const depositAmount = order.proposal?.require_deposit === false
+          ? 0
+          : Number(order.proposal?.deposit_amount_due ?? order.proposal?.deposit_amount ?? 0);
         const proposalTotal = order.proposal?.total;
         if (depositAmount && depositAmount > 0 && proposalTotal && proposalTotal > 0) {
           const balance = proposalTotal - depositAmount;
@@ -178,7 +181,7 @@ export function SalesOrderBillingTab({ order, changeOrders, onRefresh }: SalesOr
           const depositInvoice = activeInvoiceList.find(inv => {
             const titleMatch = inv.invoice_title?.toLowerCase().includes('deposit');
             const amountMatch = Math.abs((inv.total || 0) - depositAmount) < 1;
-            return titleMatch || amountMatch;
+            return inv.invoice_type === 'deposit' || titleMatch || amountMatch;
           });
           const balanceInvoice = !depositInvoice && balance > 0
             ? activeInvoiceList.find(inv => Math.abs((inv.total || 0) - balance) < 1)
@@ -226,7 +229,7 @@ export function SalesOrderBillingTab({ order, changeOrders, onRefresh }: SalesOr
         const resolvedAmount = phase.scheduled_amount;
 
         // Primary match: billing_phase_id FK (set when invoice is created from a phase)
-        const phaseInvoice = activeInvoiceList.find(inv => inv.billing_phase_id === phase.source_phase_id);
+        const phaseInvoice = activeInvoiceList.find(inv => phase.source_phase_id && inv.billing_phase_id === phase.source_phase_id);
 
         // Fallback: title/amount match for invoices created before billing_phase_id existed
         const fallbackInvoice = phaseInvoice ? undefined : activeInvoiceList.find(inv => {
@@ -465,13 +468,31 @@ export function SalesOrderBillingTab({ order, changeOrders, onRefresh }: SalesOr
     setShowCreateModal(true);
   }
 
-  function openBillScheduleEntry(entry: BillingScheduleEntry) {
+  const openBillScheduleEntry = useCallback((entry: BillingScheduleEntry) => {
     setPreSelectedIds([entry.isSynthetic ? 'contract' : entry.id]);
     setBillingScheduleAmount(entry.isSynthetic ? entry.resolvedAmount : undefined);
     setBillingScheduleTitle(entry.title);
     setBillingSchedulePhaseId(entry.sourcePhaseId);
     setShowCreateModal(true);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (loading || scheduleLoading) return;
+    const url = new URL(window.location.href);
+    const request = url.searchParams.get('acceptanceInvoice');
+    const prefix = `${order.id}:`;
+    if (!request?.startsWith(prefix)) return;
+    url.searchParams.delete('acceptanceInvoice');
+    window.history.replaceState(window.history.state, '', url);
+
+    const phase = request.slice(prefix.length);
+    const entry = billingSchedule.find(row => row.id === phase || row.sourcePhaseId === phase);
+    if (entry && entry.status === 'unbilled' && !entry.invoiceId && !entry.invoicedAmount) {
+      openBillScheduleEntry(entry);
+    } else {
+      notify('Review the billing schedule before creating an at-acceptance invoice.', { theme: 'violet', tone: 'warning' });
+    }
+  }, [billingSchedule, loading, openBillScheduleEntry, order.id, scheduleLoading]);
 
   function openCreateManual() {
     setPreSelectedIds([]);
