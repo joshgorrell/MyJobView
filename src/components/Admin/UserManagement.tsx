@@ -30,8 +30,8 @@ interface DirectoryMetadata {
 const setupActions = {
   classification: { title: 'Review classification', section: 'pay' },
   payroll: { title: 'Review payroll setup', section: 'pay' },
-  welcome: { title: 'Send or retry welcome email', section: 'review' },
-  activation: { title: 'Review pending activation', section: 'review' },
+  welcome: { title: 'Send or retry welcome email', section: 'profile' },
+  activation: { title: 'Review pending activation', section: 'profile' },
 } satisfies Record<string, { title: string; section: UserSection }>;
 
 type SetupAction = keyof typeof setupActions;
@@ -44,8 +44,8 @@ function readRecord() {
   const query = new URLSearchParams(window.location.search);
   const id = query.get('managedUser');
   const section = query.get('userSection');
-  const sections: UserSection[] = ['review', 'profile', 'access', 'pay', 'notifications'];
-  return id ? { id, section: sections.find(value => value === section) || 'review' as const } : null;
+  const sections: UserSection[] = ['profile', 'access', 'business-card', 'pay', 'notifications', 'report'];
+  return id ? { id, section: sections.find(value => value === section) || 'profile' as const } : null;
 }
 
 export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => void }) {
@@ -306,7 +306,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
     const id = createdUserData.userId;
     setCreatedUserData(null);
     setPendingUserSetup(createdUserData.pending);
-    openRecord(id, createdUserData.pending?.section || 'review');
+    openRecord(id, createdUserData.pending?.section || 'profile');
   };
 
   return (
@@ -388,7 +388,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
                     const next = setupFor(user)[0];
                     return <tr key={user.id} className="border-t border-subtle">
                       <td>
-                        <button className="text-left font-semibold hover:underline" type="button" onClick={() => openRecord(user.id, 'review')}>{user.full_name}</button>
+                        <button className="text-left font-semibold hover:underline" type="button" onClick={() => openRecord(user.id, 'profile')}>{user.full_name}</button>
                         <div className="text-xs text-muted">{user.email}</div>
                       </td>
                       <td><span>{rolesFor(user).map(role => role.name).join(', ')}</span><div className="text-xs text-muted">{!metadata?.offices || !metadata?.memberships ? 'Office information unavailable' : officeNames.join(', ') || 'No office assigned'}</div></td>
@@ -443,35 +443,23 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
             <button type="button" onClick={() => void deleteUser(editingUser.id, editingUser.full_name)}>Delete user</button>
           </div>
         </details>}
-        overview={<div className="grid gap-4 sm:grid-cols-2">
-          <section className="rounded-xl border border-subtle bg-surface p-4">
-            <h3 className="font-semibold">Account status</h3>
-            <dl className="mt-3 space-y-3 text-sm">
-              <div><dt className="text-muted">Sign-in</dt><dd>{editingUser.is_active ? 'Enabled' : 'Suspended'}</dd></div>
+        accountStatus={<details className="rounded-lg border border-subtle">
+          <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium">Account and setup status</summary>
+          <div className="space-y-3 border-t border-subtle px-3 py-3 text-sm">
+            <dl className="grid gap-2 sm:grid-cols-2">
               <div><dt className="text-muted">Welcome email</dt><dd>{!metadata?.accounts ? 'Unavailable' : account?.welcome_sent_at ? new Date(account.welcome_sent_at).toLocaleString() : 'No send recorded'}</dd></div>
-              {account?.welcome_error && <div><dt className="text-muted">Welcome email error</dt><dd>{account.welcome_error}</dd></div>}
               <div><dt className="text-muted">Activation</dt><dd>{!metadata?.accounts ? 'Unavailable' : account?.activated_at ? new Date(account.activated_at).toLocaleString() : 'No activation recorded'}</dd></div>
+              {account?.welcome_error && <div className="sm:col-span-2"><dt className="text-danger">Welcome email error</dt><dd>{account.welcome_error}</dd></div>}
             </dl>
-          </section>
-          <section className="rounded-xl border border-subtle bg-surface p-4">
-            <h3 className="font-semibold">Setup</h3>
-            <p className="mt-3 text-sm">
-              <span className="text-muted">Employment classification </span>
-              {editingUser.employment_classification === 'employee' ? 'Employee' :
-                editingUser.employment_classification === 'non_employee' ? 'Non-employee' :
-                editingUser.employment_classification === 'unreviewed' ? 'Unreviewed' : 'Unavailable'}
-            </p>
-            <ul className="mt-3 space-y-2 text-sm">
-              {setupFor(editingUser).filter(action => setupActions[action].section !== 'review').map(action => <li key={action}>
-                <button type="button" className="underline" onClick={() => changeRecord({ id: editingUser.id, section: setupActions[action].section })}>{setupActions[action].title}</button>
-              </li>)}
-              {setupFor(editingUser).includes('welcome') && <li><button type="button" className="underline" disabled={!!sendingAccountEmail} onClick={() => void sendAccountEmail(editingUser, 'welcome')}>Send welcome email</button></li>}
-              {setupFor(editingUser).includes('activation') && <li>Awaiting activation</li>}
-              {setupUnavailable(editingUser) && <li className="text-muted">Some setup information is unavailable.</li>}
-              {!setupFor(editingUser).length && !setupUnavailable(editingUser) && <li className="text-muted">No setup actions needed.</li>}
-            </ul>
-          </section>
-        </div>}
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              {setupFor(editingUser).filter(action => setupActions[action].section === 'pay').map(action =>
+                <button key={action} type="button" className="text-brand underline" onClick={() => changeRecord({ id: editingUser.id, section: 'pay' })}>{setupActions[action].title}</button>
+              )}
+              {setupFor(editingUser).includes('welcome') && <button type="button" className="text-brand underline" disabled={!!sendingAccountEmail} onClick={() => void sendAccountEmail(editingUser, 'welcome')}>Send welcome email</button>}
+              {setupUnavailable(editingUser) && <span className="text-muted">Some setup information is unavailable.</span>}
+            </div>
+          </div>
+        </details>}
       />}
 
       {showAddForm && (fullSetup ? <AddUserForm onClose={() => setShowAddForm(false)} onSuccess={handleUserCreated} /> :

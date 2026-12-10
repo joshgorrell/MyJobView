@@ -35,7 +35,7 @@ Deno.serve(async (request) => {
     const [[profile], employees, [branding], offices] = await Promise.all([
       rows("profiles", "first_name,last_name,avatar_url", { ...scoped, id: `eq.${card.user_id}`, is_active: "is.true", limit: "1" }),
       rows("employees", "employment_status", { ...scoped, user_id: `eq.${card.user_id}` }),
-      rows("company_settings", "company_name,company_logo_url,website", { ...scoped, limit: "1" }),
+      rows("company_settings", "company_name,company_logo_url,website,business_card_banner_url,business_card_use_shared_banner", { ...scoped, limit: "1" }),
       rows("company_offices", "office_name,phone,address_line1,address_line2,city,state,zip", { ...scoped, is_active: "is.true", order: "display_order.asc" }),
     ]);
     if (!profile || !employees.some((employee: { employment_status: string }) => employee.employment_status === "active") || !branding) {
@@ -51,7 +51,7 @@ Deno.serve(async (request) => {
       name: card.full_name, first: profile.first_name, last: profile.last_name,
       title: card.title, email: card.email, phone: card.phone,
       avatarVersion,
-      banner: card.banner_url,
+      banner: branding.business_card_use_shared_banner ? branding.business_card_banner_url : card.banner_url,
       bio: card.bio, linkedin: card.linkedin_url,
       company: branding.company_name, logo: branding.company_logo_url,
       website: branding.website, offices,

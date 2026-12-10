@@ -24,6 +24,15 @@ for(const [company,banner] of [[{...props.company,business_card_banner_url:'http
  const banners=nodes(tree).filter(n=>n.type==='img'&&n.props.alt==='');
  assert.equal(banners.length,banner?1:0);if(banner)assert.equal(banners[0].props.src,banner);
 }
+const personalBanner = 'https://example.com/personal.webp';
+for (const shared of [false, true]) {
+  tree = identity.render({
+    ...props, bannerUrl: personalBanner,
+    company: { ...props.company, business_card_use_shared_banner: shared, business_card_banner_url: 'https://example.com/josh.webp' },
+  }, 'BusinessCardIdentity');
+  assert.equal(nodes(tree).find(node => node.type === 'img' && node.props.alt === '').props.src,
+    shared ? 'https://example.com/josh.webp' : personalBanner);
+}
 const calls=[];let fail=false;
 const settings={company_name:'Electronic Life',company_logo_url:'logo',organization_id:'org-a',business_card_banner_url:'https://example.com/original.png'};
 const records={company_settings:settings,organizations:{id:'org-a'},business_cards:{...props,id:'card',user_id:'owner',slug:'josh',full_name:'Josh Gorrell',is_active:true,email:props.email,phone:props.phone,title:props.title},company_offices:[]};
@@ -82,7 +91,7 @@ async function editorBrandingScenario({code=null, subdomainFailure=false, retry=
   }
   return queries;
 }
-for(const code of ['42703','PGRST204','42501']){const q=await editorBrandingScenario({code,subdomainFailure:true});assert.equal(q.filter(q=>q.table==='company_settings').length,2);}
+for(const code of ['42703','PGRST204','42501']){const q=await editorBrandingScenario({code,subdomainFailure:true});assert.equal(q.filter(q=>q.table==='company_settings').length,3);}
 await editorBrandingScenario({banner:'https://example.com/custom.png'});
 await editorBrandingScenario({banner:''});
 await editorBrandingScenario({code:'NETWORK',retry:true});

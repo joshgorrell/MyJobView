@@ -2,7 +2,7 @@ import { PermissionToggle } from './PermissionStatus';
 import { formatBirthDate, parseBirthDate, displayBirthDate } from '../../utils/birthDate';
 import { SalesCompensationFields, defaultSalesCompensation, validateSalesCompensation, type SalesCompensationValues } from './SalesCompensationFields';
 import { UserModuleAccess } from './UserModuleAccess';
-import { notifyPermissionsChanged, combineRolePageGrants, effectiveModuleAccess, isPermissionModule, permissionLabel, permissionOverridesMap } from '../../lib/permissionCatalog';
+import { notifyPermissionsChanged, combineRolePageGrants, effectiveModuleAccess, isPermissionModule, permissionLabel, permissionOverridesMap, uniquePermissionModules } from '../../lib/permissionCatalog';
 import {
   UserNotifications,
   UserPickerEligibility,
@@ -22,6 +22,7 @@ import {
   AlertCircle,
   Radio,
 } from 'lucide-react';
+import { ManagedUserBusinessCard } from '../BusinessCard/ManagedUserBusinessCard';
 import { supabase } from '../../lib/supabase';
 import { convertEmployee } from './convertEmployee';
 import { requestConfirmation } from '../../lib/feedback';
@@ -29,11 +30,12 @@ import { Profile, CompanyOffice } from '../../lib/types';
 import { TimeClockAccess, defaultClockAccessForRole } from '../../lib/employeeTimePolicy';
 
 const userSections = [
-  { key: 'review', label: 'Overview' },
   { key: 'profile', label: 'Profile' },
   { key: 'access', label: 'Access' },
+  { key: 'business-card', label: 'Business Card' },
   { key: 'pay', label: 'Employment & Pay' },
   { key: 'notifications', label: 'Notifications' },
+  { key: 'report', label: 'User Report' },
 ] as const;
 
 export type UserSection = (typeof userSections)[number]['key'];
@@ -124,7 +126,7 @@ interface EditUserFormProps {
   user: Profile;
   section: UserSection;
   onSectionChange: (section: UserSection) => void;
-  overview: ReactNode;
+  accountStatus?: ReactNode;
   accountActions: ReactNode;
   initialPageChanges?: [string, boolean][];
   onClose: () => void;
@@ -132,7 +134,7 @@ interface EditUserFormProps {
   onNavigate?: (tab: string) => void;
 }
 
-export function EditUserForm({ user, section: activeTab, onSectionChange, overview, accountActions, initialPageChanges, onClose, onSuccess, onNavigate }: EditUserFormProps) {
+export function EditUserForm({ user, section: activeTab, onSectionChange, accountStatus, accountActions, initialPageChanges, onClose, onSuccess, onNavigate }: EditUserFormProps) {
   const [pageChanges, setPageChanges] = useState(() => new Map<string, boolean | null>(initialPageChanges));
   const [dataLoadFailed, setDataLoadFailed] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
@@ -144,7 +146,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
   const errorSummary = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    sectionHeading.current?.focus();
+    sectionHeading.current?.focus({ preventScroll: true });
   }, [activeTab]);
 
   const [notifications, setNotifications] = useState(() =>
@@ -998,7 +1000,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
 
   return (
     <div ref={editorScrollRef} className="mjv-user-workspace mjv-user-record mx-auto max-w-6xl rounded-xl border border-subtle bg-canvas text-primary">
-      <header className="mjv-user-record-header flex flex-wrap items-center gap-3 border-b border-subtle bg-surface px-3 py-2.5 sm:px-4">
+      <header className="mjv-user-record-header flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-subtle bg-surface px-3 py-2.5 sm:px-4">
         <button type="button" aria-label="Close Edit User" title="Back to users" onClick={() => void leaveWorkspace()} className="mjv-user-control inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-subtle bg-canvas hover:bg-elevated">
           <ArrowLeft className="size-4" aria-hidden />
         </button>
@@ -1007,6 +1009,10 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
         <div className="min-w-0 flex-[1_1_11rem]">
           <h2 className="text-lg font-semibold leading-tight">{user.full_name}</h2>
           <p className="text-xs text-muted">{user.email}</p>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <span aria-hidden className={`size-2 rounded-full ${user.is_active ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+          {user.is_active ? 'Sign-in enabled' : 'Sign-in suspended'}
         </div>
         {accountActions}
       </header>
@@ -1021,13 +1027,13 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
           <div className="mjv-user-section-links space-y-1">
             {userSections.map(({ key, label }) => <button
               key={key} type="button" aria-current={activeTab === key ? 'page' : undefined}
-              className={`mjv-user-control w-full rounded-lg px-3 text-left text-sm font-medium ${activeTab === key ? 'bg-surface ring-1 ring-inset ring-blue-500' : ''}`}
+              className={`mjv-user-control w-full rounded-lg px-3 text-left text-sm font-medium ${activeTab === key ? 'bg-blue-500/10 text-brand' : 'text-secondary hover:bg-surface'}`}
               onClick={() => onSectionChange(key)}
             >{label}</button>)}
           </div>
         </nav>
-        <div className="min-w-0 max-w-5xl">
-          <h3 ref={sectionHeading} tabIndex={-1} className="px-3 pt-3 text-base font-semibold sm:px-4">{userSections.find(item => item.key === activeTab)?.label}</h3>
+        <div className="min-w-0">
+          <h3 ref={sectionHeading} tabIndex={-1} className="px-3 pt-3 text-base font-semibold sm:px-5">{userSections.find(item => item.key === activeTab)?.label}</h3>
           {requiredSetupIssues[activeTab] && <p className="px-4 pt-2 text-sm text-muted sm:px-6">{requiredSetupIssues[activeTab]}</p>}
         {/* Messages */}
         {(error || accessMessage) && (
@@ -1049,8 +1055,9 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
           </div>
         )}
 
-        {/* Tab content */}
+        {activeTab === 'business-card' && <div className="p-3 sm:p-5"><ManagedUserBusinessCard user={user} /></div>}
         <form
+          hidden={activeTab === 'business-card'}
           id="edit-user-form"
           noValidate
           ref={contentRef}
@@ -1076,8 +1083,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                 canViewResponses={formData.can_view_lost_opportunity_submissions}
               />
             )}
-            {activeTab === 'review' && overview}
-            {activeTab === 'review' && (
+            {activeTab === 'report' && !dataLoading && !dataLoadFailed && (
               <UserDataCard
                 profile={{
                   ...user,
@@ -1094,32 +1100,26 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                   .filter(Boolean).join(', ')}
                 paySchedule={paySchedules.find((p) => p.id === employeeForm.pay_schedule_id)?.name}
                 access={departments.map((d) => ({
+                  id: d.id,
                   name: d.display_name,
                   enabled: getDeptEffectiveAccess(d.id),
                   custom: deptOverrides.has(d.id),
-                  modules: (modules[d.id] || []).map((m) => ({
-                    name: m.display_name,
+                  modules: uniquePermissionModules(Object.values(modules).flat()).filter(m => m.department_id === d.id).map((m) => ({
+                    id: m.module_key,
+                    name: permissionLabel(m.module_key, m.display_name),
                     enabled: getModEffectiveAccess(m.id),
-                    custom: modOverrides.has(m.id),
+                    custom: pageChanges.has(m.module_key) ? pageChanges.get(m.module_key) != null :
+                      Object.values(modules).flat().some(module => module.module_key === m.module_key && modOverrides.has(module.id)),
                   })),
                 }))}
               />
             )}
             {/* ===== USER DETAILS TAB ===== */}
             {activeTab === 'profile' && (
-              <div className="space-y-5">
-                <div className="space-y-2">
-                  <label htmlFor="managed-user-photo" className="block text-sm font-medium">Profile photo link</label>
-                  <input id="managed-user-photo" type="url" inputMode="url" autoComplete="off"
-                    value={formData.avatar_url} onChange={event => setFormData(previous => ({ ...previous, avatar_url: event.target.value }))}
-                    className={inputClass} placeholder="https://" />
-                  {formData.avatar_url && <button type="button" className="min-h-11 text-sm underline"
-                    onClick={() => setFormData(previous => ({ ...previous, avatar_url: '' }))}>Remove profile photo</button>}
-                </div>
-
+              <div className="space-y-4">
                 <div>
                   <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Identity</h3>
-                  <div className="space-y-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <label className="block text-sm font-medium text-secondary mb-1">Full Name *</label>
                       <input
@@ -1136,7 +1136,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="contents">
                       <div>
                         <label className="block text-sm font-medium text-secondary mb-1">First Name</label>
                         <input
@@ -1171,7 +1171,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                       </div>
                     </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="contents">
                 <div>
                   <label className="block text-sm font-medium text-secondary mb-1">Date of birth (MM/DD/YYYY)</label>
                   <input
@@ -1233,17 +1233,25 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                       <input id="customer-contact-phone" type="tel" value={formData.customer_contact_phone} onChange={e => setFormData({ ...formData, customer_contact_phone: e.target.value })} className={inputClass} placeholder="Optional business number" />
                       <p className="text-xs text-muted mt-1">Shown to assigned customers on proposals as Call your Rep. Leave blank to hide this link.</p>
                     </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="managed-user-photo" className="mb-1 block text-sm font-medium text-secondary">Profile photo link</label>
+                      <input id="managed-user-photo" type="url" inputMode="url" autoComplete="off"
+                        value={formData.avatar_url} onChange={event => setFormData(previous => ({ ...previous, avatar_url: event.target.value }))}
+                        className={inputClass} placeholder="https://" />
+                      {formData.avatar_url && <button type="button" className="min-h-11 text-sm underline"
+                        onClick={() => setFormData(previous => ({ ...previous, avatar_url: '' }))}>Remove profile photo</button>}
+                    </div>
                   </div>
                 </div>
+                {accountStatus}
               </div>
             )}
             {activeTab === 'access' && (
-              <div className="space-y-5">
-                <div>
-                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Roles</h3>
-                  <select
-                    aria-label="Primary role"
-                  value={formData.role_id}
+                <section className="grid gap-3 rounded-xl border border-subtle bg-surface/50 p-3 sm:grid-cols-2 sm:p-4" aria-label="Assigned roles">
+                  <div className="space-y-2">
+                    <label htmlFor="managed-primary-role" className="block text-sm font-semibold">Primary role</label>
+                    <select id="managed-primary-role"
+                    value={formData.role_id}
                     onChange={(e) => {
                       const selectedRole = roles.find((r) => r.id === e.target.value);
                       setFormData({
@@ -1263,22 +1271,21 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                       </option>
                     ))}
                   </select>
-                  <AdditionalUserRoles roles={roles} primaryRoleId={formData.role_id} value={formData.additional_role_ids}
-                    onChange={additional_role_ids => setFormData(previous => ({ ...previous, additional_role_ids }))} />
-
-                  {formData.role_id && roles.length > 0 && (
-                    <p className="text-xs text-muted mt-1">
-                      {roles.find((r) => r.id === formData.role_id)?.description}
-                    </p>
-                  )}
-                  {!formData.role_id && roles.length > 0 && (
-                    <p className="text-xs text-orange-400 mt-1">Please select a role to continue</p>
-                  )}
-                </div>
-              </div>
+                    {formData.role_id && roles.length > 0 && (
+                      <p className="text-xs text-muted">{roles.find(role => role.id === formData.role_id)?.description}</p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <h4 className="text-sm font-semibold">Additional roles</h4>
+                    <AdditionalUserRoles roles={roles} primaryRoleId={formData.role_id} value={formData.additional_role_ids}
+                      onChange={additional_role_ids => setFormData(previous => ({ ...previous, additional_role_ids }))} />
+                  </div>
+                </section>
             )}
             {activeTab === 'access' && (
-              <UserModuleAccess inline userId={user.id} userName={user.full_name} userRoleId={formData.role_id || null} additionalRoles={formData.additional_role_ids.map(id => ({ id, name: roles.find(role => role.id === id)?.display_name || 'Unavailable role' }))} previewRole={formData.role} roleName={roles.find(role => role.id === formData.role_id)?.display_name}
+              <section aria-label="Page access" className="space-y-3">
+                <h3 className="text-sm font-semibold">Page access</h3>
+                <UserModuleAccess inline userId={user.id} userName={user.full_name} userRoleId={formData.role_id || null} additionalRoles={formData.additional_role_ids.map(id => ({ id, name: roles.find(role => role.id === id)?.display_name || 'Unavailable role' }))} previewRole={formData.role} roleName={roles.find(role => role.id === formData.role_id)?.display_name}
                 savedRoleIds={[...(user.role_id ? [user.role_id] : []), ...(user.additional_role_ids || [])]}
                 previewClassification={isEmployee ? 'employee' : classification} signInEnabled={user.is_active}
                 stagedChanges={pageChanges} onStage={(keys, value) => {
@@ -1288,13 +1295,14 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                     return next;
                   });
                 }} onClose={() => {}} />
+              </section>
             )}
 
             {activeTab === 'access' && (
-              <section aria-label="Feedback Access" className="rounded-xl border border-cyan-800 bg-surface/50 p-4 space-y-3">
-                <h3 className="text-lg font-semibold text-primary">Feedback Access</h3>
-                <p className="text-sm text-secondary">Choose what this user can view and send within Feedback. Also enable the Feedback module under department/module access below.</p>
-                <div className="grid gap-3 sm:grid-cols-2">
+              <section aria-label="Feedback Access" className="space-y-2 border-t border-subtle pt-4">
+                <h3 className="text-sm font-semibold text-primary">Feedback Access</h3>
+                <p className="text-sm text-secondary">Enable the Feedback page above, then choose which feedback actions this user can perform.</p>
+                <div className="grid gap-x-5 sm:grid-cols-2">
                   {[
                     ['can_request_google_reviews', 'Ask for Google Reviews', 'Send Google review requests.'],
                     ['can_view_customer_feedback', 'View Customer Feedback', 'View the customer feedback dashboard and responses.'],
@@ -1303,21 +1311,21 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                     ['can_view_lost_opportunity_submissions', 'View Lost Opportunity Responses', 'Read private responses and competing bids.'],
                     ['can_see_all_review_requests', 'See All Company Review Requests', 'View company-wide request history instead of only this user’s requests.'],
                   ].map(([key, label, description]) => (
-                    <label key={key} className="flex items-start gap-3 rounded-lg border border-subtle bg-surface p-3 cursor-pointer">
+                    <label key={key} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 border-b border-subtle py-2 [&>span:first-child]:order-last">
                       <PermissionToggle checked={Boolean((formData as any)[key])} onChange={e => setFormData({ ...formData, [key]: e.target.checked })} />
                       <span><span className="block font-medium text-primary">{label}</span><span className="block text-xs text-muted mt-1">{description}</span></span>
                     </label>
                   ))}
                 </div>
-                <p className="text-xs text-cyan-200">Owner Proposal Follow-Up is available only to Josh Gorrell. These permissions do not grant access to that email.</p>
+                <p className="text-xs text-muted">Owner Proposal Follow-Up is available only to Josh Gorrell. These permissions do not grant access to that email.</p>
               </section>
             )}
 
             {activeTab === 'access' && (
               <div className="space-y-5">
                 <div>
-                  <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Permissions</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <h3 className="mb-2 text-sm font-semibold">Action permissions</h3>
+                  <div className="grid grid-cols-1 gap-x-5 sm:grid-cols-2">
                     {[
                       {
                         key: 'can_create_proposals',
@@ -1394,7 +1402,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                     ].map(({ key, icon: Icon, label, desc }) => (
                       <label
                         key={key}
-                        className="flex items-start gap-3 cursor-pointer bg-surface border border-subtle rounded-lg p-3 hover:border-subtle transition-colors"
+                        className="flex min-h-12 cursor-pointer items-center justify-between gap-3 border-b border-subtle py-2 [&>span:first-child]:order-last"
                       >
                         <PermissionToggle
                           checked={Boolean((formData as any)[key])}
@@ -1402,7 +1410,7 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
                         />
                         <div className="flex-1">
                           <div className="flex items-center gap-2">
-                            <Icon className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                            <Icon className="size-4 shrink-0 text-muted" />
                             <span className="text-sm font-medium text-primary">{label}</span>
                           </div>
                           <p className="text-xs text-muted mt-1">{desc}</p>
@@ -2039,18 +2047,18 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
         </form>
 
         {/* Footer buttons */}
-        <div className="sticky bottom-0 z-10 border-t border-subtle bg-canvas p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {activeTab !== 'business-card' && <div className="sticky bottom-0 z-10 border-t border-subtle bg-canvas px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           {(dataLoading || dataLoadFailed) && (
             <p role="status" className="mb-3 text-sm text-muted">
               {dataLoading ? 'Loading user setup before saving…'
                 : 'Saving is unavailable because setup data did not load.'}
             </p>
           )}
-          <div className="flex gap-3">
+          <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={() => void leaveWorkspace()}
-            className="mjv-user-control flex-1 whitespace-nowrap rounded-lg border border-subtle px-3 text-sm font-medium text-primary hover:bg-surface"
+            className="mjv-user-control whitespace-nowrap rounded-lg border border-subtle px-3 text-sm font-medium text-primary hover:bg-surface"
           >
             Cancel
           </button>
@@ -2058,12 +2066,12 @@ export function EditUserForm({ user, section: activeTab, onSectionChange, overvi
             type="submit"
             form="edit-user-form"
             disabled={loading || dataLoading || dataLoadFailed}
-            className="mjv-user-control flex-1 whitespace-nowrap rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+            className="mjv-user-control whitespace-nowrap rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {loading ? 'Saving...' : 'Save Changes'}
           </button>
           </div>
-        </div>
+        </div>}
         </div>
       </div>
     </div>
