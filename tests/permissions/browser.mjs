@@ -167,11 +167,11 @@ try {
     assert.equal(await invoice.isEnabled(), false);
     await page.goto(url + "/?user");
     await page.getByRole("button", { name: /Sales ·/ }).click();
-    const userInvoice = page.getByRole("button", {
+    const userInvoice = page.getByRole("checkbox", {
       name: "Access Invoices",
       exact: true,
     });
-    assert.equal(await userInvoice.getAttribute("aria-pressed"), "true");
+    assert.equal(await userInvoice.getAttribute("aria-checked"), "true");
     await userInvoice.click();
     await page.waitForFunction(() =>
       window.calls.some(
@@ -185,9 +185,9 @@ try {
       () =>
         !document.body.textContent.includes("Loading saved page permissions"),
     );
-    assert.equal(await userInvoice.getAttribute("aria-pressed"), "false");
+    assert.equal(await userInvoice.getAttribute("aria-checked"), "false");
     await page
-      .getByRole("button", { name: "Use Role Default", exact: true })
+      .getByRole("button", { name: "Use role default for Invoices", exact: true })
       .click();
     await page.waitForFunction(() =>
       window.calls.some(
@@ -200,7 +200,7 @@ try {
       () =>
         !document.body.textContent.includes("Loading saved page permissions"),
     );
-    assert.equal(await userInvoice.getAttribute("aria-pressed"), "true");
+    assert.equal(await userInvoice.getAttribute("aria-checked"), "true");
     const dialog = page.getByRole("dialog");
     assert.equal(
       await dialog.evaluate((el) => el.scrollHeight >= el.clientHeight),
@@ -223,7 +223,7 @@ try {
   await page.goto(url + "/?user&nonemployee");
   await page.getByRole("button", { name: /Finance ·/ }).click();
   assert.equal(
-    await page.getByRole("button", { name: "Access My Time Off" }).count(),
+    await page.getByRole("checkbox", { name: "Access My Time Off" }).count(),
     0,
   );
   assert.deepEqual(errors, []);
@@ -235,3 +235,4 @@ try {
   await new Promise((r) => server.close(r));
   await rm(directory, { recursive: true, force: true });
 }
+
