@@ -57,6 +57,8 @@ async function scenario({
                 : wrongTenant ? null : { id: "role", role_key: role },
               error: null,
             }
+          : table === "company_offices"
+            ? { data: (filters.requested || []).filter(id => id === "office").map(id => ({ id })), error: null }
           : update
             ? ((updated = update), { error: null })
             : filters.id === "admin"
@@ -104,6 +106,7 @@ async function scenario({
     client,
     Request,
     Response,
+    crypto: globalThis.crypto,
     Deno: { env: { get: () => "" } },
     console: { log() {}, error() {} },
     setTimeout: (fn) => fn(),
@@ -172,3 +175,20 @@ for (const additional_role_ids of [["other-tenant-role"], ["role"], ["tech", "te
 console.log(
   "New-user role validation, disabled-admin denial, tenant metadata, conservative defaults and explicitly selected permissions passed.",
 );
+
+
+const passwordless = await scenario({ payload: { password: undefined, password_setup_by_email: true, office_ids: ["office"] } });
+assert.equal(passwordless.body.success, true);
+assert.equal(passwordless.body.password_setup_by_email, true);
+assert.ok(passwordless.calls[0].password.length >= 36);
+assert.equal("password" in passwordless.body, false);
+
+for (const payload of [
+  { password: undefined },
+  { password: undefined, password_setup_by_email: true, office_ids: ["foreign-office"] },
+  { password: undefined, password_setup_by_email: true, role_id: "role", additional_role_ids: ["foreign-role"] },
+]) {
+  const rejected = await scenario({ payload });
+  assert.equal(rejected.calls.length, 0);
+  assert.ok(rejected.body.error);
+}

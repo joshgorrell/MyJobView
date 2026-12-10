@@ -50,6 +50,7 @@ export function permissionLabel(key: string, fallback: string): string {
         reviews: "Feedback",
         messages: "Flow: Customer Messages",
         settings: "Dealer Admin",
+        service_requests: "Service Queue",
       } as Record<string, string>
     )[key] || fallback
   );

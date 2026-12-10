@@ -5,7 +5,7 @@ import {
   User, RefreshCw, ArrowLeft, Send
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { searchBriefCustomers } from '../../lib/designBriefSearch';
+import { exactBriefCustomer, searchBriefCustomers } from '../../lib/designBriefSearch';
 import { useAuth } from '../../contexts/AuthContext';
 
 interface Contact {
@@ -166,15 +166,15 @@ export default function DesignBriefModal({
     return () => { active = false; };
   }, [existingBrief?.id]);
 
-  async function saveSession() {
+  async function saveSession(customer = selectedContact, metadataOnly = false) {
     if (!profile?.id || !profile.organization_id) throw new Error('Organization profile required.');
     const id = briefId || newBriefIdRef.current;
-    const content = notes.trim();
+    const content = metadataOnly ? '' : notes.trim();
     const entryId = entryIdRef.current;
     const { data, error: saveError } = await supabase.rpc('design_brief_save_session', {
       p_brief: id, p_entry: entryId,
-      p_contact: selectedContact?.source === 'lead' ? null : selectedContact?.id || null,
-      p_lead: selectedContact?.source === 'lead' ? selectedContact.id : null,
+      p_contact: customer?.source === 'lead' ? null : customer?.id || null,
+      p_lead: customer?.source === 'lead' ? customer.id : null,
       p_title: title.trim(), p_content: content, p_source: voiceUsed ? 'voice' : 'typed',
     });
     if (saveError || !data) throw saveError || new Error('Unable to save design brief.');
@@ -398,16 +398,11 @@ export default function DesignBriefModal({
       return;
     }
 
-    if (!selectedContact) {
-      setContactError(true);
-      setError('A customer is required. Search and select a contact, lead, or prospect above.');
-      return;
-    }
-
     if (savingRef.current || entriesLoading || historyError) return;
     savingRef.current = true;
     setError('');
     setContactError(false);
+    setProcessingMessage(selectedContact ? 'Analyzing your notes…' : 'Finding the customer…');
     setIsRegenerating(hasExistingAI || !!prefillResult);
     setStep('processing');
 
@@ -429,6 +424,31 @@ export default function DesignBriefModal({
 
       if (!token) throw new Error('Your session expired. Sign in again to continue.');
       const currentBriefId = await saveSession();
+      let customer = selectedContact;
+      if (!customer) {
+        setProcessingMessage('Finding the customer…');
+        const { data, error: lookupError } = await supabase.functions.invoke('process-design-brief', {
+          body: { briefId: currentBriefId, action: 'identify_customer' },
+        });
+        if (lookupError) throw new Error('Customer lookup could not complete. Search for the customer or try again.');
+        const name = typeof data?.name === 'string' ? data.name.trim() : '';
+        if (name) {
+          const result = await searchBriefCustomers(supabase, profile?.organization_id || '', name);
+          customer = exactBriefCustomer(result, name);
+          setContactSearch(name);
+        }
+        if (!customer) {
+          setContactError(true);
+          setError(name
+            ? `Select the correct customer for “${name}” below the Customer field.`
+            : 'Name the customer in your project notes or select them in the Customer field.');
+          setStep('input');
+          return;
+        }
+        await saveSession(customer, true);
+        setSelectedContact(customer);
+        setContactSearch(getDisplayName(customer));
+      }
 
       const res = await fetch(
         `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/process-design-brief`,
@@ -441,15 +461,14 @@ export default function DesignBriefModal({
           body: JSON.stringify({
             briefId: currentBriefId,
             notes: conversationText,
-            contactId: selectedContact?.id,
-            contactName: selectedContact ? getDisplayName(selectedContact) : contactSearch,
+            contactId: customer.id,
+            contactName: getDisplayName(customer),
             regenerate: alreadyProcessed,
           }),
         }
       );
 
       const result = await res.json();
-      clearInterval(msgInterval);
 
       if (!res.ok) throw new Error(result.error || 'Processing failed');
 
@@ -459,10 +478,10 @@ export default function DesignBriefModal({
       }
       setStep('preview');
     } catch (err) {
-      clearInterval(msgInterval);
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
       setStep('input');
     } finally {
+      clearInterval(msgInterval);
       savingRef.current = false;
       setIsRegenerating(false);
     }
@@ -493,7 +512,8 @@ export default function DesignBriefModal({
   }
 
   const charCount = notes.length;
-  const isReady = conversationText.trim().length > 20 && !!selectedContact && !entriesLoading && !historyError && !savingDraft;
+  const linkedCustomerLoading = !selectedContact && !!(contactId || leadId || existingBrief?.contact_id || existingBrief?.lead_id);
+  const isReady = conversationText.trim().length > 20 && !linkedCustomerLoading && !entriesLoading && !historyError && !savingDraft;
   const alreadyProcessed = !!(prefillResult || hasExistingAI);
   const isLockedStatus = existingBrief && (!!existingBrief.linked_proposal_id || existingBrief.status === 'archived');
 
@@ -918,9 +938,7 @@ export default function DesignBriefModal({
               </button>
               {(!isReady && openAIConfigured !== false) && (
                 <p className="text-xs text-center text-amber-600 -mt-1">
-                  {!selectedContact
-                    ? 'Select a customer above to continue'
-                    : 'Add more project notes to continue'}
+                  {linkedCustomerLoading ? 'Loading the selected customer…' : 'Add more project notes to continue'}
                 </p>
               )}
 

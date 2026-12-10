@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import ConfirmModal from '../ui/ConfirmModal';
-import { ArrowLeft, Save, Plus, X, FileText, File as FileEdit, Info, Sparkles, Eye, Check, DollarSign, CheckCircle, XCircle, GripVertical, User, MapPin, CreditCard as Edit, Layers, Loader2, Clock, AlertTriangle, AlertCircle, Lock, Video, LayoutGrid as Layout, ExternalLink, Receipt, FileBarChart } from 'lucide-react';
+import { ArrowLeft, Save, Plus, X, FileText, File as FileEdit, Info, Sparkles, Eye, Check, DollarSign, CheckCircle, XCircle, GripVertical, User, MapPin, CreditCard as Edit, Layers, Loader2, Clock, AlertTriangle, AlertCircle, Lock, Video, LayoutGrid as Layout, ExternalLink, Receipt, FileBarChart, ChevronDown } from 'lucide-react';
 import BillToSection from './BillToSection';
 import DepositConfiguration, { BillingPhase } from './DepositConfiguration';
 import ProgressBillingManager from './ProgressBillingManager';
@@ -82,9 +82,14 @@ interface ProposalSettingsProps {
   proposalId: string;
   onBack: () => void;
   initialTab?: ValidationSection['name'] | 'visibility' | 'areas' | 'coverpage';
+  historyActions?: { label: string; onOpen: () => void }[];
+  onOpenCableTracker?: () => void;
+  onOpenReportTemplate?: () => void;
 }
 
-export default function ProposalSettings({ proposalId, onBack, initialTab = 'details' }: ProposalSettingsProps) {
+export default function ProposalSettings({
+  proposalId, onBack, initialTab = 'details', historyActions, onOpenCableTracker, onOpenReportTemplate,
+}: ProposalSettingsProps) {
   const { profile, companySettings: authCompanySettings } = useAuth();
   const [settings, setSettings] = useState<ProposalSettingsData | null>(null);
   const [contracts, setContracts] = useState<Contract[]>([]);
@@ -129,7 +134,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
     'laborPhase', 'laborHrs', 'laborRate', 'laborTotal', 'lineTotal', 'type'
   ]));
 
-  const [activeTab, setActiveTab] = useState<'details' | 'scope' | 'contract' | 'billing' | 'visibility' | 'tax' | 'fees' | 'areas' | 'coverpage' | 'recordings' | 'template' | 'reports'>(initialTab as any);
+  const [activeTab, setActiveTab] = useState<'details' | 'scope' | 'contract' | 'billing' | 'visibility' | 'tax' | 'fees' | 'areas' | 'coverpage' | 'recordings' | 'template' | 'reports' | 'history'>(initialTab as any);
   const [reportTemplates, setReportTemplates] = useState<any[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
@@ -195,7 +200,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
     { id: 'cost', label: 'Cost' },
     { id: 'price', label: 'Price', alwaysVisible: true },
     { id: 'laborPhase', label: 'Labor Phase' },
-    { id: 'laborHrs', label: 'Labor Hrs' },
+    { id: 'laborHrs', label: 'Hours' },
     { id: 'laborRate', label: 'Labor Rate' },
     { id: 'laborTotal', label: 'Labor Total' },
     { id: 'partsTax', label: 'Parts Tax' },
@@ -1014,17 +1019,26 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
       e.stopPropagation();
     }
 
+    leaveSettings();
+  }
+
+  function leaveSettings(onOpen?: () => void) {
+    const leave = () => {
+      onBack();
+      onOpen?.();
+    };
+
     if (hasUnsavedChanges) {
       setConfirmModal({
         title: 'Unsaved Changes',
         message: 'You have unsaved changes. Are you sure you want to leave without saving?',
         onConfirm: () => {
           setConfirmModal(null);
-          onBack();
+          leave();
         }
       });
     } else {
-      onBack();
+      leave();
     }
   }
 
@@ -1315,7 +1329,7 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
   }
 
   return (
-    <div className="min-w-0 flex flex-col bg-gray-50">
+    <div className="flex h-full max-h-dvh min-h-0 min-w-0 flex-col bg-gray-50">
       <div className="bg-white border-b border-gray-200 flex-shrink-0">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-4">
           <div className="flex items-center justify-between gap-2 sm:gap-4">
@@ -1358,37 +1372,37 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
         </div>
       </div>
 
-      <div className="min-w-0">
+      <div role="region" aria-label="Proposal settings content" tabIndex={0} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-6">
-          {/* Readiness Progress Indicator */}
           {validationData && (
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 mb-4">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-3">
-                  <h3 className="text-sm font-semibold text-gray-700">Proposal Readiness</h3>
-                  <span className={`text-sm font-bold ${validationData.isReady ? 'text-green-600' : 'text-blue-600'}`}>
-                    {validationData.overallProgress}%
-                  </span>
-                </div>
+            <details className="group mb-3 rounded-lg border border-gray-200 bg-white">
+              <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm text-gray-700 [&::-webkit-details-marker]:hidden">
+                <span className="font-semibold">Proposal Readiness</span>
+                <span className={`font-semibold ${validationData.isReady ? 'text-green-700' : 'text-blue-700'}`}>
+                  {validationData.overallProgress}%
+                </span>
                 {validationData.isReady && (
-                  <span className="flex items-center gap-1.5 text-sm font-medium text-green-600">
-                    <CheckCircle className="w-4 h-4" />
+                  <span className="flex items-center gap-1 text-xs font-medium text-green-700 sm:text-sm">
+                    <CheckCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
                     Ready to send
                   </span>
                 )}
-              </div>
-              <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
+                <ChevronDown aria-hidden="true" className="ml-auto h-4 w-4 shrink-0 group-open:rotate-180" />
+              </summary>
+              <div className="px-3 pb-3">
                 <div
-                  className={`h-full transition-all duration-500 ${
-                    validationData.overallProgress === 100 ? 'bg-green-500' : 'bg-blue-500'
-                  }`}
-                  style={{ width: `${validationData.overallProgress}%` }}
-                />
+                  role="progressbar"
+                  aria-label="Proposal readiness progress"
+                  aria-valuenow={validationData.overallProgress}
+                  className="h-2 overflow-hidden rounded-full bg-gray-200"
+                >
+                  <div
+                    className={`h-full transition-all duration-500 ${validationData.overallProgress === 100 ? 'bg-green-500' : 'bg-blue-500'}`}
+                    style={{ width: `${validationData.overallProgress}%` }}
+                  />
+                </div>
               </div>
-              <p className="text-xs text-gray-600 mt-2">
-                Review all required sections to ensure your proposal is complete before sending
-              </p>
-            </div>
+            </details>
           )}
 
           {/* Tabs */}
@@ -1594,11 +1608,33 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
                 <FileBarChart className="w-3.5 h-3.5" />
                 <span>Reports</span>
               </button>
+              {historyActions && (
+                <button type="button" onClick={() => setActiveTab('history')}
+                  className={`rounded-t-lg px-2 py-2 text-xs font-medium sm:text-sm ${activeTab === 'history'
+                    ? 'border-b-2 border-blue-600 bg-blue-50 text-blue-700'
+                    : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'}`}>
+                  History
+                </button>
+              )}
             </div>
           </div>
 
           {/* Tab Content */}
           <div className="bg-white rounded-b-lg shadow-sm border border-gray-200 p-3 sm:p-6 min-h-[400px] sm:min-h-[600px]">
+
+            {activeTab === 'history' && historyActions && (
+              <div className="space-y-3">
+                <h2 className="text-lg font-semibold text-gray-900">Proposal History</h2>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {historyActions.map(({ label, onOpen }) => (
+                    <button key={label} type="button" onClick={() => leaveSettings(onOpen)}
+                      className="min-h-11 rounded-lg border border-gray-200 px-4 py-2 text-left text-sm font-medium text-gray-900 hover:bg-gray-50">
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* CONTRACT TAB */}
             {activeTab === 'contract' && (
@@ -2055,6 +2091,12 @@ export default function ProposalSettings({ proposalId, onBack, initialTab = 'det
             )}
             {activeTab === 'areas' && (
               <div className="space-y-8">
+                {onOpenCableTracker && (
+                  <button type="button" onClick={() => leaveSettings(onOpenCableTracker)}
+                    className="min-h-11 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50">
+                    Cable Tracker
+                  </button>
+                )}
                 {/* Class Visibility Settings */}
                 <div>
                   <div className="flex items-center gap-2 mb-4">
@@ -3566,6 +3608,12 @@ Phase 3: Programming and Testing (1 week)"
                 <p className="text-xs sm:text-sm text-gray-600">
                   View and print detailed reports for this proposal.
                 </p>
+                {onOpenReportTemplate && (
+                  <button type="button" onClick={() => leaveSettings(onOpenReportTemplate)}
+                    className="min-h-11 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50">
+                    Report Template &amp; PDF
+                  </button>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <button
                     onClick={() => setShowTaxReport(true)}

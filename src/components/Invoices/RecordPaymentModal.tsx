@@ -10,7 +10,7 @@ import { calculateConvenienceFee, ConvenienceFeeSettings } from '../../lib/conve
 interface RecordPaymentModalProps {
   invoice: {
     id: string;
-    invoice_number: string;
+    invoice_number: string | null;
     contact_id: string | null;
     total: number;
     amount_paid: number;
@@ -305,7 +305,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
             </div>
             <div className="min-w-0">
               <h2 className="text-lg font-bold text-gray-900 leading-tight">Record Payment</h2>
-              <p className="text-xs text-gray-500">Invoice #{invoice.invoice_number}</p>
+              <p className="text-xs text-gray-500">{invoice.invoice_number ? `Invoice #${invoice.invoice_number}` : 'Invoice pending number'}</p>
             </div>
           </div>
           <button

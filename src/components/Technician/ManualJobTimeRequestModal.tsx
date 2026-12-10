@@ -281,6 +281,7 @@ export function ManualJobTimeRequestModal({
   }
   return (
     <QuickActionModal
+      responsiveQuickAction
       title="Record Job Time"
       subtitle="Choose the customer, then the work"
       icon={<Clock className="w-5 h-5" />}

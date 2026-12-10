@@ -79,6 +79,7 @@ export function PreSendValidationModal({
   const [previewing, setPreviewing] = useState(false);
   const [previewTab, setPreviewTab] = useState<Window | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
+  const [printReady, setPrintReady] = useState(false);
   const [previewEmailOpen, setPreviewEmailOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [previewError, setPreviewError] = useState('');
@@ -211,6 +212,7 @@ export function PreSendValidationModal({
     let url = '';
     setPreviewing(true);
     setPreviewUrl('');
+    setPrintReady(false);
     setPreviewError('');
     const timer = window.setTimeout(async () => {
       try {
@@ -223,7 +225,12 @@ export function PreSendValidationModal({
           reportDraft?.coverPageImage,
         );
         if (cancelled) return;
-        url = URL.createObjectURL(new Blob([Uint8Array.from(atob(file.content), c => c.charCodeAt(0))], {type: file.mimeType}));
+        const bytes = Uint8Array.from(atob(file.content), c => c.charCodeAt(0));
+        // The preview toolbar already exposes printing. Keep the generated controls for standalone downloads.
+        const content = file.mimeType.startsWith('text/html')
+          ? new TextDecoder().decode(bytes).replace(/<\/head>/i, '<style>.print-actions { display: none !important; }</style></head>')
+          : bytes;
+        url = URL.createObjectURL(new Blob([content], {type: file.mimeType}));
         setPreviewUrl(url);
       } catch (error) {
         if (!cancelled) setPreviewError(error instanceof Error ? error.message : 'Unable to generate preview.');
@@ -346,17 +353,20 @@ export function PreSendValidationModal({
       <div role="dialog" aria-modal="true" aria-label="Proposal Preview" className="fixed inset-0 z-[9999] flex flex-col bg-[#0b1724] text-white">
         <header className="flex shrink-0 flex-wrap items-center gap-2 p-3 sm:gap-3 sm:p-4 border-b border-slate-700">
           <img src="/MJV_icon.PNG" alt="" className="h-10 w-10 object-contain" />
-          <div className="flex-1 min-w-40"><h1 className="font-bold text-lg">{reportDraft ? 'Print / PDF Preview' : 'Proposal Preview'}</h1><p className="break-words text-sm text-slate-300">{[customerName, proposalTitle, statusLabel].filter(Boolean).join(' | ')}</p></div>
-          {!reportDraft && <div className="flex gap-1" aria-label="Preview format">
+          <div className="flex-1 min-w-40">
+            <h1 className="font-bold text-lg">{reportDraft ? 'Print Layout Preview' : 'Proposal Preview'}</h1>
+            <p className="break-words text-sm text-slate-300">{[customerName, proposalTitle, statusLabel].filter(Boolean).join(' · ')}</p>
+            {reportDraft && <p className="text-xs text-slate-300">{reportDraft.templateName || 'Selected template'} · Unsaved report options</p>}
+            {templatesLoaded && <p className="text-xs text-slate-300">{baseTemplate?.name || (selectedTemplateId ? 'Assigned template' : 'Dealer default')}</p>}
+          </div>
+          {!reportDraft && <div className="flex gap-1" role="group" aria-label="Preview format">
             <button type="button" className={deliveryClass + " aria-pressed:border-sky-400 aria-pressed:bg-sky-900"} aria-pressed={mode === 'portal'} onClick={() => setMode('portal')}>Customer Portal</button>
-            <button type="button" className={deliveryClass + " aria-pressed:border-sky-400 aria-pressed:bg-sky-900"} aria-pressed={mode === 'print'} onClick={() => setMode('print')}>Print / PDF</button>
+            <button type="button" className={deliveryClass + " aria-pressed:border-sky-400 aria-pressed:bg-sky-900"} aria-pressed={mode === 'print'} onClick={() => setMode('print')}>Print Layout</button>
           </div>}
           {!reportDraft && <button className={deliveryClass} onClick={() => setSettingsOpen(v => !v)} aria-expanded={settingsOpen}>Customize</button>}
-          {reportDraft && <span className="text-xs text-slate-300">{reportDraft.templateName || 'Selected template'} · Unsaved report options</span>}
-          {templatesLoaded && <span className="max-w-full truncate text-xs text-slate-300">{baseTemplate?.name || (selectedTemplateId ? 'Assigned template' : 'Dealer default')}</span>}
           {!previewOnly && <button className={deliveryClass} disabled={!linkActivated || sending} onClick={() => setPreviewEmailOpen(true)}><Mail className="h-4 w-4" /> Email</button>}
-          {mode === 'print' && <button className={deliveryClass} disabled={previewing || !previewUrl || sending}
-            onClick={() => printFrame.current?.contentWindow?.print()}><Printer className="h-4 w-4" /> Print or Save as PDF</button>}
+          {mode === 'print' && <button className={deliveryClass} disabled={previewing || !printReady || sending}
+            onClick={() => printFrame.current?.contentWindow?.print()}><Printer className="h-4 w-4" /> Print / Save PDF</button>}
           {!previewOnly && visibleInPortal && (canCopyLink || linkActivated) && <button className={deliveryClass} disabled={!onCopyLink || copyingLink || sending} onClick={onCopyLink}>Copy Portal Link</button>}
           {!previewOnly && !linkActivated && <button className="rounded-lg bg-blue-600 px-4 py-3 font-semibold disabled:opacity-50" disabled={savingCopy || locked || !validationData?.isReady || !templatesLoaded || approvalWindow === null || (mode === 'print' && (previewing || !previewUrl))} onClick={() => void handleSend()}>Submit Proposal</button>}
           <button className={deliveryClass} disabled={sending} onClick={() => previewOnly ? onClose() : previewTab?.close()}>{previewOnly && dirty ? 'Discard & Close' : 'Close Preview'}</button>
@@ -396,7 +406,7 @@ export function PreSendValidationModal({
               </div>
             ) : previewing ? <p className="p-6">Updating preview…</p> : previewError ? (
               <div role="alert" className="p-6 text-red-300">{previewError} <button className="underline" onClick={() => setPreviewRetry(v => v + 1)}>Retry</button></div>
-            ) : previewUrl && <iframe ref={printFrame} title="Proposal document preview" sandbox="allow-same-origin allow-modals" src={previewUrl} className="w-full flex-1 bg-white border-0" />}
+            ) : previewUrl && <iframe ref={printFrame} title="Proposal document preview" sandbox="allow-same-origin allow-modals" src={previewUrl} onLoad={() => setPrintReady(true)} className="w-full flex-1 bg-white border-0" />}
           </main>
         </div>
         {previewEmailOpen && <EmailProposalModal proposalId={proposalId} proposalNumber={proposalNumber} contactEmail={contactEmail} contactName={customerName || ""} onClose={() => setPreviewEmailOpen(false)} />}

@@ -69,6 +69,7 @@ await db.exec(await readFile("supabase/migrations/20261008222600_catalog_product
 await db.exec(await readFile("supabase/migrations/20261122000100_lock_issued_purchase_order_line_prices.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261122000200_close_issued_po_snapshot_bypasses.sql", "utf8"));
 await db.exec(await readFile("supabase/migrations/20261209013000_purchasing_receiving_location.sql", "utf8"));
+await db.exec(await readFile("supabase/migrations/20261209020000_purchasing_po_closeout.sql", "utf8"));
 
 const replacementProduct = "60000000-0000-0000-0000-000000000002";
 await db.exec(`
@@ -257,6 +258,12 @@ assert.equal(
     .rows[0].status,
   "partial",
 );
+const archive = () => db.query("update purchase_orders set archived_at=now() where id=$1", [po]);
+await assert.rejects(archive(), /Receive every line in full/);
+await assert.rejects(
+  db.query("update purchase_orders set status='received', archived_at=now() where id=$1", [po]),
+  /Receive every line in full/,
+);
 await db.exec("reset role");
 assert.equal(
   (
@@ -300,6 +307,34 @@ assert.equal(
   (await db.query("select status from purchase_orders where id=$1", [po]))
     .rows[0].status,
   "received",
+);
+await db.exec(`set test.actor='${viewer}'`);
+assert.equal((await archive()).affectedRows, 0);
+await db.exec(`set test.actor='${staff}'`);
+await archive();
+const archived = (await db.query("select status, archived_at, archived_by from purchase_orders where id=$1", [po])).rows[0];
+assert.equal(archived.status, "received");
+assert.ok(archived.archived_at);
+assert.equal(archived.archived_by, staff);
+await assert.rejects(
+  db.query("update po_items set quantity_received=0 where id=$1", [finalQuantity[0].id]),
+  /Archived purchase order lines cannot be changed/,
+);
+await assert.rejects(
+  db.query("update po_items set quantity=quantity+1 where id=$1", [finalQuantity[0].id]),
+  /Issued purchase order lines are historical snapshots/,
+);
+await assert.rejects(
+  db.query("delete from po_items where id=$1", [finalQuantity[0].id]),
+  /Issued purchase order lines cannot be deleted/,
+);
+await assert.rejects(
+  db.query("insert into po_items(po_id,organization_id,quantity) values($1,$2,1)", [po,org]),
+  /Archived purchase order lines cannot be changed/,
+);
+await assert.rejects(
+  db.query("update purchase_orders set archived_at=null where id=$1", [po]),
+  /Archived purchase orders cannot be reopened/,
 );
 await assert.rejects(
   create(true, [foreign], "a0000000-0000-0000-0000-000000000003"),

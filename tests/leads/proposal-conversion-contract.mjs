@@ -16,21 +16,26 @@ assert.match(sync, /SET contact_id = converted_from_contact_id/);
 assert.match(sync, /BEFORE INSERT OR UPDATE OF contact_id, converted_from_contact_id/);
 
 // Proposal creation from a Lead must use the explicit Contact link first.
-assert.match(proposalModal, /linkedLead\\?\\.contact_id \\|\\| linkedLead\\?\\.converted_from_contact_id/);
-assert.match(proposalModal, /\\.eq\\('id', linkedContactId\\)/);
+assert.match(proposalModal, /linkedLead\?\.contact_id \|\| linkedLead\?\.converted_from_contact_id/);
+assert.match(proposalModal, /\.eq\('id', linkedContactId\)/);
 assert.match(proposalModal, /lead_id: resolvedLeadId/);
 assert.match(proposalModal, /contact_id: resolvedContactId/);
 
 // Both proposal entry points convert the linked active Lead, but ambiguity
 // must not close unrelated opportunities for the same Contact.
-assert.match(initial, /AFTER INSERT OR UPDATE OF lead_id ON public\\.proposals/);
-assert.match(conversion, /WHERE contact_id = NEW\\.contact_id AND converted_at IS NULL/);
-assert.match(conversion, /HAVING count\\(\\*\\) = 1/);
+assert.match(initial, /AFTER INSERT OR UPDATE OF lead_id ON public\.proposals/);
+assert.match(conversion, /WHERE contact_id = NEW\.contact_id AND converted_at IS NULL/);
+assert.match(conversion, /HAVING count\(\*\) = 1/);
 assert.match(conversion, /SET converted_at = COALESCE/);
 
 // Contact classification must also leave the Leads filter; no deletion.
-assert.match(contactType, /AFTER INSERT OR UPDATE OF contact_id ON public\\.proposals/);
-assert.match(contactType, /WHERE id = NEW\\.contact_id AND contact_type = 'lead'/);
-assert.match(contactType, /EXISTS \\(SELECT 1 FROM public\\.proposals p WHERE p\\.contact_id = c\\.id\\)/);
-assert.doesNotMatch(contactType, /DELETE FROM public\\.contacts/i);
+assert.match(contactType, /AFTER INSERT OR UPDATE OF contact_id ON public\.proposals/);
+assert.match(contactType, /WHERE id = NEW\.contact_id AND contact_type = 'lead'/);
+assert.match(contactType, /EXISTS \(SELECT 1 FROM public\.proposals p WHERE p\.contact_id = c\.id\)/);
+assert.doesNotMatch(contactType, /DELETE FROM public\.contacts/i);
 console.log('Lead → Contact → Proposal conversion regression contracts passed');
+
+const leadDetail = read('src/components/Leads/LeadDetail.tsx');
+assert.match(leadDetail, /hasModuleAccess\('proposals'\) && \(profile\?\.role === 'admin' \|\| profile\?\.can_create_proposals === true\)/);
+assert.match(leadDetail, /canCreateProposal && <button[^\n]+createLeadId/);
+assert.match(leadDetail, /onClick=\{\(\) => setShowAssignModal\(true\)\}/);

@@ -34,3 +34,18 @@ export async function searchBriefCustomers(client: SupabaseClient, organizationI
     limited: contacts.data?.length === 30 || leads.data?.length === 30,
   };
 }
+
+/** Resolve only a full name or company that identifies one visible record. */
+export function exactBriefCustomer(result: Awaited<ReturnType<typeof searchBriefCustomers>>, name: string) {
+  if (result.failed || result.limited) return null;
+  const normalize = (value: string) => value.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const expected = normalize(name);
+  if (!expected) return null;
+  const matches = result.contacts.filter(customer => {
+    const firstLast = 'first_name' in customer ? [customer.first_name, customer.last_name].filter(Boolean).join(' ') : '';
+    const fullName = 'full_name' in customer ? customer.full_name : '';
+    return [customer.contact_name, customer.company_name, fullName, firstLast]
+      .some(value => typeof value === 'string' && normalize(value) === expected);
+  });
+  return matches.length === 1 ? matches[0] : null;
+}

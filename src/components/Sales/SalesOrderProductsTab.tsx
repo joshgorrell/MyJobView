@@ -1,3 +1,4 @@
+import { revealAskMJVTarget, type AskMJVReference } from '../AIAssistant/AskMJV';
 import { PurchasingCounts, PurchasingHistory, type PurchasingProgress } from './SalesOrderPurchasingProgress';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
@@ -13,6 +14,7 @@ import {
 } from '../Shared/LineItemGrid';
 
 interface SalesOrderProductsTabProps {
+  askTarget?: AskMJVReference | null;
   order: SalesOrderFull;
 }
 
@@ -117,7 +119,7 @@ function summarizeDuplicates(items: ProductLineItem[]): ProductLineItem[] {
   return merged;
 }
 
-export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
+export function SalesOrderProductsTab({ order, askTarget }: SalesOrderProductsTabProps) {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [items, setItems] = useState<ProductLineItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -444,6 +446,21 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
     }
   }
 
+  useEffect(() => {
+    if (!askTarget || loading) return;
+    setSummarize(false);
+    setCollapsed(new Set());
+    const frame = window.requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`[data-sales-line="${askTarget.id}"]`);
+      if (row) revealAskMJVTarget(row);
+      else {
+        const item = items.find(candidate => candidate.id === askTarget.id);
+        if (item) setSelectedItem(item);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [askTarget, loading, items]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
@@ -455,7 +472,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
   const visibleItems = items.filter(i => isVisibleItem(i) && !i.is_hidden);
   const displayItems = summarize ? summarizeDuplicates(visibleItems) : visibleItems;
 
-  if (visibleItems.length === 0) {
+  if (visibleItems.length === 0 && !selectedItem) {
     return (
       <div className="text-center py-16">
         <Package className="w-10 h-10 text-gray-600 mx-auto mb-3" />
@@ -1028,6 +1045,7 @@ function CleanItemRow({
 
   return (
     <div
+      data-sales-line={item.id}
       className="px-4 py-3 cursor-pointer hover:bg-gray-800/30 transition-colors"
       onClick={() => onClickItem(item)}
     >

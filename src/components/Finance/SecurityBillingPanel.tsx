@@ -41,7 +41,7 @@ export function SecurityBillingPanel({ contractId, organizationId, canEdit = fal
   return <section className="no-print bg-white text-gray-900 rounded-xl p-5 mb-6 space-y-4">
     <h2 className="font-semibold text-lg">Monitoring billing</h2>
     <p>Monitoring starts: {dates.monitoring_start_date || 'Not scheduled'}. First payment scheduled: {dates.first_payment_date || 'Not scheduled'}. First payment confirmed: {firstPaid ? new Date(firstPaid).toLocaleDateString() : 'Not yet confirmed'}.</p>
-    <label className="block">Tax classification (required before activation)
+    <label className="block">Tax classification (required before billing)
       {canEdit && <button type="button" aria-label="Edit tax classification" onClick={()=>setEditingClassification(true)} className="p-2 text-blue-700"><Pencil className="w-4 h-4"/></button>}
       <select disabled={!editingClassification} value={classification} onChange={e=>setClassification(e.target.value)} className="block w-full border rounded p-2 mt-1"><option value="">Select classification</option>{classes.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
     {editingClassification && <><button className="bg-blue-700 text-white px-3 py-2 rounded" onClick={async()=>{

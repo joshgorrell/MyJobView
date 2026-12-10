@@ -9,6 +9,8 @@ import { useAuth } from './AuthContext';
 const isDepartmentNavigationModule = (key: string, access: (key: string) => boolean = () => false) =>
   showWorkspaceMenu(key, access) && isNavigationModule({id: '', department_id: '', module_key: key});
 
+const MAX_FAVORITES = 8;
+
 export interface Department {
   id: string;
   name: string;
@@ -246,7 +248,7 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
 
       const starred = starredSource
         .filter(s => s.module && isDepartmentNavigationModule((s.module as any).module_key, checkAccess) && checkAccess(s.module.module_key))
-        .slice(0, 6)
+        .slice(0, MAX_FAVORITES)
         .map(s => ({
           ...(s.module as any),
           display_name: (s.module as any).module_key === 'reviews'
@@ -333,16 +335,16 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
 
       // Check against the accessible starred count (what the user actually sees)
       // This avoids counting orphaned entries for modules the user lost access to
-      if (starredModules.length >= 6) {
-        throw new Error('You can only star up to 6 modules. Please unstar another module first.');
+      if (starredModules.length >= MAX_FAVORITES) {
+        throw new Error(`You can only star up to ${MAX_FAVORITES} modules. Please unstar another module first.`);
       }
 
-      // If order not provided, find the first available order slot (1-6)
+      // If order not provided, find the first available order slot
       // Use the accessible starredModules state so orphaned entries don't block slots
       let starOrder = order;
       if (!starOrder) {
         const usedOrders = new Set(starredModules.map(sm => sm.star_order));
-        for (let i = 1; i <= 6; i++) {
+        for (let i = 1; i <= MAX_FAVORITES; i++) {
           if (!usedOrders.has(i)) {
             starOrder = i;
             break;

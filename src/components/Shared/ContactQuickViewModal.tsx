@@ -155,7 +155,7 @@ export function ContactQuickViewModal({ contactId, onClose, onNavigateToContact 
               )}
             </div>
 
-            {contact.id === contactId && !contact.is_tax_exempt && (
+            {contact.id === contactId && contact.is_tax_exempt === true && (
               <div className="px-5 pb-4">
                 <TaxExemptionCertificateRequest recipientId={contact.id} email={contact.email} light />
               </div>

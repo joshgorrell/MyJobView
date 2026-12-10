@@ -19,6 +19,7 @@ export default function ManualContractEntry({ contract, onClose, onComplete }: M
   const [saving, setSaving] = useState(false);
   const [paperSigned, setPaperSigned] = useState(false);
   const [signedAgreementFile, setSignedAgreementFile] = useState<File | null>(null);
+  const uploadedAgreement = useRef<{ file: File; contractId: string; path: string } | null>(null);
   const [paperSignatureDate, setPaperSignatureDate] = useState('');
   const [mailedPaperStatements, setMailedPaperStatements] = useState(false);
   const [autopayAccepted, setAutopayAccepted] = useState(false);
@@ -41,6 +42,9 @@ export default function ManualContractEntry({ contract, onClose, onComplete }: M
   });
 
   useEffect(() => {
+    setSignedAgreementFile(null);
+    setPaperSignatureDate('');
+    uploadedAgreement.current = null;
     loadContractData();
   }, [contract.id]);
 
@@ -121,11 +125,10 @@ export default function ManualContractEntry({ contract, onClose, onComplete }: M
   }
 
   async function handleSave() {
-    if (saving || loading || loadError || !documentVersion) return;
-    if (!signedAgreementFile) { notify('Upload the signed agreement first.', { theme: 'emerald', tone: 'warning' }); return; }
+    if (saving || loading || loadError || !documentVersion || contractData?.id !== contract.id) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(paperSignatureDate)) { notify('Enter the date the customer signed the paper agreement.', { theme: 'emerald', tone: 'warning' }); return; }
     if (!paperSigned) {
-      notify('Confirm that the customer signed the paper agreement before completing onboarding.', { theme: 'emerald', tone: 'info' });
+      notify('Confirm that the customer signed the agreement and the paper original is on file.', { theme: 'emerald', tone: 'info' });
       return;
     }
     if (formData.emergencyContacts.length < 2) {
@@ -155,13 +158,25 @@ export default function ManualContractEntry({ contract, onClose, onComplete }: M
         if (!formData.paymentMethodId || !autopayAccepted) throw new Error('Select a saved payment method and confirm the signed AutoPay authorization.');
         await securityPaymentRequest('verify', contract.id, '', { methodId: formData.paymentMethodId });
       }
-      if (!['application/pdf','image/jpeg','image/png'].includes(signedAgreementFile.type) || signedAgreementFile.size === 0 || signedAgreementFile.size > 15728640) throw new Error('Upload a PDF, JPEG, or PNG no larger than 15 MB.');
-      const extension = signedAgreementFile.type === 'application/pdf' ? 'pdf' : signedAgreementFile.type === 'image/png' ? 'png' : 'jpg';
-      const documentPath = `${contractData.organization_id}/${contract.id}/${crypto.randomUUID()}.${extension}`;
-      const { error: uploadError } = await supabase.storage.from('security-signed-agreements').upload(documentPath, signedAgreementFile, { contentType: signedAgreementFile.type, upsert: false });
-      if (uploadError) throw uploadError;
+      let documentPath: string | null = null;
+      if (signedAgreementFile) {
+        const previous = uploadedAgreement.current;
+        if (previous && previous.file === signedAgreementFile && previous.contractId === contract.id) {
+          documentPath = previous.path;
+        } else {
+          if (!['application/pdf', 'image/jpeg', 'image/png'].includes(signedAgreementFile.type) || signedAgreementFile.size === 0 || signedAgreementFile.size > 15728640) {
+            throw new Error('Upload a PDF, JPEG, or PNG no larger than 15 MB.');
+          }
+          const extension = signedAgreementFile.type === 'application/pdf' ? 'pdf' : signedAgreementFile.type === 'image/png' ? 'png' : 'jpg';
+          documentPath = `${contractData.organization_id}/${contract.id}/${crypto.randomUUID()}.${extension}`;
+          const { error: uploadError } = await supabase.storage.from('security-signed-agreements').upload(documentPath, signedAgreementFile, { contentType: signedAgreementFile.type, upsert: false });
+          if (uploadError) throw uploadError;
+          uploadedAgreement.current = { file: signedAgreementFile, contractId: contract.id, path: documentPath };
+        }
+      }
       await staffSecurityOnboarding('paper', contract.id, {
         signed_agreement_path: documentPath,
+        paper_original_retained: paperSigned,
         paper_signature_date: paperSignatureDate,
         mailed_paper_statements: mailedPaperStatements,
         paper_signed: paperSigned, autopay_accepted: autopayAccepted, document_version: documentVersion,
@@ -538,10 +553,10 @@ export default function ManualContractEntry({ contract, onClose, onComplete }: M
             </div>
           </fieldset>
 
-          <div className="border-t border-gray-200 px-6 py-4 bg-gray-50 space-y-3"><label className="block text-sm">Customer paper signature date<input type="date" value={paperSignatureDate} onChange={e => setPaperSignatureDate(e.target.value)} className="block mt-2 border rounded-lg p-2" required /></label><label className="block text-sm">Upload signed agreement (PDF, JPG or PNG, max 15 MB)<input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setSignedAgreementFile(e.target.files?.[0] || null)} className="block mt-2" /></label>
+          <div className="border-t border-gray-200 px-6 py-4 bg-gray-50 space-y-3"><label className="block text-sm">Customer paper signature date<input type="date" value={paperSignatureDate} onChange={e => setPaperSignatureDate(e.target.value)} className="block mt-2 border rounded-lg p-2" required /></label><label className="block text-sm">Optional scan of the signed agreement (PDF, JPG or PNG, max 15 MB)<input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setSignedAgreementFile(e.target.files?.[0] || null)} className="block mt-2" /></label>
             <label className="flex items-start gap-2 text-sm text-gray-800">
               <input type="checkbox" checked={paperSigned} onChange={e => setPaperSigned(e.target.checked)} className="mt-1" />
-              I have reviewed the signed paper agreement and uploaded all signed pages.
+              I have reviewed the signed agreement and the paper original is on file.
             </label>
             <div className="flex justify-end gap-3">
             <button

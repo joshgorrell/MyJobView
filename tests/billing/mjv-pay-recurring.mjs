@@ -53,6 +53,83 @@ test('recurring Connect setup and execution send all Stripe operations under the
   await assert.rejects(executeSandboxRecurringCharge({ attempt, authorization: { ...authorization, revoked_at: 'now' }, secret, fetcher }));
 });
 
+test('ACH uses a verified Connect sandbox bank mandate and settles only after confirmed receipt', async () => {
+  const { verifyStripeRecurringAuthorization } = await import('../../supabase/functions/_shared/stripe-recurring-authorization.mjs');
+  const { retrieveRecurringSettlement, RecurringSettlementPendingError, RecurringSettlementFailedError } =
+    await import('../../supabase/functions/_shared/stripe-recurring-settlement.mjs');
+  const options = { secret, merchantAccountId: account, organizationId: org, contactId: contact,
+    consentReference: 'connect-ach-fixture', maxAmountCents: 2200, paymentType: 'ach' };
+  const metadata = { organization_id: org, contact_id: contact, consent_reference: options.consentReference,
+    max_amount_cents: '2200', payment_type: 'ach' };
+  const authorization = { id:'auth1',organization_id:org,merchant_account_id:account,max_amount_cents:2200,
+    stripe_customer_id:'cus_bank',payment_method_id:'pm_bank',payment_type:'ach',stripe_mandate_id:'mandate_bank' };
+  const attempt = { id:'attempt1',authorization_id:authorization.id,organization_id:org,merchant_account_id:account,
+    invoice_id:invoice,amount_cents:1200,created_at:new Date().toISOString(),execution_state:'submitted',
+    payment_intent_id:'pi_bank',connect_direct:true };
+  const intent = { id:'pi_bank',livemode:false,amount:1200,currency:'usd',customer:'cus_bank',payment_method:'pm_bank',
+    metadata:{attempt_id:attempt.id,authorization_id:authorization.id,organization_id:org,invoice_id:invoice} };
+  let setupStatus='succeeded', mandateStatus='active', paymentStatus='processing', chargeType='us_bank_account', debits=0;
+  const fetcher=connectAccountFetch(account,async(url,req)=>{
+    assert.equal(req.headers.get('Stripe-Account'),account);
+    const path=new URL(url).pathname;
+    if(path==='/v1/setup_intents' && req.method==='POST'){
+      assert.equal(req.body.get('payment_method_types[0]'),'us_bank_account');
+      assert.equal(req.body.get('payment_method_options[us_bank_account][verification_method]'),'instant');
+    }
+    if(path==='/v1/payment_intents' && req.method==='POST'){
+      debits++;
+      assert.equal(req.body.get('mandate'),'mandate_bank');
+      assert.equal(req.body.get('off_session'),'true');
+      assert.equal(req.body.get('payment_method_types[0]'),'us_bank_account');
+      assert.equal(req.headers.get('Idempotency-Key'),'mjv-recurring-attempt1');
+      return Response.json({...intent,status:'processing'});
+    }
+    if(path.startsWith('/v1/payment_intents/')){
+      return Response.json({...intent,status:paymentStatus,
+        payment_method:paymentStatus==='requires_payment_method'?null:'pm_bank',
+        amount_received:paymentStatus==='succeeded'?1200:0,latest_charge:paymentStatus==='succeeded'?'ch_bank':null});
+    }
+    if(path==='/v1/charges/ch_bank')return Response.json({id:'ch_bank',payment_intent:'pi_bank',customer:'cus_bank',
+      payment_method:'pm_bank',livemode:false,paid:true,captured:true,disputed:false,refunded:false,amount_refunded:0,
+      amount:1200,amount_captured:1200,currency:'usd',payment_method_details:{type:chargeType,us_bank_account:{last4:'4321'}}});
+    if(path.startsWith('/v1/setup_intents'))return Response.json({id:'seti_bank',customer:'cus_bank',status:setupStatus,
+      usage:'off_session',payment_method:'pm_bank',mandate:'mandate_bank',livemode:false,
+      client_secret:'seti_bank_secret_fixture',metadata,payment_method_types:['us_bank_account']});
+    const fixtures={
+      '/v1/account':{id:account,charges_enabled:true},
+      '/v1/customers':{id:'cus_bank',livemode:false,metadata:{organization_id:org,contact_id:contact}},
+      '/v1/payment_methods/pm_bank':{id:'pm_bank',livemode:false,customer:'cus_bank',type:'us_bank_account',
+        us_bank_account:{bank_name:'Test Bank',last4:'4321'}},
+      '/v1/mandates/mandate_bank':{id:'mandate_bank',livemode:false,payment_method:'pm_bank',status:mandateStatus,
+        type:'multi_use',payment_method_details:{type:'us_bank_account'}},
+    };
+    assert.ok(fixtures[path],path);
+    return Response.json(fixtures[path]);
+  });
+  assert.equal((await createRecurringSetup({...options,fetcher})).setupIntentId,'seti_bank');
+  const verify=()=>verifyStripeRecurringAuthorization({...options,fetcher,setupIntentId:'seti_bank',customerId:'cus_bank'});
+  setupStatus='requires_action';
+  await assert.rejects(verify(),/authorization mismatch/);
+  setupStatus='succeeded';
+  assert.deepEqual((await verify()).bank,{name:'Test Bank',last4:'4321'});
+  assert.equal(debits,0,'Setup and verification never initiate a debit');
+  const execute=()=>executeSandboxRecurringCharge({attempt,authorization,secret,fetcher});
+  mandateStatus='inactive';
+  await assert.rejects(execute(),/mandate authorization mismatch/);
+  assert.equal(debits,0);
+  mandateStatus='active';
+  assert.equal((await execute()).status,'processing');
+  const settle=()=>retrieveRecurringSettlement({attempt,authorization,secret,fetcher});
+  await assert.rejects(settle(),RecurringSettlementPendingError);
+  paymentStatus='requires_payment_method';
+  await assert.rejects(settle(),RecurringSettlementFailedError);
+  paymentStatus='succeeded';
+  chargeType='card';
+  await assert.rejects(settle(),/Settlement requires review/);
+  chargeType='us_bank_account';
+  assert.equal((await settle()).method,'ach');
+});
+
 test('signed-event settlement helper requires the same Connect account, intent and persisted attempt before returning a receipt', async () => {
   const attempt = { connect_direct: true, execution_state: 'submitted', merchant_account_id: account, payment_intent_id: 'pi_dealer' };
   const calls = [];
@@ -214,6 +291,57 @@ test('database scopes recurring consent and blocks cross-tenant, over-limit, dup
     assert.equal(await scalar("SELECT read_mjv_pay_dealer_pricing($1,now()+interval '2 days')",[other]),null);
     assert.equal((await db.query('SELECT * FROM list_mjv_pay_platform_dealers(NULL,1)')).rows.length,1);
     await assert.rejects(scalar("SELECT schedule_mjv_pay_dealer_pricing($1,now()-interval '1 day',290,30,80,0,500)",[org]));
+    await db.exec(`ALTER TABLE stripe_recurring_attempts ADD COLUMN settled_payment_id uuid;
+      ALTER TABLE invoices ADD COLUMN sandbox_payment_channel text, ADD COLUMN qbo_invoice_id text;
+      ALTER TABLE invoice_checkout_attempts ADD COLUMN quoted_balance_cents bigint;
+      CREATE TABLE payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),organization_id uuid,company_id uuid,
+        invoice_id uuid,amount numeric,convenience_fee_amount numeric,payment_method text,payment_date date,
+        payment_processor text,processor_transaction_id text,stripe_payment_intent_id text,
+        provider_environment text,provider_merchant_account_id text,provider_details jsonb)`);
+    for(const migration of ['20261208123000_mjv_pay_shared_recurring.sql','20261209222000_mjv_pay_sandbox_recurring_ach.sql'])
+      await db.exec(await readFile(new URL('../../supabase/migrations/'+migration,import.meta.url),'utf8'));
+    await db.exec(`CREATE OR REPLACE FUNCTION public.read_mjv_pay_checkout_quote(p_org uuid,p_invoice uuid,p_contact uuid)
+      RETURNS TABLE(amount_cents bigint,card_available boolean,ach_available boolean,stripe_account_id text)
+      LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
+        SELECT q.amount_cents,q.card_available,q.ach_available,q.stripe_account_id
+        FROM public.read_mjv_pay_portal_amounts(p_org,p_invoice,p_contact) q
+      $$;
+      RESET mjv.isolated_payment_test_database;`);
+    const achInvoice='00000000-0000-0000-0000-000000000801';
+    const achArguments=[org,contact,account,'cus_bank','seti_bank','pm_bank','connect-ach-reference',2000,'mandate_test'];
+    const enrollAch=(args=achArguments)=>scalar('SELECT record_mjv_pay_recurring_ach_authorization($1,$2,$3,$4,$5,$6,$7,$8,$9)',args);
+    await assert.rejects(enrollAch(),/authorization unavailable/);
+    await db.exec(`UPDATE mjv_pay_connect_accounts SET ach_active=true;
+      INSERT INTO invoices(id,organization_id,contact_id,status,amount_due,source_type,invoice_type)
+      VALUES('${achInvoice}','${org}','${contact}','sent',12,'recurring','recurring');`);
+    const bankAuthorization=await enrollAch();
+    assert.equal(await enrollAch(),bankAuthorization);
+    await assert.rejects(enrollAch([...achArguments.slice(0,-1),'mandate_other']),/replay mismatch/);
+    assert.equal((await due())[0].authorization_id,bankAuthorization);
+    const bankAttempt=await scalar('SELECT claim_mjv_pay_recurring_invoice($1,$2,$3)',[org,achInvoice,bankAuthorization]);
+    assert.equal((await db.query('SELECT * FROM read_mjv_pay_checkout_quote($1,$2,$3)',[org,achInvoice,contact])).rows.length,0);
+    assert.equal((await scalar('SELECT read_mjv_pay_recurring_context($1,$2)',[org,bankAttempt])).attempt.id,bankAttempt);
+    await db.query('UPDATE invoices SET amount_due=13 WHERE id=$1',[achInvoice]);
+    assert.equal(await scalar('SELECT read_mjv_pay_recurring_context($1,$2)',[org,bankAttempt]),null);
+    await db.query('UPDATE invoices SET amount_due=12 WHERE id=$1',[achInvoice]);
+    await db.query("UPDATE stripe_recurring_attempts SET execution_state='submitted',payment_intent_id='pi_bank',provider_status='processing' WHERE id=$1",[bankAttempt]);
+    await assert.rejects(scalar("SELECT record_sandbox_recurring_settlement($1,$2,'pi_bank','credit_card','{}')",[org,bankAttempt]),/does not match consent/);
+    assert.equal(await scalar("SELECT record_mjv_pay_recurring_ach_failure($1,$2,'pi_bank','requires_payment_method')",[other,bankAttempt]),false);
+    assert.equal(await scalar("SELECT record_mjv_pay_recurring_ach_failure($1,$2,'pi_bank','requires_payment_method')",[org,bankAttempt]),true);
+    assert.equal(await scalar('SELECT claim_mjv_pay_recurring_invoice($1,$2,$3)',[org,achInvoice,bankAuthorization]),null);
+    const secondBankInvoice='00000000-0000-0000-0000-000000000802';
+    await db.query(`INSERT INTO invoices(id,organization_id,contact_id,status,amount_due,source_type,invoice_type,security_billing_cycle_id)
+      VALUES($1,$2,$3,'sent',12,'recurring','recurring',$4)`,[secondBankInvoice,org,contact,other]);
+    await assert.rejects(scalar('SELECT claim_mjv_pay_recurring_invoice($1,$2,$3)',[org,secondBankInvoice,bankAuthorization]),/outside authorization/);
+    await db.query('UPDATE invoices SET security_billing_cycle_id=NULL WHERE id=$1',[secondBankInvoice]);
+    const secondAttempt=await scalar('SELECT claim_mjv_pay_recurring_invoice($1,$2,$3)',[org,secondBankInvoice,bankAuthorization]);
+    await db.query("UPDATE stripe_recurring_attempts SET execution_state='submitted',payment_intent_id='pi_bank2',provider_status='processing' WHERE id=$1",[secondAttempt]);
+    const postBankReceipt=()=>scalar("SELECT record_sandbox_recurring_settlement($1,$2,'pi_bank2','ach','{}')",[org,secondAttempt]);
+    const bankReceipt=await postBankReceipt();
+    assert.equal(await postBankReceipt(),bankReceipt);
+    const entries=(await db.query('SELECT payment_method,provider_environment,provider_merchant_account_id FROM payments')).rows;
+    assert.deepEqual(entries,[{payment_method:'ach',provider_environment:'sandbox',provider_merchant_account_id:account}]);
+
     await db.exec('SET ROLE authenticated');
     await assert.rejects(db.query('SELECT * FROM list_mjv_pay_platform_dealers(NULL,50)'), /permission denied/);
     await assert.rejects(scalar('SELECT read_mjv_pay_notification_health($1)',[org]), /permission denied/);

@@ -250,5 +250,357 @@ export async function testStaff(db, {id,org,contact,otherContact,template,form,r
  assert.equal(fallback.support_contact.email,'office@example.com');
  assert.equal(fallback.document_version,originalVersion,'Sender contact never changes agreement terms or version');
  await role('postgres');await db.query('update profiles set is_active=true where id=$1',[id(11)]);
+ // Exercise the current paper and monitoring activation implementation.
+ await db.exec(`CREATE SCHEMA storage;
+   CREATE TABLE storage.objects (bucket_id text, name text, owner_id text, metadata jsonb);
+   ALTER TABLE security_contracts ADD COLUMN mailed_paper_statements boolean NOT NULL DEFAULT false;`);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209220000_security_activation_and_paper_evidence.sql',import.meta.url),'utf8'));
+ await db.query('update security_payment_methods set verified_at=now() where id=$1',[id(13)]);
+ await role('authenticated',id(11));
+ const retained=await staff('create',null,{...create,request_id:id(97)});
+ const retainedView=await staff('get',retained.id);
+ const evidence={...paper,document_version:retainedView.document_version,paper_original_retained:true,
+   paper_signature_date:'2026-11-16',mailed_paper_statements:false};
+ await assert.rejects(staff('paper',retained.id,{...evidence,paper_original_retained:false}),/paper original is on file/);
+ const scanPath=`${org}/${retained.id}/${id(98)}.pdf`;
+ await assert.rejects(staff('paper',retained.id,{...evidence,signed_agreement_path:scanPath}),/submitting employee/);
+ await staff('paper',retained.id,evidence);
+ const retention=(await db.query('select status,onboarding_agreement_snapshot from security_contracts where id=$1',[retained.id])).rows[0];
+ assert.equal(retention.status,'pending_approval');
+ assert.equal(retention.onboarding_agreement_snapshot.paper_original_retained,true);
+ assert.equal(retention.onboarding_agreement_snapshot.paper_entered_by,id(11));
+ assert.equal(retention.onboarding_agreement_snapshot.signed_agreement_path,null);
+ const correctNewAgreement=(patch)=>db.query('select public.security_correct_onboarding($1,0,$2,$3)',
+   [retained.id,JSON.stringify(patch),'Requested change']);
+ await assert.rejects(correctNewAgreement({monthly_price:60}),/new agreement for the customer to sign/);
+ await assert.rejects(correctNewAgreement({term_months:24}),/new agreement for the customer to sign/);
+ const unchanged=(await db.query('select monthly_price,term_months,onboarding_revision from security_contracts where id=$1',[retained.id])).rows[0];
+ assert.equal(Number(unchanged.monthly_price),35);
+ assert.equal(unchanged.term_months,12);
+ assert.equal(unchanged.onboarding_revision,0);
+ await db.query('select public.security_correct_onboarding($1,0,$2,$3)',[retained.id,JSON.stringify({monitoring_tax_classification_id:id(20)}),'Tax classification']);
+ await staff('approve',retained.id,{revision:1});
+ const revisedActivation={revision:1,monitoring_start_date:activationDates.start,first_payment_date:activationDates.first};
+ await assert.rejects(staff('activate',retained.id,revisedActivation),/set up and tested/);
+ await assert.rejects(staff('activate',retained.id,{...revisedActivation,monitoring_setup_confirmed:'true'}),/set up and tested/);
+ await role('authenticated',id(12));
+ await assert.rejects(staff('activate',retained.id,{...revisedActivation,monitoring_setup_confirmed:true}),/permission/);
+ await role('authenticated',id(11));
+ await staff('activate',retained.id,{...revisedActivation,monitoring_setup_confirmed:true});
+ const attestation=(await db.query('select activated_at,monitoring_setup_confirmed_at,monitoring_setup_confirmed_by from security_contracts where id=$1',[retained.id])).rows[0];
+ assert.equal(attestation.monitoring_setup_confirmed_by,id(11));
+ assert.deepEqual(attestation.monitoring_setup_confirmed_at,attestation.activated_at);
+ await assert.rejects(db.query('update security_contracts set monitoring_setup_confirmed_by=$1 where id=$2',[id(12),retained.id]),/recorded during activation/);
+ await assert.rejects(staff('activate',retained.id,{...revisedActivation,monitoring_setup_confirmed:true}),/Approve the agreement/);
+ const scanned=await staff('create',null,{...create,request_id:id(99)});
+ const scannedView=await staff('get',scanned.id);
+ const ownedScan=`${org}/${scanned.id}/${id(98)}.pdf`;
+ await role('postgres');
+ await db.query('insert into storage.objects values ($1,$2,$3,$4)',
+   ['security-signed-agreements',ownedScan,id(11),JSON.stringify({mimetype:'application/pdf',size:4096})]);
+ await role('authenticated',id(11));
+ await staff('paper',scanned.id,{...evidence,document_version:scannedView.document_version,signed_agreement_path:ownedScan});
+ const savedScan=(await db.query('select onboarding_agreement_snapshot from security_contracts where id=$1',[scanned.id])).rows[0].onboarding_agreement_snapshot;
+ assert.equal(savedScan.signed_agreement_path,ownedScan);
+ // Scheduling uses the existing contract dates, preserves already-sent payments,
+ // and applies queue completion and contract changes in a single transaction.
+ await role('postgres');
+ await db.exec(`ALTER TABLE security_contracts ADD COLUMN cancellation_requested_at timestamptz,
+   ADD COLUMN final_billing_date date, ADD COLUMN cancellation_reason text, ADD COLUMN cancelled_by_user_id uuid;
+   CREATE TABLE security_contract_cancellations (id uuid PRIMARY KEY,contract_id uuid,contact_id uuid,organization_id uuid,
+    requested_end_date date,cancellation_reason text,custom_reason text,status text,processed_by uuid,processed_at timestamptz);
+   GRANT SELECT, UPDATE ON security_contract_cancellations TO authenticated;`);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209221000_security_cancellation_effective_date.sql',import.meta.url),'utf8'));
+ const scheduleCancellation=(contractId,date)=>db.query(
+   "update security_contracts set status='cancelled',final_billing_date=$1,cancellation_reason='Requested by customer' where id=$2 returning status,final_billing_date::text,cancelled_by_user_id",
+   [date,contractId]);
+ const readCancellation=async contractId=>(await db.query('select status,final_billing_date::text,cancelled_by_user_id from security_contracts where id=$1',[contractId])).rows[0];
+
+ await role('authenticated',id(11));
+ let scheduledCancellation=(await scheduleCancellation(retained.id,activationDates.first)).rows[0];
+ assert.equal(scheduledCancellation.status,'active','A future date leaves monitoring active');
+ assert.equal(scheduledCancellation.final_billing_date,activationDates.first);
+ assert.equal(scheduledCancellation.cancelled_by_user_id,id(11));
+ await assert.rejects(db.query('update security_contracts set final_billing_date=current_date where id=$1',[retained.id]),/Only approved or active monitoring agreements/);
+
+ await role('postgres');
+ await db.query("insert into security_contract_cancellations values ($1,$2,$3,$4,$5,'other','Moved','pending',null,null)",[id(101),retained.id,contact,org,activationDates.start]);
+ await db.query("insert into security_contract_cancellations values ($1,$2,$3,$4,$5,'other','Moved','pending',null,null)",[id(102),retained.id,otherContact,org,activationDates.start]);
+ await role('authenticated',id(12));
+ await assert.rejects(db.query("update security_contract_cancellations set status='completed' where id=$1",[id(101)]),/Contract Management permission/);
+ await role('authenticated',id(11));
+ await assert.rejects(db.query("update security_contract_cancellations set status='completed' where id=$1",[id(102)]),/no matching/);
+ assert.equal((await db.query('select status from security_contract_cancellations where id=$1',[id(102)])).rows[0].status,'pending');
+ await db.query("update security_contract_cancellations set status='completed' where id=$1",[id(101)]);
+ assert.equal((await readCancellation(retained.id)).final_billing_date,activationDates.start);
+ assert.equal((await readCancellation(retained.id)).status,'active');
+
+ await role('service_role');
+ await generate();
+ await role('postgres');
+ assert.equal((await db.query('select count(*) from security_billing_cycles where contract_id=$1',[retained.id])).rows[0].count,0,'A period intersecting the cutoff is never auto-invoiced');
+ const leasedCycle=(await db.query('select id from security_billing_cycles where contract_id=$1 limit 1',[created.id])).rows[0].id;
+ await db.query("update security_billing_cycles set state='ready',notice_sent_at=now()-interval '11 days',debit_after=now()-interval '1 day',lease_token=$1,lease_until=now()+interval '3 minutes' where id=$2",[id(103),leasedCycle]);
+ await role('authenticated',id(11));
+ await scheduleCancellation(created.id,activationDates.start);
+ await role('service_role');
+ const claim=(await db.query("select public.security_recurring_billing('charge',$1,$2) result",[leasedCycle,JSON.stringify({lease_token:id(103)})])).rows[0].result;
+ assert.equal(claim,null,'An already leased charge is still blocked when its period intersects the cancellation');
+ await role('postgres');
+ assert.equal((await db.query('select state from security_billing_cycles where id=$1',[leasedCycle])).rows[0].state,'review');
+
+ // Run the normal scheduler after the cutoff in an isolated clock fixture.
+ await db.exec("alter table security_contracts disable trigger security_cancellation_guard");
+ await db.query("update security_contracts set final_billing_date=(now() at time zone 'America/Chicago')::date where id=$1",[retained.id]);
+ await db.exec("alter table security_contracts enable trigger security_cancellation_guard");
+ await role('service_role');await generate();
+ await role('postgres');
+ assert.equal((await readCancellation(retained.id)).status,'cancelled');
+ assert.equal((await readCancellation(retained.id)).cancelled_by_user_id,id(11));
+ // The approved balance can be reduced or waived by a dealer Admin.
+ await db.exec(`ALTER TABLE security_contract_cancellations
+   ADD COLUMN buyout_amount numeric(10,2), ADD COLUMN monthly_rate numeric(10,2),
+   ADD COLUMN months_remaining integer, ADD COLUMN contract_end_date date, ADD COLUMN is_early_termination boolean;`);
+ await db.query(`update security_contract_cancellations set status='pending',buyout_amount=150,monthly_rate=50,
+   months_remaining=3,contract_end_date=requested_end_date+90,is_early_termination=true where id=$1`,[id(101)]);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209225000_security_cancellation_buyout_override.sql',import.meta.url),'utf8'));
+ const override=(amount,reason)=>db.query('update security_contract_cancellations set buyout_override_amount=$1,buyout_override_reason=$2 where id=$3',[amount,reason,id(101)]);
+ await role('authenticated',id(12));
+ await assert.rejects(override(0,'Waived'),/Only a dealer Admin/);
+ await role('authenticated',id(11));
+ await assert.rejects(override(80,''),/override reason/);
+ await assert.rejects(db.query('update security_contract_cancellations set buyout_amount=0 where id=$1',[id(101)]),/original buyout estimate/);
+ await override(75,' Courtesy adjustment ');
+ await override(0,'Approved waiver');
+ const afterOverride=(await db.query('select buyout_amount,buyout_override_amount,buyout_override_reason,buyout_override_by,buyout_override_at from security_contract_cancellations where id=$1',[id(101)])).rows[0];
+ assert.equal(Number(afterOverride.buyout_amount),150);
+ assert.equal(Number(afterOverride.buyout_override_amount),0);
+ assert.equal(afterOverride.buyout_override_reason,'Approved waiver');
+ assert.equal(afterOverride.buyout_override_by,id(11));
+ assert.ok(afterOverride.buyout_override_at);
+ await assert.rejects(db.query('update security_contract_cancellations set requested_end_date=requested_end_date+1 where id=$1',[id(101)]),/must stay the same/);
+ // Exercise staff-only form intake and the signed term boundary.
+ await role('postgres');
+ await db.exec(`ALTER TABLE security_contract_cancellations ALTER COLUMN id SET DEFAULT gen_random_uuid();
+   GRANT INSERT ON security_contract_cancellations TO authenticated;
+   UPDATE security_contract_cancellations SET status='cancelled';
+   SET session_replication_role=replica;`);
+ await db.query("update security_contracts set status='active',final_billing_date=null where id=$1",[retained.id]);
+ await db.exec('SET session_replication_role=origin');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209230000_security_cancellation_term_review.sql',import.meta.url),'utf8'));
+ const recordForm=async (date)=>(await db.query('select public.record_security_cancellation_form($1,$2,$3) id',
+   [retained.id,date,'Customer returned completed form'])).rows[0].id;
+ const setRequestStatus=(request,status)=>db.query('update security_contract_cancellations set status=$2 where id=$1',[request,status]);
+ const dates=(await db.query(`select private.security_cancellation_term_end(c)::text term_end,
+   (private.security_cancellation_term_end(c)-1)::text early from security_contracts c where id=$1`,[retained.id])).rows[0];
+ await role('authenticated',id(1));
+ const ownCancellationContact=await db.query('select * from public.security_monitoring_cancellation_contact($1)',[contact]);
+ assert.deepEqual(ownCancellationContact.rows,[{email:'office@example.com'}]);
+ assert.deepEqual((await db.query('select * from public.security_monitoring_cancellation_contact($1)',[otherContact])).rows,[]);
+ await assert.rejects(recordForm(dates.early),/Contract Management permission/);
+ await assert.rejects(db.query(`insert into security_contract_cancellations
+   (contract_id,contact_id,organization_id,requested_end_date,status) values ($1,$2,$3,$4,'approved')`,
+   [retained.id,contact,org,dates.early]),/Contract Management permission/);
+ await role('authenticated',id(11));
+ await assert.rejects(scheduleCancellation(retained.id,dates.early),/recorded cancellation form/);
+ const atTerm=await recordForm(dates.term_end);
+ assert.equal((await db.query('select buyout_review_required from security_contract_cancellations where id=$1',[atTerm])).rows[0].buyout_review_required,false);
+ await setRequestStatus(atTerm,'cancelled');
+ const early=await recordForm(dates.early);
+ await assert.rejects(recordForm(dates.early),/already has an open/);
+ const earlyRequest=(await db.query('select is_early_termination,buyout_review_required,contract_end_date::text from security_contract_cancellations where id=$1',[early])).rows[0];
+ assert.deepEqual(earlyRequest,{is_early_termination:true,buyout_review_required:true,contract_end_date:dates.term_end});
+ await setRequestStatus(early,'approved');
+ await assert.rejects(setRequestStatus(early,'completed'),/confirm or waive/);
+ assert.equal((await readCancellation(retained.id)).final_billing_date,null);
+ await db.query('update security_contract_cancellations set buyout_override_amount=0,buyout_override_reason=$2 where id=$1',[early,'Approved waiver']);
+ await setRequestStatus(early,'completed');
+ assert.equal((await readCancellation(retained.id)).final_billing_date,dates.early);
+ assert.equal((await readCancellation(retained.id)).status,'active');
+ await assert.rejects(setRequestStatus(early,'pending'),/cannot be reopened/);
+ // Run the buyout wrapper against the same atomic invoice writer used by Finance.
+ await role('postgres');
+ await db.exec(`CREATE FUNCTION public.get_user_org_id() RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER AS
+   $$ SELECT organization_id FROM public.profiles WHERE id=auth.uid() $$;
+   CREATE FUNCTION public.can_view_all_org_invoices() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS
+   $$ SELECT EXISTS(SELECT 1 FROM public.profiles WHERE id=auth.uid() AND role IN ('admin','manager','service_manager','finance')) $$;
+   ALTER TABLE invoices ALTER COLUMN organization_id SET DEFAULT public.get_user_org_id();
+   ALTER TABLE invoices ADD COLUMN project_id uuid,ADD COLUMN sales_order_id uuid,
+     ADD COLUMN customer_visible_on_submit boolean,ADD COLUMN tax_amount numeric,ADD COLUMN amount_paid numeric,
+     ADD COLUMN tax_rate numeric,ADD COLUMN payment_terms text,ADD COLUMN billing_address_line2 text,
+     ADD COLUMN bill_to_contact_id uuid,ADD COLUMN portal_visible boolean,ADD COLUMN manual_tax_verification_required boolean DEFAULT false;
+   ALTER TABLE invoice_line_items ADD COLUMN product_id uuid,ADD COLUMN sku text,ADD COLUMN cost numeric,
+     ADD COLUMN source_type text,ADD COLUMN notes text,ADD COLUMN notes_visible_on_invoice boolean;
+   SET session_replication_role=replica;`);
+ await db.query('update security_contracts set final_billing_date=null where id=$1',[retained.id]);
+ await db.exec('SET session_replication_role=origin');
+ const manualInvoices=await readFile(new URL('../../supabase/migrations/20261119203000_fix_manual_exempt_invoice.sql',import.meta.url),'utf8');
+ await db.exec(manualInvoices.slice(manualInvoices.indexOf('CREATE FUNCTION public.create_manual_invoice_atomic')));
+ const verifiedTax=await readFile(new URL('../../supabase/migrations/20261120190000_require_verified_manual_invoice_tax.sql',import.meta.url),'utf8');
+ await db.exec(verifiedTax.slice(verifiedTax.indexOf('DO $migration$'),verifiedTax.indexOf('REVOKE EXECUTE')));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209231000_security_buyout_draft_invoice.sql',import.meta.url),'utf8'));
+ await db.query('insert into tax_classifications values ($1,$2,true,$3)',[id(999),id(998),'Another dealer']);
+ const buyoutInvoice=async (request,taxClass=null,scenario=null,discount=null)=>(await db.query(
+   'select public.security_buyout_invoice($1,$2,$3,$4) result',[request,taxClass,scenario,discount])).rows[0].result;
+ await role('authenticated',id(11));
+ await assert.rejects(buyoutInvoice(early),/positive Admin-confirmed/);
+ const payable=await recordForm(dates.early);
+ await assert.rejects(buyoutInvoice(payable),/completed cancellation/);
+ await db.query('update security_contract_cancellations set buyout_override_amount=82.53,buyout_override_reason=$2 where id=$1',
+   [payable,'Confirmed from agreement']);
+ await setRequestStatus(payable,'approved');
+ await setRequestStatus(payable,'completed');
+ await role('postgres');
+ const buyoutDraft=(await db.query('select invoice_id from private.security_buyout_invoices where cancellation_id=$1',[payable])).rows[0].invoice_id;
+ await role('postgres',id(11));
+ await assert.rejects(db.query("update invoices set status='submitted' where id=$1",[buyoutDraft]),/review the buyout tax settings/);
+ await role('authenticated',id(1));
+ await assert.rejects(buyoutInvoice(payable),/Only a dealer Admin/);
+ await role('authenticated',id(11));
+ assert.deepEqual(await buyoutInvoice(payable),{invoice_id:buyoutDraft,review_tax:true,discounted:false});
+ await assert.rejects(buyoutInvoice(payable,id(999),'security_monitoring'),/active dealer tax classification/);
+ assert.deepEqual(await buyoutInvoice(payable,id(20),'security_monitoring'),{invoice_id:buyoutDraft,review_tax:false,discounted:false});
+ assert.equal((await buyoutInvoice(payable)).invoice_id,buyoutDraft,'Repeated lookups return the same invoice');
+ await role('postgres');
+ const buyoutDraftData=(await db.query(`select i.status,i.contact_id,i.subtotal,i.amount_paid,i.manual_tax_verification_required,
+   i.tax_project_type,l.amount,l.tax_classification_id,l.quantity from invoices i
+   join invoice_line_items l on l.invoice_id=i.id where i.id=$1`,[buyoutDraft])).rows;
+ assert.deepEqual(buyoutDraftData,[{status:'draft',contact_id:contact,subtotal:'82.53',amount_paid:'0',
+   manual_tax_verification_required:true,tax_project_type:'security_monitoring',amount:'82.53',tax_classification_id:id(20),quantity:'1'}]);
+ await role('authenticated',id(11));
+ assert.deepEqual(await buyoutInvoice(payable,null,null,'Customer accommodation'),{invoice_id:buyoutDraft,review_tax:false,discounted:true});
+ await buyoutInvoice(payable,null,null,'Repeated request');
+ await role('postgres');
+ assert.deepEqual((await db.query(`select i.status,i.amount_due,b.discount_reason,b.discounted_by,
+   (select sum(amount) from invoice_line_items where invoice_id=i.id) as line_total
+   from invoices i join private.security_buyout_invoices b on b.invoice_id=i.id where i.id=$1`,[buyoutDraft])).rows[0],
+   {status:'void',amount_due:'0',discount_reason:'Customer accommodation',discounted_by:id(11),line_total:'0.00'});
+ await role('postgres',id(11));
+ await assert.rejects(db.query("update invoices set status='submitted' where id=$1",[buyoutDraft]),/review the buyout tax settings/);
+ // Labels use actual billing relationships and remain scoped to the invoice viewer.
+ await db.exec(`ALTER TABLE invoices ADD COLUMN work_order_billing_request_id uuid;
+   CREATE TABLE recurring_invoices(invoice_id uuid,subscription_id uuid,organization_id uuid);
+   CREATE TABLE recurring_subscriptions(id uuid,organization_id uuid,contact_id uuid,plan_id uuid);
+   CREATE TABLE recurring_plans(id uuid,organization_id uuid,plan_type text);
+   CREATE TABLE work_order_invoice_links(invoice_id uuid,organization_id uuid,work_order_id uuid);
+   CREATE TABLE work_orders(id uuid,company_id uuid,work_order_type_id uuid,type text);
+   CREATE TABLE work_order_options(id uuid,organization_id uuid,behavior text);
+   CREATE TABLE invoice_staff_assignments(invoice_id uuid PRIMARY KEY,invoice_kind text);`);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209232000_invoice_list_categories.sql',import.meta.url),'utf8'));
+ const seedInvoice=async (value,type='standard',taxScenario=null)=>{
+   await db.query('insert into invoices(id,organization_id,company_id,contact_id,invoice_type,tax_project_type,created_by) values ($1,$2,$2,$3,$4,$5,$6)',
+     [value,org,contact,type,taxScenario,id(11)]);
+ };
+ await seedInvoice(id(901),'progress');
+ await seedInvoice(id(902));
+ await seedInvoice(id(903));
+ await seedInvoice(id(904),'recurring');
+ await seedInvoice(id(905),'recurring','security_monitoring');
+ await seedInvoice(id(906));
+ await db.query('insert into work_orders values ($1,$2,null,$3)',[id(910),org,'service']);
+ await db.query('insert into work_order_invoice_links values ($1,$2,$3)',[id(902),org,id(910)]);
+ await db.query('insert into invoice_staff_assignments values ($1,$2)',[id(903),'retail']);
+ await db.query('insert into recurring_plans values ($1,$2,$3)',[id(911),org,'vip']);
+ await db.query('insert into recurring_subscriptions values ($1,$2,$3,$4)',[id(912),org,contact,id(911)]);
+ await db.query('insert into recurring_invoices values ($1,$2,$3)',[id(904),id(912),org]);
+ const invoiceCategory=async (value)=>(await db.query('select public.invoice_list_category(i) category from invoices i where id=$1',[value])).rows[0].category;
+ assert.deepEqual(await Promise.all([buyoutDraft,id(901),id(902),id(903),id(904),id(905),id(906)].map(invoiceCategory)),
+   ['Contract Buyout','Project','Service','Retail','VIP','Monitoring','Standard']);
+ await role('postgres',id(1));
+ assert.equal(await invoiceCategory(buyoutDraft),null);
+ await role('postgres',id(11));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209233000_require_manual_invoice_designation.sql',import.meta.url),'utf8'));
+ const manualHeader={contact_id:contact,total:45,subtotal:45,tax_project_type:'general_installation_repair'};
+ const manualLines=[{description:'Manual charge',quantity:1,unit_price:45,amount:45}];
+ const createDesignated=(header,designation)=>db.query('select public.create_designated_manual_invoice($1,$2,$3) id',
+   [JSON.stringify(header),JSON.stringify(manualLines),designation]);
+ const invoiceCount=async ()=>(await db.query('select count(*) from invoices')).rows[0].count;
+ const beforeDesignation=await invoiceCount();
+ await assert.rejects(createDesignated(manualHeader,null),/Select Retail or Service/);
+ assert.equal(await invoiceCount(),beforeDesignation);
+ const designated=(await createDesignated(manualHeader,'retail')).rows[0].id;
+ assert.equal(await invoiceCategory(designated),'Retail');
+ const serviceDraft=(await createDesignated(manualHeader,'service')).rows[0].id;
+ assert.equal(await invoiceCategory(serviceDraft),'Service');
+ const projectDraft=(await createDesignated({...manualHeader,project_id:id(939)},null)).rows[0].id;
+ assert.equal(await invoiceCategory(projectDraft),'Project');
+ // Link an issued activation invoice and start recurring service after its covered month.
+ await role('postgres');
+ await db.exec('SET session_replication_role=replica');
+ await db.query(`update security_contracts set status='approved',final_billing_date=null,monitoring_start_date=null,
+   first_payment_date=null,security_billing_anchor=null,security_billing_period=0,
+   monitoring_setup_confirmed_at=null,monitoring_setup_confirmed_by=null where id=$1`,[retained.id]);
+ await db.exec('SET session_replication_role=origin');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209234000_security_activation_invoice_link.sql',import.meta.url),'utf8'));
+ const linkDates=(await db.query(`select ((now() at time zone 'America/Chicago')::date)::text today,
+   (date_trunc('month', now() at time zone 'America/Chicago')+interval '1 month')::date::text next_month`)).rows[0];
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209234500_monitoring_account_providers.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261209235000_draft_monitoring_first_invoice.sql',import.meta.url),'utf8'));
+ const draftFirst=async (date=null,numbers=null,accounts=null)=>(await db.query('select public.security_first_invoice($1,$2,$3,$4) result',
+   [retained.id,date,numbers ? JSON.stringify(numbers) : null,accounts ? JSON.stringify(accounts) : null])).rows[0].result;
+ await role('authenticated',id(1));
+ await assert.rejects(draftFirst(linkDates.today),/Contract Management access/);
+ await role('authenticated',id(11));
+ assert.equal(await draftFirst(),null);
+ const accountNumbers={primary:' 00123 ',services:{alarm_com:' 00987 ',telguard:''}};
+ const autoFirst=await draftFirst(linkDates.today,accountNumbers);
+ assert.deepEqual((await db.query('select account_number,service_account_numbers from security_contracts where id=$1',[retained.id])).rows[0],
+   {account_number:'00123',service_account_numbers:{alarm_com:'00987'}});
+ await assert.rejects(draftFirst(linkDates.today,{primary:'',services:{unlisted:'123'}}),/valid monitoring account numbers/);
+ assert.equal(autoFirst.status,'draft');
+ assert.deepEqual(await draftFirst(linkDates.today),autoFirst);
+ const providers=(await db.query('select * from public.security_monitoring_provider_options($1)',[org])).rows;
+ assert.equal(providers.length,8);
+ const cms=providers.find(provider=>provider.name==='CMS');
+ const alarm=providers.find(provider=>provider.name==='Alarm.com');
+ const monitoringAccounts=[{provider_id:cms.id,account_number:'00123',services:['dial_up']},
+   {provider_id:alarm.id,account_number:'00987',services:['alarm_com','video_monitoring']}];
+ assert.deepEqual(await draftFirst(linkDates.today,null,monitoringAccounts),autoFirst);
+ assert.deepEqual((await db.query('select provider_id,account_number,services from security_monitoring_accounts where contract_id=$1 order by position',[retained.id])).rows,monitoringAccounts);
+ await assert.rejects(draftFirst(linkDates.today,null,[{...monitoringAccounts[0],provider_id:id(999)}]),/dealer monitoring provider/);
+ await db.query('select * from public.security_monitoring_provider_options($1,$2,$3)',[org,cms.id,'CMS Central']);
+ assert.equal((await db.query('select name from security_monitoring_providers where id=$1',[cms.id])).rows[0].name,'CMS Central');
+ await role('authenticated',id(1));
+ await assert.rejects(db.query('select * from public.security_monitoring_provider_options($1)',[org]),/Security Onboarding access/);
+
+ await role('postgres');
+ const draftCoverage=(await db.query(`select i.status,i.total,i.manual_tax_verification_required,
+   l.description,l.amount,round(((c.onboarding_agreement_snapshot->>'monthly_price')::numeric -
+   coalesce((c.onboarding_agreement_snapshot->>'mail_invoice_fee')::numeric,0))
+   * ($2::date-$3::date)/($2::date-date_trunc('month',$3::date)::date),2) expected
+   from invoices i join invoice_line_items l on l.invoice_id=i.id
+   join security_contracts c on c.id=$4 where i.id=$1 order by l.sort_order limit 1`,
+   [autoFirst.invoice_id,linkDates.next_month,linkDates.today,retained.id])).rows[0];
+ assert.equal(draftCoverage.amount,draftCoverage.expected);
+ assert.ok(draftCoverage.description.includes(linkDates.today));
+ assert.equal(draftCoverage.manual_tax_verification_required,true);
+ assert.equal(draftCoverage.status,'draft');
+ await db.query('delete from invoices where id=$1',[autoFirst.invoice_id]);
+ await db.query(`insert into invoices(id,organization_id,company_id,contact_id,invoice_type,tax_project_type,status,invoice_date,total,created_by)
+   values ($1,$2,$2,$3,'standard','security_monitoring','draft',$4,42,$5)`,[id(930),org,contact,linkDates.today,id(11)]);
+ const activationWithInvoice={...revisedActivation,monitoring_start_date:linkDates.today,first_payment_date:linkDates.today,
+   activation_invoice_id:id(930),monitoring_setup_confirmed:true};
+ await role('authenticated',id(11));
+ await assert.rejects(db.query('update security_contracts set activation_invoice_id=$1 where id=$2',[id(930),retained.id]),/during authorized account activation/);
+ await assert.rejects(staff('activate',retained.id,activationWithInvoice),/issued monitoring invoice/);
+ await role('postgres');
+ await db.query("update invoices set status='submitted',contact_id=$2 where id=$1",[id(930),otherContact]);
+ await role('authenticated',id(11));
+ await assert.rejects(staff('activate',retained.id,activationWithInvoice),/issued monitoring invoice/);
+ await role('postgres');
+ await db.query('update invoices set contact_id=$2 where id=$1',[id(930),contact]);
+ await role('authenticated',id(11));
+ await staff('activate',retained.id,activationWithInvoice);
+ const linkedSchedule=(await db.query(`select activation_invoice_id,monitoring_start_date::text,first_payment_date::text,
+   security_billing_anchor::text,security_billing_period from security_contracts where id=$1`,[retained.id])).rows[0];
+ assert.deepEqual(linkedSchedule,{activation_invoice_id:id(930),monitoring_start_date:linkDates.today,
+   first_payment_date:linkDates.next_month,security_billing_anchor:linkDates.next_month,security_billing_period:0});
+ await assert.rejects(db.query('update security_contracts set activation_invoice_id=null where id=$1',[retained.id]),/during authorized account activation/);
+ await role('service_role');
+ await generate();
+ await role('postgres');
+ const overlappingCycles=(await db.query('select count(*) from security_billing_cycles where contract_id=$1 and period_start<$2',
+   [retained.id,linkDates.next_month])).rows[0].count;
+ assert.equal(overlappingCycles,0,'Scheduler never duplicates the period on the issued activation invoice');
  console.log('Staff onboarding tests passed: module access, atomic creation/rollback/retries, shared form validation, real verified payment, signed entry, immutable terms, approval before activation, audited field corrections, preserved original submission, concurrent edits, manager permissions, and invitation delivery reconciliation.');
 }

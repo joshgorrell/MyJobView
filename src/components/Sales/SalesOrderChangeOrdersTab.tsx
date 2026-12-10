@@ -1,3 +1,4 @@
+import { revealAskMJVTarget, type AskMJVReference } from '../AIAssistant/AskMJV';
 import { useState, useRef, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -51,12 +52,13 @@ interface COHistoryData {
 }
 
 interface SalesOrderChangeOrdersTabProps {
+  askTarget?: AskMJVReference | null;
   order: SalesOrderFull;
   changeOrders: ChangeOrderSummary[];
   onRefresh: () => void;
 }
 
-export function SalesOrderChangeOrdersTab({ order, changeOrders, onRefresh }: SalesOrderChangeOrdersTabProps) {
+export function SalesOrderChangeOrdersTab({ order, changeOrders, onRefresh, askTarget }: SalesOrderChangeOrdersTabProps) {
   const { profile } = useAuth();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [historyMap, setHistoryMap] = useState<Record<string, COHistoryData>>({});
@@ -138,6 +140,14 @@ export function SalesOrderChangeOrdersTab({ order, changeOrders, onRefresh }: Sa
       console.error('Error loading history:', err);
     }
   }
+
+  useEffect(() => {
+    if (!askTarget || !changeOrders.some(change => change.id === askTarget.id)) return;
+    setExpandedId(askTarget.id);
+    if (!historyMap[askTarget.id]) void loadHistory(askTarget.id);
+    const card = document.getElementById(`ask-change-${askTarget.id}`);
+    if (card) revealAskMJVTarget(card);
+  }, [askTarget, changeOrders]);
 
   function toggleExpand(id: string) {
     if (expandedId === id) {
@@ -509,6 +519,7 @@ export function SalesOrderChangeOrdersTab({ order, changeOrders, onRefresh }: Sa
             return (
               <div
                 key={co.id}
+                id={`ask-change-${co.id}`}
                 className={`rounded-lg border overflow-hidden transition-colors ${
                   isEditorOpen
                     ? 'bg-amber-950/20 border-amber-700/50'

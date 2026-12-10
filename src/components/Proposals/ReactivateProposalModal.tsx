@@ -1,6 +1,8 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { CalendarDays } from 'lucide-react';
+import { proposalValidityDate } from '../../../supabase/functions/_shared/proposalValidity';
 import { notify } from '../../lib/feedback';
-import { useEffect, useState } from 'react';
-import { CalendarDays, Check, Copy, Download, Globe, X } from 'lucide-react';
+import { proposalPresentation } from '../../lib/proposalPresentation';
 import { supabase } from '../../lib/supabase';
 
 interface ReactivateProposalModalProps {
@@ -8,121 +10,193 @@ interface ReactivateProposalModalProps {
   proposalNumber: string;
   proposalTitle?: string;
   customerName?: string;
-  lastModified: string;
-  totalAmount: number;
   onClose: () => void;
   onSuccess: () => void | Promise<void>;
-  onDownloadPdf?: () => void;
+}
+
+interface ReactivationSettings {
+  days: number;
+  status: string;
+  updatedAt: string | null;
+  customerEmail: string;
+  canPublish: boolean;
+}
+
+function approvalDeadline(now: Date, days: number) {
+  const date = new Date(now);
+  date.setDate(date.getDate() + days);
+  return date;
 }
 
 export function ReactivateProposalModal({
   proposalId, proposalNumber, proposalTitle, customerName, onClose, onSuccess,
-  onDownloadPdf,
 }: ReactivateProposalModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const busy = useRef(false);
+  const titleId = useId();
+  const [settings, setSettings] = useState<ReactivationSettings | null>(null);
   const [portalVisible, setPortalVisible] = useState(false);
-  const [days, setDays] = useState<number | null>(null);
-  const [policyError, setPolicyError] = useState('');
+  const [notifyCustomer, setNotifyCustomer] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [active, setActive] = useState(false);
-  const [message, setMessage] = useState('');
+  const [reactivatedAt, setReactivatedAt] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
 
   useEffect(() => {
     let mounted = true;
-    Promise.resolve(supabase.from('proposals').select('organization_id').eq('id', proposalId).single())
-      .then(async ({ data, error }) => {
-        if (error || !data?.organization_id) throw error || new Error('Organization not found');
-        const result = await supabase.from('organizations').select('proposal_approval_days').eq('id', data.organization_id).single();
-        if (result.error) throw result.error;
-        if (mounted) setDays(result.data?.proposal_approval_days ?? 30);
-      })
-      .catch(() => { if (mounted) setPolicyError('Unable to load expiration setting. Please try again.'); });
+    void (async () => {
+      try {
+        const { data: proposal, error: proposalError } = await supabase.from('proposals')
+          .select('organization_id,status,expires_at,valid_until,updated_at,is_active_revision,contacts:contacts!proposals_contact_id_fkey(email)')
+          .eq('id', proposalId).single();
+        if (proposalError || !proposal?.organization_id) throw proposalError || new Error('Proposal not found');
+        if (!proposalPresentation(proposal).expired) {
+          if (mounted) setError('This proposal is no longer expired. Refresh the proposal to see its current status.');
+          return;
+        }
+        const { data: organization, error: policyError } = await supabase.from('organizations')
+          .select('proposal_approval_days').eq('id', proposal.organization_id).single();
+        if (policyError) throw policyError;
+        if (mounted) setSettings({
+          days: organization?.proposal_approval_days ?? 30,
+          status: proposal.status,
+          updatedAt: proposal.updated_at,
+          customerEmail: (proposal.contacts as unknown as { email: string | null } | null)?.email?.trim() || '',
+          canPublish: !!proposal.is_active_revision,
+        });
+      } catch (loadError) {
+        console.error('Unable to load proposal reactivation settings', loadError);
+        if (mounted) setError('Unable to load reactivation options. Close this window and try again.');
+      }
+    })();
     return () => { mounted = false; };
   }, [proposalId]);
 
-  const expiration = days === null ? '' : (() => {
-    const date = new Date();
-    date.setDate(date.getDate() + days);
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  })();
-
-  async function activate(makeVisible: boolean, copyAfter = false) {
-    if (submitting || (days === null && !active)) return;
-    setSubmitting(true);
-    setMessage('');
+  async function finish() {
+    onClose();
     try {
-      if (!active) {
-        const date = new Date();
-        date.setDate(date.getDate() + (days ?? 30));
-        const { error } = await supabase.from('proposals').update({
+      await onSuccess();
+    } catch (refreshError) {
+      console.error('Unable to refresh reactivated proposal', refreshError);
+      notify('Proposal reactivated. Refresh the page to see the updated status.', { theme: 'violet', tone: 'warning' });
+    }
+  }
+
+  function close() {
+    if (busy.current) return;
+    if (reactivatedAt) void finish();
+    else onClose();
+  }
+
+  async function handleReactivation() {
+    if (!settings || busy.current) return;
+    busy.current = true;
+    setSubmitting(true);
+    setError('');
+    let submissionTime = reactivatedAt;
+    try {
+      if (!submissionTime) {
+        const now = new Date();
+        const update = supabase.from('proposals').update({
           status: 'sent',
-          sent_at: new Date().toISOString(),
-          expires_at: date.toISOString(),
-          is_portal_visible: makeVisible,
-          updated_at: new Date().toISOString(),
-        }).eq('id', proposalId);
-        if (error) throw error;
-        setActive(true);
-      } else if (makeVisible !== portalVisible) {
-        const { error } = await supabase.from('proposals').update({ is_portal_visible: makeVisible }).eq('id', proposalId);
-        if (error) throw error;
+          sent_at: now.toISOString(),
+          expires_at: approvalDeadline(now, settings.days).toISOString(),
+          is_portal_visible: portalVisible,
+          updated_at: now.toISOString(),
+        }).eq('id', proposalId).eq('status', settings.status);
+        const unchanged = settings.updatedAt ? update.eq('updated_at', settings.updatedAt) : update.is('updated_at', null);
+        const { data, error: updateError } = await unchanged.select('sent_at').maybeSingle();
+        if (updateError) throw updateError;
+        if (!data?.sent_at) {
+          setError('The proposal changed or could not be updated. Refresh it before trying again.');
+          return;
+        }
+        submissionTime = data.sent_at;
+        setReactivatedAt(submissionTime);
       }
-      setPortalVisible(makeVisible);
-      await notify('Proposal reactivated!', { theme: 'violet', tone: 'success' });
-      onSuccess();
-      if (copyAfter) {
-        const { data, error: linkError } = await supabase.functions.invoke('manage-proposal-share-link', {
-          body: { proposalId, action: 'create' },
+
+      if (notifyCustomer) {
+        const { data, error: emailError } = await supabase.functions.invoke('send-proposal-email', {
+          body: { proposalId, reactivatedAt: submissionTime },
         });
-        if (linkError || !data?.token) throw linkError || new Error('Could not create the customer link');
-        const url = new URL('/shared/proposal', window.location.origin);
-        url.searchParams.set('token', data.token);
-        await navigator.clipboard.writeText(url.toString());
+        if (emailError || !data?.success) throw emailError || new Error('Notification failed');
       }
-      setMessage(copyAfter ? 'Customer link copied.' : 'Proposal is active.');
-    } catch (error) {
-      console.error('Proposal activation failed', error);
-      setMessage(active ? 'Unable to complete that action. Please try again.' : 'Unable to complete the action. If the proposal was activated, you can retry copying its link.');
+
+      notify(notifyCustomer ? 'Proposal reactivated and customer notified.' : 'Proposal reactivated.', { theme: 'violet', tone: 'success' });
+      await finish();
+    } catch (activationError) {
+      console.error('Unable to complete proposal reactivation', activationError);
+      setError(submissionTime
+        ? 'Proposal reactivated. Email delivery could not be confirmed. You can retry the notification.'
+        : 'Unable to reactivate the proposal. Please try again.');
     } finally {
+      busy.current = false;
       setSubmitting(false);
     }
   }
 
-  const actionClass = 'flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-2 py-3 text-xs sm:text-sm font-medium text-white transition-colors hover:border-blue-400 hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400 disabled:opacity-50';
+  const expiration = settings && proposalValidityDate({ expires_at: approvalDeadline(new Date(), settings.days).toISOString() });
+  const choiceClass = 'flex min-h-11 items-start gap-3 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2.5';
+  const checkboxClass = 'mt-0.5 size-4 shrink-0 accent-blue-500';
+  const descriptionClass = 'mt-0.5 block break-words text-xs text-slate-300';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-6">
-      <div className="flex w-full max-w-xl max-h-[94dvh] flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-slate-700 px-5 py-5 sm:px-7">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wider text-blue-300">Proposal delivery</p>
-            <h2 className="mt-1 truncate text-xl font-semibold">{customerName || 'Customer'}</h2>
-            <p className="mt-1 break-words text-sm text-slate-300">{proposalTitle || 'Proposal'} <span className="text-slate-500">·</span> {proposalNumber}</p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-2 text-slate-300 hover:bg-slate-800"><X size={20} /></button>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      aria-busy={submitting}
+      onCancel={(event) => { event.preventDefault(); close(); }}
+      className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 p-0 text-white shadow-2xl backdrop:bg-black/70"
+    >
+      <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col">
+        <header className="border-b border-slate-700 px-4 py-3 sm:px-5">
+          <h2 id={titleId} className="text-lg font-semibold">{reactivatedAt ? 'Proposal reactivated' : 'Reactivate expired proposal?'}</h2>
+          <p className="mt-1 break-words text-sm text-slate-300">{[customerName, proposalTitle, proposalNumber].filter(Boolean).join(' · ')}</p>
+        </header>
+
+        <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-4 sm:px-5">
+          {(!reactivatedAt || !error) && (
+            <p className="flex items-center gap-2 text-sm text-slate-200">
+              <CalendarDays aria-hidden="true" size={17} className="shrink-0 text-blue-300" />
+              {expiration ? `New expiration is ${expiration}` : error ? 'Expiration unavailable' : 'Loading expiration…'}
+            </p>
+          )}
+          {!reactivatedAt && (
+            <fieldset disabled={submitting || !settings} className="space-y-2">
+              <legend className="sr-only">Optional customer delivery</legend>
+              <label className={choiceClass}>
+                <input type="checkbox" checked={portalVisible} disabled={!settings?.canPublish} onChange={(event) => setPortalVisible(event.target.checked)} className={checkboxClass} />
+                <span className="text-sm font-medium">
+                  Show in Customer Portal
+                  {settings && !settings.canPublish && <span className={descriptionClass}>Only the current revision can appear in the portal.</span>}
+                </span>
+              </label>
+              <label className={choiceClass}>
+                <input type="checkbox" checked={notifyCustomer} disabled={!settings?.customerEmail} onChange={(event) => setNotifyCustomer(event.target.checked)} className={checkboxClass} />
+                <span className="min-w-0 text-sm font-medium">
+                  Notify customer by email
+                  <span className={descriptionClass}>{settings ? settings.customerEmail || 'No email address on the customer record.' : 'Checking customer email…'}</span>
+                  {notifyCustomer && !portalVisible && <span className={descriptionClass}>The email will share the new expiration date. Enable portal access to include a link.</span>}
+                </span>
+              </label>
+            </fieldset>
+          )}
+          {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
         </div>
 
-        <div className="overflow-y-auto px-5 py-6 sm:px-7">
-          <p className="mb-3 text-sm font-semibold text-slate-200">Choose any delivery options</p>
-          <div className="grid grid-cols-3 gap-2">
-            <button type="button" onClick={onDownloadPdf} className={actionClass}><Download size={19} className="text-blue-300" />PDF</button>
-            <button type="button" onClick={() => void activate(portalVisible, true)} disabled={submitting || days === null} className={actionClass}><Copy size={19} className="text-blue-300" />Copy link</button>
-            <button type="button" onClick={() => void activate(!portalVisible)} disabled={submitting || days === null} className={actionClass}>
-              {portalVisible ? <Check size={19} className="text-green-400" /> : <Globe size={19} className="text-blue-300" />}
-              {portalVisible ? 'Portal on' : 'Portal'}
-            </button>
-          </div>
-          <div className="mt-5 flex items-center gap-2 rounded-xl bg-slate-800/70 px-4 py-3 text-sm text-slate-200">
-            <CalendarDays size={18} className="shrink-0 text-blue-300" />
-            <span>{policyError || (expiration ? `New expiration: ${expiration}` : 'Loading expiration…')}</span>
-          </div>
-          {message && <p role="status" className="mt-3 text-sm text-blue-200">{message}</p>}
-          <p className="mt-3 text-xs text-slate-400">Copy link or send to portal activates the proposal. PDF does not change its status.</p>
-        </div>
-
-        <div className="flex items-center justify-end gap-3 border-t border-slate-700 px-5 py-4 sm:px-7">
-          <button type="button" onClick={onClose} className="min-h-11 rounded-xl px-5 text-sm font-medium text-slate-200 hover:bg-slate-800">Done</button>
-        </div>
+        <footer className="flex flex-wrap justify-end gap-2 border-t border-slate-700 px-4 py-3 sm:px-5">
+          <button autoFocus type="button" onClick={close} disabled={submitting} className="min-h-11 rounded-lg px-3 text-sm font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50">
+            {reactivatedAt ? 'Done' : 'Cancel'}
+          </button>
+          <button type="button" onClick={() => void handleReactivation()} disabled={submitting || !settings} className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50">
+            {reactivatedAt ? (submitting ? 'Sending…' : 'Retry email') : (submitting ? 'Reactivating…' : 'Reactivate proposal')}
+          </button>
+        </footer>
       </div>
-    </div>
+    </dialog>
   );
 }

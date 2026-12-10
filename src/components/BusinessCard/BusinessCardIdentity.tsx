@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ChevronRight, Globe, Linkedin, Mail, Phone, User, Pencil } from 'lucide-react';
 
 export interface CardBranding {
@@ -16,19 +17,19 @@ function cardWebsiteUrl(value: string): string | undefined {
   } catch { return undefined; }
 }
 
-export function BusinessCardIdentity({ fullName, title, email, phone, linkedinUrl, photoUrl, company, bannerUrl, onEditPhoto, onEditBanner }: {
+export function BusinessCardIdentity({ fullName, title, email, phone, linkedinUrl, photoUrl, company, bannerUrl, onEditPhoto, onEditBanner, primaryAction }: {
   fullName: string; title: string; email: string; phone: string;
-  linkedinUrl?: string | null; photoUrl?: string | null; company?: CardBranding | null; bannerUrl?: string | null; onEditPhoto?: () => void; onEditBanner?: () => void;
+  linkedinUrl?: string | null; photoUrl?: string | null; company?: CardBranding | null; bannerUrl?: string | null; onEditPhoto?: () => void; onEditBanner?: () => void; primaryAction?: ReactNode;
 }) {
   const electronicLife = company?.company_name?.trim().replace(/\s+/g, ' ').toLowerCase() === 'electronic life';
   const banner = bannerUrl || (company?.business_card_banner_url ?? (electronicLife ? '/images/electronic-life-card-banner.webp' : null));
   const logo = company?.company_logo_url || (electronicLife ? '/el_logo_color_(2).png' : null);
   const names = fullName.trim().split(/\s+/);
   const actions = [
-    { label: 'Email', value: email, href: `mailto:${email}`, icon: Mail, color: 'from-cyan-400 to-blue-600' },
-    { label: 'Phone', value: phone, href: `tel:${phone}`, icon: Phone, color: 'from-purple-500 to-pink-600' },
-    ...(linkedinUrl ? [{ label: 'LinkedIn', value: 'View Profile', href: cardWebsiteUrl(linkedinUrl), icon: Linkedin, color: 'from-blue-500 to-blue-700' }] : []),
-    ...(company?.website ? [{ label: 'Website', value: company.website.replace(/^https?:\/*/i, '').replace(/\/$/, ''), href: cardWebsiteUrl(company.website), icon: Globe, color: 'from-emerald-400 to-emerald-600' }] : []),
+    { label: 'Email', value: email, href: `mailto:${email}`, icon: Mail },
+    { label: 'Phone', value: phone, href: `tel:${phone}`, icon: Phone },
+    ...(linkedinUrl ? [{ label: 'LinkedIn', value: 'View Profile', href: cardWebsiteUrl(linkedinUrl), icon: Linkedin }] : []),
+    ...(company?.website ? [{ label: 'Website', value: company.website.replace(/^https?:\/*/i, '').replace(/\/$/, ''), href: cardWebsiteUrl(company.website), icon: Globe }] : []),
   ];
 
   return <>
@@ -49,9 +50,12 @@ export function BusinessCardIdentity({ fullName, title, email, phone, linkedinUr
       <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight break-words text-white">{names[0]}{names.length > 1 && <> <span className="text-cyan-400">{names.slice(1).join(' ')}</span></>}</h1>
       {title && <p className="mt-2 text-sm sm:text-base uppercase tracking-[0.22em] text-slate-300">{title}</p>}
       {company?.company_name && <p className="mt-1 text-base sm:text-lg text-slate-400">{company.company_name}</p>}
+      {primaryAction && <div className="mt-5">{primaryAction}</div>}
       <div className="mt-6 space-y-3">
-        {actions.filter(action => action.value && action.href).map(({ label, value, href, icon: Icon, color }) => <a key={label} href={href} {...(['LinkedIn', 'Website'].includes(label) ? { target: '_blank', rel: 'noopener noreferrer' } : {})} className="group flex min-h-[72px] items-center gap-3 sm:gap-4 rounded-2xl border border-slate-600/60 bg-gradient-to-br from-slate-800/75 to-slate-800/35 p-3 sm:p-4 shadow-inner transition hover:border-cyan-400/60 hover:bg-slate-800/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400">
-          <span className={`flex h-11 w-11 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${color}`}><Icon className="h-6 w-6 text-white" /></span>
+        {actions.filter(action => action.value && action.href).map(({ label, value, href, icon: Icon }) => <a key={label} href={href} {...(['LinkedIn', 'Website'].includes(label) ? { target: '_blank', rel: 'noopener noreferrer' } : {})} className="group flex min-h-[72px] items-center gap-3 sm:gap-4 rounded-2xl border border-slate-600/60 bg-gradient-to-br from-slate-800/75 to-slate-800/35 p-3 sm:p-4 shadow-inner transition hover:border-cyan-400/60 hover:bg-slate-800/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400">
+          <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-200/15 bg-sky-200/5 text-sky-100/85 transition-colors group-hover:border-sky-200/30 group-hover:bg-sky-200/10">
+            <Icon className="h-5 w-5" strokeWidth={1.65} />
+          </span>
           <span className="min-w-0 flex-1"><span className="block text-[10px] sm:text-xs uppercase tracking-widest text-slate-400">{label}</span><span className="mt-1 block break-words text-sm sm:text-base text-white">{value}</span></span>
           <ChevronRight className="h-5 w-5 shrink-0 text-slate-400 group-hover:text-cyan-300" />
         </a>)}

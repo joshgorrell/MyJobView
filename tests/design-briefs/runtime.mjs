@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 const compile=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const load=path=>{const module={exports:{}};vm.runInNewContext(compile(readFileSync(path,'utf8')),{module,exports:module.exports});return module.exports;};
-const {nameFilters,searchBriefCustomers}=load('src/lib/designBriefSearch.ts');
+const {nameFilters,searchBriefCustomers,exactBriefCustomer}=load('src/lib/designBriefSearch.ts');
 assert.equal(nameFilters('Travis, Randy',['full_name']).length,2);
 assert.equal(nameFilters('O\'Neil (Home)',['full_name'])[1],'full_name.ilike."%(Home)%"');
 const calls=[];
@@ -48,7 +48,7 @@ const fetchBodies=[];
 vm.runInNewContext(compile(readFileSync('src/components/Sales/DesignBriefModal.tsx','utf8').replaceAll('import.meta.env.VITE_SUPABASE_URL',JSON.stringify('https://fixture.test'))),{
  module,exports:module.exports,console,crypto:{randomUUID:()=>`id-${++seq}`},window:{},setTimeout:(fn)=>setTimeout(fn,0),clearTimeout,setInterval:()=>0,clearInterval,
  fetch:async(url,args)=>{fetchBodies.push(JSON.parse(args.body));return{ok:true,json:async()=>({prefill:valid(),proposalId:null})};},
- require(name){if(name==='react')return react;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx,Fragment:'fragment'};if(name==='lucide-react')return new Proxy({},{get:(_,key)=>key});if(name.endsWith('AuthContext'))return{useAuth:()=>({profile:{id:'rep',organization_id:'org'}})};if(name.endsWith('designBriefSearch'))return{nameFilters,searchBriefCustomers};if(name.endsWith('supabase'))return{supabase};throw new Error(name);}
+ require(name){if(name==='react')return react;if(name==='react/jsx-runtime')return{jsx,jsxs:jsx,Fragment:'fragment'};if(name==='lucide-react')return new Proxy({},{get:(_,key)=>key});if(name.endsWith('AuthContext'))return{useAuth:()=>({profile:{id:'rep',organization_id:'org'}})};if(name.endsWith('designBriefSearch'))return{nameFilters,searchBriefCustomers,exactBriefCustomer};if(name.endsWith('supabase'))return{supabase};throw new Error(name);}
 });
 const props={onClose(){},existingBrief:{id:'brief',contact_id:null,raw_notes:saved,status:'draft',title:'Theater'}};
 const render=()=>{cursor=0;tree=module.exports.default(props);return tree;};
@@ -70,3 +70,27 @@ assert.ok(fetchBodies[0].notes.includes('Earlier session: home theater'));assert
 assert.ok(text(tree).includes('Design preview saved'));assert.ok(!text(tree).includes('Draft proposal created'));
 await button('Finish').props.onClick();await settle();assert.ok(text(tree).includes('Brief Submitted!'));
 console.log('PASS: actual customer filters, special names, organization scope, AI structure validation, modal selection, legacy notes, save-failure retention, multi-session preview and explicit submission');
+
+// The same preview button can resolve a customer mentioned only in the notes.
+state.length=0;deps.length=0;effects.length=0;rpcCalls.length=0;fetchBodies.length=0;
+supabase.functions.invoke=async(_name,{body})=>{
+  assert.equal(body.action,'identify_customer');
+  return {data:{name:'Randy Travis'},error:null};
+};
+await settle();
+textarea().props.onChange({target:{value:'Create a proposal for Randy Travis with kitchen audio.'}});await settle();
+assert.equal(button('Preview with AI').props.disabled,false);
+await button('Preview with AI').props.onClick();await settle();
+assert.equal(rpcCalls.length,2);
+assert.equal(rpcCalls[0].args.p_contact,null);
+assert.equal(rpcCalls[1].args.p_contact,'contact');
+assert.equal(rpcCalls[1].args.p_content,'');
+assert.equal(fetchBodies[0].contactName,'Randy Travis');
+assert.ok(text(tree).includes('Design preview saved'));
+const duplicate={...found.contacts[0],id:'duplicates'};
+assert.equal(exactBriefCustomer(found,'Randy Travis').id,'contact');
+assert.equal(exactBriefCustomer({...found,contacts:[...found.contacts,duplicate]},'Randy Travis'),null);
+assert.equal(exactBriefCustomer(found,'Randy'),null);
+assert.equal(exactBriefCustomer({...found,limited:true},'Randy Travis'),null);
+assert.equal(exactBriefCustomer({...found,failed:true},'Randy Travis'),null);
+console.log('PASS: preview selects one exact customer named in notes and never guesses on incomplete or ambiguous results');
