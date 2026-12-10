@@ -150,7 +150,7 @@ export function ReactivateProposalModal({
       aria-labelledby={titleId}
       aria-busy={submitting}
       onCancel={(event) => { event.preventDefault(); close(); }}
-      className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 p-0 text-white shadow-2xl backdrop:bg-black/70"
+      className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[min(28rem,calc(100%-1.5rem))] overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 p-0 text-white shadow-2xl backdrop:bg-black/70"
     >
       <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col">
         <header className="border-b border-slate-700 px-4 py-3 sm:px-5">
@@ -158,7 +158,7 @@ export function ReactivateProposalModal({
           <p className="mt-1 break-words text-sm text-slate-300">{[customerName, proposalTitle, proposalNumber].filter(Boolean).join(' · ')}</p>
         </header>
 
-        <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-4 sm:px-5">
+        <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-3 sm:px-5">
           {(!reactivatedAt || !error) && (
             <p className="flex items-center gap-2 text-sm text-slate-200">
               <CalendarDays aria-hidden="true" size={17} className="shrink-0 text-blue-300" />
