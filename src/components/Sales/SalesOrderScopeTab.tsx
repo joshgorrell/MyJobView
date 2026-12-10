@@ -675,16 +675,16 @@ export function SalesOrderScopeTab({ order, onRefresh: _onRefresh, changeOrders 
         </div>{/* end left zone */}
 
         {/* Right zone: CO filter | Show/Hide Tasks toggle */}
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
 
         {/* CO Filter dropdown — only shown when there are non-draft COs */}
         {filterableCOs.length > 0 && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
             {coFilterLoading && <Loader2 className="w-3.5 h-3.5 text-gray-400 animate-spin" />}
             <select
               value={selectedCOId || ''}
               onChange={e => setSelectedCOId(e.target.value || null)}
-              className="text-xs bg-gray-800 border border-gray-600 rounded-lg px-2 py-1.5 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 cursor-pointer"
+              className="min-w-0 max-w-full text-xs bg-gray-800 border border-gray-600 rounded-lg px-2 py-1.5 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 cursor-pointer"
               title="Filter by change order"
             >
               <option value="">All items</option>
@@ -717,7 +717,7 @@ export function SalesOrderScopeTab({ order, onRefresh: _onRefresh, changeOrders 
           title={showTasks ? 'Hide task notes from line items' : 'Show task notes on line items'}
         >
           <ListChecks className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">{showTasks ? 'Tasks Visible' : 'Tasks Hidden'}</span>
+          <span>{showTasks ? 'Tasks Visible' : 'Tasks Hidden'}</span>
         </button>
         </div>{/* end right zone */}
       </div>
@@ -946,18 +946,18 @@ export function SalesOrderScopeTab({ order, onRefresh: _onRefresh, changeOrders 
   );
 }
 
-const GRID_COLUMNS: { key: string; label: string }[] = [
-  { key: 'manufacturer', label: 'Manufacturer' },
-  { key: 'sku', label: 'SKU' },
+const GRID_COLUMNS: { key: string; label: string; width?: number }[] = [
+  { key: 'manufacturer', label: 'Manufacturer', width: 55 },
+  { key: 'sku', label: 'SKU', width: 58 },
   { key: 'description', label: 'Description' },
-  { key: 'qty', label: 'Qty' },
-  { key: 'cost', label: 'Cost' },
-  { key: 'price', label: 'Price' },
-  { key: 'laborPhase', label: 'Phase' },
-  { key: 'laborHrs', label: 'Labor Hrs' },
-  { key: 'laborRate', label: 'Labor Rate' },
-  { key: 'laborTotal', label: 'Labor Total' },
-  { key: 'lineTotal', label: 'Line Total' },
+  { key: 'qty', label: 'Qty', width: 29 },
+  { key: 'cost', label: 'Cost', width: 60 },
+  { key: 'price', label: 'Price', width: 60 },
+  { key: 'laborPhase', label: 'Phase', width: 64 },
+  { key: 'laborHrs', label: 'Labor Hrs', width: 29 },
+  { key: 'laborRate', label: 'Labor Rate', width: 60 },
+  { key: 'laborTotal', label: 'Labor Total', width: 60 },
+  { key: 'lineTotal', label: 'Line Total', width: 64 },
 ];
 
 const DEFAULT_VISIBLE_COLUMNS = new Set([
@@ -997,7 +997,7 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
   laborPhases, onToggleRoom, onStartEditRoom, onCancelEditRoom, onSaveRoomScope,
   onRoomScopeTextChange, onRoomShowScopeChange, onEditTask, onViewItem, onEditItem, onPhaseChange, coLineItemMap, coAddedItems, getActionBadge, showTasks }: GridViewProps) {
   const [visibleColumns, setVisibleColumns] = useState<Set<string>>(new Set(DEFAULT_VISIBLE_COLUMNS));
-  const [showColumnMenu, setShowColumnMenu] = useState(false);
+  const [columnMenuRoom, setColumnMenuRoom] = useState<string | null>(null);
 
   function toggleColumn(key: string) {
     setVisibleColumns(prev => {
@@ -1012,6 +1012,8 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
   }
 
   const visibleCount = visibleColumns.size;
+  const gridMinWidth = 80 + GRID_COLUMNS.filter(column => visibleColumns.has(column.key))
+    .reduce((width, column) => width + (column.width ?? 72), 0);
 
   const allRoomsSubtotal = rooms.reduce((s, r) => {
     const { parts, labor } = getRoomItemsSubtotal(r);
@@ -1019,8 +1021,7 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
   }, 0);
 
   return (
-    <div className="flex flex-col lg:flex-row gap-4 items-start">
-      <div className="flex-1 min-w-0 space-y-2">
+    <div className="min-w-0 space-y-2">
         {rooms.map(room => {
           const isEditingThisRoom = editingRoomId === room.id;
           const filteredItems = room.line_items.filter(i => !i.is_hidden && (!coLineItemMap || coLineItemMap.has(i.id)));
@@ -1048,34 +1049,15 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                   <span className="text-xs text-gray-500 tabular-nums">
                     {visibleItemCount} {visibleItemCount === 1 ? 'item' : 'items'}
                   </span>
-                  <div className="relative hidden md:block" onClick={e => e.stopPropagation()}>
+                  <div className="relative" onClick={e => e.stopPropagation()}>
                     <button
-                      onClick={() => setShowColumnMenu(v => !v)}
-                      className={`p-1 rounded transition-colors ${showColumnMenu ? 'text-cyan-400 bg-cyan-900/30' : 'text-gray-500 hover:text-gray-300 hover:bg-gray-700'}`}
-                      title="Toggle columns"
+                      onClick={() => setColumnMenuRoom(current => current === room.id ? null : room.id)}
+                      className={`p-1 rounded transition-colors ${columnMenuRoom === room.id ? 'text-cyan-400 bg-cyan-900/30' : 'text-gray-500 hover:text-gray-300 hover:bg-gray-700'}`}
+                      title="Toggle columns" aria-label={`Toggle columns for ${room.name}`} aria-expanded={columnMenuRoom === room.id}
                     >
                       <Columns className="w-3.5 h-3.5" />
                     </button>
-                    {showColumnMenu && (
-                      <>
-                        <div className="fixed inset-0 z-10" onClick={() => setShowColumnMenu(false)} />
-                        <div className="absolute top-full right-0 mt-1 bg-gray-800 border border-gray-600 rounded-lg shadow-xl z-20 min-w-[160px] max-w-[calc(100vw-1rem)] py-1">
-                          <div className="px-3 py-1.5 text-xs font-semibold text-gray-400 uppercase tracking-wide border-b border-gray-700/50 mb-1">Columns</div>
-                          {GRID_COLUMNS.map(col => (
-                            <button
-                              key={col.key}
-                              onClick={() => toggleColumn(col.key)}
-                              className="w-full px-3 py-1.5 text-left text-xs text-gray-300 hover:bg-gray-700 flex items-center gap-2 transition-colors"
-                            >
-                              <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center flex-shrink-0 ${visibleColumns.has(col.key) ? 'bg-cyan-600 border-cyan-500' : 'border-gray-500'}`}>
-                                {visibleColumns.has(col.key) && <Check className="w-2.5 h-2.5 text-white" />}
-                              </div>
-                              {col.label}
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
+
                   </div>
                   <button
                     onClick={(e) => { e.stopPropagation(); isEditingThisRoom ? onCancelEditRoom() : onStartEditRoom(room); }}
@@ -1086,6 +1068,19 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                   </button>
                 </div>
               </div>
+
+              {columnMenuRoom === room.id && (
+                <div role="group" aria-label="Visible columns" className="flex flex-wrap gap-1 border-b border-subtle bg-elevated p-2">
+                  {GRID_COLUMNS.map(column => (
+                    <button key={column.key} type="button" aria-pressed={visibleColumns.has(column.key)}
+                      onClick={() => toggleColumn(column.key)}
+                      className="inline-flex min-h-8 items-center gap-1 rounded border border-subtle px-2 text-xs text-secondary hover:text-primary aria-pressed:border-blue-500/50 aria-pressed:text-info">
+                      {visibleColumns.has(column.key) && <Check className="size-3" />}
+                      {column.label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {room.expanded && (
                 <div>
@@ -1123,16 +1118,23 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                     <div className="px-4 py-4 text-sm text-gray-500 italic">No items in this area.</div>
                   ) : (
                     <>
-                      {/* Desktop table — compact flat rows matching ProposalBuilderCompact */}
-                      <div className="hidden md:block w-full overflow-x-hidden">
-                        <table className="w-full table-fixed text-xs">
+                      {/* Allow the grid to scroll within the area on narrow screens. */}
+                      <div className="w-full overflow-x-auto">
+                        <table className="w-full table-fixed text-xs [&_td]:px-1 [&_th]:px-1 xl:[&_td]:px-1.5 xl:[&_th]:px-1.5" style={{ minWidth: gridMinWidth }}>
+                          <colgroup>
+                            <col className="w-6" />
+                            {GRID_COLUMNS.filter(column => visibleColumns.has(column.key)).map(column => (
+                              <col key={column.key} style={{ width: column.width }} />
+                            ))}
+                            <col className="w-14" />
+                          </colgroup>
                           <thead className="bg-gray-800/80 text-gray-400 border-b border-gray-700">
                             <tr>
                               {/* Lock / drag handle — always visible, read-only indicator */}
-                              <th className="py-2 px-2 w-7 text-center">
+                              <th className="py-2 px-2 w-6 text-center">
                                 <Lock className="w-3 h-3 text-gray-600 mx-auto"><title>{"Scope locked — edit via change order"}</title></Lock>
                               </th>
-                              {visibleColumns.has('manufacturer') && <th className="text-left py-2 px-2 truncate font-medium">Manufacturer</th>}
+                              {visibleColumns.has('manufacturer') && <th className="text-left py-2 px-2 font-medium" title="Manufacturer" aria-label="Manufacturer">Mfr.</th>}
                               {visibleColumns.has('sku') && <th className="text-left py-2 px-2 truncate font-medium">SKU</th>}
                               {visibleColumns.has('description') && <th className="text-left py-2 px-3 font-medium">Description</th>}
                               {visibleColumns.has('qty') && <th className="text-right py-2 px-2 truncate font-medium">Qty</th>}
@@ -1141,13 +1143,13 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                               {visibleColumns.has('laborPhase') && <th className="text-left py-2 px-2 truncate font-medium text-cyan-500/80">Phase</th>}
                               {visibleColumns.has('laborHrs') && (
                                 <th className="text-right py-2 px-2 truncate font-medium text-cyan-500/80">
-                                  <span className="flex items-center justify-end gap-1"><Wrench className="w-3 h-3" />Hrs</span>
+                                  <span className="flex items-center justify-end gap-1"><Wrench className="hidden w-3 h-3 xl:block" />Hrs</span>
                                 </th>
                               )}
-                              {visibleColumns.has('laborRate') && <th className="text-right py-2 px-2 truncate font-medium text-cyan-500/80">Labor Rate</th>}
+                              {visibleColumns.has('laborRate') && <th className="text-right py-2 px-2 font-medium text-cyan-500/80">Labor Rate</th>}
                               {visibleColumns.has('laborTotal') && <th className="text-right py-2 px-2 truncate font-medium text-cyan-500/80 border-r border-gray-700/60">Labor Total</th>}
-                              {visibleColumns.has('lineTotal') && <th className="text-right py-2 px-2 truncate font-semibold text-white">Line Total</th>}
-                              <th className="py-2 px-2 w-8" />
+                              {visibleColumns.has('lineTotal') && <th className="text-right py-2 px-2 font-semibold text-white">Line Total</th>}
+                              <th className="py-2 px-2 w-14" />
                             </tr>
                           </thead>
                           <tbody>
@@ -1162,7 +1164,7 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                               const rowTotal = (qty * price) + laborTotal;
                               return (
                                 <tr key={item.id} className="border-b border-gray-700/30 hover:bg-gray-800/20 transition-colors">
-                                  <td className="py-2 px-2 w-7 text-center" />
+                                  <td className="py-2 px-2 w-6 text-center" />
                                   {visibleColumns.has('manufacturer') && <td className="py-2 px-3 text-xs text-gray-500" />}
                                   {visibleColumns.has('sku') && <td className="py-2 px-3 text-xs text-cyan-400 font-mono">{item.sku ?? ''}</td>}
                                   {visibleColumns.has('description') && (
@@ -1182,14 +1184,14 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                                   {visibleColumns.has('laborRate') && <td className="py-2 px-3 text-xs text-cyan-400 text-right tabular-nums">{item.labor_rate ? formatCurrency(item.labor_rate) : ''}</td>}
                                   {visibleColumns.has('laborTotal') && <td className="py-2 px-3 text-xs text-cyan-400 text-right tabular-nums border-r border-gray-700/60">{laborTotal > 0 ? formatCurrency(laborTotal) : ''}</td>}
                                   {visibleColumns.has('lineTotal') && <td className="py-2 px-3 text-xs font-semibold text-white text-right tabular-nums">{formatCurrency(rowTotal)}</td>}
-                                  <td className="py-2 px-2 w-8" />
+                                  <td className="py-2 px-2 w-14" />
                                 </tr>
                               );
                             })}
                           </tbody>
-                          <tfoot>
+                          <tfoot className="hidden md:table-footer-group">
                             <tr className="border-t-2 border-gray-600/60 bg-gray-800/40">
-                              <td colSpan={visibleCount + 3} className="px-3 py-2.5 text-right">
+                              <td colSpan={visibleCount + 2} className="px-3 py-2.5 text-right">
                                 <div className="flex items-center justify-end gap-4 flex-wrap">
                                   {gridPartsTotal > 0 && (
                                     <span className="text-xs text-gray-500 tabular-nums flex items-center gap-1">
@@ -1219,143 +1221,9 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                           </tfoot>
                         </table>
                       </div>
-
-                      {/* Mobile card list */}
-                      <div className="md:hidden divide-y divide-gray-700/30">
-                        {filteredItems.map(item => {
-                          const isLabor = item.item_type === 'labor';
-                          const hasLabor = (item.labor_total ?? 0) > 0;
-                          const partsTotal = (item.quantity || 0) * (item.unit_price || 0);
-                          const rowTotal = partsTotal + (item.labor_total || 0);
-                          const visibleAcc = item.accessories?.filter(a => !a.is_hidden) ?? [];
-                          return (
-                            <div key={item.id} className="px-4 py-3">
-                              <div className="flex items-start gap-2">
-                                <div className="mt-0.5 flex-shrink-0">
-                                  {isLabor ? <Wrench className="w-3.5 h-3.5 text-blue-400" /> : <Package className="w-3.5 h-3.5 text-gray-400" />}
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap text-sm font-medium text-white leading-snug">
-                                    {item.description}
-                                    {coLineItemMap && getActionBadge(coLineItemMap.get(item.id) ?? '')}
-                                  </div>
-                                  {item.products?.sku && <div className="text-cyan-400 text-xs mt-0.5 font-mono">{item.products.sku}</div>}
-                                  {item.products?.manufacturers?.name && <div className="text-gray-500 text-xs">{item.products.manufacturers.name}</div>}
-                                  {item.proposal_classes && (
-                                    <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-xs font-medium" style={{ background: item.proposal_classes.color + '30', color: item.proposal_classes.color }}>
-                                      <Tag className="w-2.5 h-2.5" />{item.proposal_classes.name}
-                                    </span>
-                                  )}
-                                </div>
-                                <button onClick={() => onEditTask(item)} className={`p-1.5 rounded flex-shrink-0 ${item.task_notes ? 'text-orange-400' : 'text-gray-600'}`} title="Edit install task">
-                                  <Wrench className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                              {showTasks && item.task_notes && (
-                                <div className={`flex items-baseline gap-1.5 mt-2 px-2 py-1 rounded text-xs ${item.show_task_notes ? 'bg-green-900/20 border border-green-700/30 text-green-400' : 'bg-orange-900/20 border border-orange-700/30 text-orange-300'}`}>
-                                  <span className="font-semibold shrink-0">Task{!item.show_task_notes ? ' (Internal):' : ':'}</span>
-                                  <span>{item.task_notes}</span>
-                                </div>
-                              )}
-                              <div className="mt-2.5 grid grid-cols-2 gap-2">
-                                <div className="bg-gray-800/60 rounded-lg px-2.5 py-2">
-                                  <div className="text-xs text-gray-500 mb-0.5">Qty × Price</div>
-                                  <div className="text-sm text-gray-300 tabular-nums">{item.quantity}{item.unit && item.unit !== 'ea' ? ` ${item.unit}` : ''} × {formatCurrency(item.unit_price)}</div>
-                                  <div className="text-xs text-gray-500 mt-0.5 tabular-nums">= {formatCurrency(partsTotal)}</div>
-                                </div>
-                                {hasLabor ? (
-                                  <div className="bg-gray-800/60 rounded-lg px-2.5 py-2">
-                                    <div className="text-xs text-cyan-600/80 mb-0.5">Labor</div>
-                                    <div className="text-sm text-cyan-400 tabular-nums">{item.labor_hours}h × {formatCurrency(item.labor_rate || 0)}</div>
-                                    <div className="text-xs text-cyan-600/70 mt-0.5 tabular-nums">= {formatCurrency(item.labor_total!)}</div>
-                                  </div>
-                                ) : (
-                                  <div className="bg-gray-800/60 rounded-lg px-2.5 py-2 flex items-center justify-center">
-                                    <span className="text-xs text-gray-600">No labor</span>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="mt-2 flex items-center justify-end">
-                                <span className="text-xs text-gray-500 mr-1.5">Row Total</span>
-                                <span className="text-sm font-semibold text-white tabular-nums">{formatCurrency(rowTotal)}</span>
-                              </div>
-                              {visibleAcc.length > 0 && (
-                                <div className="mt-2 pl-4 space-y-1 border-l-2 border-gray-700">
-                                  {visibleAcc.map(acc => {
-                                    const accTotal = (acc.quantity || 0) * (acc.unit_price || 0) + (acc.labor_total || 0);
-                                    return (
-                                      <div key={acc.id} className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-1.5 min-w-0">
-                                          <span className="text-emerald-400 font-semibold text-xs select-none shrink-0" aria-hidden="true">↳</span>
-                                          {acc.products?.sku && <span className="text-cyan-400 text-xs font-mono shrink-0">{acc.products.sku}</span>}
-                                          <span className="text-xs text-gray-400 truncate">{acc.description}</span>
-                                        </div>
-                                        <span className="text-xs text-gray-500 tabular-nums flex-shrink-0">{formatCurrency(accTotal)}</span>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                        {roomAddedItems.map(item => {
-                          const isLabor = item.item_type === 'labor';
-                          const qty = item.new_quantity ?? 0;
-                          const price = item.new_unit_price ?? 0;
-                          const laborTotal = item.labor_total ?? 0;
-                          const rowTotal = (qty * price) + laborTotal;
-                          return (
-                            <div key={item.id} className="px-4 py-3">
-                              <div className="flex items-start gap-2">
-                                <div className="mt-0.5 flex-shrink-0">
-                                  {isLabor ? <Wrench className="w-3.5 h-3.5 text-blue-400" /> : <Package className="w-3.5 h-3.5 text-gray-400" />}
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap text-sm font-medium text-white leading-snug">
-                                    {item.product_description || item.product_name || ''}
-                                    {getActionBadge('add')}
-                                  </div>
-                                  {item.sku && <div className="text-cyan-400 text-xs mt-0.5 font-mono">{item.sku}</div>}
-                                </div>
-                              </div>
-                              <div className="mt-2.5 grid grid-cols-2 gap-2">
-                                <div className="bg-gray-800/60 rounded-lg px-2.5 py-2">
-                                  <div className="text-xs text-gray-500 mb-0.5">Qty × Price</div>
-                                  <div className="text-sm text-gray-300 tabular-nums">{qty} × {formatCurrency(price)}</div>
-                                  <div className="text-xs text-gray-500 mt-0.5 tabular-nums">= {formatCurrency(qty * price)}</div>
-                                </div>
-                                {laborTotal > 0 ? (
-                                  <div className="bg-gray-800/60 rounded-lg px-2.5 py-2">
-                                    <div className="text-xs text-cyan-600/80 mb-0.5">Labor</div>
-                                    <div className="text-sm text-cyan-400 tabular-nums">{item.labor_hours}h × {formatCurrency(item.labor_rate || 0)}</div>
-                                    <div className="text-xs text-cyan-600/70 mt-0.5 tabular-nums">= {formatCurrency(laborTotal)}</div>
-                                  </div>
-                                ) : (
-                                  <div className="bg-gray-800/60 rounded-lg px-2.5 py-2 flex items-center justify-center">
-                                    <span className="text-xs text-gray-600">No labor</span>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="mt-2 flex items-center justify-end">
-                                <span className="text-xs text-gray-500 mr-1.5">Row Total</span>
-                                <span className="text-sm font-semibold text-white tabular-nums">{formatCurrency(rowTotal)}</span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                        <div className="px-4 py-3 bg-gray-800/30 flex items-center justify-between gap-2">
-                          <div className="flex flex-col gap-0.5">
-                            {gridPartsTotal > 0 && <span className="text-xs text-gray-500 tabular-nums flex items-center gap-1"><Package className="w-3 h-3 opacity-50" />Parts: {formatCurrency(gridPartsTotal)}</span>}
-                            {gridLaborTotal > 0 && <span className="text-xs text-cyan-600/70 tabular-nums flex items-center gap-1"><Wrench className="w-3 h-3 opacity-50" />Labor: {formatCurrency(gridLaborTotal)}</span>}
-                            {gridHasModifiers && <span className={`text-xs tabular-nums ${gridModifiers < 0 ? 'text-red-400/70' : 'text-blue-400/70'}`}>{gridModifiers < 0 ? '−' : '+'}{formatCurrency(Math.abs(gridModifiers))} adj.</span>}
-                            {gridHasTax && <span className="text-xs text-gray-500/70 tabular-nums">+{formatCurrency(gridTax)} tax</span>}
-                          </div>
-                          <div className="text-right">
-                            <div className="text-xs text-gray-500">Area Total</div>
-                            <div className="text-sm font-semibold text-white tabular-nums">{formatCurrency(gridRoomTotal)}</div>
-                          </div>
-                        </div>
+                      <div className="flex items-center justify-between gap-2 border-t border-subtle bg-elevated px-3 py-2 text-xs text-secondary md:hidden">
+                        <span>Area subtotal</span>
+                        <strong className="text-sm tabular-nums text-primary">{formatCurrency(gridRoomTotal)}</strong>
                       </div>
                     </>
                   )}
@@ -1384,24 +1252,30 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                 <span className="ml-auto text-xs text-gray-500 tabular-nums">{items.length} {items.length === 1 ? 'item' : 'items'}</span>
               </div>
               <div>
-                {/* Desktop table */}
-                <div className="hidden md:block w-full overflow-x-hidden">
-                  <table className="w-full table-fixed text-sm">
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full table-fixed text-xs [&_td]:px-1 [&_th]:px-1 xl:[&_td]:px-1.5 xl:[&_th]:px-1.5" style={{ minWidth: gridMinWidth }}>
+                          <colgroup>
+                            <col className="w-6" />
+                            {GRID_COLUMNS.filter(column => visibleColumns.has(column.key)).map(column => (
+                              <col key={column.key} style={{ width: column.width }} />
+                            ))}
+                            <col className="w-14" />
+                          </colgroup>
                     <thead className="bg-gray-800/80 text-gray-400 border-b border-gray-700">
                       <tr>
-                        <th className="py-2 px-2 w-7 text-center" />
-                        {visibleColumns.has('manufacturer') && <th className="text-left py-2 px-3 whitespace-nowrap font-medium">Manufacturer</th>}
+                        <th className="py-2 px-2 w-6 text-center" />
+                        {visibleColumns.has('manufacturer') && <th className="text-left py-2 px-3 font-medium" title="Manufacturer" aria-label="Manufacturer">Mfr.</th>}
                         {visibleColumns.has('sku') && <th className="text-left py-2 px-3 whitespace-nowrap font-medium">SKU</th>}
                         {visibleColumns.has('description') && <th className="text-left py-2 px-3 font-medium">Description</th>}
                         {visibleColumns.has('qty') && <th className="text-right py-2 px-3 whitespace-nowrap font-medium">Qty</th>}
                         {visibleColumns.has('cost') && <th className="text-right py-2 px-3 whitespace-nowrap font-medium text-gray-500">Cost</th>}
                         {visibleColumns.has('price') && <th className="text-right py-2 px-3 whitespace-nowrap font-medium border-r border-gray-700/60">Price</th>}
                         {visibleColumns.has('laborPhase') && <th className="text-left py-2 px-3 whitespace-nowrap font-medium text-cyan-500/80">Phase</th>}
-                        {visibleColumns.has('laborHrs') && <th className="text-right py-2 px-3 whitespace-nowrap font-medium text-cyan-500/80"><span className="flex items-center justify-end gap-1"><Wrench className="w-3 h-3" />Hrs</span></th>}
-                        {visibleColumns.has('laborRate') && <th className="text-right py-2 px-3 whitespace-nowrap font-medium text-cyan-500/80">Labor Rate</th>}
+                        {visibleColumns.has('laborHrs') && <th className="text-right py-2 px-3 whitespace-nowrap font-medium text-cyan-500/80"><span className="flex items-center justify-end gap-1"><Wrench className="hidden w-3 h-3 xl:block" />Hrs</span></th>}
+                        {visibleColumns.has('laborRate') && <th className="text-right py-2 px-3 font-medium text-cyan-500/80">Labor Rate</th>}
                         {visibleColumns.has('laborTotal') && <th className="text-right py-2 px-3 whitespace-nowrap font-medium text-cyan-500/80 border-r border-gray-700/60">Labor Total</th>}
-                        {visibleColumns.has('lineTotal') && <th className="text-right py-2 px-3 whitespace-nowrap font-semibold text-white">Line Total</th>}
-                        <th className="py-2 px-2 w-8" />
+                        {visibleColumns.has('lineTotal') && <th className="text-right py-2 px-3 font-semibold text-white">Line Total</th>}
+                        <th className="py-2 px-2 w-14" />
                       </tr>
                     </thead>
                     <tbody>
@@ -1413,7 +1287,7 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                         const rowTotal = (qty * price) + laborTotal;
                         return (
                           <tr key={item.id} className="border-b border-gray-700/30 hover:bg-gray-800/20 transition-colors">
-                            <td className="py-2 px-2 w-7 text-center" />
+                            <td className="py-2 px-2 w-6 text-center" />
                             {visibleColumns.has('manufacturer') && <td className="py-2 px-3 text-xs text-gray-500" />}
                             {visibleColumns.has('sku') && <td className="py-2 px-3 text-xs text-cyan-400 font-mono">{item.sku ?? ''}</td>}
                             {visibleColumns.has('description') && (
@@ -1433,67 +1307,17 @@ function GridView({ rooms, proposalTotals, proposalSettings: _proposalSettings, 
                             {visibleColumns.has('laborRate') && <td className="py-2 px-3 text-xs text-cyan-400 text-right tabular-nums">{item.labor_rate ? formatCurrency(item.labor_rate) : ''}</td>}
                             {visibleColumns.has('laborTotal') && <td className="py-2 px-3 text-xs text-cyan-400 text-right tabular-nums border-r border-gray-700/60">{laborTotal > 0 ? formatCurrency(laborTotal) : ''}</td>}
                             {visibleColumns.has('lineTotal') && <td className="py-2 px-3 text-xs font-semibold text-white text-right tabular-nums">{formatCurrency(rowTotal)}</td>}
-                            <td className="py-2 px-2 w-8" />
+                            <td className="py-2 px-2 w-14" />
                           </tr>
                         );
                       })}
                     </tbody>
                   </table>
                 </div>
-                {/* Mobile card list */}
-                <div className="md:hidden divide-y divide-gray-700/30">
-                  {items.map(item => {
-                    const isLabor = item.item_type === 'labor';
-                    const qty = item.new_quantity ?? 0;
-                    const price = item.new_unit_price ?? 0;
-                    const laborTotal = item.labor_total ?? 0;
-                    const rowTotal = (qty * price) + laborTotal;
-                    return (
-                      <div key={item.id} className="px-4 py-3">
-                        <div className="flex items-start gap-2">
-                          <div className="mt-0.5 flex-shrink-0">
-                            {isLabor ? <Wrench className="w-3.5 h-3.5 text-blue-400" /> : <Package className="w-3.5 h-3.5 text-gray-400" />}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap text-sm font-medium text-white leading-snug">
-                              {item.product_description || item.product_name || ''}
-                              {getActionBadge('add')}
-                            </div>
-                            {item.sku && <div className="text-cyan-400 text-xs mt-0.5 font-mono">{item.sku}</div>}
-                          </div>
-                        </div>
-                        <div className="mt-2.5 grid grid-cols-2 gap-2">
-                          <div className="bg-gray-800/60 rounded-lg px-2.5 py-2">
-                            <div className="text-xs text-gray-500 mb-0.5">Qty × Price</div>
-                            <div className="text-sm text-gray-300 tabular-nums">{qty} × {formatCurrency(price)}</div>
-                            <div className="text-xs text-gray-500 mt-0.5 tabular-nums">= {formatCurrency(qty * price)}</div>
-                          </div>
-                          {laborTotal > 0 ? (
-                            <div className="bg-gray-800/60 rounded-lg px-2.5 py-2">
-                              <div className="text-xs text-cyan-600/80 mb-0.5">Labor</div>
-                              <div className="text-sm text-cyan-400 tabular-nums">{item.labor_hours}h × {formatCurrency(item.labor_rate || 0)}</div>
-                              <div className="text-xs text-cyan-600/70 mt-0.5 tabular-nums">= {formatCurrency(laborTotal)}</div>
-                            </div>
-                          ) : (
-                            <div className="bg-gray-800/60 rounded-lg px-2.5 py-2 flex items-center justify-center">
-                              <span className="text-xs text-gray-600">No labor</span>
-                            </div>
-                          )}
-                        </div>
-                        <div className="mt-2 flex items-center justify-end">
-                          <span className="text-xs text-gray-500 mr-1.5">Row Total</span>
-                          <span className="text-sm font-semibold text-white tabular-nums">{formatCurrency(rowTotal)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
               </div>
             </div>
           ));
         })()}
-      </div>
-
     </div>
   );
 }
@@ -1530,11 +1354,11 @@ function GridLineItemRow({ item, formatCurrency, onEditTask, visibleColumns, lab
     <>
       <tr className="border-t border-gray-700 hover:bg-gray-800/50 transition-colors h-10 group/grow">
         {/* Lock handle — read-only indicator */}
-        <td className="py-2 px-2 align-middle w-7">
+        <td className="py-2 px-2 align-middle w-6">
           <GripVertical className="w-3 h-3 text-gray-700 mx-auto" />
         </td>
         {visibleColumns.has('manufacturer') && (
-          <td className="py-2 px-3 text-xs text-gray-400 whitespace-nowrap overflow-hidden text-ellipsis max-w-[140px] align-middle" title={mfr || ''}>
+          <td className="py-2 px-3 text-xs text-gray-400 break-words align-middle" title={mfr || ''}>
             {mfr || <span className="text-gray-700">—</span>}
           </td>
         )}
@@ -1562,7 +1386,7 @@ function GridLineItemRow({ item, formatCurrency, onEditTask, visibleColumns, lab
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     onClick={() => onViewItem(item.id)}
-                    className="text-white text-xs whitespace-nowrap overflow-hidden text-ellipsis max-w-[260px] hover:text-cyan-300 transition-colors text-left cursor-pointer"
+                    className="text-white text-xs break-words max-w-full hover:text-cyan-300 transition-colors text-left cursor-pointer"
                     title={item.description}
                   >
                     {item.description}
@@ -1594,14 +1418,15 @@ function GridLineItemRow({ item, formatCurrency, onEditTask, visibleColumns, lab
           </td>
         )}
         {visibleColumns.has('laborPhase') && (
-          <td className="py-2 px-3 align-middle min-w-[120px]">
+          <td className="py-2 px-3 align-middle">
             <div className="relative">
               <select
                 value={item.labor_phase_id || ''}
                 onChange={handlePhaseChange}
                 disabled={savingPhase}
-                className="w-full text-xs bg-gray-800 border border-gray-700 text-gray-300 rounded px-2 py-1 focus:outline-none focus:border-cyan-600 focus:ring-1 focus:ring-cyan-600/30 disabled:opacity-50 cursor-pointer hover:border-gray-500 transition-colors appearance-none pr-5"
-                title="Assign labor phase (does not affect pricing)"
+                className="w-full min-w-0 text-xs bg-gray-800 border border-gray-700 text-gray-300 rounded px-2 py-1 focus:outline-none focus:border-cyan-600 focus:ring-1 focus:ring-cyan-600/30 disabled:opacity-50 cursor-pointer hover:border-gray-500 transition-colors appearance-none"
+                aria-label={`Labor phase for ${item.description}`}
+                title={laborPhases.find(phase => phase.id === item.labor_phase_id)?.name ?? "Assign labor phase"}
               >
                 <option value="">— Unassigned —</option>
                 {laborPhases.map(p => (
@@ -1636,7 +1461,7 @@ function GridLineItemRow({ item, formatCurrency, onEditTask, visibleColumns, lab
         )}
         {/* Actions */}
         <td className="py-2 px-2 align-middle">
-          <div className="flex items-center gap-0.5 opacity-0 group-hover/grow:opacity-100 transition-opacity">
+          <div className="flex items-center justify-end gap-0.5">
             <button
               onClick={() => onEditItem(item.id)}
               className="p-1 rounded text-gray-600 hover:text-blue-400 hover:bg-blue-900/30 transition-colors"
@@ -1672,9 +1497,9 @@ function GridLineItemRow({ item, formatCurrency, onEditTask, visibleColumns, lab
         return (
           <tr key={acc.id} className="border-t border-gray-700/50 bg-gray-900/40 hover:bg-gray-800/30 transition-colors h-9">
             {/* Lock handle placeholder */}
-            <td className="py-2 px-2 align-middle w-7" />
+            <td className="py-2 px-2 align-middle w-6" />
             {visibleColumns.has('manufacturer') && (
-              <td className="py-2 px-3 text-xs text-gray-500 whitespace-nowrap overflow-hidden text-ellipsis max-w-[140px] align-middle" title={accMfr || ''}>
+              <td className="py-2 px-3 text-xs text-gray-500 break-words align-middle" title={accMfr || ''}>
                 {accMfr || <span className="text-gray-700">—</span>}
               </td>
             )}
@@ -1697,7 +1522,7 @@ function GridLineItemRow({ item, formatCurrency, onEditTask, visibleColumns, lab
               <td className="py-2 px-3 align-middle">
                 <div className="flex items-center gap-1.5">
                   {!visibleColumns.has('sku') && <span className="text-emerald-400 font-semibold text-xs select-none flex-shrink-0" aria-hidden="true">↳</span>}
-                  <span className="text-xs text-green-200 whitespace-nowrap overflow-hidden text-ellipsis max-w-[240px]" title={acc.description}>
+                  <span className="text-xs text-green-200 whitespace-nowrap overflow-hidden text-ellipsis min-w-0" title={acc.description}>
                     {acc.description}
                   </span>
                 </div>

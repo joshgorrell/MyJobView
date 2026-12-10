@@ -405,3 +405,6 @@ verify_jwt = false
 [functions.tv-sales-snapshot]
 verify_jwt = false
 import_map = "./functions/tv-sales-snapshot/deno.json"
+
+[functions.sales-order-document]
+verify_jwt = true

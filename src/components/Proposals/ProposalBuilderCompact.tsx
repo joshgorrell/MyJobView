@@ -2809,9 +2809,9 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       {/* Header */}
       <div className="sticky top-0 bg-surface border-b border-subtle flex-shrink-0 z-30">
         {/* Compact Header — single row */}
-        <div className="px-2 sm:px-4 py-1 sm:py-2 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+        <div className="px-2 sm:px-4 py-1 sm:py-2 flex flex-wrap items-start justify-between gap-2 md:flex-nowrap">
           {/* Left: Back + Title + Customer */}
-          <div className="flex items-center gap-2 min-w-0 w-full xl:w-auto flex-1">
+          <div className="flex items-center gap-2 min-w-0 flex-[1_1_12rem]">
               <button
                 type="button"
                 onClick={(e) => {
@@ -2827,7 +2827,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-sm sm:text-base font-semibold text-primary truncate">
+                  <h1 className="text-sm sm:text-base font-semibold text-primary break-words">
                     {proposal?.title || proposal?.proposal_number || 'Proposal Builder'}
                   </h1>
                 </div>
@@ -2836,19 +2836,28 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                   <button type="button" disabled={!proposal?.contact_id} onClick={() => setShowCustomerQuickView(true)} className="truncate text-left hover:text-blue-500 hover:underline disabled:no-underline disabled:cursor-default" title="View customer details">{proposal?.contacts?.full_name || proposal?.contacts?.company_name || 'Loading...'}</button>
                   <span className="text-gray-600">•</span>
                   <span className="text-muted">#{proposal?.proposal_number}</span>
+                  {proposal && (
+                    <label className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-secondary">
+                      <span className="sr-only">Proposal status</span>
+                      {canMarkReady || canReturnToDesign ? (
+                        <select value={proposal.status} disabled={updatingStatus}
+                          className="max-w-40 rounded-md border border-subtle bg-surface px-2 py-1.5 text-primary"
+                          onChange={event => {
+                            void handleUpdateStatus(event.target.value);
+                          }}>
+                          <option value={proposal.status}>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</option>
+                          {canMarkReady && <option value="ready_to_submit">Ready to Send</option>}
+                          {canReturnToDesign && <option value="designing">Return to Designing</option>}
+                        </select>
+                      ) : <span>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</span>}
+                    </label>
+                  )}
                 </div>
               </div>
-              {!isCoMode && <AskMJV key={proposalId} kind="proposal" id={proposalId} getDraft={getAskDraft}
-                onReference={reference => locateAskLine(reference.id)}
-                onReviewAdditions={!presentation.locked ? ([item]) => {
-                  if (!item || !rooms.some(room => room.id === item.roomId)) return;
-                  setAskAddition(item);
-                  setShowAddItemToAreasModal(true);
-                } : undefined} />}
           </div>
 
           {/* Right: Badges + All Actions */}
-          <div className="flex items-center gap-1.5 flex-wrap justify-start xl:justify-end min-w-0 w-full xl:w-auto">
+          <div className="flex items-center gap-1.5 ml-auto flex-wrap justify-end min-w-0 max-w-full md:shrink-0 md:max-w-[80%] md:max-lg:gap-1">
 
               {/* Expiration Badge — countdown only for sent/portal; expired status is shown in the status control */}
               {(proposal?.status === 'sent' || proposal?.status === 'portal') && proposal?.sent_at && !presentation.expired && (() => {
@@ -2948,7 +2957,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     setShowSubmissionModal(true);
                   }
                 }}
-                className="inline-flex h-10 shrink-0 items-center gap-1 sm:gap-2 rounded-lg bg-blue-600 px-2 sm:px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 transition-colors"
+                className="inline-flex h-10 shrink-0 items-center gap-1 sm:gap-2 rounded-lg bg-blue-600 px-2 lg:px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 transition-colors"
                 title={presentation.expired ? 'Reopen the proposal for customer submission' : 'Review submission and delivery options'}
               >
                 <Send className="h-4 w-4" />
@@ -2957,50 +2966,33 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             )}
             {canApprove && (
               <button type="button" onClick={() => setShowManualApprovalModal(true)}
-                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-subtle px-2 text-sm font-medium text-primary hover:bg-elevated sm:px-3">
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-subtle px-2 text-sm font-medium text-primary hover:bg-elevated lg:px-3">
                 <Check className="h-4 w-4" aria-hidden="true" />
                 Approve
               </button>
             )}
             {shareLinkMessage && <span role="status" className="max-w-[180px] truncate text-xs text-secondary">{shareLinkMessage}</span>}
 
-            {proposal && (
-              <label className="inline-flex shrink-0 items-center gap-1 px-2 text-xs font-medium text-secondary">
-                <span className="sr-only">Proposal status</span>
-                {canMarkReady || canReturnToDesign ? (
-                  <select value={proposal.status} disabled={updatingStatus}
-                    className="max-w-40 rounded-md border border-subtle bg-surface px-2 py-1.5 text-primary"
-                    onChange={event => {
-                      void handleUpdateStatus(event.target.value);
-                    }}>
-                    <option value={proposal.status}>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</option>
-                    {canMarkReady && <option value="ready_to_submit">Ready to Send</option>}
-                    {canReturnToDesign && <option value="designing">Return to Designing</option>}
-                  </select>
-                ) : <span>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</span>}
-              </label>
-            )}
-
             {/* Editing actions are unavailable on locked proposals. */}
             {!presentation.locked && <button
               onClick={() => {
                 setShowAddItemToAreasModal(true);
               }}
-              className="flex h-10 shrink-0 items-center gap-1.5 px-3 bg-cyan-600 text-white hover:bg-cyan-700 rounded-lg transition-colors font-medium text-sm"
+              className="flex h-10 shrink-0 items-center gap-1.5 px-2 lg:px-3 bg-cyan-600 text-white hover:bg-cyan-700 rounded-lg transition-colors font-medium text-sm"
               title="Add Item"
             >
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">Add</span>
             </button>}
 
-            {proposal && <button type="button" onClick={() => { setPreviewMode('portal'); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
-              <Eye className="w-4 h-4" /><span className="hidden sm:inline">Preview</span>
+            {proposal && <button type="button" onClick={() => { setPreviewMode('portal'); }} className="flex h-10 shrink-0 items-center gap-1.5 px-2 lg:px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
+              <Eye className="w-4 h-4" /><span className="hidden lg:inline">Preview</span>
             </button>}
             {/* Toolbar icon buttons: Filter, Settings, Pop Out */}
             <button
               type="button"
               onClick={() => setShowFilterModal(true)}
-              className="flex relative h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              className="flex relative h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
               title="Filter Items" aria-label="Filter Items"
             >
               <Filter className="w-4 h-4" />
@@ -3013,7 +3005,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              className="flex h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
               title="Proposal Settings" aria-label="Proposal Settings"
             >
               <Settings className="w-4 h-4" />
@@ -3022,7 +3014,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => handlePopOut()}
-                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                className="flex h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
                 title="Open in New Window" aria-label="Open in New Window"
               >
                 <Maximize2 className="w-4 h-4" />
@@ -3032,7 +3024,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => window.close()}
-                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                className="flex h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
                 title="Close Window" aria-label="Close Window"
               >
                 <X className="w-4 h-4" />
@@ -3043,12 +3035,19 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button type="button" onClick={() => {
                 setQaContext({ roomId: null, lineItemId: null, label: null });
                 setShowQA(true);
-              }} className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-elevated hover:text-primary"
+              }} className="relative flex h-10 w-9 shrink-0 lg:w-10 items-center justify-center rounded-lg text-muted hover:bg-elevated hover:text-primary"
                 title="Discussion" aria-label={totalUnreadCount ? `Discussion (${totalUnreadCount} unread)` : 'Discussion'}>
                 <MessageSquare className="h-4 w-4" />
                 {totalUnreadCount > 0 && <span className="absolute right-0 top-0 rounded-full bg-red-600 px-1.5 text-xs text-white">{totalUnreadCount}</span>}
               </button>
             )}
+              {!isCoMode && <AskMJV key={proposalId} kind="proposal" id={proposalId} getDraft={getAskDraft}
+                onReference={reference => locateAskLine(reference.id)}
+                onReviewAdditions={!presentation.locked ? ([item]) => {
+                  if (!item || !rooms.some(room => room.id === item.roomId)) return;
+                  setAskAddition(item);
+                  setShowAddItemToAreasModal(true);
+                } : undefined} />}
           </div>
         </div>
 
