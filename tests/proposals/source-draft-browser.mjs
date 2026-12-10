@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 const directory = await mkdtemp(join(tmpdir(), 'mjv-proposal-source-'));
 const fixture = `
 const profile={id:'rep',role:'sales',is_sales_rep:true,organization_id:'dealer'};export const useAuth=()=>({profile});
+export const useDepartments=()=>({hasModuleAccess:()=>false,loading:false});
 const walkIn={id:'walk-in',contact_name:'Walk-in Customer',zip_code:null};
 export const supabase={from(table){let id,values;const q=new Proxy({}, {get(_,key){
  if(key==='then')return(resolve)=>Promise.resolve({data:[],error:null}).then(resolve);
@@ -30,7 +31,7 @@ const server = createServer(async (req, res) => {
 });
 try {
   await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import View from './src/components/Proposals/ProposalsView';import Modal from './src/components/Proposals/CreateProposalModal';import {CustomerZipPrompt} from './src/components/Shared/CustomerZipPrompt';createRoot(document.getElementById('root')).render(location.search.includes('direct')?<><Modal contactId={location.search.includes('walkin')?'walk-in':undefined} onClose={()=>{}} onCreated={()=>{}}/><CustomerZipPrompt/></>:<View/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(directory,'app.js'),plugins:[{name:'fixtures',setup(b){
-    b.onResolve({filter:/(?:^|\/)(?:supabase|AuthContext)(?:\.tsx?)?$/},()=>({path:'data',namespace:'fixture'}));
+    b.onResolve({filter:/(?:^|\/)(?:supabase|AuthContext|DepartmentContext)(?:\.tsx?)?$/},()=>({path:'data',namespace:'fixture'}));
     b.onResolve({filter:/\/ProposalsList$/},()=>({path:'list',namespace:'fixture'}));
     b.onResolve({filter:/\/CustomerLocationSelector$/},()=>({path:'locations',namespace:'fixture'}));
     b.onResolve({filter:/\/taxCalculations$/},()=>({path:'tax',namespace:'fixture'}));
