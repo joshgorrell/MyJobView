@@ -1,7 +1,7 @@
 import { isProposalExpired, proposalValidityDate } from '../../../supabase/functions/_shared/proposalValidity';
 import { LossFeedbackModal } from './LossFeedbackModal';
 import { requestConfirmation, notify } from '../../lib/feedback';
-import { proposalStatusLabel } from '../../lib/proposalPresentation';
+import { proposalStatusColor, proposalStatusLabel } from '../../lib/proposalPresentation';
 import { useState, useEffect, useLayoutEffect, useRef, useId } from 'react';
 import { createWorkspacePortal } from '../ui/workspacePortal';
 import { supabase } from '../../lib/supabase';
@@ -541,33 +541,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
         return <Archive size={18} className="text-muted"><title>{"Archived"}</title></Archive>;
       default:
         return <FileText size={18} className="text-muted" />;
-    }
-  }
-
-  function getStatusColor(status: string) {
-    switch (status) {
-      case 'designing':
-        return 'bg-warningSoft text-warning';
-      case 'ready_to_submit':
-        return 'bg-infoSoft text-info';
-      case 'sent':
-        return 'bg-infoSoft text-info';
-      case 'portal':
-        return 'bg-infoSoft text-info';
-      case 'approved':
-        return 'bg-successSoft text-success';
-      case 'approved_pending_action':
-        return 'bg-warningSoft text-warning';
-      case 'declined':
-        return 'bg-dangerSoft text-danger';
-      case 'cancelled':
-        return 'bg-elevated text-muted';
-      case 'expired':
-        return 'bg-attentionSoft text-attention';
-      case 'archived':
-        return 'bg-elevated text-muted';
-      default:
-        return 'bg-elevated text-secondary';
     }
   }
 
@@ -1124,7 +1097,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                     </div>
                     <p className="text-xs text-secondary truncate leading-4">{getDisplayTitle(proposal)}</p>
                     <div className="flex items-center gap-1.5 text-[10px] leading-4 min-w-0">
-                      <span className={`px-1 rounded whitespace-nowrap ${pendingDepositIds.has(proposal.id) ? 'bg-warningSoft text-warning' : getStatusColor(proposal.status)}`}>
+                      <span className={`px-1 rounded whitespace-nowrap ${pendingDepositIds.has(proposal.id) ? 'bg-warningSoft text-warning' : proposalStatusColor(proposal.status)}`}>
                         {pendingDepositIds.has(proposal.id) ? 'Awaiting Deposit' : formatStatusText(proposal.status)}
                       </span>
                       {getAgingBadge(proposal) && <span className="text-muted">{getAgingBadge(proposal)?.label}</span>}
@@ -1169,7 +1142,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                       )
                     )}
                     {/* Status badge */}
-                    <span className={`h-5 px-2 rounded text-[10px] font-medium whitespace-nowrap flex items-center ${getStatusColor(proposal.status)}`}>
+                    <span className={`h-5 px-2 rounded text-[10px] font-medium whitespace-nowrap flex items-center ${proposalStatusColor(proposal.status)}`}>
                       {formatStatusText(proposal.status)}
                     </span>
                     {/* Aging badge — always adjacent to status badge */}
@@ -1313,7 +1286,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                         {getViewCount(proposal)}
                       </span>
                     )}
-                    <span className={`px-2 py-1 rounded text-xs font-medium whitespace-nowrap flex items-center gap-1 flex-shrink-0 ${getStatusColor(proposal.status)}`}>
+                    <span className={`px-2 py-1 rounded text-xs font-medium whitespace-nowrap flex items-center gap-1 flex-shrink-0 ${proposalStatusColor(proposal.status)}`}>
                       {formatStatusText(proposal.status)}
                     </span>
                     {/* Aging badge — always immediately after status badge */}

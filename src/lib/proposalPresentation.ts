@@ -37,3 +37,28 @@ export function proposalStatusLabel(status: string): string {
   };
   return labels[status] || status.replace(/_/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
 }
+
+export function proposalStatusColor(status: string): string {
+  switch (status) {
+    case 'designing':
+    case 'approved_pending_action':
+      return 'bg-warningSoft text-warning';
+    case 'ready_to_submit':
+    case 'sent':
+    case 'portal':
+    case 'viewed':
+      return 'bg-infoSoft text-info';
+    case 'approved':
+    case 'accepted':
+      return 'bg-successSoft text-success';
+    case 'declined':
+      return 'bg-dangerSoft text-danger';
+    case 'expired':
+      return 'bg-attentionSoft text-attention';
+    case 'archived':
+    case 'cancelled':
+      return 'bg-elevated text-muted';
+    default:
+      return 'bg-elevated text-secondary';
+  }
+}
