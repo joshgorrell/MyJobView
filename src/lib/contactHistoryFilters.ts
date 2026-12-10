@@ -1,4 +1,4 @@
-const contactHistoryFilters = ['proposal', 'sales_order', 'invoice', 'work_order'] as const;
+const contactHistoryFilters = ['proposal', 'sales_order', 'invoice', 'work_order', 'job_note'] as const;
 
 export type ContactHistoryFilter = typeof contactHistoryFilters[number];
 

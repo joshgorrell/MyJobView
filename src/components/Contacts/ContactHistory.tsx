@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
-import { FileText, ShoppingCart, Briefcase, Wrench, CheckCircle2, Calendar, DollarSign, Users, ClipboardList, AlertCircle, RefreshCw, Star, Package } from 'lucide-react';
+import { useState, useEffect, useCallback, type MouseEvent } from 'react';
+import { FileText, ShoppingCart, Briefcase, Wrench, CheckCircle2, Calendar, DollarSign, Users, ClipboardList, AlertCircle, RefreshCw, Star, Package, type LucideIcon } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import type { ContactHistoryFilter } from '../../lib/contactHistoryFilters';
 
 interface ContactHistoryProps {
   contactId: string;
+  organizationId?: string | null;
   initialFilter?: ContactHistoryFilter;
   onNavigateToProposal?: (proposalId: string) => void;
 }
@@ -15,7 +16,7 @@ interface HistoryItem {
   title: string;
   description?: string;
   date: string;
-  icon: any;
+  icon: LucideIcon;
   iconColor: string;
   bgColor: string;
   status?: string;
@@ -23,13 +24,24 @@ interface HistoryItem {
   link?: string;
 }
 
-export function ContactHistory({ contactId, initialFilter = undefined, onNavigateToProposal }: ContactHistoryProps) {
+interface ContactTimeNote {
+  id: string;
+  notes: string | null;
+  clock_out: string | null;
+  work_order_id: string | null;
+  project_id: string | null;
+  technician: { full_name: string | null } | null;
+}
+
+export function ContactHistory({ contactId, organizationId, initialFilter, onNavigateToProposal }: ContactHistoryProps) {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>(initialFilter ?? 'all');
+  const [jobNotesUnavailable, setJobNotesUnavailable] = useState(false);
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
+    setJobNotesUnavailable(false);
     const items: HistoryItem[] = [];
 
     try {
@@ -77,7 +89,8 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
             iconColor: 'text-green-600',
             bgColor: 'bg-green-50',
             status: so.status,
-            amount: so.contract_total
+            amount: so.contract_total,
+            link: `/sales-orders?openOrderId=${encodeURIComponent(so.id)}`,
           });
         });
       }
@@ -85,7 +98,7 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
       // Load projects
       const { data: projects } = await supabase
         .from('projects')
-        .select('id, project_name, status, created_at')
+        .select('id, name, status, created_at')
         .eq('contact_id', contactId)
         .order('created_at', { ascending: false });
 
@@ -94,14 +107,14 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
           items.push({
             id: `project-${proj.id}`,
             type: 'project',
-            title: proj.project_name,
+            title: proj.name,
             description: `Status: ${proj.status}`,
             date: proj.created_at,
             icon: Briefcase,
             iconColor: 'text-purple-600',
             bgColor: 'bg-purple-50',
             status: proj.status,
-            link: `/projects?id=${proj.id}`
+            link: `/projects?projectId=${encodeURIComponent(proj.id)}`
           });
         });
       }
@@ -109,7 +122,7 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
       // Load work orders
       const { data: workOrders } = await supabase
         .from('work_orders')
-        .select('id, work_order_number, work_order_type, status, created_at')
+        .select('id, work_order_number, type, status, created_at, notes')
         .eq('contact_id', contactId)
         .order('created_at', { ascending: false });
 
@@ -119,7 +132,7 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
             id: `work-order-${wo.id}`,
             type: 'work_order',
             title: `Work Order ${wo.work_order_number}`,
-            description: `${wo.work_order_type} - ${wo.status}`,
+            description: [wo.type, wo.status].filter(Boolean).join(' - '),
             date: wo.created_at,
             icon: Wrench,
             iconColor: 'text-orange-600',
@@ -127,7 +140,55 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
             status: wo.status,
             link: `/?tab=work_orders&workOrderId=${wo.id}`
           });
+          if (wo.notes?.trim()) {
+            items.push({
+              id: `work-order-note-${wo.id}`,
+              type: 'job_note',
+              title: `Work Order Notes · ${wo.work_order_number}`,
+              description: wo.notes.trim(),
+              date: wo.created_at,
+              icon: ClipboardList,
+              iconColor: 'text-blue-600',
+              bgColor: 'bg-blue-50',
+              link: `/?tab=work_orders&workOrderId=${wo.id}&subtab=notes`,
+            });
+          }
         });
+      }
+
+      if (organizationId) {
+        const fields = 'id, notes, clock_out, work_order_id, project_id, technician:profiles!technician_id(full_name)';
+        const [direct, legacyWorkOrders, legacyProjects] = await Promise.all([
+          supabase.from('time_entries').select(fields)
+            .eq('organization_id', organizationId).eq('contact_id', contactId)
+            .not('notes', 'is', null).not('clock_out', 'is', null).overrideTypes<ContactTimeNote[], { merge: false }>(),
+          supabase.from('time_entries').select(`${fields}, work_orders!inner(contact_id)`)
+            .eq('organization_id', organizationId).is('contact_id', null).eq('work_orders.contact_id', contactId)
+            .not('notes', 'is', null).not('clock_out', 'is', null).overrideTypes<ContactTimeNote[], { merge: false }>(),
+          supabase.from('time_entries').select(`${fields}, projects!inner(contact_id)`)
+            .eq('organization_id', organizationId).is('contact_id', null).is('work_order_id', null).eq('projects.contact_id', contactId)
+            .not('notes', 'is', null).not('clock_out', 'is', null).overrideTypes<ContactTimeNote[], { merge: false }>(),
+        ]);
+        setJobNotesUnavailable(Boolean(direct.error || legacyWorkOrders.error || legacyProjects.error));
+        for (const note of [...(direct.data ?? []), ...(legacyWorkOrders.data ?? []), ...(legacyProjects.data ?? [])]) {
+          const text = note.notes?.trim();
+          if (!text || !note.clock_out) continue;
+          const order = workOrders?.find(order => order.id === note.work_order_id);
+          const project = projects?.find(project => project.id === note.project_id);
+          items.push({
+            id: `clock-out-note-${note.id}`,
+            type: 'job_note',
+            title: ['Job Clock-Out Note', order?.work_order_number || project?.name, note.technician?.full_name].filter(Boolean).join(' · '),
+            description: text,
+            date: note.clock_out,
+            icon: ClipboardList,
+            iconColor: 'text-blue-600',
+            bgColor: 'bg-blue-50',
+            link: note.work_order_id
+              ? `/?tab=work_orders&workOrderId=${note.work_order_id}&subtab=time`
+              : project ? `/projects?projectId=${encodeURIComponent(project.id)}` : undefined,
+          });
+        }
       }
 
       // Load completed VIP Maintenance visits and keep their completed forms in customer history.
@@ -383,7 +444,7 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
     } finally {
       setLoading(false);
     }
-  }, [contactId]);
+  }, [contactId, organizationId]);
 
   useEffect(() => {
     loadHistory();
@@ -397,6 +458,7 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
     { value: 'all', label: 'All Activity' },
     { value: 'proposal', label: 'Proposals' },
     { value: 'sales_order', label: 'Sales Orders' },
+    { value: 'job_note', label: 'Job Notes' },
     { value: 'project', label: 'Projects' },
     { value: 'work_order', label: 'Work Orders' },
     { value: 'vip_maintenance', label: 'VIP Maintenance' },
@@ -437,7 +499,7 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
               ? history.length
               : history.filter(h => h.type === option.value).length;
 
-            if (count === 0 && option.value !== 'all' && option.value !== initialFilter) return null;
+            if (count === 0 && !['all', 'proposal', 'sales_order', 'job_note', initialFilter].includes(option.value)) return null;
 
             return (
               <button
@@ -461,6 +523,8 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
           })}
         </div>
       </div>
+
+      {filter === 'job_note' && jobNotesUnavailable && <p role="status" className="text-sm text-secondary">Some job notes could not be loaded.</p>}
 
       {filteredHistory.length === 0 ? (
         <div className="text-center py-12">
@@ -501,12 +565,12 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
               }
             }
 
-            const handleClick = () => {
-              if (item.type === 'proposal' && onNavigateToProposal) {
+            const Row = item.link ? 'a' : 'div';
+            const handleClick = (event: MouseEvent) => {
+              if (item.type === 'proposal' && onNavigateToProposal && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                event.preventDefault();
                 const proposalId = item.id.replace('proposal-', '');
                 onNavigateToProposal(proposalId);
-              } else if (item.link) {
-                window.location.href = item.link;
               }
             };
 
@@ -522,9 +586,10 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
                   </div>
                 )}
 
-                <div
+                <Row
+                  href={item.link}
                   onClick={handleClick}
-                  className={`flex items-start gap-3 p-4 bg-white border border-gray-200 rounded-lg hover:border-blue-300 hover:shadow-sm transition-all ${item.link ? 'cursor-pointer' : ''}`}
+                  className={`group flex items-start gap-3 p-4 bg-white border border-gray-200 rounded-lg ${item.link ? 'hover:border-blue-300 hover:shadow-sm transition-all' : ''}`}
                 >
                   <div className={`flex-shrink-0 w-10 h-10 ${item.bgColor} rounded-lg flex items-center justify-center`}>
                     <Icon className={`w-5 h-5 ${item.iconColor}`} />
@@ -562,7 +627,7 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
                             })()}
                           </div>
                         ) : item.description ? (
-                          <p className="text-sm text-gray-600 mt-0.5">{item.description}</p>
+                          <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-gray-600">{item.description}</p>
                         ) : null}
                         {item.amount && (
                           <p className="text-sm font-medium text-gray-900 mt-1">
@@ -582,7 +647,7 @@ export function ContactHistory({ contactId, initialFilter = undefined, onNavigat
                       </div>
                     </div>
                   </div>
-                </div>
+                </Row>
               </div>
             );
           })}
