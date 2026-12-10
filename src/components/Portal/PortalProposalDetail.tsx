@@ -1,3 +1,4 @@
+import { proposalPresentation } from '../../lib/proposalPresentation';
 import { isProposalExpired, proposalValidityDate } from '../../../supabase/functions/_shared/proposalValidity';
 import { proposalLineAmounts } from '../../../supabase/functions/_shared/proposalLineAmounts';
 import { proposalCustomerName } from '../../../supabase/functions/_shared/proposalCustomerName';
@@ -696,8 +697,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
     );
   }
 
-  const expired = !hideExpiration && isProposalExpired(proposal);
-  const validityDate = proposalValidityDate(proposal);
+  const draftPreview = previewMode && ['designing', 'ready_to_submit'].includes(proposal.status);
+  const expired = !hideExpiration && (previewMode ? proposalPresentation(proposal).expired : isProposalExpired(proposal));
+  const validityDate = draftPreview ? null : proposalValidityDate(proposal);
   const canTakeAction = !expired && (previewMode || !!proposal.expires_at) &&
     (['sent', 'viewed', 'portal'].includes(proposal.status) ||
       (previewMode && ['designing', 'ready_to_submit'].includes(proposal.status)));
