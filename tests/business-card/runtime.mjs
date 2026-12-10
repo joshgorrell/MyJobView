@@ -51,7 +51,7 @@ console.log('Default/custom/removed artwork, safe website links, card-owner bran
 
 // Preferences preview must keep core branding if the additive artwork field is
 // unavailable, and must not depend on the separate subdomain lookup succeeding.
-async function editorBrandingScenario({code=null, subdomainFailure=false, retry=false, banner=null}={}) {
+async function editorBrandingScenario({code=null, subdomainFailure=false, retry=false, banner=null, shareBehavior=null}={}) {
   const queries=[];let currentCode=code;
   const editorSupabase={from(table){let projection='',org='';const q=new Proxy({},{get(_,key){if(key==='then')return (resolve,reject)=>{
     queries.push({table,projection,org});
@@ -60,7 +60,7 @@ async function editorBrandingScenario({code=null, subdomainFailure=false, retry=
     const data=error?null:table==='company_settings'?{company_name:'  Electronic   Life  ',company_logo_url:'company-logo',website:'electroniclife.com',...(projection.includes('business_card_banner_url')?{business_card_banner_url:banner}:{})}:table==='organizations'?{subdomain:'elife'}:records.business_cards;
     return Promise.resolve({data,error}).then(resolve,reject);
   };if(key==='select')return value=>{projection=value;return q};if(key==='eq')return (field,value)=>{if(field==='organization_id')org=value;return q};return()=>q}});return q}};
-  const editor=harness('src/components/BusinessCard/UserBusinessCardEditor.tsx',{'../../lib/supabase':{supabase:editorSupabase},'../../contexts/AuthContext':{useAuth:()=>({user:{id:'owner'},profile:{id:'owner',organization_id:'org-a',full_name:'Josh Gorrell'},setProfileAvatar(){}})},'../ui/ConfirmModal':{default:'Confirm'},'../../lib/businessCardLinks':{getBusinessCardUrl:()=>''},'./BusinessCardIdentity':identityMock});
+  const editor=harness('src/components/BusinessCard/UserBusinessCardEditor.tsx',{'../../lib/supabase':{supabase:editorSupabase},'../../contexts/AuthContext':{useAuth:()=>({user:{id:'owner'},profile:{id:'owner',organization_id:'org-a',full_name:'Josh Gorrell'},setProfileAvatar(){}})},'../ui/ConfirmModal':{default:'Confirm'},'../../lib/businessCardLinks':{getBusinessCardUrl:()=> 'https://elife.myjobview.com/josh'},'./BusinessCardIdentity':identityMock},{DOMException,navigator:shareBehavior?.navigator});
   editor.render({},'UserBusinessCardEditor');let preview=await editor.settle({},'UserBusinessCardEditor');
   if(retry){assert.ok(text(preview).includes('Company logo and artwork could not load.'));currentCode=null;nodes(preview).find(n=>n.type==='button'&&text(n)==='Retry').props.onClick();editor.render({},'UserBusinessCardEditor');preview=await editor.settle({},'UserBusinessCardEditor');}
   const company=nodes(preview).find(n=>n.type==='Identity').props.company;
@@ -70,6 +70,11 @@ async function editorBrandingScenario({code=null, subdomainFailure=false, retry=
   if(banner==='')assert.ok(!nodes(actual).some(n=>n.type==='img'&&n.props.alt===''));
   else assert.ok(nodes(actual).some(n=>n.type==='img'&&n.props.src===(banner||'/images/electronic-life-card-banner.webp')));
   assert.ok(queries.filter(q=>q.table==='company_settings').every(q=>q.org==='org-a'));
+  if(shareBehavior){
+    const shareButton=nodes(preview).find(n=>n.type==='button'&&text(n)==='Text My Card');
+    await shareButton.props.onClick();
+    shareBehavior.check(editor.render({},'UserBusinessCardEditor'));
+  }
   return queries;
 }
 for(const code of ['42703','PGRST204','42501']){const q=await editorBrandingScenario({code,subdomainFailure:true});assert.equal(q.filter(q=>q.table==='company_settings').length,2);}
@@ -77,3 +82,24 @@ await editorBrandingScenario({banner:'https://example.com/custom.png'});
 await editorBrandingScenario({banner:''});
 await editorBrandingScenario({code:'NETWORK',retry:true});
 console.log('Editor logo/default artwork survives missing artwork column, column permissions and subdomain failure; custom/removed artwork, retry and tenant scope pass.');
+
+
+const preparedText = 'Great meeting you! This is Josh Gorrell with Electronic   Life. Here’s my contact information.\n\nhttps://elife.myjobview.com/josh';
+await editorBrandingScenario({shareBehavior:{
+  navigator:{canShare:({text})=>text===preparedText,share:async({text})=>assert.equal(text,preparedText)},
+  check:preview=>assert.ok(!nodes(preview).some(n=>n.type==='textarea')),
+}});
+let copied;
+await editorBrandingScenario({shareBehavior:{
+  navigator:{share:async()=>{throw new DOMException('Share blocked','NotAllowedError')},clipboard:{writeText:async text=>{copied=text}}},
+  check:preview=>{assert.equal(copied,preparedText);assert.ok(text(preview).includes('Message copied.'));},
+}});
+await editorBrandingScenario({shareBehavior:{
+  navigator:{share:async()=>{throw new DOMException('No target','AbortError')}},
+  check:preview=>assert.equal(nodes(preview).find(n=>n.type==='textarea').props.value,preparedText),
+}});
+await editorBrandingScenario({shareBehavior:{
+  navigator:{},
+  check:preview=>assert.equal(nodes(preview).find(n=>n.type==='textarea').props.value,preparedText),
+}});
+console.log('Text My Card prepares the live URL and handles blocked, cancelled and unavailable native share.');
