@@ -73,9 +73,10 @@ async function editorBrandingScenario({code=null, subdomainFailure=false, retry=
   else assert.ok(nodes(actual).some(n=>n.type==='img'&&n.props.src===(banner||'/images/electronic-life-card-banner.webp')));
   assert.ok(queries.filter(q=>q.table==='company_settings').every(q=>q.org==='org-a'));
   if(shareBehavior){
-    if (shareBehavior.button === 'Text with image') preview=await editor.settle({},'UserBusinessCardEditor');
-    const shareButton=nodes(preview).find(n=>n.type==='button'&&(shareBehavior.button
-      ? text(n)===shareBehavior.button : n.props['aria-label']==='Text my card'));
+    if (shareBehavior.globals) preview=await editor.settle({},'UserBusinessCardEditor');
+    const shareButton=nodes(preview).find(n=>n.type==='button'&&n.props['aria-label']==='Text my card');
+    assert.equal(shareButton.props.disabled,false);
+    assert.doesNotMatch(text(preview),/Text with image/);
     await shareButton.props.onClick();
     shareBehavior.check(editor.render({},'UserBusinessCardEditor'));
   }
@@ -110,10 +111,9 @@ console.log('Text My Card prepares the live URL and handles blocked, cancelled a
 
 let imageShared = false;
 await editorBrandingScenario({shareBehavior:{
-  button:'Text with image',
   globals:{
     window:{location:{origin:'https://elife.myjobview.com'}},
-    AbortController, File,
+    AbortController, File, setTimeout, clearTimeout,
     fetch:async (url,options)=>{
       assert.equal(url,'/josh/share-image.jpg');
       assert.equal(options.credentials,'omit');
@@ -130,4 +130,4 @@ await editorBrandingScenario({shareBehavior:{
   },
   check:()=>assert.ok(imageShared),
 }});
-console.log('Text with image hands the prepared text and a JPEG file to native sharing.');
+console.log('Text hands the prepared message and JPEG to native sharing when attachments are supported.');
