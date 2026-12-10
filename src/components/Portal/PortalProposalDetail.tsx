@@ -154,6 +154,8 @@ interface LineItem {
   labor_total: number | null;
   is_hidden: boolean;
   parent_item_id: string | null;
+  item_type?: string | null;
+  is_customer_supplied?: boolean;
   product_id: string | null;
   products: { image_url: string | null; item_color?: string | null; sku?: string | null; manufacturer_model_number?: string | null; manufacturer?: string | null } | null;
 }
@@ -827,7 +829,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
             {/* Room Cards */}
             {rooms.map((room, roomIndex) => {
               const roomItems = lineItems.filter(item => item.room_id === room.id && !item.is_hidden);
-              const roomSubtotal = roomItems.reduce((sum, item) => sum + (item.line_total || 0), 0);
+              const roomSubtotal = roomItems.reduce((sum, item) => sum + proposalLineAmounts(item).installed, 0);
               const showImages = template?.show_product_images !== false && roomItems.some(item => item.products?.image_url);
 
               return (
@@ -979,7 +981,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
               const unassignedItems = lineItems.filter(item => !item.room_id && !item.is_hidden);
               if (unassignedItems.length === 0) return null;
               const hasRooms = rooms.length > 0;
-              const unassignedSubtotal = unassignedItems.reduce((sum, item) => sum + (item.line_total || 0), 0);
+              const unassignedSubtotal = unassignedItems.reduce((sum, item) => sum + proposalLineAmounts(item).installed, 0);
               const showImages = template?.show_product_images !== false && unassignedItems.some(item => item.products?.image_url);
               return (
                 <div data-engagement-section="scope" className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden hover:shadow-md transition-shadow duration-300">
