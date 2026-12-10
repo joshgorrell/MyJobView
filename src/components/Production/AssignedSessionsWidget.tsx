@@ -287,8 +287,9 @@ export function AssignedSessionsWidget({ onRefreshParent, sessionType }: Assigne
             )}
           </div>
 
-          {requestEnabled && companySettings && (
+          {!sessionType && requestEnabled && companySettings && (
             <button
+              type="button"
               onClick={() => setShowRequestModal(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-medium hover:bg-blue-700 transition-colors"
             >
@@ -406,10 +407,10 @@ export function AssignedSessionsWidget({ onRefreshParent, sessionType }: Assigne
 
         {/* Empty state when no active sessions but request button is shown */}
         {activeSessions.length === 0 && pendingSessions.length === 0 && deniedSessions.length === 0 && requestEnabled && (
-          <div className="text-center py-6 text-gray-400">
+          <div className={`text-center text-gray-400 ${sessionType ? 'pt-2' : 'py-6'}`}>
             <Calendar className="w-8 h-8 mx-auto mb-2 opacity-40" />
             <p className="text-sm">No sessions scheduled</p>
-            <p className="text-xs mt-0.5">Use "Request Time" to ask for shop time or training</p>
+            {!sessionType && <p className="text-xs mt-0.5">Use "Request Time" to ask for shop time or training</p>}
           </div>
         )}
 
@@ -553,6 +554,19 @@ export function AssignedSessionsWidget({ onRefreshParent, sessionType }: Assigne
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {sessionType && requestEnabled && companySettings && (
+          <div className="mt-3 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setShowRequestModal(true)}
+              className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-700"
+            >
+              <Plus aria-hidden="true" className="h-3 w-3" />
+              Request Time
+            </button>
           </div>
         )}
       </div>
