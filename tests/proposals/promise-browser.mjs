@@ -26,9 +26,9 @@ try{
  }
  await page.goto(url+'?other');assert.equal(await page.locator('details').count(),0);
  // Verify the rep's choice reaches the real document loader through the delivery dialog.
- await page.goto(url+'?delivery');await page.getByRole('button',{name:'Print / PDF',exact:false}).first().click();
+ await page.goto(url+'?delivery');await page.getByRole('button',{name:'Download PDF',exact:false}).first().click();
  const choice=page.getByRole('checkbox',{name:'Include Our Promise page',exact:false});await choice.waitFor();assert.equal(await choice.isChecked(),true);await choice.uncheck();
- await page.getByRole('button',{name:'Deliver via Print / PDF',exact:true}).click();
+ await page.getByRole('button',{name:'Deliver via PDF',exact:true}).click();
  await page.waitForFunction(()=>window.invocations.some(([name])=>name==='generate-proposal-pdf'));
  assert.equal(await page.evaluate(()=>window.invocations.find(([name])=>name==='generate-proposal-pdf')[1].body.displayOptions.includePromisePage),false);
  await page.setViewportSize({width:850,height:1100});await page.setContent(await readFile('/tmp/promise-recovered-print.html','utf8'),{waitUntil:'domcontentloaded'});await page.emulateMedia({media:'print'});
