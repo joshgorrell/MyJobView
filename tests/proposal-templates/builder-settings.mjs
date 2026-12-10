@@ -393,6 +393,7 @@ for (const recalculate of [false, true]) {
   const rpcCalls = [];
   const proposals = [];
   const hydratedSettings = [];
+  const roomOrder = [];
   const context = vm.createContext({
     recalculate, proposalId: 'proposal',
     console: { log() {}, error(message, cause) { throw new Error(message, { cause }); } },
@@ -413,7 +414,11 @@ for (const recalculate of [false, true]) {
             assert.equal(table, 'proposal_settings');
             return { data: settings };
           },
-          order() { return { data: table === 'proposal_line_items' ? [unassignedItem] : [] }; },
+          order(column) {
+            if (table === 'proposal_rooms') roomOrder.push(column);
+            return this;
+          },
+          then(resolve) { resolve({ data: table === 'proposal_line_items' ? [unassignedItem] : [] }); },
         };
       },
       rpc(name, params) { rpcCalls.push([name, params.p_proposal_id]); return {}; },
@@ -421,6 +426,7 @@ for (const recalculate of [false, true]) {
   });
   const loaded = await vm.runInContext(handler('loadData') + '\nloadData(recalculate)', context);
   assert.equal(loaded.unassignedItems[0], unassignedItem);
+  assert.deepEqual(roomOrder, ['sort_order', 'id']);
   assert.deepEqual(hydratedSettings, [settings]);
   assert.deepEqual(rpcCalls, recalculate ? [['calculate_proposal_totals', 'proposal']] : []);
   assert.deepEqual(proposals, recalculate ? [savedProposal, refreshedProposal] : [savedProposal]);

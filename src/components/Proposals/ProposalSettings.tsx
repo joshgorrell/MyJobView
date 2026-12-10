@@ -13,8 +13,10 @@ import { getDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax'
 import { getTaxApplicability, getApplicableTaxRate, calculateTaxJarTax, TaxEnvironment, TaxProjectType, TaxJarTaxResult } from '../../lib/taxCalculations';
 import EditCustomerModal from './EditCustomerModal';
 import { checkProposalReadiness, markSectionReviewed, type ValidationSection } from '../../lib/proposalValidation';
+import ProposalAreasEditor from './ProposalAreasEditor';
 import ProposalRecordingsPanel from './ProposalRecordingsPanel';
 import { lazy, Suspense } from 'react';
+const ProposalCableTracker = lazy(() => import('./ProposalCableTracker'));
 const ProposalTaxReport = lazy(() => import('./ProposalTaxReport'));
 const LaborPhaseReport = lazy(() => import('./LaborPhaseReport'));
 
@@ -78,22 +80,35 @@ interface AreaTemplate {
   sort_order?: number;
 }
 
+interface ProposalArea {
+  id: string;
+  name: string;
+  sort_order: number | null;
+}
+
+type SettingsTab = ValidationSection['name'] | 'visibility' | 'areas' | 'classes'
+  | 'recordings' | 'template' | 'reports' | 'revisions' | 'cable-tracker';
+
 interface ProposalSettingsProps {
   proposalId: string;
   onBack: () => void;
   initialTab?: ValidationSection['name'] | 'visibility' | 'areas' | 'coverpage';
+  allowAreaChanges?: boolean;
   historyActions?: { label: string; onOpen: () => void }[];
-  onOpenCableTracker?: () => void;
+  cableLines?: { id: string; description: string; roomId: string }[];
   onOpenReportTemplate?: () => void;
 }
 
 export default function ProposalSettings({
-  proposalId, onBack, initialTab = 'details', historyActions, onOpenCableTracker, onOpenReportTemplate,
+  proposalId, onBack, initialTab = 'details', allowAreaChanges = true, historyActions, cableLines, onOpenReportTemplate,
 }: ProposalSettingsProps) {
   const { profile, companySettings: authCompanySettings } = useAuth();
   const [settings, setSettings] = useState<ProposalSettingsData | null>(null);
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [areaTemplates, setAreaTemplates] = useState<AreaTemplate[]>([]);
+  const [proposalAreas, setProposalAreas] = useState<ProposalArea[]>([]);
+  const [areaLoadError, setAreaLoadError] = useState(false);
+  const [savingAreas, setSavingAreas] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dealerApprovalDays, setDealerApprovalDays] = useState(30);
@@ -134,7 +149,9 @@ export default function ProposalSettings({
     'laborPhase', 'laborHrs', 'laborRate', 'laborTotal', 'lineTotal', 'type'
   ]));
 
-  const [activeTab, setActiveTab] = useState<'details' | 'scope' | 'contract' | 'billing' | 'visibility' | 'tax' | 'fees' | 'areas' | 'coverpage' | 'recordings' | 'template' | 'reports' | 'history'>(initialTab as any);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(
+    initialTab === 'coverpage' ? 'template' : initialTab,
+  );
   const [reportTemplates, setReportTemplates] = useState<any[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
@@ -550,7 +567,7 @@ export default function ProposalSettings({
     if (!profile) return;
 
     try {
-      const [settingsRes, contractsRes, areasRes, proposalRes, contactsRes, salesOrderRes] = await Promise.all([
+      const [settingsRes, contractsRes, areasRes, proposalRes, contactsRes, salesOrderRes, roomsRes] = await Promise.all([
         supabase
           .from('proposal_settings')
           .select('*')
@@ -580,7 +597,8 @@ export default function ProposalSettings({
           .from('sales_orders')
           .select('*')
           .eq('proposal_id', proposalId)
-          .maybeSingle()
+          .maybeSingle(),
+        fetchProposalAreas(),
       ]);
 
       // Check if any invoices exist for this sales order to determine if tax settings are locked
@@ -676,6 +694,8 @@ export default function ProposalSettings({
 
       setContracts(contractsRes.data || []);
       setAreaTemplates(areasRes.data || []);
+      setProposalAreas(roomsRes.data || []);
+      setAreaLoadError(!!roomsRes.error);
 
       // Store initial state for change detection
       if (settingsRes.data) {
@@ -714,7 +734,8 @@ export default function ProposalSettings({
         .from('proposal_rooms')
         .select('id, name, proposal_id')
         .eq('proposal_id', proposalId)
-        .order('created_at');
+        .order('sort_order')
+        .order('id');
       const { data: items } = await supabase
         .from('proposal_line_items')
         .select('*')
@@ -1023,6 +1044,7 @@ export default function ProposalSettings({
   }
 
   function leaveSettings(onOpen?: () => void) {
+    if (savingAreas) return;
     const leave = () => {
       onBack();
       onOpen?.();
@@ -1266,39 +1288,81 @@ export default function ProposalSettings({
     setSettings({ ...settings, selected_areas: newAreas });
   }
 
-  async function handleApplyAreasToProposal() {
-    if (!settings || settings.selected_areas.length === 0) return;
+  const canEditAreas = allowAreaChanges && !!proposal?.organization_id && !proposal.is_locked;
 
+  function fetchProposalAreas() {
+    return supabase.from('proposal_rooms').select('id, name, sort_order')
+      .eq('proposal_id', proposalId).order('sort_order').order('id');
+  }
+
+  async function reloadProposalAreas() {
+    const { data, error } = await fetchProposalAreas();
+    setAreaLoadError(!!error);
+    if (!error) setProposalAreas(data);
+  }
+
+  async function saveAreaChange(change: () => Promise<void>, errorMessage: string) {
+    if (!canEditAreas || areaLoadError || savingAreas) return false;
+    setSavingAreas(true);
     try {
-      const existingRooms = await supabase
-        .from('proposal_rooms')
-        .select('name')
-        .eq('proposal_id', proposalId);
+      await change();
+      setReportRooms([]);
+      return true;
+    } catch (error) {
+      console.error(errorMessage, error);
+      notify(errorMessage, { theme: 'violet', tone: 'error' });
+      await reloadProposalAreas();
+      return false;
+    } finally {
+      setSavingAreas(false);
+    }
+  }
 
-      const existingNames = new Set(existingRooms.data?.map(r => r.name) || []);
-      const areasToAdd = settings.selected_areas.filter(name => !existingNames.has(name));
-
-      if (areasToAdd.length === 0) {
-        notify('All selected areas already exist in the proposal', { theme: 'violet', tone: 'warning' });
+  function addProposalAreas(names: string[]) {
+    return saveAreaChange(async () => {
+      const { data: currentAreas, error: fetchError } = await fetchProposalAreas();
+      if (fetchError) throw fetchError;
+      const lastOrder = Math.max(-1, ...currentAreas.map(area => area.sort_order ?? 0));
+      const existingNames = new Set(currentAreas.map(area => area.name.trim().toLowerCase()));
+      const newNames = [...new Set(names)].filter(name => !existingNames.has(name.toLowerCase()));
+      if (newNames.length === 0) {
+        setProposalAreas(currentAreas);
+        notify('The selected area names are already in this proposal.', { theme: 'violet', tone: 'warning' });
         return;
       }
-
-      const roomsToInsert = areasToAdd.map((name, index) => ({
+      const { data, error } = await supabase.from('proposal_rooms').insert(newNames.map((name, index) => ({
         proposal_id: proposalId,
+        organization_id: proposal.organization_id,
         name,
-        sort_order: (existingRooms.data?.length || 0) + index + 1
-      }));
-
-      const { error } = await supabase
-        .from('proposal_rooms')
-        .insert(roomsToInsert);
-
+        sort_order: lastOrder + index + 1,
+      }))).select('id, name, sort_order');
       if (error) throw error;
-      notify(`Added ${areasToAdd.length} area(s) to proposal`, { theme: 'violet', tone: 'info' });
-    } catch (error) {
-      console.error('Error applying areas:', error);
-      notify('Failed to apply areas to proposal', { theme: 'violet', tone: 'error' });
-    }
+      // Legacy rooms may have null sort orders, which sort after numbered rooms.
+      setProposalAreas([...currentAreas.filter(area => area.sort_order !== null), ...data,
+        ...currentAreas.filter(area => area.sort_order === null)]);
+    }, 'Could not add proposal areas.');
+  }
+
+  function renameProposalArea(id: string, name: string) {
+    return saveAreaChange(async () => {
+      const { data, error } = await supabase.from('proposal_rooms').update({ name })
+        .eq('proposal_id', proposalId).eq('id', id).select('id, name, sort_order').single();
+      if (error) throw error;
+      setProposalAreas(current => current.map(area => area.id === id ? data : area));
+    }, 'Could not rename the area.');
+  }
+
+  function reorderProposalAreas(ids: string[]) {
+    return saveAreaChange(async () => {
+      const { error } = await supabase.rpc('reorder_proposal_areas', {
+        p_proposal_id: proposalId,
+        p_current_order: proposalAreas.map(area => area.id),
+        p_new_order: ids,
+      });
+      if (error) throw error;
+      const areasById = new Map(proposalAreas.map(area => [area.id, area]));
+      setProposalAreas(ids.map((id, sort_order) => ({ ...areasById.get(id)!, sort_order })));
+    }, 'Could not reorder areas. Please try again.');
   }
 
   if (loading) {
@@ -1559,16 +1623,27 @@ export default function ProposalSettings({
                 Areas
               </button>
               <button
-                type="button" onClick={(e) => { e.preventDefault(); setActiveTab('coverpage'); }}
+                type="button" onClick={(e) => { e.preventDefault(); setActiveTab('classes'); }}
                 className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center ${
-                  activeTab === 'coverpage'
+                  activeTab === 'classes'
                     ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
                 }`}
               >
-                <span className="hidden sm:inline">Cover Page</span>
-                <span className="sm:hidden">Cover</span>
+                Class Grouping
               </button>
+              {cableLines && (
+                <button
+                  type="button" onClick={() => setActiveTab('cable-tracker')}
+                  className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center ${
+                    activeTab === 'cable-tracker'
+                      ? 'bg-blue-50 text-blue-700 border-b-2 border-blue-600'
+                      : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                  }`}
+                >
+                  Cable Tracker
+                </button>
+              )}
               <button
                 type="button" onClick={(e) => { e.preventDefault(); setActiveTab('recordings'); }}
                 className={`px-2 sm:px-3 py-2 sm:py-2.5 rounded-t-lg font-medium transition-colors whitespace-normal break-words text-xs sm:text-sm min-w-0 justify-center flex items-center gap-1.5 ${
@@ -1609,11 +1684,11 @@ export default function ProposalSettings({
                 <span>Reports</span>
               </button>
               {historyActions && (
-                <button type="button" onClick={() => setActiveTab('history')}
-                  className={`rounded-t-lg px-2 py-2 text-xs font-medium sm:text-sm ${activeTab === 'history'
+                <button type="button" onClick={() => setActiveTab('revisions')}
+                  className={`rounded-t-lg px-2 py-2 text-xs font-medium sm:text-sm ${activeTab === 'revisions'
                     ? 'border-b-2 border-blue-600 bg-blue-50 text-blue-700'
                     : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'}`}>
-                  History
+                  Revisions
                 </button>
               )}
             </div>
@@ -1622,9 +1697,9 @@ export default function ProposalSettings({
           {/* Tab Content */}
           <div className="bg-white rounded-b-lg shadow-sm border border-gray-200 p-3 sm:p-6 min-h-[400px] sm:min-h-[600px]">
 
-            {activeTab === 'history' && historyActions && (
+            {activeTab === 'revisions' && historyActions && (
               <div className="space-y-3">
-                <h2 className="text-lg font-semibold text-gray-900">Proposal History</h2>
+                <h2 className="text-lg font-semibold text-gray-900">Proposal Revisions</h2>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {historyActions.map(({ label, onOpen }) => (
                     <button key={label} type="button" onClick={() => leaveSettings(onOpen)}
@@ -2089,14 +2164,8 @@ export default function ProposalSettings({
                 {dealerApprovalMessage && <p role="status" className="mt-2 text-sm text-gray-700">{dealerApprovalMessage}</p>}
               </section>
             )}
-            {activeTab === 'areas' && (
+            {activeTab === 'classes' && (
               <div className="space-y-8">
-                {onOpenCableTracker && (
-                  <button type="button" onClick={() => leaveSettings(onOpenCableTracker)}
-                    className="min-h-11 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50">
-                    Cable Tracker
-                  </button>
-                )}
                 {/* Class Visibility Settings */}
                 <div>
                   <div className="flex items-center gap-2 mb-4">
@@ -2999,470 +3068,179 @@ Phase 3: Programming and Testing (1 week)"
               </div>
             )}
 
-            {/* AREAS TAB */}
             {activeTab === 'areas' && (
-              <div>
-          <h2 className="text-lg font-semibold text-gray-900 mb-2">Proposal Areas Setup</h2>
-          <p className="text-sm text-gray-600 mb-1">
-            Manage area templates. Areas are shown in the same order as they appear here in the proposal builder.
-          </p>
-          <p className="text-xs text-gray-500 mb-4">
-            Press <kbd className="px-1.5 py-0.5 bg-gray-100 border border-gray-300 rounded text-xs font-mono">Enter</kbd> to quickly add multiple areas
-          </p>
-
-          <div className="mb-4 flex gap-2">
-            <input
-              type="text"
-              value={newArea}
-              onChange={(e) => setNewArea(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && newArea.trim()) {
-                  e.preventDefault();
-                  handleAddAreaTemplate();
-                }
-              }}
-              placeholder="Living Room, Kitchen, CCTV, etc..."
-              className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            <button
-              onClick={handleAddAreaTemplate}
-              disabled={!newArea.trim()}
-              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-            >
-              <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">Add</span>
-            </button>
-          </div>
-
-          {areaTemplates.length === 0 && (
-            <div className="text-center py-8 text-gray-500 bg-gray-50 rounded-lg border-2 border-dashed border-gray-300">
-              <Layers className="w-12 h-12 mx-auto mb-3 text-gray-400" />
-              <p className="text-sm font-medium">No area templates yet</p>
-              <p className="text-xs mt-1">Add your first area template above</p>
-            </div>
-          )}
-
-          <div className="space-y-2 mb-4">
-            {areaTemplates.map(area => (
-              <div
-                key={area.id}
-                draggable={editingAreaId !== area.id}
-                onDragStart={(e) => {
-                  if (editingAreaId === area.id) {
-                    e.preventDefault();
-                    return;
-                  }
-                  e.dataTransfer.effectAllowed = 'move';
-                  e.dataTransfer.setData('text/plain', area.id);
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'move';
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const draggedId = e.dataTransfer.getData('text/plain');
-                  if (draggedId !== area.id) {
-                    handleReorderAreas(draggedId, area.id);
-                  }
-                }}
-                className={`flex items-center gap-3 p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-gray-300 transition-all group ${
-                  editingAreaId !== area.id ? 'cursor-move' : ''
-                }`}
-              >
-                <GripVertical className="w-5 h-5 text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
-                <input
-                  type="checkbox"
-                  checked={(settings.selected_areas || []).includes(area.name)}
-                  onChange={() => toggleArea(area.name)}
-                  className="w-4 h-4 text-blue-600 flex-shrink-0"
+              <div className="space-y-6">
+                <ProposalAreasEditor
+                  areas={proposalAreas}
+                  readOnly={!canEditAreas}
+                  busy={savingAreas}
+                  loadError={areaLoadError}
+                  onRetry={reloadProposalAreas}
+                  onAdd={name => addProposalAreas([name])}
+                  onRename={renameProposalArea}
+                  onReorder={reorderProposalAreas}
                 />
-                {editingAreaId === area.id ? (
-                  <input
-                    type="text"
-                    value={editingAreaName}
-                    onChange={(e) => setEditingAreaName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        handleUpdateAreaTemplate(area.id, editingAreaName);
-                      } else if (e.key === 'Escape') {
-                        setEditingAreaId(null);
-                        setEditingAreaName('');
-                      }
-                    }}
-                    onBlur={() => {
-                      if (editingAreaName.trim() && editingAreaName !== area.name) {
-                        handleUpdateAreaTemplate(area.id, editingAreaName);
-                      } else {
-                        setEditingAreaId(null);
-                        setEditingAreaName('');
-                      }
-                    }}
-                    className="flex-1 px-2 py-1 text-sm font-medium text-gray-900 border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    autoFocus
-                  />
-                ) : (
-                  <span
-                    className="flex-1 text-sm font-medium text-gray-900 cursor-text hover:text-blue-600 transition-colors"
-                    onClick={() => {
-                      setEditingAreaId(area.id);
-                      setEditingAreaName(area.name);
-                    }}
-                  >
-                    {area.name}
-                  </span>
+                {canEditAreas && !areaLoadError && (
+                  <details className="rounded-lg border border-gray-200 p-3 sm:p-4">
+                    <summary className="cursor-pointer text-sm font-medium text-gray-900">Add from area templates</summary>
+                    <div className="mt-4">
+                      <div className="mb-4 flex gap-2">
+                        <input
+                          type="text"
+                          value={newArea}
+                          onChange={(e) => setNewArea(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && newArea.trim()) {
+                              e.preventDefault();
+                              handleAddAreaTemplate();
+                            }
+                          }}
+                          placeholder="Living Room, Kitchen, CCTV, etc..."
+                          className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                        <button
+                          onClick={handleAddAreaTemplate}
+                          disabled={!newArea.trim()}
+                          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span className="hidden sm:inline">Add</span>
+                        </button>
+                      </div>
+
+                      {areaTemplates.length === 0 && (
+                        <div className="text-center py-8 text-gray-500 bg-gray-50 rounded-lg border-2 border-dashed border-gray-300">
+                          <Layers className="w-12 h-12 mx-auto mb-3 text-gray-400" />
+                          <p className="text-sm font-medium">No area templates yet</p>
+                          <p className="text-xs mt-1">Add your first area template above</p>
+                        </div>
+                      )}
+
+                      <div className="space-y-2 mb-4">
+                        {areaTemplates.map(area => (
+                          <div
+                            key={area.id}
+                            draggable={editingAreaId !== area.id}
+                            onDragStart={(e) => {
+                              if (editingAreaId === area.id) {
+                                e.preventDefault();
+                                return;
+                              }
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', area.id);
+                            }}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              const draggedId = e.dataTransfer.getData('text/plain');
+                              if (draggedId !== area.id) {
+                                handleReorderAreas(draggedId, area.id);
+                              }
+                            }}
+                            className={`flex items-center gap-3 p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-gray-300 transition-all group ${
+                              editingAreaId !== area.id ? 'cursor-move' : ''
+                            }`}
+                          >
+                            <GripVertical className="w-5 h-5 text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
+                            <input
+                              type="checkbox"
+                              checked={(settings.selected_areas || []).includes(area.name)}
+                              onChange={() => toggleArea(area.name)}
+                              className="w-4 h-4 text-blue-600 flex-shrink-0"
+                            />
+                            {editingAreaId === area.id ? (
+                              <input
+                                type="text"
+                                value={editingAreaName}
+                                onChange={(e) => setEditingAreaName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    handleUpdateAreaTemplate(area.id, editingAreaName);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingAreaId(null);
+                                    setEditingAreaName('');
+                                  }
+                                }}
+                                onBlur={() => {
+                                  if (editingAreaName.trim() && editingAreaName !== area.name) {
+                                    handleUpdateAreaTemplate(area.id, editingAreaName);
+                                  } else {
+                                    setEditingAreaId(null);
+                                    setEditingAreaName('');
+                                  }
+                                }}
+                                className="flex-1 px-2 py-1 text-sm font-medium text-gray-900 border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                autoFocus
+                              />
+                            ) : (
+                              <span
+                                className="flex-1 text-sm font-medium text-gray-900 cursor-text hover:text-blue-600 transition-colors"
+                                onClick={() => {
+                                  setEditingAreaId(area.id);
+                                  setEditingAreaName(area.name);
+                                }}
+                              >
+                                {area.name}
+                              </span>
+                            )}
+                            <button
+                              onClick={() => {
+                                if (editingAreaId === area.id) {
+                                  setEditingAreaId(null);
+                                  setEditingAreaName('');
+                                } else {
+                                  setEditingAreaId(area.id);
+                                  setEditingAreaName(area.name);
+                                }
+                              }}
+                              className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors opacity-0 group-hover:opacity-100"
+                              title="Edit area name"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteAreaTemplate(area.id)}
+                              className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors"
+                              title="Delete area"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      {(settings.selected_areas || []).length > 0 && (
+                        <button
+                          onClick={() => addProposalAreas(settings.selected_areas || [])}
+                          disabled={savingAreas}
+                          className="w-full px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium"
+                        >
+                          Apply Selected Areas to Proposal
+                        </button>
+                      )}
+
+                    </div>
+                  </details>
                 )}
-                <button
-                  onClick={() => {
-                    if (editingAreaId === area.id) {
-                      setEditingAreaId(null);
-                      setEditingAreaName('');
-                    } else {
-                      setEditingAreaId(area.id);
-                      setEditingAreaName(area.name);
-                    }
-                  }}
-                  className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors opacity-0 group-hover:opacity-100"
-                  title="Edit area name"
-                >
-                  <Edit className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => handleDeleteAreaTemplate(area.id)}
-                  className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors"
-                  title="Delete area"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-
-          {settings.selected_areas.length > 0 && (
-            <button
-              onClick={handleApplyAreasToProposal}
-              className="w-full px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium"
-            >
-              Apply Selected Areas to Proposal
-            </button>
-          )}
-
-          {areaTemplates.length > 0 && (
-            <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-              <div className="flex items-start gap-3">
-                <Info className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
-                <div className="flex-1 text-sm text-blue-900">
-                  <p className="font-medium mb-2">Quick Tips:</p>
-                  <ul className="space-y-1 text-xs">
-                    <li>• Click on any area name to edit it inline</li>
-                    <li>• Press <kbd className="px-1 py-0.5 bg-white border border-blue-300 rounded text-xs font-mono">Enter</kbd> to save, <kbd className="px-1 py-0.5 bg-white border border-blue-300 rounded text-xs font-mono">Esc</kbd> to cancel</li>
-                    <li>• Drag and drop areas to reorder them</li>
-                    <li>• Check the boxes to select areas for bulk application to your proposal</li>
-                    <li>• Hover over an area to reveal the edit and delete buttons</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-          )}
               </div>
             )}
 
-            {/* COVER PAGE TAB */}
-            {activeTab === 'coverpage' && (
-              <div>
-                <div className="bg-gradient-to-r from-purple-600 to-indigo-600 px-6 py-4 -m-6 mb-6">
-                  <h2 className="text-xl font-bold text-white">
-                    Cover Page Image
-                  </h2>
-                  <p className="text-sm text-purple-100 mt-1">
-                    Select a professional cover image for your proposal PDF
-                  </p>
-                </div>
-
-                {/* Current Selection */}
-                {settings.cover_page_image_url && (
-                  <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                    <div className="flex items-start gap-4">
-                      <img
-                        src={settings.cover_page_image_url}
-                        alt="Current cover page"
-                        className="w-32 h-20 object-cover rounded-lg border-2 border-blue-400"
-                      />
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-blue-900 mb-1">Current Cover Page Image</p>
-                        <p className="text-xs text-blue-700 mb-2 break-all">{settings.cover_page_image_url}</p>
-                        <button
-                          onClick={() => setSettings({ ...settings, cover_page_image_url: null })}
-                          className="text-sm text-red-600 hover:text-red-700 font-medium"
-                        >
-                          Remove Image
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Custom Upload Option */}
-                <div className="mb-6 p-4 bg-emerald-50 border border-emerald-200 rounded-lg">
-                  <h3 className="font-semibold text-emerald-900 mb-2 flex items-center gap-2">
-                    <FileEdit className="w-4 h-4" />
-                    Custom Image URL
-                  </h3>
-                  <p className="text-sm text-emerald-700 mb-3">
-                    Enter a direct URL to your own custom image
-                  </p>
-                  <input
-                    type="text"
-                    placeholder="https://example.com/your-image.jpg"
-                    value={settings.cover_page_image_url || ''}
-                    onChange={(e) => setSettings({ ...settings, cover_page_image_url: e.target.value || null })}
-                    className="w-full px-4 py-2 border border-emerald-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-
-                {/* Stock Image Gallery */}
-                <div>
-                  <h3 className="font-semibold text-gray-900 mb-3">Professional Stock Images</h3>
-                  <p className="text-sm text-gray-600 mb-4">
-                    Choose from our curated collection of high-quality images
-                  </p>
-
-                  {/* Residential Category */}
-                  <div className="mb-6">
-                    <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Residential</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                      {[
-                        { url: 'https://images.pexels.com/photos/1396122/pexels-photo-1396122.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Modern Home Exterior' },
-                        { url: 'https://images.pexels.com/photos/1571460/pexels-photo-1571460.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Luxury Living Room' },
-                        { url: 'https://images.pexels.com/photos/1643383/pexels-photo-1643383.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Contemporary Interior' },
-                        { url: 'https://images.pexels.com/photos/2343465/pexels-photo-2343465.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Elegant Home' },
-                        { url: 'https://images.pexels.com/photos/1571453/pexels-photo-1571453.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Modern Kitchen' }
-                      ].map((image, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
-                          className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
-                            settings.cover_page_image_url === image.url
-                              ? 'border-blue-600 ring-2 ring-blue-500'
-                              : 'border-gray-200 hover:border-gray-400'
-                          }`}
-                        >
-                          <img
-                            src={image.url}
-                            alt={image.label}
-                            className="w-full h-full object-cover"
-                          />
-                          {settings.cover_page_image_url === image.url && (
-                            <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
-                              <Check className="w-8 h-8 text-white drop-shadow-lg" />
-                            </div>
-                          )}
-                          <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
-                            <p className="text-xs text-white font-medium truncate">{image.label}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Commercial Category */}
-                  <div className="mb-6">
-                    <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Commercial</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                      {[
-                        { url: 'https://images.pexels.com/photos/325229/pexels-photo-325229.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Office Building' },
-                        { url: 'https://images.pexels.com/photos/380768/pexels-photo-380768.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Corporate Office' },
-                        { url: 'https://images.pexels.com/photos/1181406/pexels-photo-1181406.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Modern Workspace' },
-                        { url: 'https://images.pexels.com/photos/221540/pexels-photo-221540.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Business Center' },
-                        { url: 'https://images.pexels.com/photos/534220/pexels-photo-534220.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Retail Space' }
-                      ].map((image, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
-                          className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
-                            settings.cover_page_image_url === image.url
-                              ? 'border-blue-600 ring-2 ring-blue-500'
-                              : 'border-gray-200 hover:border-gray-400'
-                          }`}
-                        >
-                          <img
-                            src={image.url}
-                            alt={image.label}
-                            className="w-full h-full object-cover"
-                          />
-                          {settings.cover_page_image_url === image.url && (
-                            <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
-                              <Check className="w-8 h-8 text-white drop-shadow-lg" />
-                            </div>
-                          )}
-                          <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
-                            <p className="text-xs text-white font-medium truncate">{image.label}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Technology Category */}
-                  <div className="mb-6">
-                    <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Technology & Smart Home</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                      {[
-                        { url: 'https://images.pexels.com/photos/276724/pexels-photo-276724.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Smart Home Control' },
-                        { url: 'https://images.pexels.com/photos/6899331/pexels-photo-6899331.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Home Theater' },
-                        { url: 'https://images.pexels.com/photos/5496463/pexels-photo-5496463.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Security System' },
-                        { url: 'https://images.pexels.com/photos/2598024/pexels-photo-2598024.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Control Room' },
-                        { url: 'https://images.pexels.com/photos/7688336/pexels-photo-7688336.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Tech Installation' }
-                      ].map((image, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
-                          className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
-                            settings.cover_page_image_url === image.url
-                              ? 'border-blue-600 ring-2 ring-blue-500'
-                              : 'border-gray-200 hover:border-gray-400'
-                          }`}
-                        >
-                          <img
-                            src={image.url}
-                            alt={image.label}
-                            className="w-full h-full object-cover"
-                          />
-                          {settings.cover_page_image_url === image.url && (
-                            <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
-                              <Check className="w-8 h-8 text-white drop-shadow-lg" />
-                            </div>
-                          )}
-                          <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
-                            <p className="text-xs text-white font-medium truncate">{image.label}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Luxury Category */}
-                  <div className="mb-6">
-                    <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Luxury & High-End</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                      {[
-                        { url: 'https://images.pexels.com/photos/323780/pexels-photo-323780.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Luxury Estate' },
-                        { url: 'https://images.pexels.com/photos/1457842/pexels-photo-1457842.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Premium Interior' },
-                        { url: 'https://images.pexels.com/photos/1571468/pexels-photo-1571468.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Designer Space' },
-                        { url: 'https://images.pexels.com/photos/2079249/pexels-photo-2079249.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Upscale Living' },
-                        { url: 'https://images.pexels.com/photos/2635038/pexels-photo-2635038.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Modern Luxury' }
-                      ].map((image, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
-                          className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
-                            settings.cover_page_image_url === image.url
-                              ? 'border-blue-600 ring-2 ring-blue-500'
-                              : 'border-gray-200 hover:border-gray-400'
-                          }`}
-                        >
-                          <img
-                            src={image.url}
-                            alt={image.label}
-                            className="w-full h-full object-cover"
-                          />
-                          {settings.cover_page_image_url === image.url && (
-                            <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
-                              <Check className="w-8 h-8 text-white drop-shadow-lg" />
-                            </div>
-                          )}
-                          <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
-                            <p className="text-xs text-white font-medium truncate">{image.label}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Outdoor & Exterior Category */}
-                  <div className="mb-6">
-                    <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Outdoor & Exterior</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                      {[
-                        { url: 'https://images.pexels.com/photos/1396132/pexels-photo-1396132.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Backyard Living' },
-                        { url: 'https://images.pexels.com/photos/1350789/pexels-photo-1350789.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Pool & Patio' },
-                        { url: 'https://images.pexels.com/photos/2157404/pexels-photo-2157404.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Outdoor Entertainment' },
-                        { url: 'https://images.pexels.com/photos/2253879/pexels-photo-2253879.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Garden Landscape' },
-                        { url: 'https://images.pexels.com/photos/2635800/pexels-photo-2635800.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Exterior Design' }
-                      ].map((image, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
-                          className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
-                            settings.cover_page_image_url === image.url
-                              ? 'border-blue-600 ring-2 ring-blue-500'
-                              : 'border-gray-200 hover:border-gray-400'
-                          }`}
-                        >
-                          <img
-                            src={image.url}
-                            alt={image.label}
-                            className="w-full h-full object-cover"
-                          />
-                          {settings.cover_page_image_url === image.url && (
-                            <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
-                              <Check className="w-8 h-8 text-white drop-shadow-lg" />
-                            </div>
-                          )}
-                          <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
-                            <p className="text-xs text-white font-medium truncate">{image.label}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Industrial & Construction Category */}
-                  <div className="mb-6">
-                    <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Industrial & Construction</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                      {[
-                        { url: 'https://images.pexels.com/photos/256381/pexels-photo-256381.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Warehouse Facility' },
-                        { url: 'https://images.pexels.com/photos/159358/construction-site-build-construction-work-159358.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Construction Site' },
-                        { url: 'https://images.pexels.com/photos/2219024/pexels-photo-2219024.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Industrial Space' },
-                        { url: 'https://images.pexels.com/photos/2219028/pexels-photo-2219028.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Infrastructure' },
-                        { url: 'https://images.pexels.com/photos/2219064/pexels-photo-2219064.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Commercial Build' }
-                      ].map((image, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
-                          className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
-                            settings.cover_page_image_url === image.url
-                              ? 'border-blue-600 ring-2 ring-blue-500'
-                              : 'border-gray-200 hover:border-gray-400'
-                          }`}
-                        >
-                          <img
-                            src={image.url}
-                            alt={image.label}
-                            className="w-full h-full object-cover"
-                          />
-                          {settings.cover_page_image_url === image.url && (
-                            <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
-                              <Check className="w-8 h-8 text-white drop-shadow-lg" />
-                            </div>
-                          )}
-                          <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
-                            <p className="text-xs text-white font-medium truncate">{image.label}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
+            {activeTab === 'cable-tracker' && cableLines && (
+              <Suspense fallback={<p>Loading cables…</p>}>
+                <ProposalCableTracker proposalId={proposalId} lines={cableLines.map(({ id, description, roomId }) => ({
+                  id, description, room: proposalAreas.find(area => area.id === roomId)?.name ?? '',
+                }))} />
+              </Suspense>
             )}
 
             {/* RECORDINGS TAB */}
             {activeTab === 'recordings' && (
               <ProposalRecordingsPanel
                 proposalId={proposalId}
-                rooms={areaTemplates.map(a => ({ id: a.id, name: a.name, sort_order: a.sort_order || 0 }))}
+                rooms={proposalAreas.map(area => ({ ...area, sort_order: area.sort_order ?? 0 }))}
                 onRecordingsChange={setRecordingsCount}
               />
             )}
@@ -3595,6 +3373,285 @@ Phase 3: Programming and Testing (1 week)"
                     </div>
                   </div>
                 )}
+                <section className="mt-6 border-t border-gray-200 pt-6">
+                  <h2 className="mb-4 text-base font-semibold text-gray-900 sm:text-lg">Cover Page</h2>
+                  {/* Current Selection */}
+                  {settings.cover_page_image_url && (
+                    <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                      <div className="flex items-start gap-4">
+                        <img
+                          src={settings.cover_page_image_url}
+                          alt="Current cover page"
+                          className="w-32 h-20 object-cover rounded-lg border-2 border-blue-400"
+                        />
+                        <div className="flex-1">
+                          <p className="text-sm font-medium text-blue-900 mb-1">Current Cover Page Image</p>
+                          <p className="text-xs text-blue-700 mb-2 break-all">{settings.cover_page_image_url}</p>
+                          <button
+                            onClick={() => setSettings({ ...settings, cover_page_image_url: null })}
+                            className="text-sm text-red-600 hover:text-red-700 font-medium"
+                          >
+                            Remove Image
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Custom Upload Option */}
+                  <div className="mb-6 p-4 bg-emerald-50 border border-emerald-200 rounded-lg">
+                    <h3 className="font-semibold text-emerald-900 mb-2 flex items-center gap-2">
+                      <FileEdit className="w-4 h-4" />
+                      Custom Image URL
+                    </h3>
+                    <p className="text-sm text-emerald-700 mb-3">
+                      Enter a direct URL to your own custom image
+                    </p>
+                    <input
+                      type="text"
+                      placeholder="https://example.com/your-image.jpg"
+                      value={settings.cover_page_image_url || ''}
+                      onChange={(e) => setSettings({ ...settings, cover_page_image_url: e.target.value || null })}
+                      className="w-full px-4 py-2 border border-emerald-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  {/* Stock Image Gallery */}
+                  <div>
+                    <h3 className="font-semibold text-gray-900 mb-3">Professional Stock Images</h3>
+                    <p className="text-sm text-gray-600 mb-4">
+                      Choose from our curated collection of high-quality images
+                    </p>
+
+                    {/* Residential Category */}
+                    <div className="mb-6">
+                      <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Residential</h4>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                        {[
+                          { url: 'https://images.pexels.com/photos/1396122/pexels-photo-1396122.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Modern Home Exterior' },
+                          { url: 'https://images.pexels.com/photos/1571460/pexels-photo-1571460.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Luxury Living Room' },
+                          { url: 'https://images.pexels.com/photos/1643383/pexels-photo-1643383.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Contemporary Interior' },
+                          { url: 'https://images.pexels.com/photos/2343465/pexels-photo-2343465.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Elegant Home' },
+                          { url: 'https://images.pexels.com/photos/1571453/pexels-photo-1571453.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Modern Kitchen' }
+                        ].map((image, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
+                            className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
+                              settings.cover_page_image_url === image.url
+                                ? 'border-blue-600 ring-2 ring-blue-500'
+                                : 'border-gray-200 hover:border-gray-400'
+                            }`}
+                          >
+                            <img
+                              src={image.url}
+                              alt={image.label}
+                              className="w-full h-full object-cover"
+                            />
+                            {settings.cover_page_image_url === image.url && (
+                              <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
+                                <Check className="w-8 h-8 text-white drop-shadow-lg" />
+                              </div>
+                            )}
+                            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
+                              <p className="text-xs text-white font-medium truncate">{image.label}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Commercial Category */}
+                    <div className="mb-6">
+                      <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Commercial</h4>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                        {[
+                          { url: 'https://images.pexels.com/photos/325229/pexels-photo-325229.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Office Building' },
+                          { url: 'https://images.pexels.com/photos/380768/pexels-photo-380768.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Corporate Office' },
+                          { url: 'https://images.pexels.com/photos/1181406/pexels-photo-1181406.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Modern Workspace' },
+                          { url: 'https://images.pexels.com/photos/221540/pexels-photo-221540.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Business Center' },
+                          { url: 'https://images.pexels.com/photos/534220/pexels-photo-534220.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Retail Space' }
+                        ].map((image, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
+                            className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
+                              settings.cover_page_image_url === image.url
+                                ? 'border-blue-600 ring-2 ring-blue-500'
+                                : 'border-gray-200 hover:border-gray-400'
+                            }`}
+                          >
+                            <img
+                              src={image.url}
+                              alt={image.label}
+                              className="w-full h-full object-cover"
+                            />
+                            {settings.cover_page_image_url === image.url && (
+                              <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
+                                <Check className="w-8 h-8 text-white drop-shadow-lg" />
+                              </div>
+                            )}
+                            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
+                              <p className="text-xs text-white font-medium truncate">{image.label}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Technology Category */}
+                    <div className="mb-6">
+                      <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Technology & Smart Home</h4>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                        {[
+                          { url: 'https://images.pexels.com/photos/276724/pexels-photo-276724.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Smart Home Control' },
+                          { url: 'https://images.pexels.com/photos/6899331/pexels-photo-6899331.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Home Theater' },
+                          { url: 'https://images.pexels.com/photos/5496463/pexels-photo-5496463.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Security System' },
+                          { url: 'https://images.pexels.com/photos/2598024/pexels-photo-2598024.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Control Room' },
+                          { url: 'https://images.pexels.com/photos/7688336/pexels-photo-7688336.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Tech Installation' }
+                        ].map((image, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
+                            className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
+                              settings.cover_page_image_url === image.url
+                                ? 'border-blue-600 ring-2 ring-blue-500'
+                                : 'border-gray-200 hover:border-gray-400'
+                            }`}
+                          >
+                            <img
+                              src={image.url}
+                              alt={image.label}
+                              className="w-full h-full object-cover"
+                            />
+                            {settings.cover_page_image_url === image.url && (
+                              <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
+                                <Check className="w-8 h-8 text-white drop-shadow-lg" />
+                              </div>
+                            )}
+                            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
+                              <p className="text-xs text-white font-medium truncate">{image.label}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Luxury Category */}
+                    <div className="mb-6">
+                      <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Luxury & High-End</h4>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                        {[
+                          { url: 'https://images.pexels.com/photos/323780/pexels-photo-323780.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Luxury Estate' },
+                          { url: 'https://images.pexels.com/photos/1457842/pexels-photo-1457842.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Premium Interior' },
+                          { url: 'https://images.pexels.com/photos/1571468/pexels-photo-1571468.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Designer Space' },
+                          { url: 'https://images.pexels.com/photos/2079249/pexels-photo-2079249.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Upscale Living' },
+                          { url: 'https://images.pexels.com/photos/2635038/pexels-photo-2635038.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Modern Luxury' }
+                        ].map((image, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
+                            className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
+                              settings.cover_page_image_url === image.url
+                                ? 'border-blue-600 ring-2 ring-blue-500'
+                                : 'border-gray-200 hover:border-gray-400'
+                            }`}
+                          >
+                            <img
+                              src={image.url}
+                              alt={image.label}
+                              className="w-full h-full object-cover"
+                            />
+                            {settings.cover_page_image_url === image.url && (
+                              <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
+                                <Check className="w-8 h-8 text-white drop-shadow-lg" />
+                              </div>
+                            )}
+                            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
+                              <p className="text-xs text-white font-medium truncate">{image.label}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Outdoor & Exterior Category */}
+                    <div className="mb-6">
+                      <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Outdoor & Exterior</h4>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                        {[
+                          { url: 'https://images.pexels.com/photos/1396132/pexels-photo-1396132.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Backyard Living' },
+                          { url: 'https://images.pexels.com/photos/1350789/pexels-photo-1350789.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Pool & Patio' },
+                          { url: 'https://images.pexels.com/photos/2157404/pexels-photo-2157404.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Outdoor Entertainment' },
+                          { url: 'https://images.pexels.com/photos/2253879/pexels-photo-2253879.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Garden Landscape' },
+                          { url: 'https://images.pexels.com/photos/2635800/pexels-photo-2635800.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Exterior Design' }
+                        ].map((image, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
+                            className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
+                              settings.cover_page_image_url === image.url
+                                ? 'border-blue-600 ring-2 ring-blue-500'
+                                : 'border-gray-200 hover:border-gray-400'
+                            }`}
+                          >
+                            <img
+                              src={image.url}
+                              alt={image.label}
+                              className="w-full h-full object-cover"
+                            />
+                            {settings.cover_page_image_url === image.url && (
+                              <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
+                                <Check className="w-8 h-8 text-white drop-shadow-lg" />
+                              </div>
+                            )}
+                            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
+                              <p className="text-xs text-white font-medium truncate">{image.label}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Industrial & Construction Category */}
+                    <div className="mb-6">
+                      <h4 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Industrial & Construction</h4>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                        {[
+                          { url: 'https://images.pexels.com/photos/256381/pexels-photo-256381.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Warehouse Facility' },
+                          { url: 'https://images.pexels.com/photos/159358/construction-site-build-construction-work-159358.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Construction Site' },
+                          { url: 'https://images.pexels.com/photos/2219024/pexels-photo-2219024.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Industrial Space' },
+                          { url: 'https://images.pexels.com/photos/2219028/pexels-photo-2219028.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Infrastructure' },
+                          { url: 'https://images.pexels.com/photos/2219064/pexels-photo-2219064.jpeg?auto=compress&cs=tinysrgb&w=1920', label: 'Commercial Build' }
+                        ].map((image, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setSettings({ ...settings, cover_page_image_url: image.url })}
+                            className={`group relative aspect-video rounded-lg overflow-hidden border-2 transition-all ${
+                              settings.cover_page_image_url === image.url
+                                ? 'border-blue-600 ring-2 ring-blue-500'
+                                : 'border-gray-200 hover:border-gray-400'
+                            }`}
+                          >
+                            <img
+                              src={image.url}
+                              alt={image.label}
+                              className="w-full h-full object-cover"
+                            />
+                            {settings.cover_page_image_url === image.url && (
+                              <div className="absolute inset-0 bg-blue-600 bg-opacity-20 flex items-center justify-center">
+                                <Check className="w-8 h-8 text-white drop-shadow-lg" />
+                              </div>
+                            )}
+                            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-2">
+                              <p className="text-xs text-white font-medium truncate">{image.label}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </section>
               </div>
             )}
 

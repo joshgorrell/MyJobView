@@ -40,7 +40,6 @@ import { orderProposalGroup } from './proposalGroupOrder';
 import BulkUpdateConfirmationModal from './BulkUpdateConfirmationModal';
 import BulkUpdateProjectInfoModal from './BulkUpdateProjectInfoModal';
 const TwoPhaseLaborEditor = lazy(() => import('./TwoPhaseLaborEditor'));
-const ProposalCableTracker = lazy(() => import('./ProposalCableTracker'));
 const ProposalTasksPanel = lazy(() => import('./ProposalTasksPanel'));
 const UnlockProposalModal = lazy(() => import('./UnlockProposalModal').then(m => ({ default: m.UnlockProposalModal })));
 const PromoteRevisionModal = lazy(() => import('./PromoteRevisionModal').then(m => ({ default: m.PromoteRevisionModal })));
@@ -688,7 +687,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [includePromisePage, setIncludePromisePage] = useState(true);
   const [coverPageImage, setCoverPageImage] = useState<string | null>(null);
   const [showQA, setShowQA] = useState(false);
-  const [showCableTracker,setShowCableTracker]=useState(false);
   const [showTasksPanel, setShowTasksPanel] = useState(false);
   const [autoQaThreadId, setAutoQaThreadId] = useState<string | null>(null);
   const [qaContext, setQaContext] = useState<{ roomId: string | null; lineItemId: string | null; label: string | null }>({ roomId: null, lineItemId: null, label: null });
@@ -1145,7 +1143,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         .from('proposal_rooms')
         .select('*')
         .eq('proposal_id', proposalId)
-        .order('sort_order');
+        .order('sort_order')
+        .order('id');
 
       console.log('Rooms response:', roomsRes);
 
@@ -4847,7 +4846,12 @@ lineTotal: (
               { label: 'Notification History', onOpen: () => setShowNotificationHistory(true) },
               ...(hasCustomerActivity ? [{ label: 'Activity Log', onOpen: fetchActivityData }] : []),
             ]}
-            onOpenCableTracker={isCoMode ? undefined : () => setShowCableTracker(true)}
+            allowAreaChanges={!isCoMode}
+            cableLines={isCoMode ? undefined : rooms.flatMap(room => room.line_items.map(item => ({
+              id: item.id,
+              description: item.products?.manufacturer_model_number || item.products?.sku || item.description,
+              roomId: room.id,
+            })))}
             onOpenReportTemplate={proposal && !presentation.locked ? () => {
               void loadPdfTemplates();
               setShowPdfModal(true);
@@ -4905,7 +4909,6 @@ lineTotal: (
       )}
 
       {addedLaborChoice&&<LaborRemovalChoice onChoose={addedLaborChoice} onCancel={()=>setAddedLaborChoice(null)}/>}
-      {showCableTracker && !isCoMode && <Suspense fallback={null}><ProposalCableTracker proposalId={proposalId} lines={rooms.flatMap(r=>r.line_items.map(li=>({id:li.id,description:li.products?.manufacturer_model_number || li.products?.sku || li.description,room:r.name})))} onClose={()=>setShowCableTracker(false)}/></Suspense>}
       {showTasksPanel && (
         <Suspense fallback={null}><ProposalTasksPanel
           proposalId={proposalId}

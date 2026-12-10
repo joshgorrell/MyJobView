@@ -204,7 +204,7 @@ export default function ProposalBuilderLuxury({ proposalId, onBack }: ProposalBu
     return (
       <ProposalSettings
         proposalId={proposalId}
-        onBack={() => setShowSettings(false)}
+        onBack={() => { setShowSettings(false); void loadData(); }}
       />
     );
   }
