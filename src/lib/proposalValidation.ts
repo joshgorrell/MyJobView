@@ -68,10 +68,6 @@ function validateDetailsSection(proposal: any): ValidationSection {
     issues.push('Customer is required');
   }
 
-  if (!proposal.contacts?.email) {
-    issues.push('Customer email is required to send proposal');
-  }
-
   const isValid = issues.length === 0;
   const summary = isValid
     ? `${proposal.title || 'Untitled'} for ${proposal.contacts?.full_name || 'Customer'}`
@@ -276,10 +272,11 @@ function buildFeesSummary(settings: any): string {
 
 export async function markSectionReviewed(proposalId: string, section: ValidationSection['name']): Promise<void> {
   try {
-    await supabase.rpc('mark_settings_section_reviewed', {
+    const { error } = await supabase.rpc('mark_settings_section_reviewed', {
       proposal_id_input: proposalId,
       section_name: section,
     });
+    if (error) throw error;
   } catch (error) {
     console.error('Error marking section as reviewed:', error);
     throw error;

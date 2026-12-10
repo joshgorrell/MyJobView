@@ -2,6 +2,7 @@ import { AskMJV, revealAskMJVTarget, type AskMJVAddition } from '../AIAssistant/
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { proposalPresentation, proposalStatusLabel } from '../../lib/proposalPresentation';
+import { proposalCustomerName } from '../../../supabase/functions/_shared/proposalCustomerName';
 import { ProposalActivityDialog } from './ProposalActivityDialog';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import LaborRemovalChoice, { itemHasLabor } from './LaborRemovalChoice';
@@ -2803,6 +2804,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   )));
 
   const activeFilterCount = filters.areas.length + filters.phases.length + filters.manufacturers.length;
+  const customerDisplayName = proposalCustomerName(proposal?.contacts);
+  const alreadySubmitted = !!proposal && ['sent', 'portal', 'viewed', 'approved', 'accepted', 'approved_pending_action'].includes(proposal.status);
 
   const hasCustomerActivity = !!proposal && ['sent', 'portal', 'approved', 'approved_pending_action', 'declined', 'expired'].includes(proposal.status);
   const canApprove = !isCoMode && !!proposal?.contacts && !presentation.expired
@@ -2836,7 +2839,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             </h1>
             <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
               <User className="w-3 h-3 flex-shrink-0" />
-              <button type="button" disabled={!proposal?.contact_id} onClick={() => setShowCustomerQuickView(true)} className="truncate text-left hover:text-blue-500 hover:underline disabled:no-underline disabled:cursor-default" title="View customer details">{proposal?.contacts?.full_name || proposal?.contacts?.company_name || 'Loading...'}</button>
+              <button type="button" disabled={!proposal?.contact_id} onClick={() => setShowCustomerQuickView(true)} className="truncate text-left hover:text-blue-500 hover:underline disabled:no-underline disabled:cursor-default" title="View customer details">{proposal ? customerDisplayName : 'Loading...'}</button>
               <span className="text-gray-600">•</span>
               <span className="shrink-0 text-muted">#{proposal?.proposal_number}</span>
             </div>
@@ -2971,7 +2974,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 title={presentation.expired ? 'Reopen the proposal for customer submission' : 'Review submission and delivery options'}
               >
                 <Send className="h-4 w-4" />
-                <span>{presentation.expired ? 'Resubmit' : ['sent', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status) ? 'Share / Delivery' : 'Submit'}</span>
+                <span>{presentation.expired ? 'Resubmit' : alreadySubmitted || proposal.status === 'declined' ? 'Share / Delivery' : 'Submit'}</span>
               </button>
             )}
             {canApprove && (
@@ -6170,20 +6173,20 @@ lineTotal: (
           contactEmail={proposal.contacts?.email || ''}
           proposalNumber={proposal.proposal_number}
           onClose={() => setShowSubmissionModal(false)}
-          customerName={proposal.contacts?.company_name || proposal.contacts?.full_name || proposal.contacts?.contact_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ')}
+          customerName={customerDisplayName}
           proposalTitle={proposal.title || proposal.proposal_name || ''}
           organizationId={proposal.organization_id}
           presentationLocked={presentation.locked}
-          initialPortalVisibility={['sent', 'portal', 'approved', 'accepted', 'approved_pending_action'].includes(proposal.status) ? Boolean(proposal.is_portal_visible) : true}
+          initialPortalVisibility={alreadySubmitted ? Boolean(proposal.is_portal_visible) : true}
           onEmailProposal={() => {
             setShowSubmissionModal(false);
             setShowEmailProposalModal(true);
           }}
           onCopyLink={handleCopyProposalLink}
           copyingLink={copyingShareLink}
-          canCopyLink={['sent', 'portal', 'approved', 'accepted', 'approved_pending_action'].includes(proposal.status)}
-          alreadySubmitted={['sent', 'portal', 'approved', 'accepted', 'approved_pending_action'].includes(proposal.status)}
-          allowSubmission={!['sent', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status) && !presentation.expired}
+          canCopyLink={alreadySubmitted}
+          alreadySubmitted={alreadySubmitted}
+          allowSubmission={!alreadySubmitted && proposal.status !== 'declined' && !presentation.expired}
           onSend={(approvalWindow, visibleInPortal) => handleConfirmSubmission(visibleInPortal, approvalWindow, true)}
           onNavigateToSettings={(section) => {
             setShowSubmissionModal(false);
@@ -6276,7 +6279,7 @@ lineTotal: (
       {showReportPreview && selectedTemplateId && proposal && (
         <Suspense fallback={null}>
           <PreSendValidationModal previewOnly proposalId={proposalId} proposalNumber={proposal.proposal_number}
-            proposalTitle={proposal.title} reportDraft={{
+            customerName={customerDisplayName} proposalTitle={proposal.title} reportDraft={{
               templateId: selectedTemplateId,
               templateName: pdfTemplates.find(template => template.id === selectedTemplateId)?.name,
               displayOptions: pdfDisplayOptions,
@@ -6290,7 +6293,7 @@ lineTotal: (
       {previewMode && proposal && (
         <Suspense fallback={null}>
           <PreSendValidationModal previewOnly proposalId={proposalId} proposalNumber={proposal.proposal_number}
-            proposalTitle={proposal.title} statusLabel={presentation.expired ? 'Proposal Expired' : proposalStatusLabel(proposal.status)}
+            customerName={customerDisplayName} proposalTitle={proposal.title} statusLabel={presentation.expired ? 'Proposal Expired' : proposalStatusLabel(proposal.status)}
             initialPreviewMode={previewMode} presentationLocked={presentation.locked || ['sent', 'viewed', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status)}
             onClose={() => setPreviewMode(null)} onPresentationSaved={() => { void loadData(false); }}
             onSend={async () => {}} onNavigateToSettings={() => {}} />
