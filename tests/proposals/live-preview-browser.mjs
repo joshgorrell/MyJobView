@@ -33,16 +33,22 @@ export const supabase={
    return q;
  }
 };`;
-const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PreSendValidationModal} from './src/components/Proposals/PreSendValidationModal';window.renders=[];window.writes=[];window.submissions=[];createRoot(document.getElementById('root')).render(<PreSendValidationModal proposalId="p" proposalNumber="P-1" customerName="John Candy" proposalTitle="Test Proposal" organizationId="org" previewOnly={/preview-only|report-draft/.test(location.search)} reportDraft={location.search.includes("report-draft") ? {templateId:"t2",displayOptions:{hideAllPrices:true},includePromisePage:false,coverPageImage:"https://example.test/cover.jpg"} : undefined} onClose={()=>{}} onSend={async(...args)=>{window.submissions.push(args)}} onCopyLink={()=>{}} onNavigateToSettings={()=>{}}/>);`;
+const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PreSendValidationModal} from './src/components/Proposals/PreSendValidationModal';import {ManualApprovalModal} from './src/components/Proposals/ManualApprovalModal';window.renders=[];window.writes=[];window.submissions=[];createRoot(document.getElementById('root')).render(location.search.includes('approval-dialog') ? <ManualApprovalModal proposalId="p" proposalNumber="P-1" contactEmail="user@example.test" onClose={()=>{window.approvalClosed=true}} onSuccess={()=>{}}/> : <PreSendValidationModal proposalId="p" proposalNumber="P-1" customerName="John Candy" proposalTitle="Test Proposal" organizationId="org" previewOnly={/preview-only|report-draft/.test(location.search)} reportDraft={location.search.includes("report-draft") ? {templateId:"t2",displayOptions:{hideAllPrices:true},includePromisePage:false,coverPageImage:"https://example.test/cover.jpg"} : undefined} onClose={()=>{}} onSend={async(...args)=>{window.submissions.push(args)}} onCopyLink={()=>{window.copiedPortalLink=true}} onEmailProposal={()=>{window.openedEmail=true}} onNavigateToSettings={()=>{}}/>);`;
 let browser,server;
 try {
 await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'fixture',setup(b){b.onResolve({filter:/(?:^|\/)(?:supabase|AuthContext|EmailProposalModal)(?:\.tsx?)?$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
 const css=(await readdir('dist/assets')).find(x=>x.startsWith('index-')&&x.endsWith('.css'));
-server=createServer(async(req,res)=>{try{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(await readFile(join(dir,'app.js')));}else if(req.url==='/style.css'){res.setHeader('Content-Type','text/css');res.end(await readFile('dist/assets/'+css));}else{res.setHeader('Content-Type','text/html');res.end('<html><head><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script src="/app.js"></script></body></html>');}}catch{res.statusCode=500;res.end();}});
+server=createServer(async(req,res)=>{try{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(await readFile(join(dir,'app.js')));}else if(req.url==='/style.css'){res.setHeader('Content-Type','text/css');res.end(await readFile('dist/assets/'+css));}else{res.setHeader('Content-Type','text/html');res.end('<html><head><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><div aria-hidden="true" style="position:fixed;inset:0;z-index:2147483647"></div><script src="/app.js"></script></body></html>');}}catch{res.statusCode=500;res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,args:['--no-sandbox']});
 const page=await browser.newPage();await page.goto('http://127.0.0.1:'+server.address().port);
 await page.getByText('John Candy | Test Proposal', {exact:true}).waitFor();
+const submission = page.getByRole('dialog',{name:'Submit Proposal'});
+assert.equal(await submission.evaluate(el=>el.matches(':modal')), true);
+const visibility = submission.getByRole('switch');
+await submission.getByText('Viewable in Customer Portal',{exact:true}).click();
+assert.equal(await visibility.isChecked(),false);
+await submission.getByText('Viewable in Customer Portal',{exact:true}).click();
 await page.getByRole('button',{name:'Preview Proposal'}).click();
 const preview=page.getByRole('dialog',{name:'Proposal Preview'});
 await preview.getByText('Ceiling speaker',{exact:true}).waitFor();
@@ -104,7 +110,12 @@ assert.equal(await preview.getByRole('checkbox',{name:'Show quantities',exact:tr
 assert.equal(await page.evaluate(()=>window.writes[0].report_display_overrides.show_quantity),false);
 assert.deepEqual(await page.evaluate(()=>window.submissions),[[30,true]]);
 await preview.getByRole('button',{name:'Close Preview',exact:true}).click();
-await page.getByRole('dialog',{name:'Proposal delivery'}).waitFor();
+const delivery = page.getByRole('dialog',{name:'Proposal delivery'});
+await delivery.waitFor();
+await delivery.getByRole('button',{name:'Portal Link',exact:true}).click();
+assert.equal(await page.evaluate(()=>window.copiedPortalLink),true);
+await delivery.getByRole('button',{name:'Email',exact:true}).click();
+assert.equal(await page.evaluate(()=>window.openedEmail),true);
 
 await page.goto('http://127.0.0.1:'+server.address().port+'?preview-only');
 await page.getByText('Ceiling speaker',{exact:true}).waitFor();
@@ -120,5 +131,12 @@ assert.deepEqual(await page.evaluate(()=>window.renders), [{
 }]);
 assert.equal(await page.getByRole('button',{name:'Customer Portal'}).count(),0);
 assert.deepEqual(await page.evaluate(()=>window.writes),[]);
-console.log('Proposal preview, native print handler, Letter PDF download, submission and delivery checks passed');
+await page.goto('http://127.0.0.1:'+server.address().port+'?approval-dialog');
+const approval = page.getByRole('dialog',{name:'Approve Proposal'});
+await approval.getByText('Contract total:', {exact:false}).waitFor();
+assert.equal(await approval.evaluate(el=>el.matches(':modal')),true);
+assert.equal(await approval.locator('header img').getAttribute('src'),'/MJV_icon.PNG');
+await approval.getByRole('button',{name:'Cancel',exact:true}).click();
+assert.equal(await page.evaluate(()=>window.approvalClosed),true);
+console.log('Proposal submission and approval dialogs remain interactive above workspace overlays; preview, print, and Letter PDF checks passed');
 }finally{await browser?.close();server?.close();await rm(dir,{recursive:true,force:true});}

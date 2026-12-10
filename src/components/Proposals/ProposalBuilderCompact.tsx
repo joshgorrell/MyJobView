@@ -1098,10 +1098,10 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
   }
 
-  async function loadData(recalculate = true) {
+  async function loadData(recalculate = true, showLoading = true) {
     try {
       console.log('Loading proposal:', proposalId);
-      setLoading(true);
+      if (showLoading) setLoading(true);
 
       const { data: proposalRes, error: propError } = await supabase
         .from('proposals')
@@ -1440,7 +1440,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
           ? 'Proposal submitted and visible in the customer portal. No email was sent.'
           : 'Proposal submitted. No email was sent.', { theme: 'violet', tone: 'success' });
       }
-      await loadData();
+      await loadData(true, !keepDeliveryOpen);
       if (!keepDeliveryOpen) setShowSubmissionModal(false);
     } catch (error: any) {
       console.error('Error submitting proposal:', error);
@@ -2727,6 +2727,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     ? previewTax == null ? '—' : formatCurrency(pricing.total - pricing.taxAmount + previewTax)
     : formatCurrency(pricing.total);
 
+  const proposalToolbarButton = "inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors disabled:opacity-50 sm:px-3 sm:text-sm";
   const containerClass = "min-w-0 w-full flex flex-col bg-canvas pb-28";
 
   const containerStyle = {};
@@ -2981,17 +2982,17 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     setShowSubmissionModal(true);
                   }
                 }}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-500 transition-colors sm:h-8"
+                className={proposalToolbarButton + " border-blue-600 bg-blue-600 text-white hover:bg-blue-500"}
                 title={presentation.expired ? 'Reopen the proposal for customer submission' : 'Review submission and delivery options'}
               >
-                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                <Send className="h-4 w-4" aria-hidden="true" />
                 <span>{presentation.expired ? 'Resubmit' : ['sent', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status) ? 'Share / Delivery' : 'Submit'}</span>
               </button>
             )}
             {canApprove && (
               <button type="button" onClick={() => setShowManualApprovalModal(true)}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-subtle px-2.5 text-xs font-medium text-primary hover:bg-elevated sm:h-8">
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                className={proposalToolbarButton + " border-subtle bg-surface text-primary hover:bg-elevated"}>
+                <Check className="h-4 w-4" aria-hidden="true" />
                 Approve
               </button>
             )}
@@ -3001,14 +3002,14 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               type="button"
               disabled={updatingStatus}
               onClick={() => { void openAddItems(); }}
-              className="flex h-10 shrink-0 items-center gap-1.5 px-2 lg:px-3 bg-cyan-600 text-white hover:bg-cyan-700 rounded-lg transition-colors font-medium text-sm"
+              className={proposalToolbarButton + " border-subtle bg-surface text-primary hover:bg-elevated"}
               title="Add Item"
             >
               <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">Add</span>
+              <span>Add</span>
             </button>}
 
-            {proposal && <button type="button" onClick={() => { setPreviewMode('portal'); }} className="flex h-10 shrink-0 items-center gap-1.5 px-2 lg:px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
+            {proposal && <button type="button" onClick={() => { setPreviewMode('portal'); }} className={proposalToolbarButton + " border-subtle bg-surface text-primary hover:bg-elevated"} title="Customer Preview" aria-label="Customer Preview">
               <Eye className="w-4 h-4" /><span className="hidden lg:inline">Preview</span>
             </button>}
             {/* Toolbar icon buttons */}
