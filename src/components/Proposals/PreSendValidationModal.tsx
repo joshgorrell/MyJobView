@@ -297,9 +297,8 @@ export function PreSendValidationModal({
   const submitButton = !previewOnly && !linkActivated && allowSubmission && (
     <button type="button" onClick={() => void handleSend()} disabled={submitDisabled} className="rounded-xl bg-gradient-to-b from-sky-500 to-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50">{sending ? 'Submitting…' : 'Submit Proposal'}</button>
   );
-  const readinessNotice = !linkActivated && allowSubmission && (
+  const readinessNotice = !previewOnly && !linkActivated && allowSubmission && (
     <>
-      {presentationLocked && <p className="py-2 text-sm text-amber-300">Unlock this proposal in the builder to submit it.</p>}
       {validating && <p role="status" className="py-2 text-sm text-slate-300">Checking proposal readiness…</p>}
       {!validating && !readinessError && incompleteSections.length > 0 && (
         <div role="alert" className="py-2 text-sm text-amber-300 space-y-2">
@@ -326,6 +325,9 @@ export function PreSendValidationModal({
         <ProposalFlowHeader titleId="submit-proposal-title" title={linkActivated ? 'Proposal delivery' : 'Submit Proposal'}
           subtitle={[customerName, proposalTitle].filter(Boolean).join(' | ')} onClose={onClose} busy={sending} />
         <div className="min-h-0 flex-1 overflow-y-auto px-5 sm:px-7 divide-y divide-slate-700">
+          {!linkActivated && allowSubmission && presentationLocked && (
+            <p className="py-2 text-sm text-amber-300">Unlock this proposal in the builder to submit it.</p>
+          )}
           {readinessNotice}
           <section className="relative py-5 sm:pl-14 space-y-3">
             <Layers className="hidden sm:block absolute left-0 top-5 h-8 w-8 text-sky-400" />
@@ -385,7 +387,6 @@ export function PreSendValidationModal({
             <h1 className="font-bold text-lg">{reportDraft ? 'Print Layout Preview' : 'Proposal Preview'}</h1>
             <p className="break-words text-sm text-slate-300">{[customerName, proposalTitle, statusLabel].filter(Boolean).join(' · ')}</p>
             {reportDraft && <p className="text-xs text-slate-300">{reportDraft.templateName || 'Selected template'} · Unsaved report options</p>}
-            {templatesLoaded && <p className="text-xs text-slate-300">{baseTemplate?.name || (selectedTemplateId ? 'Assigned template' : 'Dealer default')}</p>}
           </div>
           {!reportDraft && <div className="flex gap-1" role="group" aria-label="Preview format">
             <button type="button" className={deliveryClass + " aria-pressed:border-sky-400 aria-pressed:bg-sky-900"} aria-pressed={mode === 'portal'} onClick={() => setMode('portal')}>Customer Portal</button>

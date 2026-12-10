@@ -33,7 +33,7 @@ export const supabase={
    return q;
  }
 };`;
-const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PreSendValidationModal} from './src/components/Proposals/PreSendValidationModal';import {ManualApprovalModal} from './src/components/Proposals/ManualApprovalModal';window.renders=[];window.writes=[];window.submissions=[];createRoot(document.getElementById('root')).render(location.search.includes('approval-dialog') ? <ManualApprovalModal proposalId="p" proposalNumber="P-1" contactEmail="user@example.test" onClose={()=>{window.approvalClosed=true}} onSuccess={()=>{}}/> : <PreSendValidationModal proposalId="p" proposalNumber="P-1" customerName="John Candy" proposalTitle="Test Proposal" organizationId="org" previewOnly={/preview-only|report-draft/.test(location.search)} reportDraft={location.search.includes("report-draft") ? {templateId:"t2",displayOptions:{hideAllPrices:true},includePromisePage:false,coverPageImage:"https://example.test/cover.jpg"} : undefined} onClose={()=>{}} onSend={async(...args)=>{window.submissions.push(args)}} onCopyLink={()=>{window.copiedPortalLink=true}} onEmailProposal={()=>{window.openedEmail=true}} onNavigateToSettings={()=>{}}/>);`;
+const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PreSendValidationModal} from './src/components/Proposals/PreSendValidationModal';import {ManualApprovalModal} from './src/components/Proposals/ManualApprovalModal';window.renders=[];window.writes=[];window.submissions=[];createRoot(document.getElementById('root')).render(location.search.includes('approval-dialog') ? <ManualApprovalModal proposalId="p" proposalNumber="P-1" contactEmail="user@example.test" onClose={()=>{window.approvalClosed=true}} onSuccess={()=>{}}/> : <PreSendValidationModal proposalId="p" proposalNumber="P-1" customerName="John Candy" proposalTitle="Test Proposal" organizationId="org" presentationLocked={location.search.includes("locked")} previewOnly={/preview-only|report-draft/.test(location.search)} reportDraft={location.search.includes("report-draft") ? {templateId:"t2",displayOptions:{hideAllPrices:true},includePromisePage:false,coverPageImage:"https://example.test/cover.jpg"} : undefined} onClose={()=>{}} onSend={async(...args)=>{window.submissions.push(args)}} onCopyLink={()=>{window.copiedPortalLink=true}} onEmailProposal={()=>{window.openedEmail=true}} onNavigateToSettings={()=>{}}/>);`;
 let browser,server;
 try {
 await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'fixture',setup(b){b.onResolve({filter:/(?:^|\/)(?:supabase|AuthContext|EmailProposalModal)(?:\.tsx?)?$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
@@ -124,6 +124,14 @@ await page.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
 await page.getByRole('button',{name:'Save to Proposal'}).click();
 await page.waitForFunction(()=>window.writes[0]?.report_display_overrides.show_quantity===false);
 assert.deepEqual(await page.evaluate(()=>window.submissions),[]);
+await page.goto('http://127.0.0.1:'+server.address().port+'?preview-only&locked');
+const lockedPreview = page.getByRole('dialog',{name:'Proposal Preview'});
+await lockedPreview.getByText('Ceiling speaker',{exact:true}).waitFor();
+assert.equal(await lockedPreview.getByText('Unlock this proposal in the builder to submit it.', {exact:true}).count(),0);
+assert.equal(await lockedPreview.locator('header').getByText('Standard',{exact:true}).count(),0);
+assert.equal(await lockedPreview.getByRole('button',{name:'Print',exact:true}).isEnabled(),true);
+await page.goto('http://127.0.0.1:'+server.address().port+'?locked');
+await page.getByRole('dialog',{name:'Submit Proposal'}).getByText('Unlock this proposal in the builder to submit it.',{exact:true}).waitFor();
 await page.goto('http://127.0.0.1:'+server.address().port+'?report-draft');
 await page.getByTitle('Proposal document preview').waitFor();
 assert.deepEqual(await page.evaluate(()=>window.renders), [{
