@@ -233,6 +233,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   const [classMode, setClassMode] = useState('none');
   const [classNames, setClassNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [publicationUnavailable, setPublicationUnavailable] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const declineRequestId = useRef(crypto.randomUUID());
   const changeRequestId = useRef(crypto.randomUUID());
@@ -264,12 +265,41 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   const [showReactivationModal, setShowReactivationModal] = useState(false);
   const [reactivationSent, setReactivationSent] = useState(false);
 
-  const engagementRoot = useProposalEngagement(proposalId, !previewMode && !hideExpiration && !loading && proposal?.id === proposalId);
+  const engagementRoot = useProposalEngagement(proposalId, !previewMode && !hideExpiration && !loading && !publicationUnavailable && proposal?.id === proposalId);
 
   useEffect(() => {
     loadProposalDetails();
     setTimeout(() => setAnimate(true), 100);
   }, [proposalId, templateOverrideId]);
+
+  useEffect(() => {
+    if (previewMode || hideExpiration) return;
+    let cancelled = false;
+    let checking = false;
+    const checkPublication = async () => {
+      if (checking || cancelled) return;
+      checking = true;
+      try {
+        const { data, error } = await supabase.from('proposals')
+          .select('is_portal_visible,is_active_revision,status,current_portal_version')
+          .eq('id', proposalId).maybeSingle();
+        if (cancelled) return;
+        if (error || !data || !data.is_portal_visible || !data.is_active_revision ||
+          ['designing', 'ready_to_submit'].includes(data.status) ||
+          (proposal?.id === proposalId && Number(data.current_portal_version ?? 0) !== Number(proposal.current_portal_version ?? 0))) {
+          setPublicationUnavailable(true);
+          setShowApprovalModal(false);
+          setShowQA(false);
+        }
+      } catch {
+        if (!cancelled) setPublicationUnavailable(true);
+      } finally { checking = false; }
+    };
+    void checkPublication();
+    const interval = window.setInterval(checkPublication, 10000);
+    window.addEventListener('focus', checkPublication);
+    return () => { cancelled = true; window.clearInterval(interval); window.removeEventListener('focus', checkPublication); };
+  }, [proposalId, previewMode, hideExpiration, proposal?.id, proposal?.current_portal_version]);
 
   useEffect(() => {
     loadUnreadCounts();
@@ -408,6 +438,11 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
       if (roomsRes.error) throw roomsRes.error;
       if (itemsRes.error) throw itemsRes.error;
 
+      if (proposalRes.data && !previewMode && !hideExpiration &&
+          (!proposalRes.data.is_portal_visible || !proposalRes.data.is_active_revision || ['designing', 'ready_to_submit'].includes(proposalRes.data.status))) {
+        setPublicationUnavailable(true);
+        return;
+      }
       if (proposalRes.data) {
         setProposal(proposalRes.data);
         setRepContact(null);
@@ -709,6 +744,16 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
       setSubmitting(false);
     }
   }
+
+  if (publicationUnavailable && !previewMode && !hideExpiration) return (
+    <main className="min-h-screen bg-gray-50 flex items-center justify-center px-6">
+      <section role="status" className="max-w-md rounded-2xl border border-gray-200 bg-white p-8 text-center">
+        <h1 className="text-xl font-bold text-gray-900">Your proposal is currently unavailable.</h1>
+        <p className="mt-3 text-gray-600">Your representative may be making revisions. Please check again or contact your representative for the latest proposal.</p>
+        <button type="button" onClick={() => window.location.reload()} className="mt-6 rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white">Check again</button>
+      </section>
+    </main>
+  );
 
   if (loading) {
     return (
