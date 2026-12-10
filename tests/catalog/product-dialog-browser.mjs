@@ -102,7 +102,7 @@ for(const [width,height] of [[320,568],[375,667],[390,844],[440,956],[768,1024],
  // Product forms follow the workspace palette; security agreement fields above stay white.
  for(const [theme,background,text] of [
   ['light','rgb(255, 255, 255)','rgb(17, 24, 39)'],
-  ['dark','rgb(17, 24, 39)','rgb(249, 250, 251)'],
+  ['dark','rgb(43, 54, 72)','rgb(249, 250, 251)'],
  ]) {
   await productPage.evaluate(theme=>{document.documentElement.dataset.theme=theme;document.documentElement.style.colorScheme=theme;},theme);
   for(const control of await controls.all()) {

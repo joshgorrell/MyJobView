@@ -1,6 +1,7 @@
 import { proposalPresentation } from '../../lib/proposalPresentation';
 import { isProposalExpired, proposalValidityDate } from '../../../supabase/functions/_shared/proposalValidity';
 import { proposalLineAmounts } from '../../../supabase/functions/_shared/proposalLineAmounts';
+import { proposalCustomerName } from '../../../supabase/functions/_shared/proposalCustomerName';
 import { ProposalPromise } from './ProposalPromise';
 import { notify, requestConfirmation } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
@@ -8,6 +9,7 @@ import { ArrowLeft, CheckCircle, XCircle, MessageSquare, Download, AlertCircle, 
 import { useProposalEngagement } from '../../hooks/useProposalEngagement';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
+import { downloadProposalPdf, loadProposalDocument } from '../../lib/proposalDocument';
 import { ProposalApprovalModal } from './ProposalApprovalModal';
 import { ProposalQA } from '../Proposals/ProposalQA';
 import { ProposalReactivationRequest } from './ProposalReactivationRequest';
@@ -238,6 +240,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   const [showApprovalModal, setShowApprovalModal] = useState(false);
   const [showQA, setShowQA] = useState(false);
   const [customerName, setCustomerName] = useState<string>('');
+  const [downloading, setDownloading] = useState(false);
   const [animate, setAnimate] = useState(false);
   const [templateLoadError, setTemplateLoadError] = useState('');
   const [contract, setContract] = useState<{name: string; content: string} | null>(null);
@@ -297,19 +300,15 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   }
 
   async function downloadProposal() {
-    if (previewMode) return;
-    const documentWindow = window.open('', '_blank');
-    if (!documentWindow) { notify('Please allow a new window to print or save your proposal as PDF.', { theme: 'blue', tone: 'warning' }); return; }
-    documentWindow.opener = null;
+    if (previewMode || downloading || !proposal) return;
+    setDownloading(true);
     try {
-      const { data, error } = await supabase.functions.invoke('generate-proposal-pdf', { body: { proposalId } });
-      if (error || typeof data !== 'string') throw error || new Error('Proposal document unavailable');
-      documentWindow.document.open(); documentWindow.document.write(data); documentWindow.document.close();
-      documentWindow.focus(); documentWindow.print();
+      await downloadProposalPdf(await loadProposalDocument(proposalId, overrideDisplayNumber ?? proposal.proposal_number));
       await trackProposalDownload();
-    } catch (error) {
-      documentWindow.close();
+    } catch {
       notify('Unable to prepare the proposal document. Please retry.', { theme: 'blue', tone: 'error' });
+    } finally {
+      setDownloading(false);
     }
   }
 
@@ -357,7 +356,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           .from('proposals')
           .select(`
             *,
-            contacts:contacts!proposals_contact_id_fkey(full_name, contact_name, first_name, last_name)
+            contacts:contacts!proposals_contact_id_fkey(full_name, contact_name, first_name, last_name, company_name)
           `)
           .eq('id', proposalId)
           .maybeSingle(),
@@ -435,13 +434,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           });
         }
 
-        if (proposalRes.data.contacts) {
-          const name = proposalRes.data.contacts.full_name ||
-                       proposalRes.data.contacts.contact_name ||
-                       `${proposalRes.data.contacts.first_name || ''} ${proposalRes.data.contacts.last_name || ''}`.trim() ||
-                       'Customer';
-          setCustomerName(name);
-        }
+        setCustomerName(proposalCustomerName(proposalRes.data.contacts));
 
         // Load visible recordings
         const { data: recordingsData } = await supabase
@@ -747,16 +740,17 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                 <p className="text-blue-300 text-xs mt-0.5">{overrideDisplayNumber ?? proposal.proposal_number}</p>
               </div>
             </div>
-            <button
+            {!previewMode && <button
+              type="button"
               data-engagement-action="download_clicked"
               aria-label="Download PDF"
-              disabled={previewMode}
+              disabled={downloading}
               onClick={downloadProposal}
               className="flex items-center gap-2 px-4 py-2 text-blue-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors text-sm font-medium min-h-[44px] flex-shrink-0"
             >
               <Download className="w-4 h-4" />
-              <span className="hidden sm:inline">Download PDF</span>
-            </button>
+              <span className="hidden sm:inline">{downloading ? 'Preparing…' : 'Download PDF'}</span>
+            </button>}
           </div>
         </div>
       </header>

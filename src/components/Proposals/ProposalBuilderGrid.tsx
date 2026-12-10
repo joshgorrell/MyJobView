@@ -388,7 +388,7 @@ export default function ProposalBuilderGrid({ proposalId, onBack, onNavigateToSa
     return (
       <ProposalSettings
         proposalId={proposalId}
-        onBack={() => setShowSettings(false)}
+        onBack={() => { setShowSettings(false); void loadData(); }}
       />
     );
   }

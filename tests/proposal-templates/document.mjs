@@ -9,6 +9,16 @@ f=resetFixture();f.rows.proposal_line_items[0].labor_total=0;response=await requ
 f=resetFixture();f.rows.proposal_line_items[0].labor_total=null;response=await requestDocument();row=itemRow(await response.text());assert.ok(row.includes('$525.00'),'Fallback includes three units of labor');
 f=resetFixture();f.rows.proposal_line_items[0].products.sku='<img src=x onerror=alert(1)>';response=await requestDocument();html=await response.text();assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));assert.ok(!html.includes('<img src=x onerror=alert(1)>'));
 f=resetFixture();f.rows.proposal_line_items.push({...f.rows.proposal_line_items[0],id:'hidden',description:'SECRET HIDDEN ITEM',is_hidden:true});response=await requestDocument();html=await response.text();assert.ok(!html.includes('SECRET HIDDEN ITEM'));
+f=resetFixture();
+Object.assign(f.rows.contacts[0], {full_name:'John Candy', contact_name:'Candy Inc', company_name:'Candy Inc'});
+html=await (await requestDocument()).text();
+assert.match(html, /Prepared For[\s\S]*?John Candy/);
+assert.ok(!html.includes('Candy Inc'));
+assert.equal((html.match(/onclick="window\.print\(\)"/g) || []).length, 1);
+f.rows.proposals[0].bill_to_contact_id='business';
+f.rows.contacts.push({id:'business',organization_id:'org',company_name:'Candy Inc'});
+html=await (await requestDocument()).text();
+assert.match(html, /Bill To[\s\S]*?Candy Inc[\s\S]*?Job Site Owner[\s\S]*?John Candy/);
 f=resetFixture();f.queryErrorTable='proposal_line_items';response=await requestDocument();assert.equal(response.status,500,'Never deliver a financially partial document');assert.ok(!(await response.text()).includes('stack'));
 f=resetFixture();f.rows.proposal_settings[0]={proposal_id:'proposal',organization_id:'org',deposit_type:'custom',deposit_amount:300};f.rows.proposal_billing_phases=[{proposal_id:'proposal',phase_order:1,name:'Start',percentage:50,amount:300}];response=await requestDocument();assert.equal(response.status,200);assert.ok(f.reads.find(r=>r.table==='proposal_billing_phases').filters.every(([k])=>k!=='organization_id'),'Phases are scoped through the authorized parent, not a nonexistent column');
 f=resetFixture();

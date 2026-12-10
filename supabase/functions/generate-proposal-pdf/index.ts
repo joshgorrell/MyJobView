@@ -2,6 +2,7 @@ import { isProposalExpired, proposalValidityDate } from '../_shared/proposalVali
 import { proposalLineAmounts } from '../_shared/proposalLineAmounts.ts';
 import { hasElectronicLifePromise, proposalPromiseStyles, renderProposalPromise } from '../_shared/proposalPromise.ts';
 import { applyProposalBrand, resolveProposalLogo } from '../_shared/proposalBrand.ts';
+import { proposalCustomerName } from '../_shared/proposalCustomerName.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 
@@ -156,7 +157,7 @@ Deno.serve(async (req: Request) => {
     if (proposal.contact_id) {
       const { data: contactData } = await supabaseClient
         .from('contacts')
-        .select('contact_name, first_name, last_name, full_name, email, phone, street_address, city, state, zip_code')
+        .select('contact_name, first_name, last_name, full_name, company_name, email, phone, street_address, city, state, zip_code')
         .eq('id', proposal.contact_id)
         .eq('organization_id', proposal.organization_id)
         .maybeSingle();
@@ -357,9 +358,7 @@ function generateProposalHTML(
   const contact = proposal.contacts;
   const billToContact = proposal.bill_to_contact || null;
 
-  const customerName = contact?.contact_name ||
-    `${contact?.first_name || ''} ${contact?.last_name || ''}`.trim() ||
-    'Valued Customer';
+  const customerName = escapeProposalText(proposalCustomerName(contact));
 
   const customerAddress = contact?.street_address ?
     `${contact.street_address}<br>${contact.city}, ${contact.state} ${contact.zip_code}` :
@@ -855,17 +854,6 @@ function generateProposalHTML(
           box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
         }
 
-        .btn-save {
-          background: #10b981;
-          color: white;
-        }
-
-        .btn-save:hover {
-          background: #059669;
-          transform: translateY(-1px);
-          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-        }
-
         /* Print-specific optimizations */
         @media print {
           body {
@@ -884,7 +872,7 @@ function generateProposalHTML(
           /* Optimize spacing for print */
           .container {
             margin: 0;
-            padding: 0;
+            padding: 0 !important;
           }
 
           /* Reduce excessive margins */
@@ -905,10 +893,9 @@ function generateProposalHTML(
 
           /* Cover page print handling */
           .cover-page {
-            min-height: 11in !important;
-            margin: -0.5in;
-            padding: 0;
-            width: calc(100% + 1in);
+            height: 10in;
+            min-height: 0 !important;
+            break-inside: avoid;
           }
 
           /* Remove shadows for cleaner print */
@@ -919,6 +906,7 @@ function generateProposalHTML(
 
           table {
             box-shadow: none !important;
+            overflow: visible !important;
           }
 
           /* Optimize table headers for print */
@@ -930,6 +918,23 @@ function generateProposalHTML(
         .container {
           max-width: 100%;
           margin: 0 auto;
+        }
+
+        @media print, screen and (max-width: 800px) {
+          table th, table td {
+            padding: 6px 5px !important;
+            font-size: 10px !important;
+            overflow-wrap: anywhere;
+          }
+
+          table th {
+            width: auto !important;
+          }
+
+          .container {
+            padding: 12px !important;
+            overflow-wrap: anywhere;
+          }
         }
 
         /* Modern accent colors */
@@ -1156,15 +1161,7 @@ function generateProposalHTML(
               <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
               <rect x="6" y="14" width="12" height="8"></rect>
             </svg>
-            Print PDF
-          </button>
-          <button class="btn btn-save" onclick="window.print()">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>
-            Save as PDF
+            Print
           </button>
         </div>
       </div>

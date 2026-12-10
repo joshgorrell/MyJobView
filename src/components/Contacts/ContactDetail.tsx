@@ -2,8 +2,8 @@ import { RecordContactInformation } from './DuplicateContactReview';
 import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import Flow from '../Flow/Flow';
-import { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Mail, Phone, Building2, Tag, Calendar, User, CreditCard as Edit2, Save, X, Trash2, AlertCircle, Camera, Image as ImageIcon, MapPin, CheckCircle2, MessageSquare, Hash, Users, Send, Shield, Eye, DollarSign, Clock, ListTodo, Plus, Video, Receipt, Target, Sparkles, UserCheck, Flame, Thermometer, ExternalLink, Zap } from 'lucide-react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { ArrowLeft, ClipboardList, Mail, Phone, Building2, Tag, Calendar, User, CreditCard as Edit2, Save, X, Trash2, AlertCircle, Camera, MapPin, CheckCircle2, MessageSquare, Hash, Send, Shield, Eye, DollarSign, Clock, ListTodo, Plus, Video, Receipt, Target, Sparkles, UserCheck, Flame, Thermometer, ExternalLink, Zap, FileText, ShoppingCart, ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Contact, ContactTag, Profile, CompanyOffice, Task, DiscussionPost } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
@@ -11,6 +11,7 @@ import { formatPhoneNumber, formatCurrency } from '../../lib/utils';
 import { offlineSupabaseUpdate, offlineSupabaseDelete, offlineSupabaseInsert } from '../../lib/offlineSupport';
 import { lookupTaxRateByZip } from '../../lib/taxCalculations';
 import { ContactHistory } from './ContactHistory';
+import type { ContactHistoryFilter } from '../../lib/contactHistoryFilters';
 import DesignBriefModal from '../Sales/DesignBriefModal';
 import { CreateWorkOrderModal } from '../Production/CreateWorkOrderModal';
 import { TaskForm } from '../Tasks/TaskForm';
@@ -63,15 +64,28 @@ interface Appointment {
   created_at: string;
 }
 
+function OverviewSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="group/minor min-w-0 rounded-md border border-subtle bg-canvas">
+      <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium text-secondary hover:text-primary [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDown className="h-4 w-4 shrink-0 group-open/minor:rotate-180" aria-hidden="true" />
+      </summary>
+      <div className="border-t border-subtle p-3">{children}</div>
+    </details>
+  );
+}
+
 interface ContactDetailProps {
   contact: Contact;
+  initialHistoryFilter?: ContactHistoryFilter;
   canEdit?: boolean;
   onBack: () => void;
   onConverted: () => void;
   onNavigateToProposal?: (proposalId: string) => void;
 }
 
-export function ContactDetail({ contact, canEdit = true, onBack, onConverted, onNavigateToProposal }: ContactDetailProps) {
+export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, onBack, onConverted, onNavigateToProposal }: ContactDetailProps) {
   const { profile } = useAuth();
   const [businessLinks, setBusinessLinks] = useState<{ id: string; contact_name: string; company_name: string | null }[]>([]);
   useEffect(() => {
@@ -138,7 +152,8 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
   const [portalAccessEnabled, setPortalAccessEnabled] = useState((contact as any).portal_access_enabled || false);
   const [punchlistExpirationEmailsEnabled, setPunchlistExpirationEmailsEnabled] = useState((contact as any).punchlist_expiration_emails_enabled !== false);
   const [savingPunchlistExpirationEmails, setSavingPunchlistExpirationEmails] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'history' | 'photos' | 'appointments' | 'portal' | 'flow' | 'payments_credits'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'history' | 'photos' | 'appointments' | 'portal' | 'flow' | 'payments_credits'>(initialHistoryFilter ? 'history' : 'overview');
+  const [historyFilter, setHistoryFilter] = useState(initialHistoryFilter);
   const [showDesignBrief, setShowDesignBrief] = useState(false);
   const [showCreateWorkOrder, setShowCreateWorkOrder] = useState(false);
   const [showCreateTask, setShowCreateTask] = useState(false);
@@ -1049,19 +1064,20 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8">
+    <div className="mx-auto max-w-7xl">
       <button
         onClick={onBack}
-        className="inline-flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 sm:mb-6 touch-manipulation"
+        type="button"
+        className="mb-1 inline-flex min-h-9 items-center gap-1.5 text-sm text-secondary hover:text-primary touch-manipulation"
       >
-        <ArrowLeft className="w-5 h-5" />
-        <span className="text-sm sm:text-base">Back to Contacts</span>
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        Back to Contacts
       </button>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-        <div className="p-4 sm:p-6 border-b border-gray-200">
-          <div className="flex flex-col sm:flex-row items-start gap-3 sm:gap-0 sm:justify-between">
-            <div className="flex-1 w-full sm:w-auto">
+        <div className="border-b border-subtle px-3 py-2.5 sm:px-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 basis-52">
               {editing ? (
                 <div className="space-y-4">
                   <div className="flex flex-wrap gap-3 sm:gap-4">
@@ -1202,17 +1218,59 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
                       </>
                     )}
                   </div>
-                  {contact.title && (
-                    <p className="text-base text-gray-600 mt-1">{contact.title}</p>
-                  )}
-                  {contact.company_name && (
-                    <p className="text-lg text-gray-600 mt-1">{contact.company_name}</p>
-                  )}
+                  <div className="mt-0.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm text-secondary">
+                    {contact.title && <span className="break-words">{contact.title}</span>}
+                    {contact.company_name && <span className="break-words">{contact.company_name}</span>}
+                    {contact.username && <span className="break-all text-xs text-muted">#{contact.username}</span>}
+                  </div>
                 </>
               )}
-              <p className="text-xs sm:text-sm text-gray-500 mt-2">#{contact.username}</p>
             </div>
-            <div className="flex flex-wrap gap-1.5 sm:gap-2 w-full sm:w-auto justify-end">
+            <div className="flex max-w-full flex-wrap items-center gap-1.5">
+              {!editing && (
+                <select
+                  aria-label="Quick Actions"
+                  defaultValue=""
+                  onChange={(event) => {
+                    const action = event.currentTarget.value;
+                    event.currentTarget.value = '';
+
+                    switch (action) {
+                      case 'proposal':
+                        window.location.assign(`/proposals?createContactId=${encodeURIComponent(contact.id)}`);
+                        break;
+                      case 'design-brief':
+                        setShowDesignBrief(true);
+                        break;
+                      case 'invoice':
+                        handleCreateInvoiceClick();
+                        break;
+                      case 'work-order':
+                        setShowCreateWorkOrder(true);
+                        break;
+                      case 'appointment':
+                        setShowCreateAppointment(true);
+                        break;
+                      case 'task':
+                        setShowCreateTask(true);
+                        break;
+                      case 'lead':
+                        setShowConvertForm(true);
+                        break;
+                    }
+                  }}
+                  className="min-w-0 max-w-full px-2.5 py-1.5 text-sm font-medium border border-gray-300 text-gray-700 bg-white rounded-md hover:border-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 touch-manipulation"
+                >
+                  <option value="" disabled>Quick Actions…</option>
+                  <option value="proposal">Create Proposal</option>
+                  <option value="design-brief">Create Design Brief</option>
+                  <option value="invoice">Create Invoice</option>
+                  <option value="work-order">Create Work Order</option>
+                  <option value="appointment">Schedule Appointment</option>
+                  <option value="task">Create Task</option>
+                  <option value="lead">Create Lead</option>
+                </select>
+              )}
               {editing ? (
                 <>
                   <button
@@ -1280,12 +1338,12 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
           </div>
         </div>
 
-        <div className="border-b border-gray-200 overflow-x-auto">
-          <div className="flex gap-1 px-4 sm:px-6 min-w-max">
-            <button onClick={() => setActiveTab('flow')} className={`px-3 sm:px-4 py-3 text-xs sm:text-sm font-medium border-b-2 ${activeTab === 'flow' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-600'}`}>Flow</button>
+        <div className="border-b border-subtle">
+          <div className="flex flex-wrap gap-x-1 px-2 sm:px-3" role="group" aria-label="Contact sections">
+            <button onClick={() => setActiveTab('flow')} aria-pressed={activeTab === 'flow'} className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 ${activeTab === 'flow' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-600'}`}>Flow</button>
             <button
-              onClick={() => setActiveTab('overview')}
-              className={`px-3 sm:px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
+              onClick={() => setActiveTab('overview')} aria-pressed={activeTab === 'overview'}
+              className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
                 activeTab === 'overview'
                   ? 'border-blue-600 text-blue-600'
                   : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
@@ -1296,10 +1354,10 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
                 Overview
               </div>
             </button>
-            <button onClick={() => setActiveTab('payments_credits')} className={`px-3 sm:px-4 py-3 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap ${activeTab === 'payments_credits' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-600 hover:text-gray-900'}`}><span className="flex items-center gap-2"><DollarSign className="w-4 h-4" />Payments &amp; Credits</span></button>
+            <button onClick={() => setActiveTab('payments_credits')} aria-pressed={activeTab === 'payments_credits'} className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap ${activeTab === 'payments_credits' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-600 hover:text-gray-900'}`}><span className="flex items-center gap-2"><DollarSign className="w-4 h-4" />Payments &amp; Credits</span></button>
             <button
-              onClick={() => setActiveTab('history')}
-              className={`px-3 sm:px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
+              onClick={() => { setHistoryFilter(undefined); setActiveTab('history'); }} aria-pressed={activeTab === 'history'}
+              className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
                 activeTab === 'history'
                   ? 'border-blue-600 text-blue-600'
                   : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
@@ -1311,8 +1369,8 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
               </div>
             </button>
             <button
-              onClick={() => setActiveTab('photos')}
-              className={`px-3 sm:px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
+              onClick={() => setActiveTab('photos')} aria-pressed={activeTab === 'photos'}
+              className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
                 activeTab === 'photos'
                   ? 'border-blue-600 text-blue-600'
                   : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
@@ -1324,8 +1382,8 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
               </div>
             </button>
             <button
-              onClick={() => setActiveTab('appointments')}
-              className={`px-3 sm:px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
+              onClick={() => setActiveTab('appointments')} aria-pressed={activeTab === 'appointments'}
+              className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
                 activeTab === 'appointments'
                   ? 'border-blue-600 text-blue-600'
                   : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
@@ -1338,8 +1396,8 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
             </button>
             {!editing && contact.email && (profile?.can_send_portal_invites || profile?.role === 'admin') && (
               <button
-                onClick={() => setActiveTab('portal')}
-                className={`px-3 sm:px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
+                onClick={() => setActiveTab('portal')} aria-pressed={activeTab === 'portal'}
+                className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
                   activeTab === 'portal'
                     ? 'border-blue-600 text-blue-600'
                     : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
@@ -1354,55 +1412,24 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
           </div>
         </div>
 
-        <div className="p-4 sm:p-6">
+        <div className="p-3 sm:p-4">
           {activeTab === 'flow' ? (<Flow contactId={contact.id} />) : activeTab === 'payments_credits' ? (<ContactPaymentsCredits contactId={contact.id} />) : activeTab === 'overview' ? (
             <div className="space-y-4">
-              {/* Quick Actions */}
-              <div className="pb-3 border-b border-gray-200">
-                <label htmlFor="contact-quick-actions" className="sr-only">Quick Actions</label>
-                <select
-                  id="contact-quick-actions"
-                  defaultValue=""
-                  onChange={(event) => {
-                    const action = event.currentTarget.value;
-                    event.currentTarget.value = '';
-
-                    switch (action) {
-                      case 'proposal':
-                        window.location.assign(`/proposals?createContactId=${encodeURIComponent(contact.id)}`);
-                        break;
-                      case 'design-brief':
-                        setShowDesignBrief(true);
-                        break;
-                      case 'invoice':
-                        handleCreateInvoiceClick();
-                        break;
-                      case 'work-order':
-                        setShowCreateWorkOrder(true);
-                        break;
-                      case 'appointment':
-                        setShowCreateAppointment(true);
-                        break;
-                      case 'task':
-                        setShowCreateTask(true);
-                        break;
-                      case 'lead':
-                        setShowConvertForm(true);
-                        break;
-                    }
-                  }}
-                  className="w-full sm:w-auto min-w-48 px-3 py-2 text-sm font-medium border border-gray-300 text-gray-700 bg-white rounded-md hover:border-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 touch-manipulation"
-                >
-                  <option value="" disabled>Quick Actions…</option>
-                  <option value="proposal">Create Proposal</option>
-                  <option value="design-brief">Create Design Brief</option>
-                  <option value="invoice">Create Invoice</option>
-                  <option value="work-order">Create Work Order</option>
-                  <option value="appointment">Schedule Appointment</option>
-                  <option value="task">Create Task</option>
-                  <option value="lead">Create Lead</option>
-                </select>
-              </div>
+              {!editing && (
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="History shortcuts">
+                  {([
+                    { filter: 'proposal', label: 'Proposals', icon: FileText },
+                    { filter: 'sales_order', label: 'Sales Orders', icon: ShoppingCart },
+                    { filter: 'job_note', label: 'Job Notes', icon: ClipboardList },
+                  ] as const).map(({ filter, label, icon: Icon }) => (
+                    <button key={filter} type="button" onClick={() => { setHistoryFilter(filter); setActiveTab('history'); }}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-subtle px-2.5 text-sm font-medium text-secondary hover:bg-elevated hover:text-primary">
+                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Prospect Statistics */}
               {(() => {
@@ -1715,31 +1742,8 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
                 </div>
               )}
 
-              {/* Portal Status - Only show if applicable */}
-              {!editing && contact.email && (profile?.can_send_portal_invites || profile?.role === 'admin') && (portalAccessEnabled || punchlistAccess?.has_access) && (
-                <div className="bg-gray-50 rounded-lg p-3 border border-gray-200">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <Shield className={`w-4 h-4 flex-shrink-0 ${portalAccessEnabled || punchlistAccess?.has_access ? 'text-green-600' : 'text-gray-400'}`} />
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-gray-900">Portal Access Active</p>
-                        <p className="text-xs text-gray-600">
-                          {punchlistAccess?.has_access ? `Trial - ${punchlistAccess.days_remaining} days left` : 'Full Access'}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setActiveTab('portal')}
-                      className="text-xs text-blue-600 hover:text-blue-700 font-medium whitespace-nowrap"
-                    >
-                      Manage →
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            <div className="space-y-3">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-4">
+            <div className="min-w-0 space-y-2">
               <h3 className="text-xs font-medium text-gray-700 uppercase tracking-wide pb-1.5 border-b border-gray-200">Contact Information</h3>
 
               {editing ? (
@@ -2188,103 +2192,82 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
             </div>
           )}
 
-          {(editing ? editData.notes : contact.notes) && (
-            <div className="border-t border-gray-200 pt-3 mt-4">
-              <h3 className="text-xs font-medium text-gray-700 uppercase tracking-wide pb-1.5 border-b border-gray-200 mb-2">Notes</h3>
-              {editing ? (
+          {editing && (
+            <div className="grid items-start gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="contact-notes" className="mb-2 block text-sm font-medium text-secondary">Contact Notes</label>
                 <textarea
+                  id="contact-notes"
                   value={editData.notes}
                   onChange={(e) => setEditData({ ...editData, notes: e.target.value })}
                   rows={3}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg resize-none text-sm"
-                  placeholder="Notes"
+                  className="w-full rounded-lg border border-subtle px-3 py-2 text-sm"
                 />
-              ) : (
-                <p className="text-sm text-gray-700 whitespace-pre-wrap">{contact.notes}</p>
-              )}
+              </div>
+              <div>
+                <h3 className="mb-2 text-sm font-medium text-secondary">Business Card Photo</h3>
+                <div className="flex items-start gap-4">
+                  {businessCardPhotoPreview ? (
+                    <div className="relative">
+                      <img
+                        src={businessCardPhotoPreview}
+                        alt="Business card"
+                        className="w-64 h-40 object-cover rounded-lg border border-gray-300"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBusinessCardPhoto(null);
+                          setBusinessCardPhotoPreview(null);
+                        }}
+                        className="absolute -top-2 -right-2 p-1 bg-red-500 text-white rounded-full hover:bg-red-600 transition-colors"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center w-64 h-40 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-blue-500 transition-colors">
+                      <Camera className="w-10 h-10 text-gray-400 mb-2" />
+                      <span className="text-sm text-gray-600">Upload Business Card</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            setBusinessCardPhoto(file);
+                            const reader = new FileReader();
+                            reader.onloadend = () => {
+                              setBusinessCardPhotoPreview(reader.result as string);
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
-          <div className="border-t border-gray-200 pt-3 mt-4">
-            <h3 className="text-xs font-medium text-gray-700 uppercase tracking-wide pb-1.5 border-b border-gray-200 mb-2">Business Card Photo</h3>
-            {editing ? (
-              <div className="flex items-start gap-4">
-                {businessCardPhotoPreview ? (
-                  <div className="relative">
-                    <img
-                      src={businessCardPhotoPreview}
-                      alt="Business card"
-                      className="w-64 h-40 object-cover rounded-lg border border-gray-300"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBusinessCardPhoto(null);
-                        setBusinessCardPhotoPreview(null);
-                      }}
-                      className="absolute -top-2 -right-2 p-1 bg-red-500 text-white rounded-full hover:bg-red-600 transition-colors"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                ) : (
-                  <label className="flex flex-col items-center justify-center w-64 h-40 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-blue-500 transition-colors">
-                    <Camera className="w-10 h-10 text-gray-400 mb-2" />
-                    <span className="text-sm text-gray-600">Upload Business Card</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          setBusinessCardPhoto(file);
-                          const reader = new FileReader();
-                          reader.onloadend = () => {
-                            setBusinessCardPhotoPreview(reader.result as string);
-                          };
-                          reader.readAsDataURL(file);
-                        }
-                      }}
-                    />
-                  </label>
-                )}
-              </div>
-            ) : (
-              <div>
-                {(contact as any).business_card_photo ? (
-                  <div className="space-y-2">
-                    <img
-                      src={(contact as any).business_card_photo}
-                      alt="Business card"
-                      className="w-64 h-40 object-cover rounded-lg border border-gray-300 cursor-pointer hover:opacity-90 transition-opacity"
-                      onClick={() => setShowFullCardImage(true)}
-                    />
-                    <button
-                      onClick={() => setShowFullCardImage(true)}
-                      className="text-sm text-blue-600 hover:text-blue-700 font-medium flex items-center gap-1"
-                    >
-                      <ImageIcon className="w-4 h-4" />
-                      View Full Size
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 text-gray-500 text-sm">
-                    <ImageIcon className="w-5 h-5" />
-                    <span>No business card scanned</span>
-                  </div>
-                )}
-              </div>
+          <div className="grid items-start gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {!editing && contact.notes && (
+              <OverviewSection title="Contact Notes">
+                <p className="whitespace-pre-wrap break-words text-sm text-secondary">{contact.notes}</p>
+              </OverviewSection>
             )}
-          </div>
-
-          {/* Task History */}
-          <div className="border-t border-gray-200 pt-6">
-            <h3 className="text-xs sm:text-sm font-medium text-gray-700 uppercase tracking-wide pb-2 border-b border-gray-200 mb-3 flex items-center gap-2">
-              <CheckCircle2 className="w-3.5 sm:w-4 h-3.5 sm:h-4" />
-              Task History ({tasks.length})
-            </h3>
+            {!editing && businessCardPhotoPreview && (
+              <OverviewSection title="Business Card Photo">
+                <button type="button" onClick={() => setShowFullCardImage(true)} className="inline-flex max-w-full flex-col items-start gap-1 text-sm text-info">
+                  <img src={businessCardPhotoPreview} alt="Business card" className="h-auto max-w-full rounded-lg border border-subtle" />
+                  View Full Size
+                </button>
+              </OverviewSection>
+            )}
+          <OverviewSection title={`Task History (${tasks.length})`}>
             {tasks.length > 0 ? (
               <div className="space-y-2">
                 {tasks.map((task) => (
@@ -2327,14 +2310,9 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
             ) : (
               <p className="text-gray-500 text-sm">No tasks associated with this contact</p>
             )}
-          </div>
+          </OverviewSection>
 
-          {/* Connection History */}
-          <div className="border-t border-gray-200 pt-6">
-            <h3 className="text-xs sm:text-sm font-medium text-gray-700 uppercase tracking-wide pb-2 border-b border-gray-200 mb-3 flex items-center gap-2">
-              <Users className="w-3.5 sm:w-4 h-3.5 sm:h-4" />
-              Connection History ({connections.length})
-            </h3>
+          <OverviewSection title={`Connection History (${connections.length})`}>
             {connections.length > 0 ? (
               <div className="space-y-2">
                 {connections.map((connection) => {
@@ -2387,16 +2365,9 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
             ) : (
               <p className="text-gray-500 text-sm">No connection history for this contact</p>
             )}
-          </div>
+          </OverviewSection>
 
-
-
-          {/* Mentions & Hashtags */}
-          <div className="border-t border-gray-200 pt-6">
-            <h3 className="text-xs sm:text-sm font-medium text-gray-700 uppercase tracking-wide pb-2 border-b border-gray-200 mb-3 flex items-center gap-2">
-              <MessageSquare className="w-3.5 sm:w-4 h-3.5 sm:h-4" />
-              Mentions in Discussions ({mentions.length})
-            </h3>
+          <OverviewSection title={`Mentions in Discussions (${mentions.length})`}>
             {mentions.length > 0 ? (
               <div className="space-y-2">
                 {mentions.map((post) => (
@@ -2433,11 +2404,15 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
             ) : (
               <p className="text-gray-500 text-sm">No mentions found in discussions</p>
             )}
+          </OverviewSection>
           </div>
             </div>
           ) : activeTab === 'history' ? (
             <ContactHistory
               contactId={contact.id}
+              organizationId={profile?.organization_id}
+              key={historyFilter ?? 'all'}
+              initialFilter={historyFilter}
               onNavigateToProposal={onNavigateToProposal}
             />
           ) : activeTab === 'appointments' ? (

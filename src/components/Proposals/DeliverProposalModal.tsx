@@ -1,4 +1,4 @@
-import { loadProposalDocument, downloadProposalDocument } from '../../lib/proposalDocument';
+import { downloadProposalPdf, loadProposalDocument } from '../../lib/proposalDocument';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle, Check, CheckSquare, ChevronDown, ChevronUp, Download, Eye, Globe2, Loader2, Mail, Send, Square, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -134,7 +134,7 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
 
   const anySelected = email || portal || pdf;
   const deliveryLabel = useMemo(() => {
-    const chosen = [portal && 'Portal', email && 'Email', pdf && 'Print / PDF'].filter(Boolean);
+    const chosen = [portal && 'Portal', email && 'Email', pdf && 'PDF'].filter(Boolean);
     return chosen.length ? `Deliver via ${chosen.join(' + ')}` : 'Choose Delivery Method';
   }, [portal, email, pdf]);
 
@@ -189,7 +189,7 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
   async function downloadPdf() {
     if (!proposal) return;
     const document = await loadProposalDocument(proposalId, proposal.proposal_number, includePromisePage, selectedTemplateId || null);
-    downloadProposalDocument(document);
+    await downloadProposalPdf(document);
   }
 
   async function deliver() {
@@ -310,7 +310,7 @@ export function DeliverProposalModal({ proposalId, templateId, onClose, onDelive
             <section><h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-400">Delivery Methods</h3><div className="grid gap-2 sm:grid-cols-3">
               {canPublish && <Choice checked={portal} onClick={() => setPortal(v => !v)} icon={<Globe2 className="h-5 w-5" />} title="Customer Portal" description={proposal?.is_portal_visible ? 'Currently live. Publish/refresh this version.' : 'Publish this proposal to the customer portal.'} />}
               <Choice checked={email} onClick={() => setEmail(v => !v)} icon={<Mail className="h-5 w-5" />} title="Email Customer" description="Send a personalized email with the secure proposal link." />
-              <Choice checked={pdf} onClick={() => setPdf(v => !v)} icon={<Download className="h-5 w-5" />} title="Print / PDF" description="Download a printable proposal to open, print, or save as PDF." />
+              <Choice checked={pdf} onClick={() => setPdf(v => !v)} icon={<Download className="h-5 w-5" />} title="Download PDF" description="Download a printable copy of the proposal." />
             </div></section>
 
             {(portal || email) && <section className="rounded-xl border border-gray-700 bg-gray-900/40 p-3 sm:p-4">

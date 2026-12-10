@@ -33,6 +33,16 @@ function electronicLifeCardPreview(): Plugin {
           fileName: 'electronic-life-card-preview.html',
           source: html,
         });
+
+        // Messages already has the JPEG when we share this alternate card URL.
+        const attachmentHtml = html
+          .replace(/<meta (?:property="og:image[^"]*"|name="twitter:(?:image|card)")[^>]*>\s*/g, '')
+          .replace(pilotCardUrl, 'https://elife.myjobview.com/card/josh');
+        this.emitFile({
+          type: 'asset',
+          fileName: 'electronic-life-card-attachment.html',
+          source: attachmentHtml,
+        });
       },
     },
   };
