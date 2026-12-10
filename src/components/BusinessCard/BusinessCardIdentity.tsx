@@ -26,10 +26,10 @@ export function BusinessCardIdentity({ fullName, title, email, phone, linkedinUr
   const logo = company?.company_logo_url || (electronicLife ? '/el_logo_color_(2).png' : null);
   const names = fullName.trim().split(/\s+/);
   const actions = [
-    { label: 'Email', value: email, href: `mailto:${email}`, icon: Mail, color: 'from-cyan-400 to-blue-600' },
-    { label: 'Phone', value: phone, href: `tel:${phone}`, icon: Phone, color: 'from-purple-500 to-pink-600' },
-    ...(linkedinUrl ? [{ label: 'LinkedIn', value: 'View Profile', href: cardWebsiteUrl(linkedinUrl), icon: Linkedin, color: 'from-blue-500 to-blue-700' }] : []),
-    ...(company?.website ? [{ label: 'Website', value: company.website.replace(/^https?:\/*/i, '').replace(/\/$/, ''), href: cardWebsiteUrl(company.website), icon: Globe, color: 'from-emerald-400 to-emerald-600' }] : []),
+    { label: 'Email', value: email, href: `mailto:${email}`, icon: Mail },
+    { label: 'Phone', value: phone, href: `tel:${phone}`, icon: Phone },
+    ...(linkedinUrl ? [{ label: 'LinkedIn', value: 'View Profile', href: cardWebsiteUrl(linkedinUrl), icon: Linkedin }] : []),
+    ...(company?.website ? [{ label: 'Website', value: company.website.replace(/^https?:\/*/i, '').replace(/\/$/, ''), href: cardWebsiteUrl(company.website), icon: Globe }] : []),
   ];
 
   return <>
@@ -52,8 +52,10 @@ export function BusinessCardIdentity({ fullName, title, email, phone, linkedinUr
       {company?.company_name && <p className="mt-1 text-base sm:text-lg text-slate-400">{company.company_name}</p>}
       {primaryAction && <div className="mt-5">{primaryAction}</div>}
       <div className="mt-6 space-y-3">
-        {actions.filter(action => action.value && action.href).map(({ label, value, href, icon: Icon, color }) => <a key={label} href={href} {...(['LinkedIn', 'Website'].includes(label) ? { target: '_blank', rel: 'noopener noreferrer' } : {})} className="group flex min-h-[72px] items-center gap-3 sm:gap-4 rounded-2xl border border-slate-600/60 bg-gradient-to-br from-slate-800/75 to-slate-800/35 p-3 sm:p-4 shadow-inner transition hover:border-cyan-400/60 hover:bg-slate-800/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400">
-          <span className={`flex h-11 w-11 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${color}`}><Icon className="h-6 w-6 text-white" /></span>
+        {actions.filter(action => action.value && action.href).map(({ label, value, href, icon: Icon }) => <a key={label} href={href} {...(['LinkedIn', 'Website'].includes(label) ? { target: '_blank', rel: 'noopener noreferrer' } : {})} className="group flex min-h-[72px] items-center gap-3 sm:gap-4 rounded-2xl border border-slate-600/60 bg-gradient-to-br from-slate-800/75 to-slate-800/35 p-3 sm:p-4 shadow-inner transition hover:border-cyan-400/60 hover:bg-slate-800/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400">
+          <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-200/15 bg-sky-200/5 text-sky-100/85 transition-colors group-hover:border-sky-200/30 group-hover:bg-sky-200/10">
+            <Icon className="h-5 w-5" strokeWidth={1.65} />
+          </span>
           <span className="min-w-0 flex-1"><span className="block text-[10px] sm:text-xs uppercase tracking-widest text-slate-400">{label}</span><span className="mt-1 block break-words text-sm sm:text-base text-white">{value}</span></span>
           <ChevronRight className="h-5 w-5 shrink-0 text-slate-400 group-hover:text-cyan-300" />
         </a>)}
