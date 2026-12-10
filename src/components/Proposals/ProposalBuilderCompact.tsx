@@ -1,7 +1,7 @@
 import { AskMJV, revealAskMJVTarget, type AskMJVAddition } from '../AIAssistant/AskMJV';
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { requestConfirmation, notify } from '../../lib/feedback';
-import { proposalPresentation, proposalStatusLabel } from '../../lib/proposalPresentation';
+import { proposalPresentation, proposalStatusColor, proposalStatusLabel } from '../../lib/proposalPresentation';
 import { ProposalActivityDialog } from './ProposalActivityDialog';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import LaborRemovalChoice, { itemHasLabor } from './LaborRemovalChoice';
@@ -2809,6 +2809,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     && ['designing', 'ready_to_submit', 'sent', 'portal', 'viewed'].includes(proposal.status);
   const canMarkReady = proposal?.status === 'designing' && !presentation.locked;
   const canReturnToDesign = !!proposal && ['ready_to_submit', 'sent', 'portal', 'viewed', 'expired', 'declined'].includes(proposal.status);
+  const displayedStatus = presentation.expired ? 'expired' : presentation.status;
+  const statusColor = proposalStatusColor(displayedStatus);
 
   return (
     <div className={containerClass} style={containerStyle}>
@@ -2816,7 +2818,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       <div className="sticky top-0 bg-surface border-b border-subtle flex-shrink-0 z-30">
         {/* Proposal header */}
         <div className="px-2 sm:px-4 py-1 sm:py-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-          {/* Proposal details and settings */}
+          {/* Proposal details */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 max-w-full">
             <button
               type="button"
@@ -2845,25 +2847,17 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 <span className="sr-only">Proposal status</span>
                 {canMarkReady || canReturnToDesign ? (
                   <select value={proposal.status} disabled={updatingStatus}
-                    className="max-w-40 rounded-md border border-subtle bg-surface px-2 py-1.5 text-primary"
+                    className={`max-w-40 rounded-md border border-subtle px-2 py-1.5 [&>option]:bg-surface [&>option]:text-primary ${statusColor}`}
                     onChange={event => {
                       void handleUpdateStatus(event.target.value);
                     }}>
-                    <option value={proposal.status}>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</option>
+                    <option value={proposal.status}>{proposalStatusLabel(displayedStatus)}</option>
                     {canMarkReady && <option value="ready_to_submit">Ready to Send</option>}
                     {canReturnToDesign && <option value="designing">Return to Designing</option>}
                   </select>
-                ) : <span>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</span>}
+                ) : <span className={`rounded-md px-2 py-1.5 ${statusColor}`}>{proposalStatusLabel(displayedStatus)}</span>}
               </label>
             )}
-            <button
-              type="button"
-              onClick={() => setShowSettings(true)}
-              className="flex h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-              title="Proposal Settings" aria-label="Proposal Settings"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
           </div>
 
           {/* Right: Badges + All Actions */}
@@ -2967,17 +2961,17 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     setShowSubmissionModal(true);
                   }
                 }}
-                className="inline-flex h-10 shrink-0 items-center gap-1 sm:gap-2 rounded-lg bg-blue-600 px-2 lg:px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 transition-colors"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-500 transition-colors sm:h-8"
                 title={presentation.expired ? 'Reopen the proposal for customer submission' : 'Review submission and delivery options'}
               >
-                <Send className="h-4 w-4" />
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{presentation.expired ? 'Resubmit' : ['sent', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status) ? 'Share / Delivery' : 'Submit'}</span>
               </button>
             )}
             {canApprove && (
               <button type="button" onClick={() => setShowManualApprovalModal(true)}
-                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-subtle px-2 text-sm font-medium text-primary hover:bg-elevated lg:px-3">
-                <Check className="h-4 w-4" aria-hidden="true" />
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-subtle px-2.5 text-xs font-medium text-primary hover:bg-elevated sm:h-8">
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 Approve
               </button>
             )}
@@ -2999,19 +2993,29 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <Eye className="w-4 h-4" /><span className="hidden lg:inline">Preview</span>
             </button>}
             {/* Toolbar icon buttons */}
-            <button
-              type="button"
-              onClick={() => setShowFilterModal(true)}
-              className="flex relative h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-              title="Filter Items" aria-label="Filter Items"
-            >
-              <Filter className="w-4 h-4" />
-              {activeFilterCount > 0 && (
-                <span className="absolute -top-1 -right-1 px-1.5 py-0.5 bg-cyan-600 text-white text-xs rounded-full font-medium leading-none">
-                  {activeFilterCount}
-                </span>
-              )}
-            </button>
+            <div className="inline-flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setShowFilterModal(true)}
+                className="flex relative h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                title="Filter Items" aria-label="Filter Items"
+              >
+                <Filter className="w-4 h-4" />
+                {activeFilterCount > 0 && (
+                  <span className="absolute -top-1 -right-1 px-1.5 py-0.5 bg-cyan-600 text-white text-xs rounded-full font-medium leading-none">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="flex h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                title="Proposal Settings" aria-label="Proposal Settings"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            </div>
             {!isStandalone && (
               <button
                 type="button"
