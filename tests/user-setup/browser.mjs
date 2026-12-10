@@ -355,6 +355,7 @@ try {
   await page.getByLabel('Overrides only').check();
   await pagePermission.waitFor();
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await page.getByRole('button', {name:'Expand all', exact:true}).click();
   await page.getByRole('button', {name:'Use role default for Pipeline Module 1'}).click();
   assert.equal(await pagePermission.getAttribute('aria-checked'), 'true');
   await pagePermission.click();
