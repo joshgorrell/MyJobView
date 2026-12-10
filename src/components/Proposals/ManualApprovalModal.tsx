@@ -11,7 +11,7 @@ interface ManualApprovalModalProps {
   expectedStatus?: string;
   contactEmail: string;
   onClose: () => void;
-  onSuccess: (salesOrderId?: string) => void;
+  onSuccess: (salesOrderId?: string, acceptanceBillingPhase?: string) => void;
 }
 
 export function ManualApprovalModal({
@@ -42,6 +42,9 @@ export function ManualApprovalModal({
   const [emailInput, setEmailInput] = useState(contactEmail);
   const [proposalSettingsId, setProposalSettingsId] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
+  const [acceptanceInvoice, setAcceptanceInvoice] = useState<{ phase: string; title: string; amount: number } | null>(null);
+  const [prepareAcceptanceInvoice, setPrepareAcceptanceInvoice] = useState(false);
+  const [loadingBilling, setLoadingBilling] = useState(true);
 
   const [projectManagementPercent, setProjectManagementPercent] = useState(0);
   const [systemDesignPercent, setSystemDesignPercent] = useState(0);
@@ -79,21 +82,40 @@ export function ManualApprovalModal({
 
   async function loadProposalSettings() {
     try {
-      const { data: proposal } = await supabase
+      const { data: proposal, error: proposalError } = await supabase
         .from('proposals')
-        .select('acceptance_methods, contact_id, total')
+        .select('acceptance_methods, contact_id, total, require_deposit, deposit_amount_due, deposit_paid, deposit_invoice_id')
         .eq('id', proposalId)
         .maybeSingle();
 
-      const { data: settings } = await supabase
+      const { data: settings, error: settingsError } = await supabase
         .from('proposal_settings')
         .select(`
-          id, acceptance_methods,
+          id, acceptance_methods, deposit_type, require_deposit,
           project_management_percent, system_design_percent,
           misc_parts_percent, balance_payment_terms
         `)
         .eq('proposal_id', proposalId)
         .maybeSingle();
+
+      if (proposalError || settingsError) throw proposalError || settingsError;
+
+      if (proposal && !proposal.deposit_paid && !proposal.deposit_invoice_id) {
+        if (settings?.deposit_type === 'custom') {
+          const { data: phases, error: phaseError } = await supabase.from('proposal_billing_phases')
+            .select('id, title, amount_type, amount').eq('proposal_id', proposalId).order('phase_order');
+          if (phaseError) throw phaseError;
+          const phase = phases?.find(item => /^(?:(?:at|upon) (?:proposal )?acceptance|deposit)$/i.test(item.title.trim())
+            && item.amount > 0);
+          if (phase) {
+            const amount = phase.amount_type === 'percentage' ? (proposal.total || 0) * phase.amount / 100 : phase.amount;
+            if (amount >= 0.005) setAcceptanceInvoice({ phase: phase.id, title: phase.title, amount });
+          }
+        } else if (settings?.deposit_type !== 'none' && (proposal.require_deposit ?? settings?.require_deposit)
+          && Number(proposal.deposit_amount_due) > 0) {
+          setAcceptanceInvoice({ phase: 'synthetic-deposit', title: 'Deposit', amount: Number(proposal.deposit_amount_due) });
+        }
+      }
 
       setProposalSettingsId(settings?.id || null);
       setContactId(proposal?.contact_id || null);
@@ -142,6 +164,9 @@ export function ManualApprovalModal({
       }
     } catch (error) {
       console.error('Error loading proposal settings:', error);
+      notify('Billing settings could not be loaded. You can review invoicing from Sales Order Billing after approval.', { theme: 'violet', tone: 'warning' });
+    } finally {
+      setLoadingBilling(false);
     }
   }
 
@@ -243,7 +268,7 @@ export function ManualApprovalModal({
 
       // Navigate after showing done animation
       setTimeout(() => {
-        onSuccess(salesOrderId || undefined);
+        onSuccess(salesOrderId || undefined, prepareAcceptanceInvoice ? acceptanceInvoice?.phase : undefined);
       }, 2000);
     } catch (error: any) {
       console.error('Error approving proposal:', error);
@@ -542,9 +567,21 @@ export function ManualApprovalModal({
             </div>
           </div>
 
-          <p className="rounded-xl border border-gray-700 bg-gray-800/60 px-4 py-3 text-sm text-gray-300">
-            Approve to create the sales order. On the sales order, open Billing and choose Create Invoice.
-          </p>
+          {acceptanceInvoice ? (
+            <label className="flex items-start gap-3 rounded-xl border border-gray-700 bg-gray-800/60 px-4 py-3 text-sm text-gray-300">
+              <input type="checkbox" className="mt-1" checked={prepareAcceptanceInvoice}
+                onChange={event => setPrepareAcceptanceInvoice(event.target.checked)} disabled={submitting} />
+              <span>
+                <span className="block font-medium text-white">Create the at-acceptance invoice</span>
+                {acceptanceInvoice.title} · {acceptanceInvoice.amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}.
+                Review the draft in Sales Order Billing after approval.
+              </span>
+            </label>
+          ) : (
+            <p className="rounded-xl border border-gray-700 bg-gray-800/60 px-4 py-3 text-sm text-gray-300">
+              Approve to create the sales order. You can create invoices later from Billing.
+            </p>
+          )}
         </div>
 
         {/* Footer */}
@@ -554,7 +591,7 @@ export function ManualApprovalModal({
           </button>
           <button
             onClick={handleApprove}
-            disabled={submitting}
+            disabled={submitting || loadingBilling}
             className="flex items-center gap-2 px-5 py-2.5 bg-green-600 hover:bg-green-500 text-white rounded-xl font-semibold text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-green-900/30"
           >
             {submitting ? (
