@@ -8,7 +8,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { Proposal } from '../../lib/types';
 import { Plus, FileText, Eye, Send, CheckCircle, XCircle, Copy, File as FileEdit, History, MoreVertical, Search, Clock, Trash2, Maximize2, ChevronLeft, ChevronRight, MessageSquare, Bell, ThumbsUp, AlertCircle, DollarSign, RotateCcw, Globe, EyeOff, Archive, ArchiveRestore, Activity, Filter, X, ExternalLink, Receipt, BarChart2, ShoppingCart, RefreshCw, Ban, Film, ChevronDown } from 'lucide-react';
-import { ProposalActivityPanel } from './ProposalActivityPanel';
+import { ProposalActivityDialog } from './ProposalActivityDialog';
 import { DuplicateProposalModal } from './DuplicateProposalModal';
 import { CreateRevisionModal } from './CreateRevisionModal';
 import { ProposalVersionHistory } from './ProposalVersionHistory';
@@ -49,8 +49,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
   const [showManualApprovalModal, setShowManualApprovalModal] = useState(false);
   const [showReactivateModal, setShowReactivateModal] = useState(false);
   const [showActivityModal, setShowActivityModal] = useState(false);
-  const [activityData, setActivityData] = useState<any>(null);
-  const [activityTab, setActivityTab] = useState<'summary' | 'timeline'>('summary');
   const [selectedProposal, setSelectedProposal] = useState<Proposal | null>(null);
   const [openMenu, setOpenMenu] = useState<{ proposalId: string; trigger: HTMLButtonElement } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -484,15 +482,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
 
   async function handleViewActivity(proposal: Proposal) {
     try {
-      const { data, error } = await supabase.rpc('get_proposal_activity_summary', {
-        p_proposal_id: proposal.id
-      });
-
-      if (error) throw error;
-
-      setActivityData(data?.[0] || null);
       setSelectedProposal(proposal);
-      setActivityTab('summary');
       setShowActivityModal(true);
 
       // Mark activity as viewed to clear the "New" indicator - update local state only, no full reload
@@ -1857,260 +1847,10 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
       )}
 
       {showActivityModal && selectedProposal && (
-        <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 p-4">
-          <div className="bg-surface rounded-lg shadow-2xl w-full max-w-full sm:max-w-2xl border border-subtle">
-            <div className="p-6 border-b border-subtle">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <Activity className="text-info" size={24} />
-                  <div>
-                    <h2 className="text-xl font-bold text-primary">
-                      Customer Activity
-                    </h2>
-                    <p className="text-sm text-muted">
-                      Proposal {selectedProposal.proposal_number}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => {
-                    setShowActivityModal(false);
-                    setSelectedProposal(null);
-                    setActivityData(null);
-                    setActivityTab('summary');
-                  }}
-                  className="text-muted hover:text-primary transition-colors"
-                >
-                  <XCircle size={24} />
-                </button>
-              </div>
-              <div className="flex gap-1 mt-4">
-                <button
-                  onClick={() => setActivityTab('summary')}
-                  className={`px-3 py-1.5 text-sm rounded-lg transition-colors ${activityTab === 'summary' ? 'bg-blue-600 text-white' : 'text-muted hover:text-primary hover:bg-elevated'}`}
-                >
-                  Summary
-                </button>
-                <button
-                  onClick={() => setActivityTab('timeline')}
-                  className={`px-3 py-1.5 text-sm rounded-lg transition-colors ${activityTab === 'timeline' ? 'bg-blue-600 text-white' : 'text-muted hover:text-primary hover:bg-elevated'}`}
-                >
-                  Full Timeline
-                </button>
-              </div>
-            </div>
-
-            <div className="p-6 space-y-6 max-h-[60vh] overflow-y-auto">
-              {activityTab === 'timeline' ? (
-                <ProposalActivityPanel proposalId={selectedProposal.id} />
-              ) : activityData ? (
-                <>
-                  {/* Summary Stats */}
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-elevated p-4 rounded-lg">
-                      <div className="text-muted text-sm mb-1">Total Views</div>
-                      <div className="text-2xl font-bold text-primary">
-                        {activityData.total_views || 0}
-                      </div>
-                    </div>
-                    <div className="bg-elevated p-4 rounded-lg">
-                      <div className="text-muted text-sm mb-1">Unique Viewers</div>
-                      <div className="text-2xl font-bold text-primary">
-                        {activityData.unique_viewers || 0}
-                      </div>
-                      <div className="text-xs text-muted mt-1">
-                        {activityData.unique_viewers === 1 ? 'IP address' : 'IP addresses'}
-                      </div>
-                    </div>
-                    <div className="bg-elevated p-4 rounded-lg">
-                      <div className="text-muted text-sm mb-1">Total Time</div>
-                      <div className="text-2xl font-bold text-primary">
-                        {activityData.total_time_seconds
-                          ? `${Math.floor(activityData.total_time_seconds / 60)}m ${activityData.total_time_seconds % 60}s`
-                          : '0m 0s'
-                        }
-                      </div>
-                    </div>
-                    <div className="bg-elevated p-4 rounded-lg">
-                      <div className="text-muted text-sm mb-1">Last Viewed</div>
-                      <div className="text-sm font-bold text-primary">
-                        {activityData.last_viewed_at
-                          ? new Date(activityData.last_viewed_at).toLocaleDateString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                              hour: 'numeric',
-                              minute: '2-digit'
-                            })
-                          : 'Never'
-                        }
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Device & Browser Breakdown */}
-                  {(activityData.device_breakdown || activityData.browser_breakdown || activityData.os_breakdown) && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      {activityData.device_breakdown && Object.keys(activityData.device_breakdown).length > 0 && (
-                        <div className="bg-elevated p-4 rounded-lg">
-                          <div className="text-muted text-xs mb-2 uppercase tracking-wide">Devices</div>
-                          <div className="space-y-1">
-                            {Object.entries(activityData.device_breakdown).map(([device, count]: [string, any]) => (
-                              <div key={device} className="flex items-center justify-between text-sm">
-                                <span className="text-primary capitalize">{device}</span>
-                                <span className="text-muted">{count}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {activityData.browser_breakdown && Object.keys(activityData.browser_breakdown).length > 0 && (
-                        <div className="bg-elevated p-4 rounded-lg">
-                          <div className="text-muted text-xs mb-2 uppercase tracking-wide">Browsers</div>
-                          <div className="space-y-1">
-                            {Object.entries(activityData.browser_breakdown).map(([browser, count]: [string, any]) => (
-                              <div key={browser} className="flex items-center justify-between text-sm">
-                                <span className="text-primary">{browser}</span>
-                                <span className="text-muted">{count}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {activityData.os_breakdown && Object.keys(activityData.os_breakdown).length > 0 && (
-                        <div className="bg-elevated p-4 rounded-lg">
-                          <div className="text-muted text-xs mb-2 uppercase tracking-wide">Operating Systems</div>
-                          <div className="space-y-1">
-                            {Object.entries(activityData.os_breakdown).map(([os, count]: [string, any]) => (
-                              <div key={os} className="flex items-center justify-between text-sm">
-                                <span className="text-primary">{os}</span>
-                                <span className="text-muted">{count}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Unique IP Addresses */}
-                  {activityData.unique_ips && activityData.unique_ips.length > 0 && (
-                    <div>
-                      <h3 className="text-sm font-semibold text-secondary mb-3 uppercase tracking-wide">
-                        Viewer Locations
-                      </h3>
-                      <div className="space-y-2">
-                        {activityData.unique_ips.map((ipInfo: any, index: number) => (
-                          <div
-                            key={index}
-                            className="bg-elevated p-3 rounded-lg"
-                          >
-                            <div className="flex items-center justify-between mb-1">
-                              <div className="font-mono text-sm text-info">{ipInfo.ip}</div>
-                              <div className="text-xs text-muted">
-                                {ipInfo.views} {ipInfo.views === 1 ? 'view' : 'views'}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-4 text-xs text-muted">
-                              {ipInfo.deviceType && (
-                                <span className="capitalize">{ipInfo.deviceType}</span>
-                              )}
-                              {ipInfo.browser && <span>{ipInfo.browser}</span>}
-                              {ipInfo.os && <span>{ipInfo.os}</span>}
-                              {ipInfo.lastSeen && (
-                                <span className="ml-auto">
-                                  Last: {new Date(ipInfo.lastSeen).toLocaleDateString('en-US', {
-                                    month: 'short',
-                                    day: 'numeric',
-                                    hour: 'numeric',
-                                    minute: '2-digit'
-                                  })}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Activity Timeline */}
-                  {activityData.activity_timeline && activityData.activity_timeline.length > 0 && (
-                    <div>
-                      <h3 className="text-sm font-semibold text-secondary mb-3 uppercase tracking-wide">
-                        Activity Timeline
-                      </h3>
-                      <div className="space-y-2">
-                        {activityData.activity_timeline.map((activity: any, index: number) => (
-                          <div
-                            key={index}
-                            className="bg-elevated p-3 rounded-lg"
-                          >
-                            <div className="flex items-center justify-between mb-1">
-                              <div className="flex items-center gap-3">
-                                {activity.type === 'viewed' && <Eye className="text-info" size={16} />}
-                                {activity.type === 'downloaded' && <FileText className="text-success" size={16} />}
-                                {activity.type === 'accepted' && <CheckCircle className="text-success" size={16} />}
-                                {activity.type === 'declined' && <XCircle className="text-danger" size={16} />}
-                                <div>
-                                  <div className="text-sm text-primary capitalize">{activity.type}</div>
-                                  {activity.duration > 0 && (
-                                    <div className="text-xs text-muted">
-                                      {Math.floor(activity.duration / 60)}m {activity.duration % 60}s
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                              <div className="text-xs text-muted">
-                                {new Date(activity.created_at).toLocaleDateString('en-US', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                  hour: 'numeric',
-                                  minute: '2-digit'
-                                })}
-                              </div>
-                            </div>
-                            {(activity.ip_address || activity.deviceType || activity.browser) && (
-                              <div className="flex items-center gap-3 text-xs text-muted mt-2 pl-7">
-                                {activity.ip_address && (
-                                  <span className="font-mono text-info">{activity.ip_address}</span>
-                                )}
-                                {activity.deviceType && (
-                                  <span className="capitalize">{activity.deviceType}</span>
-                                )}
-                                {activity.browser && <span>{activity.browser}</span>}
-                                {activity.os && <span>{activity.os}</span>}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="text-center py-12 text-muted">
-                  <Activity className="mx-auto mb-3 text-gray-600" size={48} />
-                  <p>No activity recorded yet</p>
-                  <p className="text-sm mt-2">Customer hasn't viewed this proposal</p>
-                </div>
-              )}
-            </div>
-
-            <div className="p-6 border-t border-subtle">
-              <button
-                onClick={() => {
-                  setShowActivityModal(false);
-                  setSelectedProposal(null);
-                  setActivityData(null);
-                  setActivityTab('summary');
-                }}
-                className="w-full py-2 bg-elevated hover:bg-strong/25 text-primary rounded-lg transition-colors"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+        <ProposalActivityDialog proposalId={selectedProposal.id} onClose={() => {
+          setShowActivityModal(false);
+          setSelectedProposal(null);
+        }} />
       )}
 
       {quickViewContactId && (
