@@ -4,7 +4,7 @@ import { EmailProposalModal } from './EmailProposalModal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { downloadProposalPdf, loadProposalDocument, printProposalDocument, printProposalFrame, proposalPreviewUrl, type ProposalDocument } from '../../lib/proposalDocument';
-import { AlertCircle, Copy, Download, Mail, Printer, Eye, CalendarDays, Layers, Monitor, Send, FileText, Link, Presentation, ChevronRight } from 'lucide-react';
+import { AlertCircle, Download, Mail, Printer, Eye, CalendarDays, Layers, Monitor, Send, FileText, Link, Presentation, ChevronRight } from 'lucide-react';
 import { checkProposalReadiness, markAllSectionsReviewed, type ProposalReadiness, type ValidationSection } from '../../lib/proposalValidation';
 
 const PortalProposalDetail = lazy(() => import('../Portal/PortalProposalDetail').then(m => ({ default: m.PortalProposalDetail })));
