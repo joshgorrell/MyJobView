@@ -121,7 +121,7 @@ export function QuickAccessNavigation({ activeModule, onModuleChange }: QuickAcc
                   onModuleChange(module.module_key);
                 }
               }}
-              className={`min-h-8 [@media(pointer:coarse)]:min-h-11 px-2 sm:px-3 py-1 font-medium transition-all relative whitespace-nowrap flex-shrink-0 rounded-lg ${getColorClass(isActive)}`}
+              className={`min-h-8 [@media(pointer:coarse)]:min-h-9 px-2 sm:px-3 py-1 font-medium transition-all relative whitespace-nowrap flex-shrink-0 rounded-lg ${getColorClass(isActive)}`}
               title={`${module.display_name} (${module.description || 'Quick access'})`}
             >
               <div className="flex items-center gap-2">
