@@ -24,9 +24,10 @@ type DetailTab = 'scope' | 'billing';
 
 interface PortalSalesOrdersProps {
   isEmbedded?: boolean;
+  initialOrderId?: string | null;
 }
 
-export function PortalSalesOrders({ isEmbedded = false }: PortalSalesOrdersProps = {}) {
+export function PortalSalesOrders({ isEmbedded = false, initialOrderId }: PortalSalesOrdersProps = {}) {
   const [orders, setOrders] = useState<SalesOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedOrder, setSelectedOrder] = useState<SalesOrder | null>(null);
@@ -82,6 +83,7 @@ export function PortalSalesOrders({ isEmbedded = false }: PortalSalesOrdersProps
       if (error) throw error;
       const loadedOrders = (data || []) as SalesOrder[];
       setOrders(loadedOrders);
+      if (initialOrderId) setSelectedOrder(loadedOrders.find(order => order.id === initialOrderId) ?? null);
 
       if (loadedOrders.length > 0) {
         const orderIds = loadedOrders.map(o => o.id);
