@@ -35,6 +35,8 @@ page.render({slug:'josh'},'BusinessCardPage');tree=await page.settle({slug:'josh
 assert.ok(calls.some(c=>c.name==='get_business_card_branding'&&c.args.p_slug==='josh'));
 assert.ok(calls.some(c=>c.table==='company_offices'&&c.key==='eq'&&c.args[1]==='org-a'));
 assert.ok(!calls.some(c=>c.table==='company_settings'));
+assert.equal(text(nodes(tree).find(n=>n.type==='Identity').props.primaryAction),'Add to Contacts');
+assert.doesNotMatch(text(tree),/QR Code|Copy Link|Share This Card/);
 const admin=harness('src/components/Admin/CompanySettings.tsx',{'../../contexts/AuthContext':auth,'../Shared/AddressAutocomplete':{AddressAutocomplete:'Address'},'./BillingReminderDraftEditor':{BillingReminderDraftEditor:'Reminder'},'../CompanyDirectory/CompanyDirectorySetting':{CompanyDirectorySetting:'Directory'},'../../lib/supabase':{supabase},'../../lib/utils':{formatCurrency:v=>String(v)},'../../lib/timezoneUtils':{TIMEZONE_OPTIONS:[],clearTimezoneCache(){}},'../../lib/subdomainConfig':{validateSubdomain:()=>({valid:true})},'../ui/ConfirmModal':{default:'Confirm'},'../BusinessCard/BusinessCardIdentity':identityMock},{crypto:{randomUUID:()=> 'random-uuid'}});
 admin.render({},'CompanySettings');tree=await admin.settle({},'CompanySettings');
 async function upload(type='image/png',size=12){const input=nodes(tree).find(n=>n.type==='input'&&n.props.id==='business-card-artwork');await input.props.onChange({target:{files:[{type,size}],value:'test'}});tree=admin.render({},'CompanySettings');}
