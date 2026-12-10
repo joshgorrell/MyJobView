@@ -184,13 +184,13 @@ for (const selector of ['input[type="text"]','select','textarea','input[type="ch
   assert.deepEqual(await staffPage.locator(selector).first().evaluate(el=>{const s=getComputedStyle(el);return [s.colorScheme,s.backgroundColor,s.color];}),['light','rgb(255, 255, 255)','rgb(0, 0, 0)']);
 }
 assert.ok(await staffPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Staff creation fits mobile');
-for(const label of ['Company Name','Notes (Optional)','Email Override (Optional)','Account Type','Installation Date']) {
+for(const label of ['Company Name','Sales Order (Optional)']) {
  assert.equal(await staffPage.locator('label').filter({hasText:label}).first().locator('svg[role="img"][aria-label^="Internal only"]').count(),1);
 }
 for(const label of ['First Name','Agreement Term','Price Override (Optional)']) {
  assert.equal(await staffPage.locator('label').filter({hasText:label}).first().locator('svg[role="img"][aria-label^="Customer-visible"]').count(),1);
 }
-assert.ok((await staffPage.locator('body').innerText()).includes('Service names: Customer-visible. Individual prices and catalog descriptions: Internal only.'));
+assert.ok((await staffPage.locator('body').innerText()).includes('Customers see the selected service names and monthly total. Item prices and descriptions are staff-only.'));
 // Use the signed-in workspace theme, including its control and surface overrides.
 await staffPage.evaluate(() => {
   document.documentElement.dataset.theme = 'dark';
@@ -201,7 +201,11 @@ const createDialog = staffPage.getByRole('dialog', { name: 'Create Security Agre
 const customerDetails = createDialog.getByRole('heading', { name: 'Customer Details' });
 const termLabel = createDialog.getByText('Agreement Term', { exact: false }).first();
 const createButton = createDialog.getByRole('button', { name: 'Create Agreement' });
-const accountClassification = createDialog.getByRole('heading', { name: 'Account Classification' });
+const accountClassification = createDialog.getByRole('heading', { name: /^Account Classification/ });
+const staffDetails = createDialog.locator('summary').filter({ hasText: 'Staff Details' });
+assert.equal(await staffDetails.locator('svg[aria-label^="Internal only"]').count(), 1);
+assert.equal(await createDialog.getByLabel('Installation Date').isVisible(), false);
+await staffDetails.click();
 const monthlyTotal = createDialog.getByLabel('Monthly Total', { exact: true });
 const emailOverride = createDialog.getByPlaceholder('Send invitation to a different email address...');
 for (const viewport of [{ width: 1366, height: 768 }, { width: 1206, height: 784 }, { width: 1024, height: 600 }, { width: 320, height: 640 }]) {
@@ -211,7 +215,8 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 1206, height: 784
   const termBox = await termLabel.boundingBox();
   assert.equal(termBox.x > customerBox.x, viewport.width >= 768, 'Agreement fields sit beside customer details on tablet and desktop');
   const accountBox = await accountClassification.boundingBox();
-  assert.equal(accountBox.x > customerBox.x + 100, viewport.width >= 1100, 'Wide desktop has a dedicated account column');
+  assert.ok(accountBox.x < customerBox.x, 'Account classification stays in the customer column');
+  assert.equal(await createDialog.locator('input[type=date]').evaluate(el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right), true, 'Installation date fits its section');
   const before = await createButton.boundingBox();
   const totalBefore = await monthlyTotal.boundingBox();
   await emailOverride.scrollIntoViewIfNeeded();
@@ -261,6 +266,7 @@ if (process.env.SECURITY_ONBOARDING_WEBKIT === '1') {
         const term = dialog.getByRole('button', { name: '24 months', exact: true });
         const issue = dialog.getByRole('button', { name: 'Create Agreement', exact: true });
         const search = dialog.getByPlaceholder('Type a name or email to search...');
+        await dialog.locator('summary').filter({ hasText: 'Staff Details' }).tap();
         const email = dialog.getByPlaceholder('Send invitation to a different email address...');
         for (const control of [search, email, term, issue, dialog.getByRole('button', { name: 'Close', exact: true })]) {
           assert.ok((await control.boundingBox()).height >= 44, `${deviceName} has 44px touch controls`);
@@ -343,6 +349,7 @@ for(const sendNow of [false,true]) {
  await staffPage.getByPlaceholder('Type a name or email to search...').fill('Test');
  await staffPage.getByRole('button',{name:/Test Customer.*customer@example.com/}).click();
  await staffPage.getByRole('checkbox',{name:/Monitoring.*35/}).check();
+ await staffPage.locator('summary').filter({ hasText: 'Staff Details' }).click();
  await staffPage.getByPlaceholder('Send invitation to a different email address...').fill('recipient@example.com');
  await staffPage.getByRole('button',{name:'Create Agreement',exact:true}).click();
  await staffPage.getByRole('heading',{name:'Agreement Created',exact:true}).waitFor();
