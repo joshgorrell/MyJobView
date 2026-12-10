@@ -327,10 +327,19 @@ export function UserBusinessCardEditor() {
             {card ? (
               <div className="mt-6 border-t border-subtle pt-5">
                 <p className="text-xs text-muted text-center sm:text-left break-all">{getCardUrl().replace(/^https?:\/\//, '')}</p>
-                <div className="mt-4 flex flex-wrap justify-center sm:justify-start gap-2">
-                  <a href={getCardUrl()} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-cyan-700"><Eye className="h-4 w-4" />View Card</a>
-                  <button type="button" disabled={!card.is_active} onClick={shareCardLink} className="inline-flex items-center justify-center gap-2 rounded-xl border border-strong px-4 py-2.5 text-sm font-medium text-primary hover:bg-elevated disabled:opacity-50"><Send className="h-4 w-4" />Text My Card</button>
-                  <button onClick={copyCardLink} className="inline-flex items-center justify-center gap-2 rounded-xl border border-strong px-4 py-2.5 text-sm font-medium text-primary hover:bg-elevated"><Copy className="h-4 w-4" />Copy Link</button>
+                <div className="mt-4 grid grid-cols-3 gap-1.5 sm:gap-2">
+                  <a href={getCardUrl()} target="_blank" rel="noopener noreferrer" aria-label="View card"
+                    className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-cyan-600 px-1.5 text-sm font-medium text-white hover:bg-cyan-700">
+                    <Eye className="h-4 w-4 shrink-0" />View
+                  </a>
+                  <button type="button" disabled={!card.is_active} onClick={shareCardLink} aria-label="Text my card"
+                    className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-strong px-1.5 text-sm font-medium text-primary hover:bg-elevated disabled:opacity-50">
+                    <Send className="h-4 w-4 shrink-0" />Text
+                  </button>
+                  <button type="button" onClick={copyCardLink} aria-label="Copy link"
+                    className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-strong px-1.5 text-sm font-medium text-primary hover:bg-elevated">
+                    <Copy className="h-4 w-4 shrink-0" />Copy
+                  </button>
                 </div>
               </div>
             ) : <p className="mt-5 text-center sm:text-left text-sm text-muted">Add your details to create your digital business card.</p>}
