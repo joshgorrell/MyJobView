@@ -23,6 +23,7 @@ export function UserBusinessCardEditor() {
   const [subdomain, setSubdomain] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [preparedText, setPreparedText] = useState<string | null>(null);
+  const [shareImage, setShareImage] = useState<File | null>();
   const [brandingError, setBrandingError] = useState('');
   const [brandingAttempt, setBrandingAttempt] = useState(0);
 
@@ -91,6 +92,50 @@ export function UserBusinessCardEditor() {
     return getBusinessCardUrl(card?.slug || '', subdomain);
   }
 
+  const imageShareEnabled = Boolean(card?.is_active)
+    && typeof window !== 'undefined'
+    && window.location.origin === 'https://elife.myjobview.com'
+    && getCardUrl() === 'https://elife.myjobview.com/josh'
+    && typeof navigator.share === 'function'
+    && typeof navigator.canShare === 'function';
+
+  const preparingShareImage = imageShareEnabled && shareImage === undefined;
+
+  useEffect(() => {
+    setShareImage(undefined);
+    if (editing || !imageShareEnabled) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    // Load before the tap so native sharing has the browser's user gesture.
+    void fetch('/josh/share-image.jpg', {
+      credentials: 'omit', cache: 'no-store', signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/jpeg')) return null;
+      const blob = await response.blob();
+      return blob.size && blob.size <= 2_000_000
+        ? new File([blob], 'Electronic-Life-business-card.jpg', { type: 'image/jpeg' })
+        : null;
+    }).catch(() => null).then(file => {
+      clearTimeout(timeout);
+      if (!cancelled) setShareImage(file);
+    });
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [editing, imageShareEnabled]);
+
+  function getShareText() {
+    const name = card?.full_name ?? '';
+    const companyName = company?.company_name?.trim();
+    const introduction = companyName ? `${name} with ${companyName}` : name;
+    return `Great meeting you! This is ${introduction}. Here’s my contact information.\n\n${getCardUrl()}`;
+  }
+
   async function copyCardLink() {
     setPreparedText(null);
     try {
@@ -102,16 +147,16 @@ export function UserBusinessCardEditor() {
   }
 
   async function shareCardLink() {
-    if (!card?.slug || !card.is_active) return;
-    const companyName = company?.company_name?.trim();
-    const introduction = companyName ? `${card.full_name} with ${companyName}` : card.full_name;
-    const text = `Great meeting you! This is ${introduction}. Here’s my contact information.\n\n${getCardUrl()}`;
+    if (!card?.slug || !card.is_active || preparingShareImage) return;
+    const text = getShareText();
 
     setShareMessage(null);
     setPreparedText(null);
     try {
-      if (navigator.share && (!navigator.canShare || navigator.canShare({ text }))) {
-        await navigator.share({ text });
+      const withImage = imageShareEnabled && shareImage ? { files: [shareImage], text } : null;
+      const data = withImage && navigator.canShare(withImage) ? withImage : { text };
+      if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
+        await navigator.share(data);
         return;
       }
     } catch (error) {
@@ -332,7 +377,7 @@ export function UserBusinessCardEditor() {
                     className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-cyan-600 px-1.5 text-sm font-medium text-white hover:bg-cyan-700">
                     <Eye className="h-4 w-4 shrink-0" />View
                   </a>
-                  <button type="button" disabled={!card.is_active} onClick={shareCardLink} aria-label="Text my card"
+                  <button type="button" disabled={!card.is_active || preparingShareImage} aria-busy={preparingShareImage} onClick={shareCardLink} aria-label="Text my card"
                     className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-strong px-1.5 text-sm font-medium text-primary hover:bg-elevated disabled:opacity-50">
                     <Send className="h-4 w-4 shrink-0" />Text
                   </button>
