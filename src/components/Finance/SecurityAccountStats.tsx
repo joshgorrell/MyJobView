@@ -15,6 +15,14 @@ interface ContractRow {
   cancelled_at: string | null;
 }
 
+type MonitoringReportRow = {
+  id: string;
+  account_number: string;
+  services: string[];
+  provider: { id: string; name: string };
+  contract: { status: string; contact: { full_name: string | null } | null };
+};
+
 const SERVICE_LABELS: Record<string, string> = {
   dial_up: 'Dial-Up',
   telguard: 'Telguard',
@@ -107,6 +115,10 @@ function HBar({ leftLabel, leftCount, rightLabel, rightCount, leftColor, rightCo
 export default function SecurityAccountStats() {
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [monitoringAccounts, setMonitoringAccounts] = useState<MonitoringReportRow[]>([]);
+  const [providerFilter, setProviderFilter] = useState('');
+  const [serviceFilter, setServiceFilter] = useState('');
+  const [reportError, setReportError] = useState(false);
 
   useEffect(() => {
     load();
@@ -114,20 +126,32 @@ export default function SecurityAccountStats() {
 
   async function load() {
     setLoading(true);
+    setReportError(false);
     try {
-      const { data, error } = await supabase
-        .from('security_contracts')
-        .select('id, account_type, account_services, monthly_price, term_months, renewal_term_months, status, activated_at, cancelled_at')
-        .in('status', ['active', 'pending_approval', 'approved', 'cancelled', 'pending_customer', 'draft']);
+      const [{ data, error }, report] = await Promise.all([
+        supabase.from('security_contracts')
+          .select('id, account_type, account_services, monthly_price, term_months, renewal_term_months, status, activated_at, cancelled_at')
+          .in('status', ['active', 'pending_approval', 'approved', 'cancelled', 'pending_customer', 'draft']),
+        supabase.from('security_monitoring_accounts')
+          .select('id,account_number,services,provider:security_monitoring_providers!inner(id,name),contract:security_contracts!inner(status,contact:contacts(full_name))')
+          .order('account_number').returns<MonitoringReportRow[]>(),
+      ]);
 
       if (error) throw error;
       setContracts(data || []);
+      setMonitoringAccounts(report.data ?? []);
+      setReportError(Boolean(report.error));
     } catch (err) {
       console.error('Error loading contract stats:', err);
     } finally {
       setLoading(false);
     }
   }
+
+  const providers = [...new Map(monitoringAccounts.map(account => [account.provider.id, account.provider])).values()]
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const filteredAccounts = monitoringAccounts.filter(account =>
+    (!providerFilter || account.provider.id === providerFilter) && (!serviceFilter || account.services.includes(serviceFilter)));
 
   const cancelled = contracts.filter(c => c.status === 'cancelled');
   const now = new Date();
@@ -205,6 +229,43 @@ export default function SecurityAccountStats() {
           Refresh
         </button>
       </div>
+
+      <section className="rounded-lg border border-gray-200 bg-white p-4">
+        <h3 className="font-semibold text-gray-900">Monitoring Accounts by Provider and Service</h3>
+        <div className="my-3 flex flex-wrap gap-3 text-sm">
+          <label>Provider
+            <select value={providerFilter} onChange={event => setProviderFilter(event.target.value)} className="ml-2 rounded border p-1.5">
+              <option value="">All providers</option>
+              {providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+            </select>
+          </label>
+          <label>Service
+            <select value={serviceFilter} onChange={event => setServiceFilter(event.target.value)} className="ml-2 rounded border p-1.5">
+              <option value="">All services</option>
+              {Object.entries(SERVICE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+        </div>
+        {reportError ? <p role="alert" className="text-sm text-red-700">Could not load the monitoring account report.</p> :
+          filteredAccounts.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-gray-50"><tr>
+                  {['Customer', 'Provider', 'Account Number', 'Services', 'Agreement Status'].map(label => <th key={label} className="p-2">{label}</th>)}
+                </tr></thead>
+                <tbody>{filteredAccounts.map(account => (
+                  <tr key={account.id} className="border-t">
+                    <td className="p-2">{account.contract.contact?.full_name || 'Customer'}</td>
+                    <td className="p-2">{account.provider.name}</td>
+                    <td className="p-2">{account.account_number}</td>
+                    <td className="p-2">{account.services.map(service => SERVICE_LABELS[service] ?? service).join(', ') || '—'}</td>
+                    <td className="p-2 capitalize">{account.contract.status.replace(/_/g, ' ')}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : <p className="text-sm text-gray-600">No monitoring accounts match these filters.</p>}
+      </section>
 
       {/* Top stat cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

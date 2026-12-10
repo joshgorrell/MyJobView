@@ -23,6 +23,10 @@ export function provision(input) {
 }
 export const supabase={functions:{async invoke(name,{body}) {
   window.calls.push({function:name,body});
+  if(name==='create-user') {
+    await provision(body);
+    return {data:{success:true,password_setup_by_email:body.password_setup_by_email,user:{id:'newuser'}}};
+  }
   if(window.calls.filter(call=>call.function===name).length===1)return {data:{success:false,error:'Fixture mail transport failure'}};
   return {data:{success:true}};
 }},channel(){return {on(){return this},subscribe(){return this}}},removeChannel(){},from(table){let one=false;let operation='select';let input;let columns='*';const filters=[];const result=()=>{let data=records[table]||[];if(table==='profiles'){
@@ -209,8 +213,35 @@ try {
     await page.evaluate(() => window.calls.some((c) => c.table === 'profiles' && c.input?.notify_on_mention === false)),
   );
   assert.ok(await page.evaluate(() => window.calls.some(c => c.create && c.input.is_technician === true && c.input.is_sales_rep === true)));
+  for (const action of ['Send Invite', 'Create Without Invite']) {
+    await page.goto(url + '/?directory');
+    await page.getByRole('button', { name: 'Add User', exact: true }).click();
+    const invite = page.getByRole('dialog', { name: 'Add User', exact: true });
+    await invite.getByLabel('Full name', { exact: true }).fill('New Teammate');
+    await invite.getByLabel('Email', { exact: true }).fill('teammate@example.com');
+    assert.equal(await invite.getByRole('button', { name: action, exact: true }).isEnabled(), false);
+    await invite.getByLabel('Primary role', { exact: true }).selectOption('pm');
+    await invite.getByLabel('Add role', { exact: true }).selectOption('tech');
+    await invite.getByLabel('Office', { exact: true }).selectOption('office');
+    await invite.getByRole('button', { name: action, exact: true }).click();
+    const created = page.getByRole('dialog', { name: 'User created' });
+    await created.waitFor();
+    assert.ok(await page.evaluate(() => window.calls.some(c => c.function === 'create-user' &&
+      c.body.password_setup_by_email && c.body.role_id === 'pm' && c.body.additional_role_ids.includes('tech') &&
+      c.body.office_ids.includes('office') && !Object.hasOwn(c.body, 'password'))));
+    if (action === 'Send Invite') {
+      await created.getByText('Fixture mail transport failure').waitFor();
+      await created.getByRole('button', { name: 'Retry welcome email', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Invitation sent' }).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.function).map(c => c.function)),
+        ['create-user', 'send-welcome-email', 'send-welcome-email']);
+    } else {
+      assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.function).map(c => c.function)), ['create-user']);
+    }
+  }
   await page.goto(url + '/?directory');
   await page.getByRole('button', { name: 'Add User', exact: true }).click();
+  await page.getByRole('button', { name: 'Full setup', exact: true }).click();
   await page.getByPlaceholder('John Doe').fill('New Contractor');
   await page.getByPlaceholder('john@example.com').fill('contractor@example.com');
   await page.getByPlaceholder('Minimum 6 characters').fill('NeverPrintThis');
@@ -259,7 +290,31 @@ try {
   await page.getByLabel('Can be assigned as a technician', { exact: true }).check();
   await page.getByLabel('Can be assigned as a sales representative', { exact: true }).check();
   await page.getByRole('button', { name: /^Pipeline · / }).click();
+  await page.getByLabel('Primary role', { exact: true }).selectOption('pm');
+  const rolePreview = page.getByRole('region', { name: 'Role change preview' });
+  await rolePreview.getByText('Pipeline Module 2', { exact: true }).waitFor();
+  await page.getByLabel('Add role', { exact: true }).selectOption('tech');
+  await rolePreview.getByText('Pipeline Module 3', { exact: true }).waitFor();
+  assert.equal(await rolePreview.getByText('Pipeline Module 2', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Remove Technician', exact: true }).click();
+  await page.getByLabel('Primary role', { exact: true }).selectOption('role');
+  await rolePreview.waitFor({ state: 'hidden' });
+  await page.getByLabel('Search page permissions').fill('Pipeline Module 1');
+  assert.equal(await page.getByLabel('Individual access for Pipeline Module 2', { exact: true }).count(), 0);
+  await page.getByLabel('Overrides only').check();
+  await page.getByText('No matching page permissions.').waitFor();
+  await page.getByLabel('Overrides only').uncheck();
   const pagePermission = page.getByLabel('Individual access for Pipeline Module 1', { exact: true });
+  const permissionRow = pagePermission.locator('xpath=../..');
+  await permissionRow.getByText('Role default allows access', { exact: true }).waitFor({ state: 'attached' });
+  await permissionRow.getByText('Effective access: Allowed', { exact: true }).waitFor({ state: 'attached' });
+  await pagePermission.selectOption('deny');
+  await permissionRow.getByText('Effective access: Denied', { exact: true }).waitFor({ state: 'attached' });
+  await page.getByLabel('Overrides only').check();
+  await pagePermission.waitFor();
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await pagePermission.selectOption('default');
+  await permissionRow.getByText('Effective access: Allowed', { exact: true }).waitFor({ state: 'attached' });
   await pagePermission.selectOption('deny');
   assert.equal(await page.evaluate(() => window.calls.some(c => c.rpc === 'set_user_page_permissions')), false);
   await selectEditorSection('Employment & Pay', 'pay');

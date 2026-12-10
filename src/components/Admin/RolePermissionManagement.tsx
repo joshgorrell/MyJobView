@@ -1,3 +1,4 @@
+import { PermissionStatus, PermissionToggle } from './PermissionStatus';
 import { Fragment, useEffect, useState } from "react";
 import { Shield, Save, Plus, Pencil, Trash2 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
@@ -325,13 +326,11 @@ export function RolePermissionManagement() {
                           .filter((r) => r.is_active)
                           .map((r) => (
                             <td key={r.id} className="p-3 text-center">
-                              {roleAccess(
+                              <PermissionStatus allowed={roleAccess(
                                 m.module_key,
                                 matrix.get(r.id) || new Map(),
                                 r.role_key,
-                              )
-                                ? "Yes"
-                                : "No"}
+                              )} />
                             </td>
                           ))}
                       </tr>
@@ -444,19 +443,11 @@ export function RolePermissionManagement() {
                                 : m.description}
                           </p>
                         </div>
-                        <input
-                          type="checkbox"
-                          aria-label={permissionLabel(
-                            m.module_key,
-                            m.display_name,
-                          )}
-                          disabled={[
-                            "settings",
-                            "feature_suggestions",
-                          ].includes(m.module_key)}
+                        <PermissionToggle
+                          aria-label={permissionLabel(m.module_key, m.display_name)}
+                          disabled={["settings", "feature_suggestions"].includes(m.module_key)}
                           checked={roleAccess(m.module_key)}
                           onChange={() => toggle([m.module_key])}
-                          className="w-5 h-5 mt-1 shrink-0"
                         />
                       </label>
                     ))}

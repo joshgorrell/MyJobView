@@ -7,6 +7,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { formatDistanceToNow } from '../../lib/utils';
 
 interface NotificationBellProps {
+  phone?: boolean;
   onLeadClick: (leadId: string) => void;
   onTaskClick?: (taskId: string) => void;
   onMessageClick?: (threadId: string) => void;
@@ -30,7 +31,7 @@ interface UnifiedNotification {
   priority?: string;
 }
 
-export function NotificationBell({ onLeadClick, onTaskClick, onMessageClick, onProposalClick, onTabChange }: NotificationBellProps) {
+export function NotificationBell({ onLeadClick, onTaskClick, onMessageClick, onProposalClick, onTabChange, phone = false }: NotificationBellProps) {
   const { profile } = useAuth();
   const [unifiedNotifications, setUnifiedNotifications] = useState<UnifiedNotification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
@@ -479,7 +480,7 @@ export function NotificationBell({ onLeadClick, onTaskClick, onMessageClick, onP
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
-        className="relative w-11 h-11 md:w-10 md:h-10 flex items-center justify-center text-secondary hover:bg-elevated rounded-lg transition-colors"
+        className={`relative w-11 h-11 ${phone ? '' : 'md:w-10 md:h-10'} flex shrink-0 items-center justify-center text-secondary hover:bg-elevated rounded-lg transition-colors`}
       >
         <Bell className="w-6 h-6" />
         {unreadCount > 0 && (

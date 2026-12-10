@@ -475,9 +475,10 @@ export function ContactForm({ onClose, onSuccess, onUseExisting, initialSalesSta
   return (
     <>
     <QuickActionModal
+      responsiveQuickAction
       pageScroll
       title={review.selected ? "Review existing record" : initialSalesStatus === "prospect" ? "New Prospect" : "New Contact"}
-      subtitle={review.selected ? undefined : isOffline ? 'Offline — will sync when reconnected' : 'Add a person or business to your contacts'}
+      subtitle={!review.selected && isOffline ? 'Offline — will sync when reconnected' : undefined}
       icon={<UserCircle2 className="w-5 h-5 text-primary" />}
       accentColor="from-blue-600 to-cyan-700"
       onClose={() => { if (review.selected) review.close(); else if (!submitting.current) onClose(); }}

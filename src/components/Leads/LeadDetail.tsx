@@ -5,6 +5,7 @@ import { X, Mail, Phone, Building2, MessageSquare, Send, User, Tag, Calendar, Us
 import { supabase } from '../../lib/supabase';
 import { Lead, LeadMessage, LeadTag, Profile } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDepartments } from '../../contexts/DepartmentContext';
 import { formatDistanceToNow } from '../../lib/utils';
 import { ConvertLeadToProspectModal } from './ConvertLeadToProspectModal';
 
@@ -15,6 +16,8 @@ interface LeadDetailProps {
 
 export function LeadDetail({ leadId, onClose }: LeadDetailProps) {
   const { profile } = useAuth();
+  const { hasModuleAccess } = useDepartments();
+  const canCreateProposal = hasModuleAccess('proposals') && (profile?.role === 'admin' || profile?.can_create_proposals === true);
   const [lead, setLead] = useState<Lead | null>(null);
   const [messages, setMessages] = useState<LeadMessage[]>([]);
   const [tags, setTags] = useState<LeadTag[]>([]);
@@ -849,10 +852,10 @@ export function LeadDetail({ leadId, onClose }: LeadDetailProps) {
 
           {!isEditing && (
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => window.location.assign(`/proposals?createLeadId=${encodeURIComponent(lead.id)}`)}
+              {canCreateProposal && <button type="button" onClick={() => window.location.assign(`/proposals?createLeadId=${encodeURIComponent(lead.id)}`)}
                 className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
                 <FileText className="w-4 h-4" /> Create Proposal
-              </button>
+              </button>}
               <button type="button" onClick={() => setShowAssignModal(true)}
                 className="rounded-lg border border-subtle px-3 py-2.5 text-sm font-medium text-primary hover:bg-surface-hover">
                 {lead.assigned_to ? 'Reassign Lead' : 'Assign Lead'}

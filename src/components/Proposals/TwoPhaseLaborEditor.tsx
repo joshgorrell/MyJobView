@@ -1,546 +1,293 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { Trash2, Wrench } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
-import { Wrench, X, AlertCircle, Plus, CheckCircle2, Pencil, Trash2, ClipboardList } from 'lucide-react';
+import ProposalEditorDialog from './ProposalEditorDialog';
 
-interface PhaseWithNotes {
+interface PhaseNotes {
   id: string;
-  labor_phase_id: string;
-  phase_name: string;
-  tech_notes: string;
+  name: string;
+  notes: string;
+  originalNotes: string;
 }
 
-interface ProjectTask {
+interface ItemTask {
   id: string;
   title: string;
   description: string | null;
-  status: string;
-  labor_phase_id: string | null;
-  estimated_hours: number | null;
-  source_line_item_id: string | null;
 }
 
 interface TwoPhaseLaborEditorProps {
   lineItemId: string;
   itemDescription: string;
+  itemModelNumber?: string | null;
   productId?: string | null;
-  proposalId?: string;
   onClose: () => void;
   onSave: () => void;
 }
 
 export default function TwoPhaseLaborEditor({
-  lineItemId,
-  itemDescription,
-  productId,
-  onClose,
-  onSave
+  lineItemId, itemDescription, itemModelNumber, productId, onClose, onSave,
 }: TwoPhaseLaborEditorProps) {
   const { profile } = useAuth();
-  const [phases, setPhases] = useState<PhaseWithNotes[]>([]);
+  const textId = useId();
+  const [phases, setPhases] = useState<PhaseNotes[]>([]);
+  const [phaseId, setPhaseId] = useState('');
   const [generalNotes, setGeneralNotes] = useState('');
-  const [tasks, setTasks] = useState<ProjectTask[]>([]);
-  const [defaultInstallTask, setDefaultInstallTask] = useState<string>('');
+  const [tasks, setTasks] = useState<ItemTask[]>([]);
+  const [defaultInstallTask, setDefaultInstallTask] = useState('');
+  const [isTask, setIsTask] = useState(false);
+  const [newTaskText, setNewTaskText] = useState<string>();
+  const [editingTask, setEditingTask] = useState<ItemTask | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
-  const [showCreateTask, setShowCreateTask] = useState(false);
-  const [taskForm, setTaskForm] = useState({ title: '', description: '' });
-  const [taskSaving, setTaskSaving] = useState(false);
-  const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null);
-
-  const [activeTab, setActiveTab] = useState<'notes' | 'tasks'>('notes');
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    loadData();
-  }, [lineItemId]);
+    let ignore = false;
 
-  async function loadData() {
-    try {
+    async function loadData() {
       setLoading(true);
-      setError(null);
+      setLoadFailed(false);
+      setError('');
+      try {
+        const [phasesResult, tasksResult, productResult] = await Promise.all([
+          supabase.from('proposal_line_item_labor_phases')
+            .select('id, tech_notes, labor_phases:labor_phase_id (name)')
+            .eq('line_item_id', lineItemId)
+            .order('sort_order'),
+          supabase.from('proposal_tasks')
+            .select('id, title, description')
+            .eq('line_item_id', lineItemId)
+            .order('created_at'),
+          productId
+            ? supabase.from('products').select('default_install_task').eq('id', productId).maybeSingle()
+            : Promise.resolve({ data: null }),
+        ]);
+        if (phasesResult.error) throw phasesResult.error;
+        if (tasksResult.error) throw tasksResult.error;
 
-      const [phasesRes, tasksRes, productRes] = await Promise.all([
-        supabase
-          .from('proposal_line_item_labor_phases')
-          .select(`
-            id,
-            labor_phase_id,
-            tech_notes,
-            labor_phases:labor_phase_id (name)
-          `)
-          .eq('line_item_id', lineItemId)
-          .order('sort_order'),
-        supabase
-          .from('proposal_tasks')
-          .select('*')
-          .eq('line_item_id', lineItemId)
-          .order('created_at'),
-        productId
-          ? supabase
-              .from('products')
-              .select('default_install_task')
-              .eq('id', productId)
-              .maybeSingle()
-          : Promise.resolve({ data: null, error: null })
-      ]);
+        const phaseNotes: PhaseNotes[] = (phasesResult.data || []).map(phase => ({
+          id: phase.id,
+          name: (phase.labor_phases as { name?: string } | null)?.name || 'Labor Phase',
+          notes: phase.tech_notes || '',
+          originalNotes: phase.tech_notes || '',
+        }));
+        let notes = '';
+        if (!phaseNotes.length) {
+          const result = await supabase.from('proposal_line_items')
+            .select('task_notes').eq('id', lineItemId).maybeSingle();
+          if (result.error) throw result.error;
+          notes = result.data?.task_notes || '';
+        }
 
-      if (phasesRes.error) throw phasesRes.error;
-      if (tasksRes.error) throw tasksRes.error;
-
-      const phaseData: PhaseWithNotes[] = (phasesRes.data || []).map((p: any) => ({
-        id: p.id,
-        labor_phase_id: p.labor_phase_id,
-        phase_name: p.labor_phases?.name || 'Unknown Phase',
-        tech_notes: p.tech_notes || ''
-      }));
-
-      setPhases(phaseData);
-
-      if (phaseData.length === 0) {
-        const { data: singleNoteData } = await supabase
-          .from('proposal_line_items')
-          .select('task_notes')
-          .eq('id', lineItemId)
-          .maybeSingle();
-        setGeneralNotes((singleNoteData as any)?.task_notes || '');
+        if (ignore) return;
+        setPhases(phaseNotes);
+        setPhaseId(phaseNotes[0]?.id || '');
+        setGeneralNotes(notes);
+        setTasks(tasksResult.data || []);
+        setDefaultInstallTask(productResult.data?.default_install_task || '');
+        setIsTask(false);
+        setNewTaskText(undefined);
+        setEditingTask(null);
+      } catch (failure) {
+        if (ignore) return;
+        console.error('Error loading tech notes:', failure);
+        setLoadFailed(true);
+        setError('Could not load tech notes and tasks.');
+      } finally {
+        if (!ignore) setLoading(false);
       }
+    }
 
-      setTasks((tasksRes.data || []).map(task => ({ ...task, status: 'open' })));
+    void loadData();
+    return () => { ignore = true; };
+  }, [lineItemId, productId]);
 
-      const installTask = (productRes.data as any)?.default_install_task || '';
-      setDefaultInstallTask(installTask);
+  const activePhase = phases.find(phase => phase.id === phaseId);
+  const noteText = activePhase?.notes ?? generalNotes;
+  const taskText = editingTask
+    ? editingTask.description || ''
+    : newTaskText ?? (noteText.trim() ? noteText : defaultInstallTask);
+  const busy = saving || deleting;
 
-      if (!editingTaskId && !showCreateTask && tasksRes.data?.length === 0) {
-        setTaskForm({ title: itemDescription || '', description: installTask });
-      }
-
-    } catch (err: any) {
-      console.error('Error loading tech notes data:', err);
-      setError('Failed to load data. Please try again.');
-    } finally {
-      setLoading(false);
+  function updateNote(value: string) {
+    if (activePhase) {
+      setPhases(previous => previous.map(phase => phase.id === phaseId ? { ...phase, notes: value } : phase));
+    } else {
+      setGeneralNotes(value);
     }
   }
 
-  async function handleSaveNotes() {
+  function updateText(value: string) {
+    if (editingTask) {
+      setEditingTask({ ...editingTask, description: value });
+    } else if (isTask) {
+      setNewTaskText(value);
+    } else {
+      updateNote(value);
+    }
+  }
+
+  function changeTaskMode(checked: boolean) {
+    if (!checked) {
+      if (!editingTask && newTaskText !== undefined) updateNote(newTaskText);
+      setNewTaskText(undefined);
+      setEditingTask(null);
+    }
+    setIsTask(checked);
+    setError('');
+  }
+
+  function selectExistingTask(taskId: string) {
+    const task = tasks.find(entry => entry.id === taskId);
+    setEditingTask(task || null);
+    setIsTask(Boolean(task));
+    setError('');
+  }
+
+  async function saveNotes() {
+    if (!phases.length) {
+      const { error } = await supabase.from('proposal_line_items')
+        .update({ task_notes: generalNotes || null }).eq('id', lineItemId);
+      if (error) throw error;
+      return;
+    }
+
+    for (const phase of phases) {
+      if (phase.notes === phase.originalNotes) continue;
+      const { error } = await supabase.from('proposal_line_item_labor_phases')
+        .update({ tech_notes: phase.notes || null }).eq('id', phase.id);
+      if (error) throw error;
+    }
+  }
+
+  async function saveTask() {
+    const description = taskText.trim() || null;
+    if (editingTask) {
+      const { error } = await supabase.from('proposal_tasks')
+        .update({ title: editingTask.title.trim(), description }).eq('id', editingTask.id);
+      if (error) throw error;
+      return;
+    }
+
+    const { data: item, error: itemError } = await supabase.from('proposal_line_items')
+      .select('proposal_id').eq('id', lineItemId).maybeSingle();
+    if (itemError || !item) throw itemError || new Error('Item not found');
+    const { error } = await supabase.from('proposal_tasks').insert({
+      title: taskText.trim().split(/\r?\n/, 1)[0].slice(0, 120),
+      description,
+      line_item_id: lineItemId,
+      proposal_id: item.proposal_id,
+      sort_order: tasks.length,
+      organization_id: profile?.organization_id,
+    });
+    if (error) throw error;
+  }
+
+  async function handleSave() {
     setSaving(true);
-    setError(null);
+    setError('');
     try {
-      if (phases.length > 0) {
-        for (const phase of phases) {
-          await supabase
-            .from('proposal_line_item_labor_phases')
-            .update({ tech_notes: phase.tech_notes || null })
-            .eq('id', phase.id);
-        }
-      } else {
-        await supabase
-          .from('proposal_line_items')
-          .update({ task_notes: generalNotes || null } as any)
-          .eq('id', lineItemId);
-      }
+      if (isTask) await saveTask();
+      else await saveNotes();
       onSave();
       onClose();
-    } catch (err: any) {
-      console.error('Error saving tech notes:', err);
-      setError('Failed to save notes. Please try again.');
+    } catch (failure) {
+      console.error('Error saving tech notes or task:', failure);
+      setError(isTask ? 'Could not save task. Try again.' : 'Could not save tech notes. Try again.');
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleCreateTask() {
-    if (!taskForm.title.trim()) return;
-    setTaskSaving(true);
-    setError(null);
-    try {
-      const insertData: any = {
-        title: taskForm.title.trim(),
-        description: taskForm.description.trim() || null,
-        line_item_id: lineItemId,
-        sort_order: tasks.length,
-        organization_id: profile?.organization_id
-      };
-
-      const { data: item, error: itemError } = await supabase.from('proposal_line_items').select('proposal_id').eq('id', lineItemId).maybeSingle();
-      if (itemError || !item) throw itemError || new Error('Item not found');
-      insertData.proposal_id = item.proposal_id;
-      const { data, error: insertError } = await supabase
-        .from('proposal_tasks')
-        .insert(insertData)
-        .select()
-        .single();
-
-      if (insertError) throw insertError;
-
-      setTasks(prev => [...prev, { ...data, status: 'open' }]);
-      setShowCreateTask(false);
-      setTaskForm({ title: itemDescription || '', description: defaultInstallTask });
-    } catch (err: any) {
-      console.error('Error creating task:', err);
-      setError('Failed to create task. Please try again.');
-    } finally {
-      setTaskSaving(false);
-    }
-  }
-
-  async function handleUpdateTask() {
-    if (!editingTaskId || !taskForm.title.trim()) return;
-    setTaskSaving(true);
-    setError(null);
-    try {
-      const { data, error: updateError } = await supabase
-        .from('proposal_tasks')
-        .update({
-          title: taskForm.title.trim(),
-          description: taskForm.description.trim() || null,
-        })
-        .eq('id', editingTaskId)
-        .select()
-        .single();
-
-      if (updateError) throw updateError;
-
-      setTasks(prev => prev.map(t => t.id === editingTaskId ? data : t));
-      setEditingTaskId(null);
-      setTaskForm({ title: itemDescription || '', description: defaultInstallTask });
-    } catch (err: any) {
-      console.error('Error updating task:', err);
-      setError('Failed to update task. Please try again.');
-    } finally {
-      setTaskSaving(false);
-    }
-  }
-
   async function handleDeleteTask(taskId: string) {
-    setDeletingTaskId(taskId);
-    setError(null);
+    setDeleting(true);
+    setError('');
     try {
-      const { error: deleteError } = await supabase
-        .from('proposal_tasks')
-        .delete()
-        .eq('id', taskId);
-
-      if (deleteError) throw deleteError;
-
-      setTasks(prev => prev.filter(t => t.id !== taskId));
-    } catch (err: any) {
-      console.error('Error deleting task:', err);
-      setError('Failed to delete task. Please try again.');
+      const { error } = await supabase.from('proposal_tasks').delete().eq('id', taskId);
+      if (error) throw error;
+      setTasks(previous => previous.filter(task => task.id !== taskId));
+      selectExistingTask('');
+    } catch (failure) {
+      console.error('Error deleting task:', failure);
+      setError('Could not delete task. Try again.');
     } finally {
-      setDeletingTaskId(null);
+      setDeleting(false);
     }
   }
 
-  function startEdit(task: ProjectTask) {
-    setEditingTaskId(task.id);
-    setShowCreateTask(false);
-    setTaskForm({
-      title: task.title,
-      description: task.description || ''
-    });
-  }
-
-  function cancelEdit() {
-    setEditingTaskId(null);
-    setShowCreateTask(false);
-    setTaskForm({ title: itemDescription || '', description: defaultInstallTask });
-  }
-
-  function startCreate() {
-    setShowCreateTask(true);
-    setEditingTaskId(null);
-    setTaskForm({ title: itemDescription || '', description: defaultInstallTask });
-  }
-
-  const hasNotes = phases.some(p => p.tech_notes.trim()) || generalNotes.trim();
-  const taskStatusColor = (status: string) => {
-    switch (status) {
-      case 'completed': return 'text-emerald-600 bg-emerald-50';
-      case 'in_progress': return 'text-blue-600 bg-blue-50';
-      default: return 'text-gray-600 bg-gray-100';
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-        <div className="bg-white rounded-lg p-8 flex flex-col items-center gap-3">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-          <p className="text-gray-600 text-sm">Loading...</p>
-        </div>
-      </div>
-    );
-  }
+  const modelNumber = itemModelNumber?.trim();
+  const label = isTask ? 'Task Details' : 'Technician Notes';
+  const saveLabel = isTask ? (editingTask ? 'Save Task' : 'Create Task') : 'Save Notes';
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
-
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 bg-orange-100 rounded-lg flex items-center justify-center">
-              <Wrench className="w-5 h-5 text-orange-600" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-gray-900">Task & Tech Notes</h2>
-              <p className="text-xs text-gray-500 truncate max-w-xs">{itemDescription}</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-            <X className="w-5 h-5 text-gray-400" />
-          </button>
+    <ProposalEditorDialog
+      title="Task & Tech Notes"
+      subtitle={
+        <div className="flex min-w-0 items-baseline gap-2 text-xs text-gray-500">
+          {modelNumber && <span className="max-w-[55%] shrink-0 truncate font-semibold text-gray-700" title={modelNumber}>{modelNumber}</span>}
+          <span className="min-w-0 truncate" title={itemDescription}>{itemDescription}</span>
         </div>
-
-        {/* Tabs */}
-        <div className="flex border-b border-gray-200 bg-gray-50">
-          <button
-            onClick={() => setActiveTab('notes')}
-            className={`flex items-center gap-2 px-5 py-3 text-sm font-medium transition-colors border-b-2 ${
-              activeTab === 'notes'
-                ? 'border-orange-500 text-orange-600 bg-white'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Wrench className="w-4 h-4" />
-            Tech Notes
-            {hasNotes && (
-              <span className="w-1.5 h-1.5 bg-orange-500 rounded-full" />
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab('tasks')}
-            className={`flex items-center gap-2 px-5 py-3 text-sm font-medium transition-colors border-b-2 ${
-              activeTab === 'tasks'
-                ? 'border-blue-500 text-blue-600 bg-white'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <ClipboardList className="w-4 h-4" />
-            Tasks
-            {tasks.length > 0 && (
-              <span className="ml-1 text-xs bg-blue-100 text-blue-700 font-semibold px-1.5 py-0.5 rounded-full">
-                {tasks.length}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 overflow-auto p-6">
-
-          {error && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4 flex gap-2">
-              <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
-              <p className="text-sm text-red-800">{error}</p>
-            </div>
-          )}
-
-          {/* Tech Notes Tab */}
-          {activeTab === 'notes' && (
-            <div className="space-y-4">
-              <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 flex gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-                <p className="text-xs text-amber-800">
-                  These notes are for technicians only and appear on install reports.{' '}
-                  <strong>Customers will never see these notes.</strong>
-                </p>
-              </div>
-
-              {phases.length > 0 ? (
-                phases.map((phase, idx) => (
-                  <div key={phase.id} className="border border-gray-200 rounded-lg p-4 bg-gray-50">
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      {phase.phase_name} Notes
-                    </label>
-                    <textarea
-                      value={phase.tech_notes}
-                      onChange={(e) => {
-                        const updated = [...phases];
-                        updated[idx] = { ...updated[idx], tech_notes: e.target.value };
-                        setPhases(updated);
-                      }}
-                      placeholder={`Special instructions for ${phase.phase_name}...`}
-                      rows={4}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent resize-none text-sm"
-                    />
-                  </div>
-                ))
-              ) : (
-                <div className="border border-gray-200 rounded-lg p-4 bg-gray-50">
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Technician Notes
-                  </label>
-                  <textarea
-                    value={generalNotes}
-                    onChange={(e) => setGeneralNotes(e.target.value)}
-                    placeholder="Special instructions, warnings, or requirements for this item..."
-                    rows={5}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent resize-none text-sm"
-                  />
-                </div>
+      }
+      icon={<Wrench className="size-6 shrink-0 text-orange-600" />}
+      onClose={onClose}
+      onSave={handleSave}
+      saveLabel={saving ? 'Saving...' : saveLabel}
+      saveClassName="bg-orange-600 hover:bg-orange-700"
+      saveDisabled={loading || loadFailed || busy || (isTask && (editingTask ? !editingTask.title.trim() : !taskText.trim()))}
+    >
+      {loading && <p role="status" className="text-sm text-gray-500">Loading notes and tasks…</p>}
+      {error && <p role="alert" className="shrink-0 text-sm text-red-700">{error}</p>}
+      {!loading && !loadFailed && (
+        <>
+          {((!isTask && phases.length > 1) || tasks.length > 0) && (
+            <div className="flex shrink-0 items-center gap-2">
+              {!isTask && phases.length > 1 && (
+                <select aria-label="Labor phase" value={phaseId} onChange={e => setPhaseId(e.target.value)} disabled={busy}
+                  className="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-700">
+                  {phases.map(phase => <option key={phase.id} value={phase.id}>{phase.name}</option>)}
+                </select>
+              )}
+              {editingTask ? (
+                <>
+                  <input type="text" aria-label="Task title" value={editingTask.title} disabled={busy}
+                    onChange={e => setEditingTask({ ...editingTask, title: e.target.value })}
+                    className="min-w-0 flex-1 rounded-lg border border-gray-300 px-2 py-1 text-sm text-gray-900" />
+                  <button type="button" aria-label="Delete task" disabled={busy} onClick={() => handleDeleteTask(editingTask.id)}
+                    className="shrink-0 rounded-lg p-2 text-gray-500 hover:bg-red-50 hover:text-red-600 disabled:opacity-50">
+                    <Trash2 className="size-4" />
+                  </button>
+                </>
+              ) : tasks.length > 0 && (
+                <select aria-label="Existing item tasks" value="" onChange={e => selectExistingTask(e.target.value)} disabled={busy}
+                  className="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-700">
+                  <option value="">Existing tasks ({tasks.length})</option>
+                  {tasks.map(task => <option key={task.id} value={task.id}>{task.title}</option>)}
+                </select>
               )}
             </div>
           )}
-
-          {/* Tasks Tab */}
-          {activeTab === 'tasks' && (
-            <div className="space-y-4">
-
-              {/* Existing tasks */}
-              {tasks.length > 0 && (
-                <div className="space-y-3">
-                  {tasks.map(task => (
-                    <div key={task.id} className="border border-gray-200 rounded-lg bg-white overflow-hidden">
-                      {editingTaskId === task.id ? (
-                        <div className="p-4 space-y-3">
-                          <input
-                            type="text"
-                            value={taskForm.title}
-                            onChange={e => setTaskForm(f => ({ ...f, title: e.target.value }))}
-                            placeholder="Task title"
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm"
-                          />
-                          <textarea
-                            value={taskForm.description}
-                            onChange={e => setTaskForm(f => ({ ...f, description: e.target.value }))}
-                            placeholder="Task description (optional)"
-                            rows={3}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 resize-none text-sm"
-                          />
-                          <div className="flex gap-2 justify-end">
-                            <button
-                              onClick={cancelEdit}
-                              className="px-3 py-1.5 text-sm text-gray-600 hover:text-gray-900 transition-colors"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              onClick={handleUpdateTask}
-                              disabled={taskSaving || !taskForm.title.trim()}
-                              className="px-4 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors disabled:opacity-50"
-                            >
-                              {taskSaving ? 'Saving...' : 'Save'}
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="p-4 flex items-start gap-3">
-                          <CheckCircle2 className={`w-4 h-4 mt-0.5 flex-shrink-0 ${task.status === 'completed' ? 'text-emerald-500' : 'text-gray-300'}`} />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <p className={`text-sm font-medium ${task.status === 'completed' ? 'line-through text-gray-400' : 'text-gray-900'}`}>
-                                {task.title}
-                              </p>
-                              <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${taskStatusColor(task.status)}`}>
-                                {task.status.replace('_', ' ')}
-                              </span>
-                            </div>
-                            {task.description && (
-                              <p className="text-xs text-gray-500 mt-1">{task.description}</p>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1 flex-shrink-0">
-                            <button
-                              onClick={() => startEdit(task)}
-                              className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
-                              title="Edit task"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteTask(task.id)}
-                              disabled={deletingTaskId === task.id}
-                              className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors disabled:opacity-50"
-                              title="Delete task"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Create task form */}
-              {showCreateTask ? (
-                <div className="border border-blue-200 rounded-lg bg-blue-50 p-4 space-y-3">
-                  <h4 className="text-sm font-semibold text-blue-900">New Task</h4>
-                  <input
-                    type="text"
-                    value={taskForm.title}
-                    onChange={e => setTaskForm(f => ({ ...f, title: e.target.value }))}
-                    placeholder="Task title"
-                    className="w-full px-3 py-2 border border-blue-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white text-sm"
-                    autoFocus
-                  />
-                  <textarea
-                    value={taskForm.description}
-                    onChange={e => setTaskForm(f => ({ ...f, description: e.target.value }))}
-                    placeholder="Task description (optional)"
-                    rows={3}
-                    className="w-full px-3 py-2 border border-blue-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white resize-none text-sm"
-                  />
-                  <div className="flex gap-2 justify-end">
-                    <button
-                      onClick={cancelEdit}
-                      className="px-3 py-1.5 text-sm text-gray-600 hover:text-gray-900 transition-colors"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      onClick={handleCreateTask}
-                      disabled={taskSaving || !taskForm.title.trim()}
-                      className="px-4 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors disabled:opacity-50"
-                    >
-                      {taskSaving ? 'Creating...' : 'Create Task'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  onClick={startCreate}
-                  className="w-full flex items-center justify-center gap-2 py-3 border-2 border-dashed border-gray-300 rounded-lg text-sm text-gray-500 hover:border-blue-400 hover:text-blue-600 transition-colors"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add Task
-                </button>
-              )}
-
-              {tasks.length === 0 && !showCreateTask && (
-                <p className="text-xs text-gray-400 text-center -mt-2">
-                  Tasks linked here will appear in the project task list once the proposal is approved.
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-6 py-4 border-t border-gray-200 flex gap-3">
-          <button
-            onClick={onClose}
-            className="flex-1 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors text-sm font-medium"
-          >
-            {activeTab === 'tasks' ? 'Close' : 'Cancel'}
-          </button>
-          {activeTab === 'notes' && (
-            <button
-              onClick={handleSaveNotes}
-              disabled={saving}
-              className="flex-1 px-4 py-2.5 bg-orange-500 hover:bg-orange-600 text-white rounded-lg transition-colors text-sm font-medium disabled:opacity-50"
-            >
-              {saving ? 'Saving...' : 'Save Notes'}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+          <label htmlFor={textId} className="shrink-0 text-sm font-medium text-gray-700 group-data-[compact=true]/proposal-editor:sr-only">
+            {label}
+          </label>
+          <textarea
+            id={textId}
+            value={isTask ? taskText : noteText}
+            onChange={e => updateText(e.target.value)}
+            disabled={busy}
+            placeholder={isTask ? 'Describe the task…' : 'Enter instructions or requirements for this item…'}
+            className="w-full h-36 sm:h-48 min-h-14 group-data-[compact=true]/proposal-editor:min-h-8 px-3 py-2 group-data-[compact=true]/proposal-editor:py-0.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-600 focus:border-transparent text-gray-900 resize-none"
+          />
+          <label className="shrink-0 flex min-h-11 group-data-[compact=true]/proposal-editor:min-h-9 items-center gap-2 px-3 py-1.5 text-sm text-gray-700 cursor-pointer">
+            <input type="checkbox" checked={isTask} disabled={busy} onChange={e => changeTaskMode(e.target.checked)}
+              className="shrink-0 rounded border-gray-300 text-orange-600 focus:ring-2 focus:ring-orange-500" />
+            This is a Task
+          </label>
+        </>
+      )}
+    </ProposalEditorDialog>
   );
 }

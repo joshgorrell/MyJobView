@@ -417,6 +417,7 @@ export function AIAssistant({
 
       {isOpen && !isMinimized && (
         <QuickActionModal
+          responsiveQuickAction
           scrollBody={false}
           stableHeight
           title="AI Assistant"
@@ -532,7 +533,7 @@ export function AIAssistant({
               </div>
 
               {/* Input area */}
-              <div className="border-t border-subtle p-4 sm:px-6 flex-shrink-0">
+              <div className="border-t border-subtle p-2 sm:px-6 sm:py-4 flex-shrink-0">
                 <div className="flex items-end gap-2">
                   <textarea
                     ref={inputRef}
@@ -541,7 +542,7 @@ export function AIAssistant({
                     onKeyDown={handleKeyDown}
                     placeholder="Describe what you need..."
                     rows={1}
-                    className="min-w-0 flex-1 bg-surface text-primary placeholder:text-muted resize-none px-3 py-2.5 text-sm border border-subtle rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none max-h-28 min-h-[40px] leading-relaxed"
+                    className="min-w-0 flex-1 bg-surface text-primary placeholder:text-muted resize-none px-3 py-2.5 text-sm border border-subtle rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none max-h-28 min-h-11 leading-relaxed"
                     style={{ height: 'auto' }}
                     onInput={e => {
                       const el = e.currentTarget;

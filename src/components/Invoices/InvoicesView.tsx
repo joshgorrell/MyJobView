@@ -16,7 +16,8 @@ import { ContactQuickViewModal } from '../Shared/ContactQuickViewModal';
 interface Invoice {
   updated_at: string;
   id: string;
-  invoice_number: string;
+  invoice_number: string | null;
+  invoice_list_category: string | null;
   invoice_date: string;
   due_date: string | null;
   status: string;
@@ -79,6 +80,7 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
         .select(`
           id,
           invoice_number,
+          invoice_list_category,
           invoice_date,
           due_date,
           status,
@@ -160,7 +162,8 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
 
   const filteredInvoices = invoices.filter(invoice => {
     const matchesSearch =
-      invoice.invoice_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (invoice.invoice_number ?? 'Draft invoice').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (invoice.invoice_list_category ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       invoice.customer_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (invoice.project_number && invoice.project_number.toLowerCase().includes(searchTerm.toLowerCase()));
 
@@ -350,7 +353,10 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
                   >
                     <div className="flex items-start justify-between mb-3">
                       <div>
-                        <p className="text-sm font-semibold text-primary">{invoice.invoice_number}</p>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <p className="text-sm font-semibold text-primary">{invoice.invoice_number ?? 'Draft invoice'}</p>
+                          <InvoiceCategoryBadge category={invoice.invoice_list_category} />
+                        </div>
                         {invoice.contact_id ? (
                           <button
                             onClick={(e) => { e.stopPropagation(); setQuickViewContactId(invoice.contact_id!); }}
@@ -387,9 +393,11 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
                       <button onClick={(e) => { e.stopPropagation(); handleSendInvoice(invoice); }} disabled={sendingInvoice === invoice.id || !invoice.portal_visible || ['draft','void'].includes(invoice.status)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg disabled:opacity-50 touch-manipulation" aria-label="Send Invoice Email">
                         {sendingInvoice === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
                       </button>
-                      <button onClick={(e) => { e.stopPropagation(); setConvertingInvoice(invoice); }} className="p-2 text-teal-600 hover:bg-teal-50 rounded-lg touch-manipulation" aria-label="Convert to Recurring">
-                        <RefreshCw className="w-4 h-4" />
-                      </button>
+                      {!['Monitoring', 'Contract Buyout'].includes(invoice.invoice_list_category ?? '') && (
+                        <button onClick={(e) => { e.stopPropagation(); setConvertingInvoice(invoice); }} className="p-2 text-teal-600 hover:bg-teal-50 rounded-lg touch-manipulation" aria-label="Convert to Recurring">
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      )}
                       <button onClick={(e) => e.stopPropagation()} className="p-2 text-secondary hover:bg-surface rounded-lg touch-manipulation" aria-label="Download PDF">
                         <Download className="w-4 h-4" />
                       </button>
@@ -423,7 +431,10 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
                         >
                           <td className="px-6 py-4">
                             <div>
-                              <p className="text-sm font-medium text-primary">{invoice.invoice_number}</p>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <p className="text-sm font-semibold text-primary">{invoice.invoice_number ?? 'Draft invoice'}</p>
+                                <InvoiceCategoryBadge category={invoice.invoice_list_category} />
+                              </div>
                               {invoice.project_number && (
                                 <p className="text-xs text-muted">{invoice.project_number}</p>
                               )}
@@ -483,13 +494,15 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
                                   : <Mail className="w-4 h-4 sm:w-5 sm:h-5" />
                                 }
                               </button>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); setConvertingInvoice(invoice); }}
-                                className="p-2 sm:p-2.5 text-teal-600 hover:text-teal-900 hover:bg-teal-50 active:bg-teal-100 rounded-lg transition-colors touch-manipulation"
-                                title="Convert to Recurring"
-                              >
-                                <RefreshCw className="w-4 h-4 sm:w-5 sm:h-5" />
-                              </button>
+                              {!['Monitoring', 'Contract Buyout'].includes(invoice.invoice_list_category ?? '') && (
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); setConvertingInvoice(invoice); }}
+                                  className="p-2 sm:p-2.5 text-teal-600 hover:text-teal-900 hover:bg-teal-50 active:bg-teal-100 rounded-lg transition-colors touch-manipulation"
+                                  title="Convert to Recurring"
+                                >
+                                  <RefreshCw className="w-4 h-4 sm:w-5 sm:h-5" />
+                                </button>
+                              )}
                               <button
                                 onClick={(e) => e.stopPropagation()}
                                 className="p-2 sm:p-2.5 text-secondary hover:text-primary hover:bg-surface active:bg-elevated rounded-lg transition-colors touch-manipulation"
@@ -713,6 +726,23 @@ function OpenedCell({ stats }: { stats: InvoiceOpenStats | null }) {
       )}
     </div>
   );
+}
+
+const invoiceCategoryStyles: Record<string, string> = {
+  Project: 'bg-blue-100 text-blue-900',
+  Service: 'bg-teal-100 text-teal-900',
+  Retail: 'bg-emerald-100 text-emerald-900',
+  Monitoring: 'bg-indigo-100 text-indigo-900',
+  VIP: 'bg-violet-100 text-violet-900',
+  'Contract Buyout': 'bg-amber-100 text-amber-900',
+  Recurring: 'bg-sky-100 text-sky-900',
+};
+
+function InvoiceCategoryBadge({ category }: { category: string | null }) {
+  if (!category) return null;
+  return <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${invoiceCategoryStyles[category] ?? 'bg-slate-100 text-slate-700'}`}>
+    {category}
+  </span>;
 }
 
 function StatusBadge({ status, updatedAt, portalVisible }: { status: string; updatedAt?: string; portalVisible?: boolean }) {

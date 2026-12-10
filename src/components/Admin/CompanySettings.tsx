@@ -516,6 +516,12 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
   async function updateOffice(office: CompanyOffice) {
     try {
       if (office.google_review_url?.trim() && !/^https:\/\/(g\.page|search\.google\.com|maps\.app\.goo\.gl|www\.google\.com)\//i.test(office.google_review_url.trim())) { notify('Enter a valid HTTPS Google review link', { theme: 'blue', tone: 'error' }); return; }
+      const opens = office.dispatch_opens_at?.slice(0, 5) || null;
+      const closes = office.dispatch_closes_at?.slice(0, 5) || null;
+      if (Boolean(opens) !== Boolean(closes) || (opens && closes && opens >= closes)) {
+        notify('Enter both dispatch hours with a closing time later than opening, or clear both fields.', { theme: 'blue', tone: 'error' });
+        return;
+      }
       // If this office is being marked as headquarters, clear the flag on all other offices first
       // so the unique constraint (one HQ per org) is never violated.
       if (office.is_headquarters) {
@@ -534,6 +540,8 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
         .update({
           office_name: office.office_name,
           google_review_url: office.google_review_url?.trim() || null,
+          dispatch_opens_at: opens,
+          dispatch_closes_at: closes,
           phone: office.phone,
           address_line1: office.address_line1,
           address_line2: office.address_line2,
@@ -1765,6 +1773,14 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
                     Google review link
                   </label>
                   <input type="url" value={office.google_review_url || ''} onChange={e => setOffices(current => current.map(o => o.id === office.id ? { ...o, google_review_url: e.target.value } : o))} placeholder="https://g.page/r/…/review" className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="text-sm text-primary">Dispatch opens
+                    <input type="time" value={office.dispatch_opens_at?.slice(0, 5) || ''} onChange={e => setOffices(current => current.map(o => o.id === office.id ? { ...o, dispatch_opens_at: e.target.value } : o))} className="block w-full rounded-lg border border-subtle bg-surface p-2" />
+                  </label>
+                  <label className="text-sm text-primary">Dispatch closes
+                    <input type="time" value={office.dispatch_closes_at?.slice(0, 5) || ''} onChange={e => setOffices(current => current.map(o => o.id === office.id ? { ...o, dispatch_closes_at: e.target.value } : o))} className="block w-full rounded-lg border border-subtle bg-surface p-2" />
+                  </label>
                 </div>
                 <div><label className="block text-sm font-medium text-gray-700 mb-1">
                     <Phone className="w-4 h-4 inline mr-1" />

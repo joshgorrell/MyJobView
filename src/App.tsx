@@ -1,3 +1,4 @@
+import { isPhoneDevice } from './lib/phoneDevice';
 import { notify } from './lib/feedback';
 import { recordPageVisit } from './lib/pageVisitTracking';
 import { EmployeeWelcomeOnboarding } from './components/Auth/EmployeeWelcomeOnboarding';
@@ -27,7 +28,7 @@ import { AIAssistant } from './components/AIAssistant/AIAssistant';
 import type { ProposalPrefill, LeadPrefill, ServiceRequestPrefill, SecurityContractPrefill } from './components/AIAssistant/AIAssistant';
 import type { SalesRecord } from './lib/salesDashboardRecords';
 import type { SalesRepAIContext } from './components/SalesDashboard/SalesDashboardPage';
-import { LogOut, FileText, TrendingUp } from 'lucide-react';
+import { LogOut, FileText, TrendingUp, X } from 'lucide-react';
 import { offlineStorage } from './lib/offlineStorage';
 import { syncManager } from './lib/syncManager';
 import { useNotificationCount } from './hooks/useNotificationCount';
@@ -298,6 +299,17 @@ function AppContent() {
     window.dispatchEvent(new PopStateEvent('popstate'));
   }
 
+  // Standalone popouts use their own layout.
+  const isStandalone = new URLSearchParams(window.location.search).get('standalone') === 'true';
+  const phoneNavigation = !isStandalone && isPhoneDevice(navigator.userAgent);
+  const profileReturnTab = useRef<string>('feed');
+  const closePhoneProfile = () => setActiveTab(profileReturnTab.current);
+  const togglePhoneProfile = () => {
+    if (activeTab === 'preferences') { closePhoneProfile(); return; }
+    profileReturnTab.current = activeTab;
+    setActiveTab('preferences');
+  };
+  const [phoneMenuOpen, setPhoneMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     const saved = localStorage.getItem('departmentSidebarOpen');
     return saved !== null ? saved === 'true' : false;
@@ -362,6 +374,10 @@ function AppContent() {
   }, [activeTab, user?.id, profile?.id, isPortalUser]);
 
   const toggleSidebar = () => {
+    if (phoneNavigation) {
+      setPhoneMenuOpen(open => !open);
+      return;
+    }
     if (sidebarPinned) return;
     setSidebarOpen(!sidebarOpen);
   };
@@ -378,9 +394,6 @@ function AppContent() {
   useEffect(() => {
     localStorage.setItem('departmentSidebarOpen', sidebarOpen.toString());
   }, [sidebarOpen]);
-
-  // Check if we're in standalone/popout mode (no header/nav)
-  const isStandalone = new URLSearchParams(window.location.search).get('standalone') === 'true';
 
   useEffect(()=>{if(!profile?.id)return;const sync=()=>{syncVisitEvents(profile.id).catch(console.error);};sync();window.addEventListener('online',sync);return()=>window.removeEventListener('online',sync);},[profile?.id]);
 
@@ -921,7 +934,7 @@ function AppContent() {
   }
 
   return (
-    <div className="theme-workspace workspace-shell min-h-screen bg-workspace flex flex-col overflow-hidden">
+    <div className={`theme-workspace workspace-shell bg-workspace flex flex-col overflow-hidden ${phoneNavigation ? 'h-[100dvh]' : 'min-h-screen'}`}>
       <OfflineIndicator />
       <EmployeeWelcomeOnboarding />
       {!isStandalone && (
@@ -956,6 +969,8 @@ function AppContent() {
               setActiveTab('proposals');
             }}
             activeTab={activeTab}
+            phone={phoneNavigation}
+            phoneNavigationOpen={phoneMenuOpen}
             onTabChange={setActiveTab}
             isAdmin={profile.role === 'admin'}
             onMenuToggle={toggleSidebar}
@@ -973,18 +988,19 @@ function AppContent() {
         <DepartmentSidebar
           activeModule={activeTab}
           onModuleChange={setActiveTab}
-          isOpen={sidebarOpen}
+          phone={phoneNavigation}
+          isOpen={phoneNavigation ? phoneMenuOpen : sidebarOpen}
           onToggle={toggleSidebar}
-          isPinned={sidebarPinned}
-          onPinToggle={toggleSidebarPin}
+          isPinned={!phoneNavigation && sidebarPinned}
+          onPinToggle={phoneNavigation ? undefined : toggleSidebarPin}
           bookmarksVisible={bookmarksVisible}
           onBookmarksToggle={toggleBookmarks}
         />
       )}
 
-      <div className={`flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden transition-all duration-300 ${!isStandalone && sidebarPinned ? 'sm:pl-64' : ''}`}>
+      <div className={`flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden transition-all duration-300 ${phoneNavigation ? 'phone-workspace-content' : ''} ${!isStandalone && !phoneNavigation && sidebarPinned ? 'sm:pl-64' : ''}`}>
         {!isStandalone && bookmarksVisible && starredModules.length > 0 && (
-          <div className="hidden sm:block border-b border-subtle bg-canvas px-3 sm:px-4 lg:px-5 py-1.5">
+          <div className="hidden sm:block border-b border-subtle bg-canvas px-3 sm:px-4 lg:px-5 py-0.5 [@media(pointer:coarse)]:py-1.5">
             <QuickAccessNavigation activeModule={activeTab} onModuleChange={setActiveTab} />
           </div>
         )}
@@ -1204,6 +1220,10 @@ function AppContent() {
 
           {activeTab === 'preferences' && (
             <div key={activeTab} className="max-w-4xl mx-auto">
+              {phoneNavigation && <div className="sticky top-0 z-20 flex items-center justify-between gap-3 bg-canvas text-primary px-4 py-2">
+                <h1 className="text-lg font-semibold">My Profile</h1>
+                <button type="button" onClick={closePhoneProfile} aria-label="Close My Profile" className="flex h-11 w-11 items-center justify-center rounded-lg hover:bg-elevated"><X className="h-5 w-5" /></button>
+              </div>}
               <div className="bg-canvas text-primary rounded-xl shadow-sm border border-subtle p-4 sm:p-6">
                 <UserPreferences directoryEnabled={directoryEnabled} onOpenDirectory={() => setActiveTab('company_directory')} />
               </div>
@@ -1257,7 +1277,7 @@ function AppContent() {
         </main>
       </div>
 
-      {!isStandalone && (
+      {!isStandalone && !phoneNavigation && (
         <footer className="bg-canvas/50 border-t border-subtle mt-0 sm:mt-12 py-0 sm:py-6">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row items-center justify-end gap-3 sm:gap-4">
@@ -1277,7 +1297,11 @@ function AppContent() {
       )}
 
       {!isStandalone && (
-        <PlatformFooter onTellUs={() => setShowTellUsModal(true)} />
+        <PlatformFooter
+          onTellUs={() => setShowTellUsModal(true)}
+          onOpenPreferences={phoneNavigation ? togglePhoneProfile : undefined}
+          onSignOut={phoneNavigation ? signOut : undefined}
+        />
       )}
 
       {showJobMediaUpload && (

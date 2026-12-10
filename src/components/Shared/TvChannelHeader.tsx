@@ -29,19 +29,19 @@ export function TvChannelHeader({ title, dealerName, dealerLogo, now, status, re
   const StatusIcon = status === 'OFFLINE' || status === 'DATA ERROR' ? WifiOff : Wifi;
 
   return (
-    <header className="flex h-[8.5vh] min-h-[86px] shrink-0 items-center justify-between gap-[1vw] border-b border-slate-800 px-[1.4vw]">
+    <header className="grid h-[6vh] min-h-[58px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-[1vw] border-b border-slate-800 px-[1.4vw]">
       <div className="flex min-w-0 items-center gap-[1vw]">
         {dealerLogo && (
-          <img src={dealerLogo} alt="" className="h-[clamp(28px,3.2vh,68px)] max-w-[8vw] shrink-0 object-contain object-left" />
+          <img src={dealerLogo} alt="" className="h-[clamp(24px,2.8vh,60px)] max-w-[7vw] shrink-0 object-contain object-left" />
         )}
         <div className="min-w-0">
-          <div className="truncate text-[clamp(12px,.65vw,25px)] font-bold uppercase tracking-[.2em] text-slate-400">
+          <div className="truncate text-[clamp(12px,.65vw,25px)] font-bold uppercase tracking-wide text-slate-400">
             {dealerName || 'MyJobView'}
           </div>
-          <h1 className="truncate text-[clamp(28px,1.65vw,64px)] font-black leading-none">{title}</h1>
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-[2vw]">
+      <h1 className="truncate text-center text-[clamp(20px,1.45vw,56px)] font-black leading-none">{title}</h1>
+      <div className="flex min-w-0 items-center justify-end gap-[1vw]">
         {actions}
         <div className={`flex items-center gap-2 whitespace-nowrap rounded-full border px-[.7vw] py-[.35vw] text-[clamp(12px,.65vw,24px)] font-bold ${statusColors[status]}`}>
           <StatusIcon aria-hidden="true" className="size-[clamp(16px,.6vw,24px)]" />

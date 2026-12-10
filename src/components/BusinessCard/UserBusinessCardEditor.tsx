@@ -1,6 +1,6 @@
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
-import { Upload, X, Save, Eye, Copy, Share2, Edit3 } from 'lucide-react';
+import { Upload, X, Save, Eye, Copy, Send, Edit3 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { BusinessCard } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
@@ -22,6 +22,7 @@ export function UserBusinessCardEditor() {
   const [confirmModal, setConfirmModal] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
   const [subdomain, setSubdomain] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
+  const [preparedText, setPreparedText] = useState<string | null>(null);
   const [brandingError, setBrandingError] = useState('');
   const [brandingAttempt, setBrandingAttempt] = useState(0);
 
@@ -91,6 +92,7 @@ export function UserBusinessCardEditor() {
   }
 
   async function copyCardLink() {
+    setPreparedText(null);
     try {
       await navigator.clipboard.writeText(getCardUrl());
       setShareMessage('Link copied');
@@ -100,16 +102,31 @@ export function UserBusinessCardEditor() {
   }
 
   async function shareCardLink() {
+    if (!card?.slug || !card.is_active) return;
+    const companyName = company?.company_name?.trim();
+    const introduction = companyName ? `${card.full_name} with ${companyName}` : card.full_name;
+    const text = `Great meeting you! This is ${introduction}. Here’s my contact information.\n\n${getCardUrl()}`;
+
+    setShareMessage(null);
+    setPreparedText(null);
     try {
-      if (navigator.share) {
-        await navigator.share({ title: card?.full_name || 'Digital business card', url: getCardUrl() });
-      } else {
-        await copyCardLink();
+      if (navigator.share && (!navigator.canShare || navigator.canShare({ text }))) {
+        await navigator.share({ text });
+        return;
       }
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) {
-        setShareMessage('Unable to share. Try Copy Link.');
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        // Browsers also use AbortError when there is no available share target.
+        setPreparedText(text);
+        return;
       }
+    }
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setShareMessage('Message copied. Open Messages and paste it into a new text.');
+    } catch {
+      setPreparedText(text);
     }
   }
 
@@ -126,6 +143,7 @@ export function UserBusinessCardEditor() {
   function startEditing() {
     resetDraft();
     setShareMessage(null);
+    setPreparedText(null);
     setEditing(true);
   }
 
@@ -309,13 +327,30 @@ export function UserBusinessCardEditor() {
             {card ? (
               <div className="mt-6 border-t border-subtle pt-5">
                 <p className="text-xs text-muted text-center sm:text-left break-all">{getCardUrl().replace(/^https?:\/\//, '')}</p>
-                <div className="mt-4 flex flex-wrap justify-center sm:justify-start gap-2">
-                  <a href={getCardUrl()} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-cyan-700"><Eye className="h-4 w-4" />View Card</a>
-                  <button onClick={shareCardLink} className="inline-flex items-center justify-center gap-2 rounded-xl border border-strong px-4 py-2.5 text-sm font-medium text-primary hover:bg-elevated"><Share2 className="h-4 w-4" />Share</button>
-                  <button onClick={copyCardLink} className="inline-flex items-center justify-center gap-2 rounded-xl border border-strong px-4 py-2.5 text-sm font-medium text-primary hover:bg-elevated"><Copy className="h-4 w-4" />Copy Link</button>
+                <div className="mt-4 grid grid-cols-3 gap-1.5 sm:gap-2">
+                  <a href={getCardUrl()} target="_blank" rel="noopener noreferrer" aria-label="View card"
+                    className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-cyan-600 px-1.5 text-sm font-medium text-white hover:bg-cyan-700">
+                    <Eye className="h-4 w-4 shrink-0" />View
+                  </a>
+                  <button type="button" disabled={!card.is_active} onClick={shareCardLink} aria-label="Text my card"
+                    className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-strong px-1.5 text-sm font-medium text-primary hover:bg-elevated disabled:opacity-50">
+                    <Send className="h-4 w-4 shrink-0" />Text
+                  </button>
+                  <button type="button" onClick={copyCardLink} aria-label="Copy link"
+                    className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-strong px-1.5 text-sm font-medium text-primary hover:bg-elevated">
+                    <Copy className="h-4 w-4 shrink-0" />Copy
+                  </button>
                 </div>
               </div>
             ) : <p className="mt-5 text-center sm:text-left text-sm text-muted">Add your details to create your digital business card.</p>}
+            {preparedText && (
+              <div className="mt-3 space-y-2">
+                <label htmlFor="prepared-business-card-text" className="text-sm text-muted">Copy this message into Messages</label>
+                <textarea id="prepared-business-card-text" readOnly value={preparedText} rows={3}
+                  onFocus={event => event.currentTarget.select()}
+                  className="block w-full rounded-xl border border-strong bg-elevated p-3 text-sm text-primary" />
+              </div>
+            )}
             {shareMessage && <p role="status" className="mt-3 text-sm text-brand text-center sm:text-left">{shareMessage}</p>}
             <div className="mt-5 flex justify-center sm:justify-start">
               <button onClick={startEditing} className="inline-flex items-center gap-2 py-2 text-sm text-muted hover:text-primary"><Edit3 className="h-4 w-4" />{card ? 'Edit Business Card' : 'Create Business Card'}</button>

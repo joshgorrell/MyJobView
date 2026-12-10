@@ -9,7 +9,7 @@ const dir=await mkdtemp(join(tmpdir(),'live-preview-'));
 const fixture=`export const useAuth=()=>({profile:{id:'rep',organization_id:'org'}});
 export const checkProposalReadiness=async()=>({isReady:true,sections:[]});
 export const markAllSectionsReviewed=async()=>{};
-export const loadProposalDocument=async(id,num,promise,template,options,cover)=>{window.renders.push({promise,template,options,cover});return {content:btoa('<html><body>Proposal fixture</body></html>'),mimeType:'text/html'}};
+export const loadProposalDocument=async(id,num,promise,template,options,cover)=>{window.renders.push({promise,template,options,cover});return {content:btoa('<html><head></head><body><div class="print-actions"><button>Print PDF</button><button>Save as PDF</button></div><p>Proposal fixture</p></body></html>'),mimeType:'text/html'}};
 export const downloadProposalDocument=()=>{};
 export const EmailProposalModal=()=>null;
 const proposal={id:'p',title:'Test Proposal',proposal_number:'P-1',status:'designing',expires_at:null,total:250,tax_amount:0,report_template_id:'t',include_promise_page:true,report_display_overrides:{}};
@@ -46,21 +46,35 @@ assert.equal(await popup.getByRole('button',{name:'Email',exact:true}).isDisable
 await popup.getByRole('button',{name:'Customize'}).click();
 const select = popup.getByRole('dialog',{name:'Proposal Preview'}).getByRole('combobox',{name:'Proposal template'});
 const quantity = popup.getByRole('checkbox',{name:'Show quantities',exact:true});
+// Inspect the table header text directly. Older Chromium/Playwright combinations
+// can expose a different accessible name once CSS capitalizes the header.
+const quantityColumn = popup.locator('th').filter({hasText:/^qty$/i});
 assert.equal(await quantity.isChecked(),true);
-await select.press('End');
+await select.selectOption('t2');
 await popup.waitForFunction(() => document.querySelector('select[aria-label="Proposal template"]').value === 't2');
 await popup.getByText('Ceiling speaker',{exact:true}).waitFor();
-await popup.getByRole('columnheader',{name:'Qty'}).waitFor({state:'hidden'});
+await quantityColumn.waitFor({state:'hidden'});
 assert.equal(await quantity.isChecked(),false);
-await select.press('Home');
-await popup.getByRole('columnheader',{name:'Qty'}).waitFor();
+await select.selectOption('t');
+await quantityColumn.waitFor();
 await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
-assert.equal(await popup.getByRole('columnheader',{name:'Qty'}).count(),0);
+assert.equal(await quantityColumn.count(),0);
 await popup.getByRole('button',{name:'Discard changes'}).click();
-await popup.getByRole('columnheader',{name:'Qty'}).waitFor();
+await quantityColumn.waitFor();
 await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).uncheck();
-await popup.getByRole('button',{name:'Print / PDF',exact:true}).click();
+assert.equal(await popup.getByRole('button',{name:'Print / Save PDF',exact:true}).count(),0);
+await popup.getByRole('button',{name:'Print Layout',exact:true}).click();
 await popup.getByTitle('Proposal document preview').waitFor();
+const documentPreview = popup.frameLocator('iframe[title="Proposal document preview"]');
+const documentContent = documentPreview.getByText('Proposal fixture', {exact:true});
+await documentContent.waitFor();
+assert.equal(await documentPreview.locator('.print-actions').isVisible(), false);
+await documentContent.evaluate(element => {
+  const previewWindow = element.ownerDocument.defaultView;
+  previewWindow.print = () => { element.textContent = 'Print invoked'; };
+});
+await popup.getByRole('button',{name:'Print / Save PDF',exact:true}).click();
+await documentPreview.getByText('Print invoked', {exact:true}).waitFor();
 await page.waitForFunction(()=>window.renders.some(r=>r.options.showQuantity===false));
 for(const width of [320,390,768,1024,1440,1920]){
   await popup.setViewportSize({width,height:900});
@@ -69,7 +83,7 @@ for(const width of [320,390,768,1024,1440,1920]){
 }
 await popup.getByRole('button',{name:'Customer Portal'}).click();
 await popup.getByText('Ceiling speaker',{exact:true}).waitFor();
-assert.equal(await popup.getByRole('columnheader',{name:'Qty'}).count(),0);
+assert.equal(await quantityColumn.count(),0);
 await popup.getByRole('button',{name:'Submit Proposal',exact:true}).click();
 await popup.getByRole('button',{name:'Copy Portal Link'}).waitFor();
 assert.equal(await popup.getByRole('checkbox',{name:'Show quantities',exact:true}).isDisabled(),true);

@@ -104,9 +104,10 @@ const fixtures: Record<string, any[]> = {
     { id: "trim", name: "Trim", is_active: true },
   ],
   profiles: [
-    { id: "tech", full_name: "Test Technician", role: "tech", is_active: true, is_technician: true },
+    { id: "tech", full_name: "Test Technician", organization_id: "org", role: "tech", is_active: true, is_technician: true },
     {
       id: "tech2",
+      organization_id: "org",
       full_name: "Second Technician",
       role: "tech",
       is_active: true,

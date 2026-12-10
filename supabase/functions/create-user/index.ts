@@ -37,6 +37,7 @@ serve(async (req) => {
     const {
       email,
       password,
+      password_setup_by_email,
       full_name,
       first_name,
       last_name,
@@ -74,8 +75,20 @@ serve(async (req) => {
       office_ids
     } = await req.json();
 
-    if (!email || !password || !full_name) {
-      throw new Error("Email, password, and full name are required");
+    const usesSetupLink = password_setup_by_email === true;
+    if (!email || (!usesSetupLink && !password) || !full_name) {
+      throw new Error(usesSetupLink ? "Email and full name are required" : "Email, password, and full name are required");
+    }
+    if (office_ids != null && (!Array.isArray(office_ids) ||
+      office_ids.some(id => typeof id !== 'string') || new Set(office_ids).size !== office_ids.length)) {
+      throw new Error('Choose distinct offices from your organization');
+    }
+    if (office_ids?.length) {
+      const { data: offices, error: officeError } = await supabaseClient.from('company_offices')
+        .select('id').eq('organization_id', requesterProfile.organization_id).in('id', office_ids);
+      if (officeError || offices?.length !== office_ids.length) {
+        throw new Error('Choose offices from your organization');
+      }
     }
 
     // Validate the role before creating an Auth account; IDs must belong to the
@@ -105,7 +118,7 @@ serve(async (req) => {
 
     const { data: newUser, error: createError } = await supabaseClient.auth.admin.createUser({
       email,
-      password,
+      password: usesSetupLink ? `${crypto.randomUUID()}Aa1!` : password,
       email_confirm: true,
       user_metadata: {
         full_name,
@@ -228,6 +241,11 @@ serve(async (req) => {
 
       if (officeError) {
         console.error("Office assignment error:", officeError);
+        if (usesSetupLink) {
+          const { error: cleanupError } = await supabaseClient.auth.admin.deleteUser(newUser.user.id);
+          if (cleanupError) throw new Error('The account exists. Open the user in the directory to finish office setup.');
+          throw new Error('Office assignment failed. The account was not created.');
+        }
       }
     }
 
@@ -249,7 +267,8 @@ serve(async (req) => {
 
     return new Response(
       JSON.stringify({ 
-        success: true, 
+        success: true,
+        password_setup_by_email: usesSetupLink,
         message: "User created successfully",
         user: {
           id: newUser.user.id,
@@ -271,8 +290,7 @@ serve(async (req) => {
     
     return new Response(
       JSON.stringify({ 
-        error: error.message || "Failed to create user",
-        details: error.stack
+        error: error.message || "Failed to create user"
       }),
       {
         status: 400,

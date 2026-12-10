@@ -39,7 +39,8 @@ export interface CreatedUserData {
   email: string;
   full_name: string;
   role: string;
-  classification: 'employee' | 'non_employee';
+  classification: 'employee' | 'non_employee' | 'unreviewed';
+  invitation?: { accepted: boolean; message?: string };
   departmentNames: string[];
   pending?: { message: string; pageChanges?: [string, boolean][]; section: 'profile' | 'access' | 'pay' | 'notifications' };
 }

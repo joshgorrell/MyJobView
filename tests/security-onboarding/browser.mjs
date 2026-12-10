@@ -395,16 +395,17 @@ const reviewPage=await reviewContext.newPage();
 await reviewPage.goto('http://127.0.0.1:5173/tests/security-onboarding/browser.html?review');
 await reviewPage.getByRole('heading',{name:'Review completed contract'}).waitFor();
 assert.equal(await reviewPage.locator('input,textarea,select').count(),0,'All review fields are locked by default');
-await reviewPage.getByRole('button',{name:'Edit Alarm.com account number',exact:true}).click();
-await reviewPage.getByRole('textbox',{name:'Alarm.com account number',exact:true}).fill('Accidental edit');
+assert.equal(await reviewPage.getByRole('button',{name:/Edit Monthly price/}).count(),0);
+assert.equal(await reviewPage.getByRole('button',{name:'Edit Alarm.com account number',exact:true}).count(),0,'Station numbers are entered in Step 3');
+await reviewPage.getByRole('button',{name:'Edit Invitation email override',exact:true}).click();
+await reviewPage.getByRole('textbox',{name:'Invitation email override',exact:true}).fill('cancel@example.com');
 await reviewPage.getByRole('button',{name:'Cancel',exact:true}).click();
 assert.equal(correctionCount,0,'Cancel does not persist changes');
-await reviewPage.getByText('Original account',{exact:true}).waitFor();
-await reviewPage.getByRole('button',{name:'Edit Alarm.com account number',exact:true}).click();
-await reviewPage.getByRole('textbox',{name:'Alarm.com account number',exact:true}).fill('1234567');
-await reviewPage.getByRole('textbox',{name:'Reason for correction'}).fill('Manager entered account number');
+await reviewPage.getByRole('button',{name:'Edit Invitation email override',exact:true}).click();
+await reviewPage.getByRole('textbox',{name:'Invitation email override',exact:true}).fill('billing@example.com');
+await reviewPage.getByRole('textbox',{name:'Reason for correction'}).fill('Customer requested a new contact email');
 await reviewPage.getByRole('button',{name:'Save correction',exact:true}).click();
-await reviewPage.getByText('1234567',{exact:true}).waitFor();
+await reviewPage.getByText('billing@example.com',{exact:true}).waitFor();
 assert.equal(correctionCount,1);assert.equal(await reviewPage.locator('input,textarea,select').count(),0,'Fields relock after saving');
 await reviewPage.getByRole('button',{name:'Edit Phone',exact:true}).click();
 assert.deepEqual(await reviewPage.getByRole('textbox',{name:'Phone',exact:true}).evaluate(el=>{const s=getComputedStyle(el);return [s.backgroundColor,s.color];}),['rgb(255, 255, 255)','rgb(0, 0, 0)']);
@@ -423,6 +424,25 @@ await activation.getByRole('button',{name:'Edit activation dates'}).click();awai
 assert.deepEqual(await firstInput.evaluate(el=>{const s=getComputedStyle(el);return [s.backgroundColor,s.color];}),['rgb(255, 255, 255)','rgb(0, 0, 0)']);
 await activation.getByRole('button',{name:'Save activation dates'}).click();assert.equal(await firstInput.isDisabled(),true);assert.equal(await activation.getByRole('button',{name:'Complete and Activate'}).isDisabled(),false);
 assert.ok(await activation.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Activation dates fit mobile');
+await activation.route('**/rest/v1/rpc/security_monitoring_provider_options',route=>route.fulfill({json:[{id:'cms',name:'CMS'},{id:'alarm',name:'Alarm.com'}]}));
+await activation.route('**/rest/v1/security_monitoring_accounts?*',route=>route.fulfill({json:[]}));
+await activation.goto('http://127.0.0.1:5173/tests/security-onboarding/browser.html?activation&step-three');
+await activation.getByRole('button',{name:'Record system activation'}).click();
+await activation.getByLabel('Monitoring starts',{exact:true}).fill('2026-11-10');
+await activation.getByRole('combobox',{name:'Provider',exact:true}).first().waitFor();
+assert.equal(await activation.getByRole('combobox',{name:'Provider',exact:true}).count(),1);
+await activation.getByRole('combobox',{name:'Provider',exact:true}).selectOption('cms');
+await activation.getByRole('textbox',{name:'Account Number',exact:true}).fill('00123');
+await activation.getByText('Services on This Account',{exact:true}).click();
+await activation.getByRole('checkbox',{name:'Monitoring / Dial-Up',exact:true}).check();
+await activation.getByRole('button',{name:'Add Account',exact:true}).click();
+await activation.getByRole('combobox',{name:'Provider',exact:true}).nth(1).selectOption('alarm');
+await activation.getByRole('textbox',{name:'Account Number',exact:true}).nth(1).fill('00987');
+await activation.getByRole('button',{name:'Mark Activated and Draft Invoice',exact:true}).click();
+assert.deepEqual(JSON.parse(await activation.title()),[
+ {provider_id:'cms',account_number:'00123',services:['dial_up']},
+ {provider_id:'alarm',account_number:'00987',services:[]},
+]);
 await activation.close();
 await context.addInitScript(()=>{window.__summary={monthly_price:35,amount_due:0,pending_payment_amount:0,start_date:'2026-11-10',first_payment_date:'2026-11-25',first_payment_made_at:null,initial_term_end:'2027-11-10',term_months:12,months_remaining:12,initial_term_complete:false,renewal_term_months:1,next_debit_at:null,billing_frequency:'monthly',billing_mode:'autopay',mail_invoice_fee:0,autopay_paused:false,autopay_revoked_at:null,latest_billing_status:null,invoices:[]};});
 const summaryPage=await context.newPage();await summaryPage.goto('http://127.0.0.1:5173/tests/security-onboarding/browser.html?summary');
@@ -431,17 +451,17 @@ await summaryPage.close();
 // Staff entry: loading failures cannot expose a partial form; retry restores
 // contractual billing choice and address, with two required contacts ready.
 const manualContext=await browser.newContext({viewport:{width:390,height:844}});
-let manualFail=true,manualSubmitted=false;
+let manualFail=true,manualSubmitted=false,manualUploads=0;
 await manualContext.route('https://security-test.supabase.co/**',async route=>{
  const req=route.request();
- if(req.url().includes('/storage/v1/object/security-signed-agreements/')) return route.fulfill({json:{Key:'org-1/manual-contract/test.pdf'}});
+ if(req.url().includes('/storage/v1/object/security-signed-agreements/')) {manualUploads++;return route.fulfill({json:{Key:'org-1/manual-contract/test.pdf'}});}
  const body=req.postData()?req.postDataJSON():null;
  if(req.url().includes('/rest/v1/security_contracts')) return route.fulfill({json:{id:'manual-contract',organization_id:'org-1',contact:{full_name:'Paper Customer',email:'paper@example.com',phone:'5551112222',street_address:'10 Paper Lane',city:'Anytown',state:'IL',zip_code:'60001'},account_type:'residential',emergency_contacts:[]}});
  if(body?.p_action==='get') {
   if(manualFail)return route.fulfill({status:500,json:{message:'Unable to load agreement terms'}});
   return route.fulfill({json:{status:'draft',document_version:'paper-version',document:{billing_mode:'mail',billingPreference:'annual',dealer:{annual_billing_enabled:true}}}});
  }
- if(body?.p_action==='paper'){manualSubmitted=true;assert.equal(body.p_payload.form_data.billingPreference,'annual');assert.equal(body.p_payload.paper_signed,true);assert.equal(body.p_payload.paper_signature_date,'2026-11-16');assert.ok(body.p_payload.signed_agreement_path.startsWith('org-1/manual-contract/'));return route.fulfill({json:{success:true}});}
+ if(body?.p_action==='paper'){manualSubmitted=true;assert.equal(body.p_payload.form_data.billingPreference,'annual');assert.equal(body.p_payload.paper_signed,true);assert.equal(body.p_payload.paper_signature_date,'2026-11-16');assert.equal(body.p_payload.paper_original_retained,true);assert.equal(body.p_payload.signed_agreement_path,null);return route.fulfill({json:{success:true}});}
  return route.fulfill({json:[]});
 });
 const manualPage=await manualContext.newPage();await manualPage.goto('http://127.0.0.1:5173/tests/security-onboarding/browser.html?manual');
@@ -460,10 +480,9 @@ for(let n=0;n<2;n++){
  await manualPage.getByPlaceholder('Unique password',{exact:true}).nth(n).fill('word-'+n);
 }
 await manualPage.getByLabel('Customer paper signature date').fill('2026-11-16');
-await manualPage.getByLabel('Upload signed agreement (PDF, JPG or PNG, max 15 MB)').setInputFiles({name:'signed-test.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nSynthetic browser-test agreement\n%%EOF')});
-await manualPage.getByRole('checkbox',{name:/I have reviewed the signed paper agreement/}).check();
+await manualPage.getByRole('checkbox',{name:/the paper original is on file/}).check();
 manualPage.once('dialog',dialog=>dialog.accept());await manualPage.getByRole('button',{name:'Save Contract Information'}).click();
-await manualPage.waitForFunction(()=>document.title==='Manual entry submitted');assert.equal(manualSubmitted,true);
+await manualPage.waitForFunction(()=>document.title==='Manual entry submitted');assert.equal(manualSubmitted,true);assert.equal(manualUploads,0);
 await manualContext.close();
 // A submitted copy awaiting staff corrections is visible, with no new signing form.
 agreement={...agreement,status:'rejected'};

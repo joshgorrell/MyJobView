@@ -10,10 +10,20 @@ type Snapshot = (
 
 type DisplayStatus =
   | { state: 'pairing'; code: string }
-  | { state: 'paired'; channel: 'sales' | 'production'; name: string; officeId?: string }
+  | { state: 'paired'; channel: 'sales' | 'production'; name: string; officeId?: string; displayId?: string }
   | { state: 'busy' | 'disabled' | 'invalid' };
 
 const STORAGE_KEY = 'myjobview-tv-display';
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function displayStorage() {
+  const params = new URLSearchParams(window.location.search);
+  const display = params.get('display');
+  const slot = params.get('new');
+  return { display, key: display && uuid.test(display) ? STORAGE_KEY + ':' + display : slot && uuid.test(slot) ? STORAGE_KEY + ':new:' + slot : STORAGE_KEY };
+}
+function newDisplayUrl() {
+  return '?new=' + window.crypto.randomUUID();
+}
 const endpoint = import.meta.env.VITE_SUPABASE_URL;
 const publicKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
@@ -23,6 +33,7 @@ function newToken() {
 }
 
 export default function DedicatedDisplay() {
+  const [missingCredential, setMissingCredential] = useState(false);
   const [status, setStatus] = useState<DisplayStatus | null>(null);
   const [offline, setOffline] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -31,6 +42,7 @@ export default function DedicatedDisplay() {
     let stopped = false;
     let pending = false;
     let token = '';
+    let { display, key } = displayStorage();
     let nextSnapshotAt = 0;
     let assignedView: string | null = null;
 
@@ -57,9 +69,10 @@ export default function DedicatedDisplay() {
       let timeout: number | undefined;
       try {
         if (!token) {
-          try { token = localStorage.getItem(STORAGE_KEY) || ''; } catch { /* storage may be unavailable */ }
+          try { token = localStorage.getItem(key) || ''; } catch { /* storage may be unavailable */ }
+          if (display && !/^[0-9a-f]{64}$/.test(token)) { setMissingCredential(true); return; }
           if (!/^[0-9a-f]{64}$/.test(token)) token = newToken();
-          try { localStorage.setItem(STORAGE_KEY, token); } catch { /* keep the credential in memory */ }
+          try { localStorage.setItem(key, token); } catch { /* keep the credential in memory */ }
         }
         const controller = typeof AbortController === 'undefined' ? undefined : new AbortController();
         if (controller) timeout = window.setTimeout(() => controller.abort(), 10000);
@@ -67,6 +80,17 @@ export default function DedicatedDisplay() {
         if (!response.ok) throw new Error('Display status unavailable');
         const next: DisplayStatus = await response.json();
         if (stopped) return;
+        if (next.state === 'paired' && next.displayId && uuid.test(next.displayId)) {
+          if (display && display !== next.displayId) { setSnapshot(null); setMissingCredential(true); return; }
+          const canonicalKey = STORAGE_KEY + ':' + next.displayId;
+          try {
+            localStorage.setItem(canonicalKey, token);
+            if (key.includes(':new:')) localStorage.removeItem(key);
+            key = canonicalKey;
+            display = next.displayId;
+            window.history.replaceState(null, '', '?display=' + next.displayId);
+          } catch { /* keep the original URL if persistence fails */ }
+        }
         setStatus(next);
         const channel = next.state === 'paired' ? next.channel : null;
         const office = next.state === 'paired' ? next.officeId : undefined;
@@ -92,8 +116,9 @@ export default function DedicatedDisplay() {
         }
         setOffline(false);
         if (next.state === 'invalid') {
+          if (display) { setSnapshot(null); setMissingCredential(true); return; }
           token = newToken();
-          try { localStorage.setItem(STORAGE_KEY, token); } catch { /* keep the credential in memory */ }
+          try { localStorage.setItem(key, token); } catch { /* keep the credential in memory */ }
         }
       } catch {
         if (!stopped) setOffline(true);
@@ -111,6 +136,8 @@ export default function DedicatedDisplay() {
       window.removeEventListener('online', refresh);
     };
   }, []);
+
+  if (missingCredential) return <main className="grid min-h-screen place-items-center bg-slate-950 p-8 text-center text-white"><div className="space-y-4"><h1 className="text-3xl font-bold">Display not paired in this browser</h1><p>Use the original paired browser or register a new display.</p><a className="underline" href={newDisplayUrl()}>Pair a new display</a></div></main>;
 
   if (status?.state === 'paired') {
     if (status.channel === 'production') {
@@ -138,6 +165,7 @@ export default function DedicatedDisplay() {
             {status?.state === 'disabled' ? 'This display is disabled' : status?.state === 'busy' ? 'Pairing is busy. Retrying…' : 'Connecting display…'}
           </h1>
         )}
+        <a className="block text-sm underline" href={newDisplayUrl()}>Pair another display</a>
         {offline && <p role="status" className="text-amber-300">Connection interrupted. Reconnecting…</p>}
       </div>
     </main>
