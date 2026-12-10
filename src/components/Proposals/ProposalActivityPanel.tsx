@@ -3,7 +3,7 @@ import { ENGAGEMENT_ACTIONS, sectionLabel, summarizeEngagement } from '../../lib
 import { supabase } from '../../lib/supabase';
 import {
   Eye, Download, CheckCircle, XCircle, Clock, Monitor, Smartphone,
-  Tablet, Globe, Loader2, RefreshCw, Activity, BarChart2, Timer
+  Tablet, Globe, Loader2, RefreshCw, Activity, BarChart2, Timer, MessageSquare
 } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
 
@@ -82,6 +82,7 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<Stats | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [questions, setQuestions] = useState<{ unread: number; total: number; latest: string | null } | null>(null);
   const [roomNames, setRoomNames] = useState<Record<string, string>>({});
   const engagement = summarizeEngagement(activities);
   const [typeFilter, setTypeFilter] = useState<string>('all');
@@ -90,6 +91,7 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
     const generation = ++loadGeneration.current;
     setLoading(true);
     setLoadError(null);
+    setQuestions(null);
     try {
       const [activityResult, roomResult] = await Promise.all([
         supabase.from('proposal_activity').select('*').eq('proposal_id', proposalId).order('created_at', { ascending: false }),
@@ -103,6 +105,22 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
       if (error) throw error;
       const rows: ActivityRow[] = data ?? [];
       setActivities(rows);
+      if (!compact) {
+        const { data: threads, error: threadError } = await supabase.from('message_threads')
+          .select('id').eq('proposal_id', proposalId).eq('context_type', 'proposal');
+        if (!threadError) {
+          const ids = (threads || []).map(thread => thread.id);
+          if (!ids.length) setQuestions({ unread: 0, total: 0, latest: null });
+          else {
+            const { data: messages, error: messageError } = await supabase.from('messages')
+              .select('is_read,created_at').in('thread_id', ids).eq('author_type', 'customer')
+              .eq('is_internal', false).order('created_at', { ascending: false });
+            if (generation !== loadGeneration.current) return;
+            if (!messageError) setQuestions({ unread: (messages || []).filter(message => !message.is_read).length, total: messages?.length || 0, latest: messages?.[0]?.created_at || null });
+          }
+        }
+      }
+      if (generation !== loadGeneration.current) return;
 
       const views = rows.filter(r => r.activity_type === 'viewed');
       const chronologicalViews = [...views].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
@@ -126,7 +144,7 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
     }
-  }, [proposalId]);
+  }, [proposalId, compact]);
 
   useEffect(() => { void load(); return () => { loadGeneration.current++; }; }, [load]);
 
@@ -143,9 +161,10 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <StatCard icon={<Eye className="w-4 h-4 text-blue-500" />} label="Views" value={stats.totalViews} sub={`${stats.verifiedViewers} verified customer${stats.verifiedViewers !== 1 ? 's' : ''}`} />
             <StatCard icon={<Timer className="w-4 h-4 text-violet-500" />} label="Active Viewing" value={formatDuration(stats.totalEngagedSeconds)} sub={engagement.trackedVisits ? 'Approximate; pauses when idle' : 'No visits with active timing yet'} />
-            <StatCard icon={<Download className="w-4 h-4 text-teal-500" />} label="Downloads" value={stats.downloads} />
-            <StatCard icon={<CheckCircle className="w-4 h-4 text-green-500" />} label="Approvals" value={stats.approvals} />
+            <StatCard icon={<MessageSquare className="w-4 h-4 text-amber-500" />} label="Unread customer messages" value={questions?.unread ?? "—"} sub={questions ? `${questions.total} customer messages` : "Message count unavailable"} />
+            <StatCard icon={<Clock className="w-4 h-4 text-green-500" />} label="Last viewed" value={stats.lastViewedAt ? formatDistanceToNow(new Date(stats.lastViewedAt), { addSuffix: true }) : "Not viewed"} />
           </div>
+          <div className="flex flex-wrap gap-4 text-xs text-secondary"><span>Downloads: {stats.downloads}</span><span>Approvals: {stats.approvals}</span><span>Declines: {stats.declines}</span>{questions?.latest && <span>Latest customer message: {formatDistanceToNow(new Date(questions.latest), { addSuffix: true })}</span>}</div>
           {(stats.firstViewedAt || stats.lastViewedAt) && (
             <div className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-2 text-xs text-blue-800">
               {stats.firstViewedAt && <span><strong>First viewed:</strong> {format(new Date(stats.firstViewedAt), 'MMM d, yyyy h:mm a')}</span>}
@@ -159,7 +178,7 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
       {loadError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{loadError}</div>}
       {stats && !compact && stats.totalViews > 0 && (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <h3 className="text-sm font-semibold text-gray-900">Activity</h3>
+          <h3 className="text-sm font-semibold text-gray-900">Most viewed sections</h3>
           <p className="text-sm text-gray-700">
             Opened {stats.totalViews} time{stats.totalViews === 1 ? '' : 's'}.
             {engagement.activeSeconds > 0 && ` Approximately ${formatDuration(engagement.activeSeconds)} of active viewing.`}
@@ -189,7 +208,7 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
             </button>
           ))}
         </div>
-        <button onClick={load} className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg transition-colors" title="Refresh"><RefreshCw className="w-3.5 h-3.5" /></button>
+        <button onClick={load} className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg transition-colors" title="Refresh" aria-label="Refresh proposal activity"><RefreshCw className="w-3.5 h-3.5" /></button>
       </div>
 
       {!loadError && (filtered.length === 0 ? (
