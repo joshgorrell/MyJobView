@@ -8,18 +8,20 @@ export default function SharedProposalPage() {
   const { user, profile, loading } = useAuth();
   const [proposal, setProposal] = useState<Summary | null>(null);
   const [error, setError] = useState('');
+  const [updating, setUpdating] = useState(false);
   const [authorized, setAuthorized] = useState(false);
   const [checking, setChecking] = useState(true);
   useEffect(() => {
     if (loading) return;
     let cancelled = false;
-    setChecking(true); setAuthorized(false); setError('');
+    setChecking(true); setAuthorized(false); setError(''); setUpdating(false); setProposal(null);
     const token = new URLSearchParams(window.location.search).get('token');
     if (!token) { setError('This proposal link is incomplete.'); setChecking(false); return; }
     void (async () => {
       try {
         const { data, error: failure } = await supabase.functions.invoke('view-shared-proposal', { body: { token } });
         if (cancelled) return;
+        if (!failure && data?.state === 'updating') { setUpdating(true); return; }
         if (failure || !data?.proposal) throw new Error('This proposal link is invalid, expired, revised, or no longer available.');
         setProposal(data.proposal);
         if (user) {
@@ -40,7 +42,7 @@ export default function SharedProposalPage() {
   return <main className="min-h-screen bg-gray-950 text-white px-4 py-12">
     <div className="mx-auto max-w-2xl rounded-2xl border border-gray-700 bg-gray-900 p-6 sm:p-10 shadow-xl">
       <p className="text-sm font-semibold tracking-widest text-blue-400">MYJOBVIEW · SHARED PROPOSAL</p>
-      {error ? <div role="alert" className="mt-8 text-red-300">{error}</div> : checking ? <p role="status" className="mt-8 text-gray-300">Checking your proposal link…</p> : proposal && <>
+      {error ? <div role="alert" className="mt-8 text-red-300">{error}</div> : checking ? <p role="status" className="mt-8 text-gray-300">Checking your proposal link…</p> : updating ? <section role="status" className="mt-8"><h1 className="text-2xl font-bold">Your proposal is being updated.</h1><p className="mt-4 text-gray-300">Your representative is currently making revisions to your proposal. Please check back once the updated proposal is available.</p><button type="button" onClick={() => window.location.reload()} className="mt-6 rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white">Check again</button></section> : proposal && <>
         <p className="mt-8 text-sm text-gray-400">Proposal #{proposal.number}</p>
         <h1 className="mt-2 break-words text-2xl font-bold">{proposal.title || 'Your proposal'}</h1>
         <p className="mt-5 capitalize text-gray-300">Status: {proposal.status}</p>
