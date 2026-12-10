@@ -1143,7 +1143,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
       </button>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-        <div className="border-b border-subtle px-3 py-2.5 sm:px-4">
+        <div className="border-b border-subtle px-3 py-2 sm:px-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 flex-1 basis-52">
               {editing ? (
@@ -1440,7 +1440,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           </div>
         </div>
 
-        <div className="p-3 sm:p-4">
+        <div className={activeTab === 'overview' && !editing ? "px-3 py-3 sm:px-4" : "p-3 sm:p-4"}>
           {activeTab === 'history' && historyFilter === 'invoice' && (
                 <div className="mt-3 pt-3 border-t border-gray-100">
                   <div className="flex items-center justify-between mb-2">
@@ -2341,85 +2341,76 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
                 <div className="grid items-start gap-3 lg:grid-cols-2">
                   <section className="min-w-0 rounded-lg border border-subtle bg-canvas p-3 sm:p-4">
                     <h3 className="mb-3 font-semibold text-primary">Customer Details</h3>
-                    <div className="space-y-2">
-                  <RecordContactInformation record={contact} contactFieldsOnly hideAddress />
-                  {businessLinks.length > 0 && (
-                    <div className="space-y-1 border-t border-subtle pt-2">
-                      <p className="text-xs font-medium text-secondary">{contact.business_contact_id ? 'Linked business' : 'Associated contacts'}</p>
-                      <ul className="space-y-1 text-sm">
-                        {businessLinks.map(link => <li key={link.id}><a className="break-words text-info hover:underline" href={`/contacts?contactId=${encodeURIComponent(link.id)}`}>
-                          {contact.business_contact_id ? link.company_name || link.contact_name : link.contact_name}
-                        </a></li>)}
-                      </ul>
-                    </div>
-                  )}
-                      {contactOffice && <p className="text-sm text-secondary">Office <span className="ml-2 font-medium text-primary">{contactOffice.office_name}</span></p>}
-                      {assignedTo && <p className="text-sm text-secondary">Assigned to <span className="ml-2 font-medium text-primary">{assignedTo.full_name}</span></p>}
-                <div className="flex items-start gap-2">
-                  <DollarSign className="w-3.5 h-3.5 text-gray-400 mt-0.5 flex-shrink-0" />
-                  <div>
-                    <p className="text-xs text-gray-500">Tax Status</p>
-                    {(contact as any).is_tax_exempt ? (
-                      <div>
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">Exempt</span>
-                        {(contact as any).tax_exemption_reason && (
-                          <p className="text-xs text-gray-700 mt-1">{(contact as any).tax_exemption_reason}</p>
-                        )}
-                      </div>
-                    ) : (
-                      <div>
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">Taxable</span>
-                        {(contact as any).tax_rate && (
-                          <p className="text-xs font-medium text-gray-900 mt-1">
-                            {((contact as any).tax_rate * 100).toFixed(2)}%
-                          </p>
-                        )}
-                        {taxJurisdictionName && (
-                          <p className="text-xs text-gray-500 mt-0.5">{taxJurisdictionName}</p>
-                        )}
-                        {!(contact as any).tax_jurisdiction_id && (
-                          <p className="text-xs text-amber-600 mt-0.5 flex items-center gap-1">
-                            <AlertCircle className="w-3 h-3" /> No jurisdiction set
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                {(contact as any).default_payment_terms && (
-                  <div className="flex items-start gap-2">
-                    <Clock className="w-3.5 h-3.5 text-gray-400 mt-0.5 flex-shrink-0" />
-                    <div>
-                      <p className="text-xs text-gray-500">Payment Terms</p>
-                      <p className="text-sm font-medium text-gray-900">{(contact as any).default_payment_terms}</p>
-                    </div>
-                  </div>
-                )}
-
-                    </div>
-                  </section>
-                  <section className="min-w-0 rounded-lg border border-subtle bg-canvas p-3 sm:p-4">
-                    <h3 className="mb-3 font-semibold text-primary">Addresses</h3>
-                    <dl className="divide-y divide-subtle">
+                    <RecordContactInformation record={contact} contactFieldsOnly hideAddress compact />
+                    <dl className="divide-y divide-subtle border-t border-subtle">
                       {[
-                        { id: 'primary', name: 'Primary address', address: [contact.street_address, contact.city, contact.state, contact.zip_code, contact.country].filter(Boolean).join(', ') },
-                        ...locations.map(location => ({
-                          id: location.id,
-                          name: location.is_default ? `${location.name} (default job site)` : location.name,
-                          address: [location.street_address, location.address_line_2, location.city, location.state, location.zip_code, location.country].filter(Boolean).join(', '),
-                        })),
-                      ].filter(location => location.address).map(location => (
-                        <div key={location.id} className="py-2 first:pt-0">
-                          <dt className="text-xs text-secondary">{location.name}</dt>
-                          <dd><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location.address)}`}
-                            target="_blank" rel="noopener noreferrer" className="break-words text-sm text-info hover:underline">{location.address}</a></dd>
+                        { label: 'Office', value: contactOffice?.office_name },
+                        { label: 'Assigned to', value: assignedTo?.full_name },
+                        { label: 'Payment Terms', value: contact.default_payment_terms },
+                      ].filter(({ value }) => value).map(({ label, value }) => (
+                        <div key={label} className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-x-2 py-1.5">
+                          <dt className="text-xs font-medium text-secondary">{label}</dt>
+                          <dd className="min-w-0 break-words text-sm font-medium text-primary">{value}</dd>
                         </div>
                       ))}
+                      <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-x-2 pt-1.5">
+                        <dt className="text-xs font-medium text-secondary">Tax Status</dt>
+                        <dd className="min-w-0 space-y-0.5 text-sm text-primary">
+                          <div className="flex flex-wrap items-baseline gap-x-2">
+                            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${contact.is_tax_exempt ? 'bg-green-100 text-green-800' : 'bg-blue-100 text-blue-800'}`}>
+                              {contact.is_tax_exempt ? 'Exempt' : 'Taxable'}
+                            </span>
+                            {!contact.is_tax_exempt && contact.tax_rate != null && <span>{(contact.tax_rate * 100).toFixed(2)}%</span>}
+                          </div>
+                          {contact.is_tax_exempt ? (editData.tax_exemption_reason && <p className="break-words text-xs text-secondary">{editData.tax_exemption_reason}</p>) : (
+                            <>
+                              {taxJurisdictionName && <p className="text-xs text-secondary">{taxJurisdictionName}</p>}
+                              {!contact.tax_jurisdiction_id && <p className="text-xs text-warning">No jurisdiction set</p>}
+                            </>
+                          )}
+                        </dd>
+                      </div>
                     </dl>
-                    {locationLoadFailed ? <p role="status" className="text-sm text-secondary">Job site addresses are unavailable.</p>
-                      : !locations.length && ![contact.street_address, contact.city, contact.state, contact.zip_code].some(Boolean)
-                      && <p className="text-sm text-secondary">No addresses on file.</p>}
+                    {businessLinks.length > 0 && (
+                      <div className="mt-2 border-t border-subtle pt-2">
+                        <p className="text-xs font-medium text-secondary">{contact.business_contact_id ? 'Linked business' : 'Associated contacts'}</p>
+                        <ul className="space-y-1 text-sm">
+                          {businessLinks.map(link => <li key={link.id}><a className="break-words text-info hover:underline" href={`/contacts?contactId=${encodeURIComponent(link.id)}`}>
+                            {contact.business_contact_id ? link.company_name || link.contact_name : link.contact_name}
+                          </a></li>)}
+                        </ul>
+                      </div>
+                    )}
                   </section>
+                  <div className="min-w-0 space-y-3">
+                    <section className="min-w-0 rounded-lg border border-subtle bg-canvas p-3 sm:p-4">
+                      <h3 className="mb-3 font-semibold text-primary">Addresses</h3>
+                      <dl className="divide-y divide-subtle">
+                        {[
+                          { id: 'primary', name: 'Primary address', address: [contact.street_address, contact.city, contact.state, contact.zip_code, contact.country].filter(Boolean).join(', ') },
+                          ...locations.map(location => ({
+                            id: location.id,
+                            name: location.is_default ? `${location.name} (default job site)` : location.name,
+                            address: [location.street_address, location.address_line_2, location.city, location.state, location.zip_code, location.country].filter(Boolean).join(', '),
+                          })),
+                        ].filter(location => location.address).map(location => (
+                          <div key={location.id} className="py-2 first:pt-0">
+                            <dt className="text-xs text-secondary">{location.name}</dt>
+                            <dd><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location.address)}`}
+                              target="_blank" rel="noopener noreferrer" className="break-words text-sm text-info hover:underline">{location.address}</a></dd>
+                          </div>
+                        ))}
+                      </dl>
+                      {locationLoadFailed ? <p role="status" className="text-sm text-secondary">Job site addresses are unavailable.</p>
+                        : !locations.length && ![contact.street_address, contact.city, contact.state, contact.zip_code].some(Boolean)
+                        && <p className="text-sm text-secondary">No addresses on file.</p>}
+                    </section>
+                    {contact.notes && (
+                      <OverviewSection title="Contact Notes">
+                        <p className="whitespace-pre-wrap break-words text-sm text-secondary">{contact.notes}</p>
+                      </OverviewSection>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -2501,13 +2492,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
             </div>
           )}
 
-          <div className="grid items-start gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {!editing && contact.notes && (
-              <OverviewSection title="Contact Notes">
-                <p className="whitespace-pre-wrap break-words text-sm text-secondary">{contact.notes}</p>
-              </OverviewSection>
-            )}
-            {!editing && businessCardPhotoPreview && (
+          {!editing && businessCardPhotoPreview && (
               <OverviewSection title="Business Card Photo">
                 <button type="button" onClick={() => setShowFullCardImage(true)} className="inline-flex max-w-full flex-col items-start gap-1 text-sm text-info">
                   <img src={businessCardPhotoPreview} alt="Business card" className="h-auto max-w-full rounded-lg border border-subtle" />
@@ -2515,7 +2500,6 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
                 </button>
               </OverviewSection>
             )}
-          </div>
             </div>
           ) : activeTab === 'history' || activeTab === 'payments_credits' ? null :
           activeTab === 'appointments' ? (
@@ -2903,7 +2887,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           )}
         </div>
 
-        <div className="px-4 sm:px-6 pb-4 pt-2 border-t border-gray-100 mt-2">
+        <div className="border-t border-subtle px-4 py-1.5 sm:px-6">
           <p className="text-xs text-gray-400">
             Contact record created {new Date(contact.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}{' '}
             at {new Date(contact.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
