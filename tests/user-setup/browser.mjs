@@ -12,8 +12,12 @@ window.calls=[];
 const profile={id:'employee',organization_id:'org',role:'sales',role_id:'role',employment_classification:'employee',full_name:'Test Employee',email:'employee@example.com',username:'testemployee',is_active:true};
 const config={id:'config',effective_from:'2026-01-01',effective_to:null,compensation_type:'hourly',requires_daily_clock:true,requires_time_allocation:true,payroll_time_basis:'daily_clock',expected_weekly_hours:40,standard_start_time:'08:00:00',standard_end_time:'17:00:00',work_days:['monday','tuesday','wednesday','thursday','friday'],overtime_eligible:true,pto_eligible:true,pay_schedule_id:'schedule',reviewed_at:'2026-01-01'};
 const departments=Array.from({length:5},(_,i)=>({id:'dept'+i,display_name:['Pipeline','Production','Dispatch','Finance','Admin'][i],name:'dept'+i,color:'#0088cc',is_active:true}));
-const modules=departments.flatMap(d=>Array.from({length:8},(_,i)=>({id:d.id+'module'+i,department_id:d.id,display_name:d.display_name+' Module '+(i+1),module_key:'module'+i,is_active:true})));
-const records={roles:[{id:'role',role_key:'sales',display_name:'Sales',description:'Sales role'},{id:'adminrole',role_key:'admin',display_name:'Administrator',description:'Admin role'},{id:'pm',role_key:'project_manager',display_name:'Project Manager'},{id:'tech',role_key:'tech',display_name:'Technician'}],company_offices:[{id:'office',office_name:'Topeka'}],departments,role_department_access:departments.map(d=>({department_id:d.id,has_access:true})),department_modules:modules,role_module_access:modules.flatMap((m,i)=>(
+const modules=departments.flatMap(d=>Array.from({length:8},(_,i)=>({id:d.id+'module'+i,department_id:d.id,display_name:d.display_name+' Module '+(i+1),module_key:(d.id==='dept0'?'':d.id+'_')+'module'+i,is_active:true})));
+const records={
+business_cards:[{id:'employee-card',user_id:'employee',organization_id:'org',full_name:'Test Employee',title:'Technician',phone:'7855550100',email:'employee@example.com',slug:'testemployee',banner_url:'https://example.com/personal-banner.webp',is_active:true}],
+company_settings:[{organization_id:'org',company_name:'Electronic Life',business_card_use_shared_banner:true,business_card_banner_url:'https://example.com/team-banner.webp'}],
+organizations:[{id:'org',subdomain:'elife'}],
+roles:[{id:'role',role_key:'sales',display_name:'Sales',description:'Sales role'},{id:'adminrole',role_key:'admin',display_name:'Administrator',description:'Admin role'},{id:'pm',role_key:'project_manager',display_name:'Project Manager'},{id:'tech',role_key:'tech',display_name:'Technician'}],company_offices:[{id:'office',office_name:'Topeka'}],departments,role_department_access:departments.map(d=>({department_id:d.id,has_access:true})),department_modules:modules,role_module_access:modules.flatMap((m,i)=>(
   [{role_id:'role',module_id:m.id,has_access:true},{role_id:'pm',module_id:m.id,has_access:i%8===0},{role_id:'tech',module_id:m.id,has_access:i%8<=1}]
 )),pay_schedules:[{id:'schedule',name:'Weekly',frequency:'weekly',is_active:true}],profiles:[profile],employees:[{id:'emp',user_id:'employee',hire_date:'2026-01-01',employment_status:'active',termination_date:null,employee_number:'100'}],employee_payroll_configs:[config],user_account_email_status:[{user_id:'employee',welcome_sent_at:'2026-01-01',activated_at:'2026-01-02'}],user_offices:[{user_id:'employee',office_id:'office'}],user_setup_reviews:[{user_id:'employee',reviewed_sections:['profile','access','permissions','notifications','pay','sales']}]};
 if(location.search.includes('unreviewed')){profile.employment_classification='unreviewed';records.employees=[];records.employee_payroll_configs=[];}
@@ -34,6 +38,7 @@ export const supabase={functions:{async invoke(name,{body}) {
   if(id) data=id==='admin'?[{id:'admin',role:'admin'}]:data.filter(row=>row.id===id);
 }if(table==='role_module_access') { const roles=filters.find(f=>f[0]==='role_id')?.[1]; if(roles) data=data.filter(row=>[].concat(roles).includes(row.role_id)); }
 if(operation!=='select')window.calls.push({table,operation,input});if(operation==='update'&&table==='profiles'&&window.fixtureUpdateError)return Promise.resolve({data:null,error:{message:'Fixture update rejected',code:'TEST'}});if(window.fixtureFail===table)return Promise.resolve({data:null,error:{message:'Fixture failure'}});if(operation==='upsert'&&table==='user_setup_reviews')records[table]=[input];return Promise.resolve({data:one?(data[0]||null):data,error:null});};const q=new Proxy({},{get(_,k){if(k==='then')return (done,fail)=>result().then(done,fail);if(k==='single'||k==='maybeSingle')return ()=>{one=true;return result()};if(k==='select')return c=>{columns=c;return q};if(k==='eq'||k==='in')return (k,v)=>{filters.push([k,v]);return q};if(['update','insert','delete','upsert'].includes(k))return v=>{operation=k;input=v;return q};return()=>q}});return q},auth:{getUser:async()=>({data:{user:{id:'admin'}}}),getSession:async()=>({data:{session:{access_token:'fixture'}}})},rpc:async(name,input)=>{window.calls.push({rpc:name,input});return {error:window.fixtureRpcError===name?{message:'Fixture setup rejected'}:null}}};
+export const useAuth=()=>({profile:{id:'admin',organization_id:'org'},user:{id:'admin'}});
 export {profile};`;
 const source = `
 import React, { useState } from 'react';
@@ -87,7 +92,7 @@ try {
       {
         name: 'fixture',
         setup(b) {
-          b.onResolve({ filter: /lib\/supabase$|^fixture$/ }, () => ({ path: 'fixture', namespace: 'fixture' }));
+          b.onResolve({ filter: /lib\/supabase$|contexts\/AuthContext$|^fixture$/ }, () => ({ path: 'fixture', namespace: 'fixture' }));
           b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: fixture }));
         },
       },
@@ -145,8 +150,22 @@ try {
     }
     await capture('directory-' + width);
     await page.getByRole('button', { name: 'Test Employee', exact: true }).click();
-    await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
-    await capture('overview-' + width);
+    await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor();
+    assert.equal(await page.locator('.user-data-card').count(), 0);
+    await capture('profile-' + width);
+    await selectEditorSection('Business Card', 'business-card');
+    await page.getByRole('link', { name: 'View public card' }).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'View public card' }).getAttribute('href'), 'https://elife.myjobview.com/testemployee');
+    assert.ok(await page.locator('img[src="https://example.com/team-banner.webp"]').isVisible());
+    if (width === 390 || width === 1280) {
+      await page.getByRole('button', { name: 'Edit card', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Edit Business Card' });
+      assert.equal(await dialog.getByText('Assign to User').count(), 0);
+      await dialog.getByRole('button', { name: 'Update Card' }).click();
+      await page.getByRole('link', { name: 'View public card' }).waitFor();
+      assert.ok(await page.evaluate(() => window.calls.some(call => call.table === 'business_cards'
+        && call.operation === 'update' && call.input.user_id === 'employee')));
+    }
     await selectEditorSection('Access', 'access');
     await page.getByText('Work order and sales pickers', { exact: true }).waitFor();
     await capture('access-' + width);
@@ -337,9 +356,10 @@ try {
     ),
   );
   await page.goto(url + '/?edit');
-  for (const [label, section] of [['Profile', 'profile'], ['Access', 'access'], ['Notifications', 'notifications'], ['Employment & Pay', 'pay'], ['Overview', 'review']]) {
+  for (const [label, section] of [['Profile', 'profile'], ['Access', 'access'], ['Notifications', 'notifications'], ['Employment & Pay', 'pay'], ['User Report', 'report']]) {
     await selectEditorSection(label, section);
   }
+  await page.locator('.user-data-card summary').filter({ hasText: /^Admin ·/ }).click();
   assert.ok((await page.locator('.user-data-card').innerText()).includes('Admin Module 8: Enabled'));
   if (process.env.USER_SETUP_SCREENSHOT_DIR) {
     const dir = resolve(process.env.USER_SETUP_SCREENSHOT_DIR);

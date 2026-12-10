@@ -199,6 +199,7 @@ export interface LeadWithDetails extends Lead {
 }
 
 export interface BusinessCard {
+  banner_url?: string | null;
   id: string;
   user_id: string | null;
   slug: string;
@@ -261,6 +262,7 @@ export interface CompanySettings {
   company_logo_url: string | null;
   print_accent_color?: string | null;
   business_card_banner_url?: string | null;
+  business_card_use_shared_banner?: boolean;
   website: string | null;
   portal_url?: string | null;
   from_email?: string | null;

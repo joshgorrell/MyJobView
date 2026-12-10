@@ -2,14 +2,15 @@ import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { CreditCard, Upload, X, Save, User, Mail, Phone, Linkedin, Globe, MapPin, Send, Check, Edit3, Eye } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { BusinessCard, CompanySettings, CompanyOffice } from '../../lib/types';
+import { BusinessCard, CompanyOffice } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
 import ConfirmModal from '../ui/ConfirmModal';
+import { getBusinessCardBanner, type CardBranding } from './BusinessCardIdentity';
 
 export function MyCardView() {
   const { user, profile } = useAuth();
   const [card, setCard] = useState<BusinessCard | null>(null);
-  const [companySettings, setCompanySettings] = useState<Pick<CompanySettings, 'company_name' | 'company_logo_url' | 'website' | 'business_card_banner_url'> | null>(null);
+  const [companySettings, setCompanySettings] = useState<CardBranding | null>(null);
   const [offices, setOffices] = useState<CompanyOffice[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -68,7 +69,7 @@ export function MyCardView() {
   async function loadCompanyInfo() {
     try {
       const [settingsResult, officesResult] = await Promise.all([
-        supabase.from('company_settings').select('company_name, company_logo_url, website, business_card_banner_url').eq('organization_id', profile?.organization_id).maybeSingle(),
+        supabase.from('company_settings').select('company_name, company_logo_url, website, business_card_banner_url, business_card_use_shared_banner').eq('organization_id', profile?.organization_id).maybeSingle(),
         supabase.from('company_offices').select('*').order('display_order', { ascending: true })
       ]);
 
@@ -441,6 +442,7 @@ export function MyCardView() {
   }
 
   if (!card) return null;
+  const banner = getBusinessCardBanner(companySettings, card.banner_url);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -471,6 +473,7 @@ export function MyCardView() {
       </div>
 
       <div className="bg-gray-900/50 backdrop-blur-sm rounded-2xl border border-purple-500/30 p-8">
+        {banner && <img src={banner} alt="" className="mb-6 h-36 w-full rounded-xl object-cover" />}
         <div className="flex items-start gap-6 mb-8">
           {card.photo_url ? (
             <img

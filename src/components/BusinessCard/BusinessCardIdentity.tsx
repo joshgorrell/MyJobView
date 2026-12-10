@@ -5,6 +5,7 @@ export interface CardBranding {
   company_name: string;
   company_logo_url?: string | null;
   business_card_banner_url?: string | null;
+  business_card_use_shared_banner?: boolean;
   website: string | null;
   organization_id?: string;
 }
@@ -17,12 +18,22 @@ function cardWebsiteUrl(value: string): string | undefined {
   } catch { return undefined; }
 }
 
+function isElectronicLife(company?: CardBranding | null) {
+  return company?.company_name?.trim().replace(/\s+/g, ' ').toLowerCase() === 'electronic life';
+}
+
+export function getBusinessCardBanner(company?: CardBranding | null, personalBanner?: string | null) {
+  const sharedBanner = company?.business_card_banner_url ??
+    (isElectronicLife(company) ? '/images/electronic-life-card-banner.webp' : null);
+  return company?.business_card_use_shared_banner ? sharedBanner : personalBanner || sharedBanner;
+}
+
 export function BusinessCardIdentity({ fullName, title, email, phone, linkedinUrl, photoUrl, company, bannerUrl, onEditPhoto, onEditBanner, primaryAction }: {
   fullName: string; title: string; email: string; phone: string;
   linkedinUrl?: string | null; photoUrl?: string | null; company?: CardBranding | null; bannerUrl?: string | null; onEditPhoto?: () => void; onEditBanner?: () => void; primaryAction?: ReactNode;
 }) {
-  const electronicLife = company?.company_name?.trim().replace(/\s+/g, ' ').toLowerCase() === 'electronic life';
-  const banner = bannerUrl || (company?.business_card_banner_url ?? (electronicLife ? '/images/electronic-life-card-banner.webp' : null));
+  const electronicLife = isElectronicLife(company);
+  const banner = getBusinessCardBanner(company, bannerUrl);
   const logo = company?.company_logo_url || (electronicLife ? '/el_logo_color_(2).png' : null);
   const names = fullName.trim().split(/\s+/);
   const actions = [

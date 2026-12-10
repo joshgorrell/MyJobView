@@ -1,7 +1,7 @@
 import { TellUsGlobalControl } from './TellUsGlobalControl';
 import { CableTrackerSettings } from './CableTrackerSettings';
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
-import { Settings as SettingsIcon } from 'lucide-react';
+import { Search, Settings as SettingsIcon } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 
 const WorkOrderSettings = lazy(() => import('./WorkOrderSettings').then(m => ({ default: m.WorkOrderSettings })));
@@ -49,12 +49,12 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
   type SettingsTab = 'tv_channels' | 'cable_tracker' | 'messages' | 'users' | 'sessions' | 'permissions' | 'roles' | 'cards' | 'company' | 'departments' | 'integrations' | 'salestax' | 'salestargets' | 'suggestions' | 'products' | 'catalog' | 'rewards' | 'priorities' | 'emails' | 'travel' | 'contracts' | 'timeclock' | 'proposals' | 'labor' | 'classes' | 'orphaned' | 'kiosk' | 'contact_import' | 'work_orders' | 'portal' | 'billing' | 'automation' | 'email_config';
   const validTabs: SettingsTab[] = ['tv_channels', 'cable_tracker', 'messages', 'users', 'sessions', 'permissions', 'roles', 'cards', 'company', 'departments', 'integrations', 'salestax', 'salestargets', 'suggestions', 'products', 'catalog', 'rewards', 'priorities', 'emails', 'travel', 'contracts', 'timeclock', 'proposals', 'labor', 'classes', 'orphaned', 'kiosk', 'contact_import', 'work_orders', 'portal', 'billing', 'automation', 'email_config'];
   const adminGroups = [
-    { id: 'company', label: 'Company & Branding', description: 'Identity, offices, portal' },
-    { id: 'people', label: 'People & Access', description: 'Team, roles, security' },
-    { id: 'sales', label: 'Sales & Finance', description: 'Proposals, tax, targets' },
-    { id: 'operations', label: 'Operations', description: 'Jobs, labor, time' },
-    { id: 'communications', label: 'Communications', description: 'Email, messages, feedback' },
-    { id: 'system', label: 'System & Tools', description: 'Integrations, catalogs' },
+    { id: 'company', label: 'Company & Branding' },
+    { id: 'people', label: 'People & Access' },
+    { id: 'sales', label: 'Sales & Finance' },
+    { id: 'operations', label: 'Operations' },
+    { id: 'communications', label: 'Communications' },
+    { id: 'system', label: 'System & Tools' },
   ] as const;
   const adminItems: { id: SettingsTab; label: string; group: typeof adminGroups[number]['id']; visible?: boolean }[] = [
     { id: 'company', label: 'Company Settings', group: 'company' },
@@ -128,41 +128,35 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
   }, [initialTab]);
 
   return (
-    <div className="min-w-0 space-y-3 sm:space-y-6">
-      <div>
-        <h2 className="text-xl sm:text-2xl font-bold text-primary mb-1 flex items-center gap-2">
-          <SettingsIcon className="w-6 h-6" />
-          Dealer Admin
-        </h2>
-        <p className="text-muted">Manage company settings, people, sales, operations, communications, and integrations</p>
-      </div>
-
-      <TellUsGlobalControl />
-      <div className="bg-canvas rounded-lg shadow-sm border-2 border-subtle">
-        <div className="border-b border-subtle bg-canvas p-2 sm:p-5 space-y-2 sm:space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <label className="block w-full sm:max-w-sm">
+    <div className="min-w-0 space-y-3">
+      <div className="rounded-xl border border-subtle bg-canvas">
+        <div className="border-b border-subtle px-3 py-2 sm:px-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <h2 className="flex shrink-0 items-center gap-2 text-base font-semibold text-primary">
+              <SettingsIcon className="size-4 text-muted" aria-hidden />
+              Dealer Admin
+            </h2>
+            <select aria-label="Admin category" value={selectedGroup}
+              onChange={event => {
+                const firstPage = adminItems.find(item => item.group === event.target.value && item.visible !== false);
+                if (firstPage) { setSettingsSearch(''); setActiveTab(firstPage.id); }
+              }}
+              className="min-h-10 min-w-0 rounded-lg border border-subtle bg-surface px-2 text-sm text-primary">
+              {adminGroups.map(group => <option key={group.id} value={group.id}>{group.label}</option>)}
+            </select>
+            <label className="flex min-h-10 min-w-0 flex-[1_1_12rem] items-center gap-2 rounded-lg border border-subtle bg-surface px-3 sm:ml-auto sm:max-w-xs">
+              <Search className="size-4 shrink-0 text-muted" aria-hidden />
               <span className="sr-only">Search admin settings</span>
               <input type="search" value={settingsSearch} onChange={e => setSettingsSearch(e.target.value)}
-                placeholder="Search admin settings…" className="w-full rounded-lg border border-subtle bg-canvas px-3 py-2 text-primary" />
+                placeholder="Search admin settings…" className="w-full min-w-0 bg-transparent text-sm text-primary" />
             </label>
-            <span className="text-xs text-muted">Choose a category, then a setting</span>
+            <TellUsGlobalControl />
           </div>
-          <nav aria-label="Admin categories" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-            {adminGroups.map(group => (
-              <button key={group.id} type="button" onClick={() => { setSettingsSearch(''); const firstPage = adminItems.find(item => item.group === group.id && item.visible !== false); if (firstPage) setActiveTab(firstPage.id); else setSelectedGroup(group.id); }}
-                aria-pressed={selectedGroup === group.id}
-                className={`rounded-xl border px-2 py-2 sm:px-3 sm:py-3 text-left transition-colors ${selectedGroup === group.id ? 'border-blue-500 bg-blue-500/10 text-primary' : 'border-subtle text-secondary hover:bg-surface-secondary hover:text-primary'}`}>
-                <span className="block text-sm font-semibold">{group.label}</span>
-                <span className="mt-1 hidden sm:block text-xs opacity-75">{group.description}</span>
-              </button>
-            ))}
-          </nav>
-          <nav aria-label="Admin settings" className="flex flex-wrap gap-2">
+          <nav aria-label="Admin settings" className="mt-1 flex gap-1 overflow-x-auto">
             {visibleSettings.map(item => (
-              <button key={item.id} type="button" onClick={() => setActiveTab(item.id)}
+              <button key={item.id} type="button" onClick={() => { setSettingsSearch(''); setActiveTab(item.id); }}
                 aria-current={activeTab === item.id ? 'page' : undefined}
-                className={`rounded-lg border px-3 py-2 text-sm transition-colors ${activeTab === item.id ? 'border-blue-500 bg-blue-500/10 font-semibold text-primary' : 'border-subtle text-secondary hover:text-primary'}`}>
+                className={`shrink-0 rounded-md px-3 py-2 text-sm transition-colors ${activeTab === item.id ? 'bg-blue-500/10 font-semibold text-brand' : 'text-secondary hover:bg-surface hover:text-primary'}`}>
                 {item.label}
               </button>
             ))}
@@ -170,7 +164,7 @@ export function Settings({ initialTab, onNavigate }: { initialTab?: string; onNa
           </nav>
         </div>
 
-        <div className="min-w-0 p-2 sm:p-6 bg-canvas">
+        <div className="min-w-0 p-2 sm:p-3">
           <Suspense fallback={<SettingsLoadingFallback />}>
             {activeTab === 'tv_channels' && <TvChannelSettings />}
             {activeTab === 'work_orders' && <WorkOrderSettings />}

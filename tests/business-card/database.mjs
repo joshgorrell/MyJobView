@@ -36,5 +36,33 @@ await as(id(1),'authenticated',"SELECT set_business_card_banner('')");
 assert.equal((await as('', 'anon', "SELECT get_business_card_branding('josh') AS brand")).rows[0].brand.business_card_banner_url,'');
 await as(id(1),'authenticated',"SELECT set_business_card_banner(NULL)");
 assert.equal((await as('', 'anon', "SELECT get_business_card_branding('josh') AS brand")).rows[0].brand.business_card_banner_url,null);
+await db.exec(`RESET ROLE;
+CREATE TABLE organizations(id uuid, subdomain text, is_active boolean);
+INSERT INTO organizations VALUES ('${id(10)}','elife',true), ('${id(20)}','other',true);
+CREATE TABLE company_offices(id uuid, organization_id uuid, office_name text, phone text, address_line1 text, address_line2 text, city text, state text, zip text, is_active boolean, display_order int);
+ALTER TABLE profiles ADD COLUMN full_name text, ADD COLUMN avatar_url text, ADD COLUMN primary_office_id uuid;
+ALTER TABLE business_cards ADD COLUMN organization_id uuid, ADD COLUMN title text, ADD COLUMN full_name text, ADD COLUMN email text, ADD COLUMN phone text, ADD COLUMN photo_url text, ADD COLUMN banner_url text;
+UPDATE business_cards SET banner_url='https://example.com/josh.webp' WHERE slug='josh';
+INSERT INTO business_cards(user_id, slug, is_active, organization_id, banner_url)
+VALUES ('${id(3)}','colleague',true,'${id(10)}','https://example.com/personal.webp');
+`);
+await db.exec(await readFile('supabase/migrations/20261030020000_company_directory.sql', 'utf8'));
+await db.exec(await readFile('supabase/migrations/20261210173000_electronic_life_shared_business_card_banner.sql', 'utf8'));
+for (const slug of ['josh', 'colleague']) {
+  const shared = (await as('', 'anon', `SELECT get_business_card_branding('${slug}') AS brand`)).rows[0].brand;
+  assert.equal(shared.business_card_banner_url, 'https://example.com/josh.webp');
+  assert.equal(shared.business_card_use_shared_banner, true);
+}
+const other = (await as('', 'anon', "SELECT get_business_card_branding('other') AS brand")).rows[0].brand;
+assert.equal(other.business_card_use_shared_banner, false);
+assert.equal(other.business_card_banner_url, null);
+assert.equal((await as('', 'anon', "SELECT get_business_card_branding('inactive') AS brand")).rows[0].brand, null);
+await db.exec('RESET ROLE');
+const preserved = (await db.query("SELECT banner_url FROM business_cards WHERE slug='colleague'")).rows[0];
+assert.equal(preserved.banner_url, 'https://example.com/personal.webp');
+await as(id(1), 'authenticated', 'SELECT set_company_directory_enabled(true)');
+const directory = await as(id(3), 'authenticated', 'SELECT slug, banner_url FROM get_company_directory() WHERE slug IS NOT NULL');
+assert.ok(directory.rows.length > 0 && directory.rows.every(row => row.banner_url === 'https://example.com/josh.webp'));
+assert.equal((await as(id(2), 'authenticated', 'SELECT * FROM get_company_directory()')).rows.length, 0);
 await db.close();
 console.log('Public branding, inactive cards, restricted fields, admin authorization, tenant isolation, removal and reset passed.');

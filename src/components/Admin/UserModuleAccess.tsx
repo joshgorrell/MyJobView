@@ -1,7 +1,7 @@
 import './UserManagement.css';
 import { PermissionStatus } from './PermissionStatus';
 import { useEffect, useState } from "react";
-import { X, Shield } from "lucide-react";
+import { X } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import {
   effectiveModuleAccess,
@@ -304,12 +304,9 @@ export function UserModuleAccess({
           </button>
         </div>
       )}
-      <p className="text-sm text-secondary flex gap-2">
-        <Shield className="w-5 h-5 shrink-0" />
-        <span>
-          Pages inherit role defaults. Individual exceptions survive role changes.
-          {onStage ? " Review the effective access below, then select Save Changes." : " Individual page changes save immediately. Bulk changes require confirmation."}
-        </span>
+      <p className="text-sm text-muted">
+        Pages inherit role defaults. Individual exceptions survive role changes.
+        {onStage ? null : " Individual page changes save immediately."}
       </p>
       {!signInEnabled && <p className="rounded-lg border border-subtle bg-surface p-3 text-sm text-secondary">
         Sign-in is suspended. This preview shows the access that applies when sign-in is restored.
@@ -341,16 +338,12 @@ export function UserModuleAccess({
         </div>
       )}
       {effectiveRole !== "admin" && !loading && loadedFor === identity && (
-        <div className="rounded-lg border border-subtle p-3 space-y-3">
-          <div>
-            <p className="font-semibold text-primary">Page Permissions</p>
-            <p className="text-xs text-secondary">{onStage ? "Bulk actions require review before they are staged." : "Individual page changes save immediately. Bulk actions require confirmation."}</p>
-          </div>
+        <div className="space-y-2 border-b border-subtle pb-3" aria-label="Bulk page permissions">
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={saving || !eligibleKeys.length} onClick={() => setDialog("revoke")}
-              className="min-h-11 px-3 rounded border border-red-500/50 text-red-500 text-sm">Revoke All</button>
+              className="min-h-10 rounded-lg border border-subtle px-3 text-sm text-danger hover:bg-dangerSoft disabled:opacity-50">Revoke All</button>
             <button type="button" disabled={saving || !eligibleKeys.length} onClick={() => setDialog("role")}
-              className="min-h-11 px-3 rounded border border-subtle text-sm">Grant Role</button>
+              className="min-h-10 rounded-lg border border-subtle px-3 text-sm hover:bg-surface disabled:opacity-50">Grant Role</button>
             <button type="button" disabled={saving || !eligibleKeys.length} onClick={() => {
               if (bulkEditing) { setBulkEditing(false); return; }
               setSelection(new Set(eligibleKeys.filter((key) => access(key))));
@@ -358,13 +351,13 @@ export function UserModuleAccess({
               setOverridesOnly(false);
               setBulkEditing(true);
               setExpanded(new Set(departments.map((d) => d.id)));
-            }} className="min-h-11 px-3 rounded border border-subtle text-sm">{bulkEditing ? "Cancel Bulk" : "Bulk Grant"}</button>
+            }} className="min-h-10 rounded-lg border border-subtle px-3 text-sm hover:bg-surface disabled:opacity-50">{bulkEditing ? "Cancel Bulk" : "Bulk Grant"}</button>
           </div>
           {bulkEditing && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-secondary">{selectedKeys.length} pages selected. Check or uncheck pages below, then review.</span>
-              <button type="button" onClick={() => setSelection(new Set(eligibleKeys))} className="min-h-11 px-3 rounded border border-subtle text-sm">Select All</button>
-              <button type="button" onClick={() => setSelection(new Set())} className="min-h-11 px-3 rounded border border-subtle text-sm">Clear</button>
+              <button type="button" onClick={() => setSelection(new Set(eligibleKeys))} className="min-h-10 rounded-lg border border-subtle px-3 text-sm hover:bg-surface disabled:opacity-50">Select All</button>
+              <button type="button" onClick={() => setSelection(new Set())} className="min-h-10 rounded-lg border border-subtle px-3 text-sm hover:bg-surface disabled:opacity-50">Clear</button>
               <button type="button" onClick={() => setDialog("bulk")} className="min-h-11 px-3 rounded bg-primary text-white text-sm">Review Changes</button>
             </div>
           )}
@@ -427,7 +420,7 @@ export function UserModuleAccess({
               key={d.id}
               className="rounded-lg border border-subtle overflow-hidden"
             >
-              <div className="bg-elevated px-3">
+              <div className="bg-surface px-3">
                 <button
                   type="button"
                   aria-expanded={open}

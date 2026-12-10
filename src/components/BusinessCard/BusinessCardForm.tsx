@@ -9,31 +9,40 @@ import { formatPhoneNumber } from '../../lib/utils';
 interface BusinessCardFormProps {
   card: BusinessCard | null;
   profiles: Profile[];
+  managedUser?: Profile;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-export function BusinessCardForm({ card, profiles, onClose, onSuccess }: BusinessCardFormProps) {
+export function BusinessCardForm({ card, profiles, managedUser, onClose, onSuccess }: BusinessCardFormProps) {
   const { profile } = useAuth();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const initialPhoto = card ? card.photo_url || '' : managedUser?.avatar_url || '';
   const [formData, setFormData] = useState({
-    user_id: card?.user_id || '',
-    slug: card?.slug || '',
-    full_name: card?.full_name || '',
+    user_id: card?.user_id || managedUser?.id || '',
+    slug: card?.slug || managedUser?.username?.toLowerCase().replace(/[^a-z0-9-]/g, '') || '',
+    full_name: card?.full_name || managedUser?.full_name || '',
     title: card?.title || '',
-    email: card?.email || '',
+    email: card?.email || managedUser?.email || '',
     phone: card?.phone || '',
-    photo_url: card?.photo_url || '',
+    photo_url: initialPhoto,
     bio: card?.bio || '',
     linkedin_url: card?.linkedin_url || '',
-    is_active: card?.is_active ?? true,
+    is_active: card?.is_active ?? !managedUser,
   });
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [photoPreview, setPhotoPreview] = useState(card?.photo_url || '');
+  const [photoPreview, setPhotoPreview] = useState(initialPhoto);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [showCamera, setShowCamera] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -140,8 +149,13 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
     }, 'image/jpeg', 0.9);
   }
 
-  async function deletePhoto() {
+  async function removePhoto() {
     if (!formData.photo_url) return;
+    if (managedUser) {
+      setFormData(previous => ({ ...previous, photo_url: '' }));
+      setPhotoPreview('');
+      return;
+    }
 
     try {
       const url = new URL(formData.photo_url);
@@ -166,17 +180,15 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
 
     try {
       if (card) {
-        const { error } = await supabase
-          .from('business_cards')
-          .update(formData)
-          .eq('id', card.id);
-
+        let update = supabase.from('business_cards').update({ ...formData, updated_at: new Date().toISOString() }).eq('id', card.id);
+        if (managedUser) update = update.eq('organization_id', managedUser.organization_id).eq('user_id', managedUser.id);
+        const { error } = await update.select('id').single();
         if (error) throw error;
       } else {
-        const { error } = await supabase
-          .from('business_cards')
-          .insert([formData]);
-
+        const { error } = await supabase.from('business_cards').insert({
+          ...formData,
+          ...(managedUser && { organization_id: managedUser.organization_id, user_id: managedUser.id }),
+        });
         if (error) throw error;
       }
 
@@ -195,29 +207,34 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
   }
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-0 z-50 overflow-hidden">
-      <div className="bg-gray-900 rounded-xl shadow-2xl border-0 sm:border border-purple-500/30 max-w-2xl w-full h-full sm:h-auto sm:max-h-[90vh] sm:my-4 flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between p-6 border-b border-gray-700 flex-shrink-0">
-          <h2 className="text-xl sm:text-2xl font-bold text-white">
+    <dialog ref={dialogRef} aria-labelledby="business-card-editor-title"
+      className="fixed inset-0 m-auto h-[100dvh] max-h-none w-full max-w-2xl overflow-hidden border-subtle bg-canvas p-0 text-primary shadow-xl backdrop:bg-black/50 sm:h-auto sm:max-h-[90dvh] sm:rounded-xl sm:border"
+      onCancel={event => { event.preventDefault(); if (!loading && !uploading) onClose(); }}>
+      <div className="flex h-full max-h-[inherit] flex-col">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-subtle flex-shrink-0">
+          <h2 id="business-card-editor-title" className="text-lg font-semibold text-primary">
             {card ? 'Edit Business Card' : 'Create Business Card'}
           </h2>
           <button
+            type="button"
+            aria-label="Close business card editor"
+            disabled={loading || uploading}
             onClick={onClose}
-            className="p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors"
+            className="p-2 text-gray-400 hover:text-primary hover:bg-elevated rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+          {!managedUser && <div>
+            <label className="block text-sm font-medium text-secondary mb-2">
               Assign to User
             </label>
             <select
               value={formData.user_id}
               onChange={(e) => setFormData({ ...formData, user_id: e.target.value })}
-              className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+              className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
             >
               <option value="">Unassigned</option>
               {profiles.map((profile) => (
@@ -226,11 +243,11 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
                 </option>
               ))}
             </select>
-          </div>
+          </div>}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-secondary mb-2">
                 Full Name *
               </label>
               <input
@@ -238,13 +255,13 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
                 required
                 value={formData.full_name}
                 onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
-                className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
+                className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
                 placeholder="John Doe"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-secondary mb-2">
                 URL Slug *
               </label>
               <input
@@ -252,15 +269,15 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
                 required
                 value={formData.slug}
                 onChange={(e) => setFormData({ ...formData, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })}
-                className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
+                className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
                 placeholder="john-doe"
               />
-              <p className="text-xs text-gray-500 mt-1">URL: /card/{formData.slug || 'your-slug'}</p>
+              <p className="text-xs text-muted mt-1">URL: /card/{formData.slug || 'your-slug'}</p>
             </div>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-secondary mb-2">
               Job Title *
             </label>
             <input
@@ -268,14 +285,14 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
               required
               value={formData.title}
               onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-              className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
+              className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
               placeholder="Senior Sales Executive"
             />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-secondary mb-2">
                 Email *
               </label>
               <input
@@ -283,13 +300,13 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
                 required
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
+                className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
                 placeholder="john@electroniclife.com"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-secondary mb-2">
                 Phone *
               </label>
               <input
@@ -300,14 +317,14 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
                   const formatted = formatPhoneNumber(e.target.value);
                   setFormData({ ...formData, phone: formatted });
                 }}
-                className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
+                className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
                 placeholder="(555) 123-4567"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-secondary mb-2">
               Photo
             </label>
 
@@ -333,7 +350,7 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
                   <button
                     type="button"
                     onClick={stopCamera}
-                    className="px-4 py-2 border border-gray-700 text-gray-300 rounded-lg hover:bg-gray-800 transition-colors font-medium"
+                    className="px-4 py-2 border border-subtle text-secondary rounded-lg hover:bg-elevated transition-colors font-medium"
                   >
                     Cancel
                   </button>
@@ -345,11 +362,12 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
                   <img
                     src={photoPreview}
                     alt="Preview"
-                    className="w-full h-48 object-cover rounded-lg border border-gray-700"
+                    className="w-full h-48 object-cover rounded-lg border border-subtle"
                   />
                   <button
                     type="button"
-                    onClick={deletePhoto}
+                    onClick={removePhoto}
+                    aria-label="Remove card photo"
                     className="absolute top-2 right-2 p-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -370,7 +388,7 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading}
-                    className="flex-1 px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg hover:bg-gray-700 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                    className="flex-1 px-4 py-2 bg-surface border border-subtle text-primary rounded-lg hover:bg-elevated transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
                   >
                     <Upload className="w-4 h-4" />
                     {uploading ? 'Uploading...' : 'Upload Photo'}
@@ -379,7 +397,7 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
                     type="button"
                     onClick={startCamera}
                     disabled={uploading}
-                    className="flex-1 px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg hover:bg-gray-700 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                    className="flex-1 px-4 py-2 bg-surface border border-subtle text-primary rounded-lg hover:bg-elevated transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
                   >
                     <Camera className="w-4 h-4" />
                     Take Photo
@@ -390,27 +408,27 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-secondary mb-2">
               LinkedIn URL
             </label>
             <input
               type="url"
               value={formData.linkedin_url}
               onChange={(e) => setFormData({ ...formData, linkedin_url: e.target.value })}
-              className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
+              className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent placeholder-gray-500"
               placeholder="https://linkedin.com/in/johndoe"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
+            <label className="block text-sm font-medium text-secondary mb-2">
               Bio
             </label>
             <textarea
               value={formData.bio}
               onChange={(e) => setFormData({ ...formData, bio: e.target.value })}
               rows={4}
-              className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent resize-none placeholder-gray-500"
+              className="w-full px-4 py-2 bg-surface border border-subtle text-primary rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent resize-none placeholder-gray-500"
               placeholder="A brief bio about yourself..."
             />
           </div>
@@ -421,9 +439,9 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
               id="is_active"
               checked={formData.is_active}
               onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })}
-              className="w-4 h-4 text-purple-600 bg-gray-800 border-gray-700 rounded focus:ring-purple-500"
+              className="w-4 h-4 text-purple-600 bg-gray-800 border-subtle rounded focus:ring-purple-500"
             />
-            <label htmlFor="is_active" className="text-sm text-gray-300">
+            <label htmlFor="is_active" className="text-sm text-secondary">
               Active (card is publicly accessible)
             </label>
           </div>
@@ -431,14 +449,15 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
           <div className="flex gap-3 pt-4">
             <button
               type="button"
+              disabled={loading || uploading}
               onClick={onClose}
-              className="flex-1 px-4 py-2 border border-gray-700 text-gray-300 rounded-lg hover:bg-gray-800 transition-colors font-medium"
+              className="flex-1 px-4 py-2 border border-subtle text-secondary rounded-lg hover:bg-elevated transition-colors font-medium"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || uploading}
               className="flex-1 px-4 py-2 bg-gradient-to-r from-cyan-500 via-blue-600 to-purple-600 text-white rounded-lg hover:shadow-lg hover:shadow-blue-500/50 transition-all font-medium disabled:opacity-50"
             >
               {loading ? 'Saving...' : card ? 'Update Card' : 'Create Card'}
@@ -446,6 +465,6 @@ export function BusinessCardForm({ card, profiles, onClose, onSuccess }: Busines
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }

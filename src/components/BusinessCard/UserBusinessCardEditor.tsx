@@ -61,18 +61,25 @@ export function UserBusinessCardEditor() {
 
     async function loadBranding() {
       try {
-        let { data, error } = await supabase.from('company_settings')
-          .select('company_name, website, company_logo_url, business_card_banner_url')
+        let { data, error }: { data: CardBranding | null; error: { code: string } | null } = await supabase.from('company_settings')
+          .select('company_name, website, company_logo_url, business_card_banner_url, business_card_use_shared_banner')
           .eq('organization_id', organizationId).maybeSingle();
 
         // The artwork column is additive. Older schemas or column grants can
         // reject that projection; still load the core logo/name/website fields.
         if (error && ['42703', 'PGRST204', '42501'].includes(error.code)) {
           const fallback = await supabase.from('company_settings')
-            .select('company_name, website, company_logo_url')
+            .select('company_name, website, company_logo_url, business_card_banner_url')
             .eq('organization_id', organizationId).maybeSingle();
-          data = fallback.data ? { ...fallback.data, business_card_banner_url: null } : null;
+          data = fallback.data;
           error = fallback.error;
+          if (error && ['42703', 'PGRST204', '42501'].includes(error.code)) {
+            const core = await supabase.from('company_settings')
+              .select('company_name, website, company_logo_url')
+              .eq('organization_id', organizationId).maybeSingle();
+            data = core.data;
+            error = core.error;
+          }
         }
         if (error) throw error;
         if (!data) throw new Error('Company branding not found');
@@ -213,7 +220,7 @@ export function UserBusinessCardEditor() {
       if (error) throw error;
 
       setCard(data);
-      setBannerUrl((data as (BusinessCard & { banner_url?: string | null }) | null)?.banner_url || null);
+      setBannerUrl(data?.banner_url || null);
       resetDraft(data);
     } catch (error) {
       console.error('Error loading card:', error);
@@ -269,7 +276,7 @@ export function UserBusinessCardEditor() {
   async function uploadBanner(event: React.ChangeEvent<HTMLInputElement>) {
     const image = event.target.files?.[0];
     event.target.value = '';
-    if (!image || !user) return;
+    if (!image || !user || company?.business_card_use_shared_banner) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(image.type) || image.size === 0 || image.size > 5 * 1024 * 1024) {
       notify('Choose a JPG, PNG or WebP image up to 5 MB', { theme: 'blue', tone: 'warning' }); return;
     }
@@ -367,7 +374,7 @@ export function UserBusinessCardEditor() {
       {!editing ? (
         <section className="overflow-hidden rounded-2xl border border-subtle bg-surface shadow-sm" aria-label="Your business card">
           <div data-theme-fixed className="bg-gradient-to-br from-[#111c30] via-[#111729] to-[#090f1d]">
-            <BusinessCardIdentity fullName={fullName || profile?.full_name || 'Your business card'} title={title} email={email} phone={phone} linkedinUrl={linkedinUrl} photoUrl={photoUrl} company={company} bannerUrl={bannerUrl} onEditPhoto={() => { startEditing(); setTimeout(() => fileInputRef.current?.click(), 0); }} onEditBanner={() => bannerInputRef.current?.click()} />
+            <BusinessCardIdentity fullName={fullName || profile?.full_name || 'Your business card'} title={title} email={email} phone={phone} linkedinUrl={linkedinUrl} photoUrl={photoUrl} company={company} bannerUrl={bannerUrl} onEditPhoto={() => { startEditing(); setTimeout(() => fileInputRef.current?.click(), 0); }} onEditBanner={company?.business_card_use_shared_banner ? undefined : () => bannerInputRef.current?.click()} />
             <BusinessCardFooter company={company} />
           </div>
           <div className="px-5 pb-6 sm:px-8 sm:pb-8">

@@ -246,8 +246,17 @@ export function useSetupReview(userId: string) {
   }, [userId]);
   return { reviewed, setReviewed, reviewError };
 }
-const humanize = (key: string) => key.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+const humanize = (key: string) => key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
+const permissionNames: Record<string, string> = {
+  can_access_recur: 'Recurring revenue access',
+  has_calendar_access: 'Calendar access',
+  can_view_all_messages: 'View company conversations',
+  can_create_purchase_orders: 'Manage purchasing',
+  can_see_all_proposals: 'Company-wide proposal access',
+  can_request_google_reviews: 'Request Google reviews',
+};
 interface AccessSummary {
+  id?: string;
   name: string;
   enabled: boolean;
   custom: boolean;
@@ -286,10 +295,12 @@ export function UserDataCard({
     }
     doc.open();
     doc.write(
-      '<!doctype html><html><head><title>User Data Card</title><style>@page{size:letter portrait;margin:0.35in}body{font-family:Arial,sans-serif;color:#111;font-size:10px;margin:0}h2{font-size:20px;margin:0 0 8px}h3{font-size:12px;border-bottom:1px solid #ccc;margin:10px 0 4px}dl{display:grid;grid-template-columns:1fr;gap:3px;margin:0}dl div{display:flex;justify-content:space-between;gap:8px}dt{font-weight:600;flex:1;min-width:0}dd{margin:0;text-align:right;flex-shrink:0;max-width:55%;overflow-wrap:anywhere}section{break-inside:avoid}p{margin:4px 0}.card-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.sub{font-size:9px;display:inline}.sub::after{content:" · "}</style></head><body></body></html>',
+      '<!doctype html><html><head><title>User Data Card</title><style>@page{size:letter portrait;margin:0.35in}body{font-family:Arial,sans-serif;color:#111;font-size:10px;margin:0}h2{font-size:20px;margin:0 0 8px}h3{font-size:12px;border-bottom:1px solid #ccc;margin:10px 0 4px}dl{display:grid;grid-template-columns:1fr;gap:3px;margin:0}dl div{display:flex;justify-content:space-between;gap:8px}dt{font-weight:600;flex:1;min-width:0}dd{margin:0;text-align:right;flex-shrink:0;max-width:55%;overflow-wrap:anywhere}section{break-inside:avoid}p{margin:4px 0}.card-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.sub{font-size:9px;display:inline}.sub:not(:last-child)::after{content:" · "}.report-department{margin:4px 0}.report-department summary{list-style:none}</style></head><body></body></html>',
     );
     doc.close();
-    doc.body.appendChild(card.current.cloneNode(true));
+    const copy = card.current.cloneNode(true) as HTMLDivElement;
+    copy.querySelectorAll('details').forEach(section => { section.open = true; });
+    doc.body.appendChild(copy);
     requestAnimationFrame(() => {
       const el = doc.body.firstElementChild as HTMLElement;
       const maxHeight = 9.95 * 96;
@@ -319,33 +330,36 @@ export function UserDataCard({
           ? '—'
           : String(v);
   const rows = (entries: [string, unknown][]) => (
-    <dl className="space-y-1 text-xs">
-      {entries.map(([k, v]) => (
-        <div key={k} className="flex justify-between gap-3">
-          <dt className="font-medium">{k}</dt>
-          <dd className="text-right max-w-[55%] break-words">{value(v)}</dd>
+    <dl className="[&>div+div]:border-t [&>div+div]:border-subtle text-sm">
+      {entries.map(([label, entry]) => (
+        <div key={label} className="flex justify-between gap-3 py-1.5">
+          <dt className="font-medium text-secondary">{label}</dt>
+          <dd className="max-w-[55%] break-words text-right">{value(entry)}</dd>
         </div>
       ))}
     </dl>
   );
-  const permissions = Object.entries(profile).filter(
-    ([k]) => k.startsWith('can_') || k === 'has_calendar_access' || k.endsWith('_visibility_scope'),
-  );
+  const permissions = Object.entries(profile)
+    .filter(([key]) => key.startsWith('can_') || key === 'has_calendar_access' || key.endsWith('_visibility_scope'))
+    .map(([key, entry]): [string, unknown] => [
+      permissionNames[key] ?? humanize(key.replace(/^can_/, '')),
+      typeof entry === 'string' ? humanize(entry) : entry,
+    ])
+    .sort(([first], [second]) => first.localeCompare(second));
+  const notifications = notificationDefaults(profile);
   return (
     <div className="space-y-4">
-      <button type="button" onClick={print} className="px-4 py-2 rounded-lg bg-cyan-600 text-white">
-        Print / Save as PDF
-      </button>
-      {printError && <p>{printError}</p>}
-      <p className="text-sm text-gray-300">
-        Current form values. Save changes to make this configuration permanent. Contains employee information.
-      </p>
-      <div ref={card} className="bg-white text-gray-900 p-6 rounded-lg user-data-card">
-        <h2 className="text-xl font-bold">MyJobView · User Data Card</h2>
-        <p>
-          {value(profile.full_name)} · {value(profile.email)}
-        </p>
-        <div className="card-grid grid grid-cols-1 sm:grid-cols-2 gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted">Includes unsaved changes and private employee information.</p>
+        <button type="button" onClick={print} className="min-h-11 rounded-lg border border-subtle px-3 text-sm font-medium text-primary hover:bg-surface">
+          Print / Save as PDF
+        </button>
+      </div>
+      {printError && <p role="alert">{printError}</p>}
+      <div ref={card} className="user-data-card rounded-xl border border-subtle bg-canvas p-4 text-primary sm:p-5">
+        <h2 className="text-lg font-semibold">MyJobView User Report</h2>
+        <p className="text-sm text-muted">{value(profile.full_name)} · {value(profile.email)}</p>
+        <div className="card-grid grid grid-cols-1 gap-5 sm:grid-cols-2 [&_h3]:border-b [&_h3]:border-subtle [&_h3]:pb-1 [&_h3]:text-sm">
           <div>
             <section>
               <h3 className="font-bold mt-4">Profile & Access</h3>
@@ -357,36 +371,39 @@ export function UserDataCard({
                 ['Username', profile.username],
                 ['Roles', roleName || profile.role],
                 ['Technician', profile.is_technician],
-                ['Office access', offices.length ? offices.join(', ') : 'All offices'],
+                ['Assigned offices', offices.length ? offices.join(', ') : 'No office assigned'],
                 ['Account', profile.is_active === false ? 'Inactive' : 'Active'],
-                ['Classification', classification],
+                ['Classification', humanize(classification)],
               ])}
             </section>
             <section>
               <h3 className="font-bold mt-4">Permissions & Visibility</h3>
-              {rows(permissions.map(([k, v]) => [humanize(k), v]))}
+              {rows(permissions)}
             </section>
             <section>
-              <h3 className="font-bold mt-4">Department / Module Access</h3>
-              {access.map((a) => (
-                <div key={a.name}>
-                  <p>
-                    {a.name}: {a.enabled ? 'Enabled' : 'Disabled'} · {a.custom ? 'Custom override' : 'Role default'}
-                  </p>
-                  {a.modules?.map((m) => (
-                    <p className="sub" key={m.name}>
-                      {m.name}: {m.enabled ? 'Enabled' : 'Disabled'}
-                      {m.custom ? ' (override)' : ''}
-                    </p>
-                  ))}
-                </div>
+              <h3 className="font-bold mt-4">Department and page access</h3>
+              {access.map(department => (
+                <details key={department.id || department.name} className="report-department border-b border-subtle py-2 text-sm">
+                  <summary className="cursor-pointer font-medium">
+                    {department.name} · {department.enabled ? 'Enabled' : 'Disabled'}
+                    {department.custom && ' (custom override)'}
+                  </summary>
+                  <div className="mt-1 space-y-1 pl-3 text-xs text-secondary">
+                    {department.modules?.map(module => (
+                      <p className="sub" key={module.id || module.name}>
+                        {module.name}: {module.enabled ? 'Enabled' : 'Disabled'}
+                        {module.custom ? ' (override)' : ''}
+                      </p>
+                    ))}
+                  </div>
+                </details>
               ))}
             </section>
           </div>
           <div>
             <section>
               <h3 className="font-bold mt-4">Notifications</h3>
-              {rows(Object.entries(notificationLabels).map(([k, label]) => [label, profile[k] ?? false]))}
+              {rows(Object.entries(notificationLabels).map(([k, label]) => [label, notifications[k as keyof typeof notifications]]))}
             </section>
             <section>
               <h3 className="font-bold mt-4">Pay & Time</h3>
@@ -394,7 +411,8 @@ export function UserDataCard({
                 rows(
                   Object.entries(employee)
                     .filter(([k]) => k !== 'pay_schedule_id')
-                    .map(([k, v]): [string, unknown] => [humanize(k), v])
+                    .map(([k, v]): [string, unknown] => [humanize(k).replace(/^Pto/, 'PTO'),
+                      typeof v === 'string' && /^[a-z_]+$/.test(v) ? humanize(v) : Array.isArray(v) ? v.map(humanize) : v])
                     .concat([['Pay schedule', paySchedule || 'Not assigned']]),
                 )
               ) : (
