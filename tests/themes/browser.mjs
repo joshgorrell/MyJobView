@@ -38,6 +38,19 @@ try{
  await page.getByRole('heading',{name:'Appearance',exact:true}).waitFor();
  for(const theme of ['classic','light','dark','mjv','newspaper']){await page.getByRole('button',{name:theme==='classic'?/Classic Gradient/:new RegExp('^'+theme,'i')}).click();await page.waitForFunction(()=>!document.querySelector('[aria-label="Color theme"]').getAttribute('aria-busy')||document.querySelector('[aria-label="Color theme"]').getAttribute('aria-busy')==='false');
  assert.equal(await page.locator('[aria-label="Color theme"] [aria-pressed="true"]').count(),1);
+ const fields = await page.getByRole('region',{name:'Legacy contrast fixtures'}).locator('input, select, textarea').evaluateAll(controls =>
+   controls.map(control => ({
+     field: getComputedStyle(control).backgroundColor,
+     panel: getComputedStyle(control.parentElement).backgroundColor,
+     lighter: getComputedStyle(control).backgroundColor.match(/\d+/g).every((value, i) =>
+       Number(value) > Number(getComputedStyle(control.parentElement).backgroundColor.match(/\d+/g)[i])),
+   })),
+ );
+ assert.equal(fields.length,3);
+ for(const {field,panel,lighter} of fields){
+   if(theme==='dark'||theme==='classic')assert.ok(lighter,JSON.stringify({theme,width,field,panel}));
+   else assert.equal(field,panel,JSON.stringify({theme,width,field,panel}));
+ }
  const typography=await page.locator('h1,h2,h3').evaluateAll(els=>els.filter(el=>!el.closest('[data-theme-fixed]')).map(el=>({tag:el.tagName,size:getComputedStyle(el).fontSize,font:getComputedStyle(el).fontFamily,weight:getComputedStyle(el).fontWeight})));
  for(const tag of ['H1','H2','H3'])assert.ok(new Set(typography.filter(x=>x.tag===tag).map(x=>x.size+'|'+x.font+'|'+x.weight)).size<=1,JSON.stringify({width,theme,tag,typography}));
  assert.equal(await page.locator('.flow').first().evaluate(el=>getComputedStyle(el).backgroundColor),await page.locator('#portal-fixture').evaluate(el=>getComputedStyle(el).backgroundColor));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);

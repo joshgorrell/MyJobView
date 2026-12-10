@@ -103,11 +103,11 @@ module.exports = plugin(({ addBase, e }) => {
   rules[translucent] = resetForeground;
   rules[`:where(${translucent})`] = {color:'rgb(var(--text-primary))'};
   const control = `.theme-workspace :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]),textarea,select)${excluded}`;
-  rules[control] = {...resetForeground, backgroundColor:'rgb(var(--canvas))',color:'rgb(var(--text-primary))',colorScheme:'inherit'};
+  rules[control] = {...resetForeground, backgroundColor:'rgb(var(--input-bg, var(--canvas)))',color:'rgb(var(--text-primary))',colorScheme:'inherit'};
   rules[control+'::placeholder'] = {color:'rgb(var(--text-muted))',opacity:'1'};
   // Native autofill and options must follow the field palette too.
-  rules[control+' option'] = {backgroundColor:'rgb(var(--canvas))',color:'rgb(var(--text-primary))'};
-  rules[control+':-webkit-autofill'] = {WebkitTextFillColor:'rgb(var(--text-primary))',WebkitBoxShadow:'0 0 0 1000px rgb(var(--canvas)) inset'};
+  rules[control+' option'] = {backgroundColor:'rgb(var(--input-bg, var(--canvas)))',color:'rgb(var(--text-primary))'};
+  rules[control+':-webkit-autofill'] = {WebkitTextFillColor:'rgb(var(--text-primary))',WebkitBoxShadow:'0 0 0 1000px rgb(var(--input-bg, var(--canvas))) inset'};
   rules['@media (max-width: 639px)'] = {[control]: {fontSize:'16px'}};
 
   // Neutralize legacy color utilities without filtering photos or fixed artwork.

@@ -16,6 +16,7 @@
   --workspace: 15 23 42;
   --canvas: 17 24 39;
   --surface: 31 41 55;
+  --input-bg: 43 54 72;
   --elevated: 55 65 81;
   --text-primary: 249 250 251;
   --text-secondary: 229 231 235;
@@ -43,6 +44,7 @@
 }
 
 [data-theme='light'], [data-theme='mjv'] {
+  --input-bg: initial;
   --workspace: 243 246 252;
   --canvas: 255 255 255;
   --surface: 248 250 252;
@@ -283,7 +285,7 @@ html {
 .product-form-controls select,
 .product-form-controls textarea {
   color-scheme: inherit;
-  background-color: rgb(var(--canvas));
+  background-color: rgb(var(--input-bg, var(--canvas)));
   color: rgb(var(--text-primary));
   accent-color: #1d4ed8;
   min-width: 0;
@@ -295,7 +297,7 @@ html {
 .product-form-controls textarea::placeholder { color: rgb(var(--text-muted)); opacity: 1; }
 .product-form-controls input:-webkit-autofill {
   -webkit-text-fill-color: rgb(var(--text-primary));
-  -webkit-box-shadow: 0 0 0 1000px rgb(var(--canvas)) inset;
+  -webkit-box-shadow: 0 0 0 1000px rgb(var(--input-bg, var(--canvas))) inset;
 }
 .product-form-controls input:disabled,
 .product-form-controls select:disabled,
@@ -330,6 +332,7 @@ html {
 
 /* Newspaper: neutral ink and paper, with no colored workspace accents. */
 [data-theme='newspaper'] {
+  --input-bg: initial;
   --workspace: 242 242 242;
   --canvas: 255 255 255;
   --surface: 250 250 250;
@@ -433,7 +436,7 @@ html {
 
 /* Keep Product Details controls distinguishable from the surrounding cards. */
 .catalog-product-detail :is(input:not([type='checkbox']):not([type='radio']):not([type='file']), select, textarea):not(:disabled) {
-  background-color: rgb(var(--surface));
+  background-color: rgb(var(--input-bg, var(--surface)));
   border-color: rgb(var(--border-strong));
 }
 
