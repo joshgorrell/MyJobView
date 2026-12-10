@@ -17,14 +17,52 @@ window.actions=[];
 const records=Array.from({length:8},(_,i)=>({id:'p'+i,proposal_number:'PRO-01-'+i,title:'Project '+i+' with a long title to verify truncation',status:i===1?'expired':i===2?'designing':'sent',total:23371.93,created_at:'2026-09-08T12:00:00Z',sent_at:'2026-09-08T12:00:00Z',expires_at:'2026-10-08T12:00:00Z',contacts:{id:'c'+i,full_name:'Customer '+i+' Long Lastname'},profiles:{full_name:'Josh Gorrell'},revision_count:1,is_portal_visible:true}));
 const pending={...records[0],id:location.search.includes('overlap')?'p0':'deposit',status:'approved',title:'Pending deposit project',contacts:{id:'cd',full_name:'Julio Eglesias'},require_deposit:true,deposit_paid:false,deposit_amount_due:1000,sales_order_id:'so'};
 const settings={id:'settings',proposal_id:'p0',contract_id:null,scope_of_work:'Install the equipment.',selected_areas:[],deposit_type:'percentage',deposit_percent:40,acceptance_methods:[],payment_schedule:[]};
-const settingsData={proposal_settings:settings,proposals:records[0],organizations:{proposal_approval_days:30}};
+const settingsData={proposal_settings:settings,proposals:{
+  ...records[0], organization_id:'org', is_locked:location.search.includes('locked'),
+},organizations:{proposal_approval_days:30}};
+function readRooms() {
+  return JSON.parse(localStorage.getItem('proposal-rooms') || 'null') || [
+    {id:'kitchen',name:'Kitchen',sort_order:0},
+    {id:'garage',name:'Garage',sort_order:3},
+  ];
+}
+function writeRooms(rooms) {
+  localStorage.setItem('proposal-rooms', JSON.stringify(rooms));
+}
+
 export const supabase = {
+  async rpc(name, args) {
+    if (name !== 'reorder_proposal_areas' || args.p_proposal_id !== 'p0') throw new Error('Unexpected RPC');
+    const rooms = readRooms();
+    if (args.p_current_order.join() !== rooms.map(room => room.id).join()) throw new Error('Unexpected current order');
+    writeRooms(args.p_new_order.map((id, sort_order) => ({...rooms.find(room => room.id === id),sort_order})));
+    return {error:null};
+  },
   auth: {getUser: async () => ({data:{user:{id:'rep'}}})},
   from(table) {
     let single = false;
     let search = '';
+    let areaId, insertAreas, areaUpdate;
     function result() {
       if (location.search.includes('settings')) {
+        if (table === 'proposal_rooms') {
+          const rooms = readRooms();
+          if (insertAreas) {
+            const added = insertAreas.map(room => {
+              if (room.proposal_id !== 'p0' || room.organization_id !== 'org') throw new Error('Room was inserted outside the proposal');
+              if (room.sort_order <= Math.max(...rooms.map(room => room.sort_order))) throw new Error('Room must append');
+              return {...room,id:room.name.toLowerCase()};
+            });
+            writeRooms([...rooms,...added]);
+            return Promise.resolve({error:null,data:added});
+          }
+          if (areaUpdate) {
+            const updated = rooms.map(room => room.id === areaId ? {...room,...areaUpdate} : room);
+            writeRooms(updated);
+            return Promise.resolve({error:null,data:updated.find(room => room.id === areaId)});
+          }
+          return Promise.resolve({error:null,data:rooms});
+        }
         return Promise.resolve({error:null, data:settingsData[table] ?? (single ? null : [])});
       }
       const listData = {
@@ -40,6 +78,9 @@ export const supabase = {
       get(_, key) {
         if (key === 'then') return (resolve, reject) => result().then(resolve, reject);
         if (key === 'single' || key === 'maybeSingle') return () => { single = true; return result(); };
+        if (key === 'eq') return (field, value) => { if (field === 'id') areaId = value; return query; };
+        if (key === 'insert') return value => { insertAreas = value; return query; };
+        if (key === 'update') return value => { areaUpdate = value; return query; };
         if (key === 'or') return value => { if (value.includes('ilike')) search = value; return query; };
         return () => query;
       }
@@ -57,7 +98,8 @@ import ProposalSettings from './src/components/Proposals/ProposalSettings';
 const query = new URLSearchParams(location.search);
 createRoot(document.getElementById('root')).render(query.has('settings') ? (
   <div className="fixed inset-0 overflow-hidden">
-    <ProposalSettings proposalId="p0" onBack={()=>{}} />
+    <ProposalSettings proposalId="p0" onBack={()=>{}} cableLines={[]}
+      historyActions={[{label:'View revision history',onOpen:()=>{}}]} />
   </div>
 ) : (
   <>
@@ -229,11 +271,12 @@ try {
     const headerTop = (await save.boundingBox()).y;
 
     for (const name of [/^Details$/, /^Scope(?: of Work)?$/, /^Contract$/, /^Billing$/, /^Tax$/,
-      /^Fees(?: & Modifiers)?$/, /^Columns$/, /^Areas$/, /^Cover(?: Page)?$/, /^Videos$/, /^Template$/, /^Reports$/]) {
+      /^Fees(?: & Modifiers)?$/, /^Columns$/, /^Areas$/, /^Class Grouping$/, /^Cable Tracker$/, /^Videos$/, /^Template$/, /^Reports$/]) {
       await scroller.evaluate(element => { element.scrollTop = 0; });
       const tab = scroller.getByRole('button', {name});
       await tab.click();
       assert.match(await tab.getAttribute('class'), /border-b-2/);
+      if (await scroller.evaluate(element => element.scrollHeight <= element.clientHeight)) continue;
       await scroller.hover({position:{x:3,y:80}});
       await page.mouse.wheel(0, 10000);
       const handle = await scroller.elementHandle();
@@ -246,5 +289,40 @@ try {
       assert.equal(await page.evaluate(() => window.scrollY), 0);
     }
   }
+  await page.setViewportSize({width:375,height:667});
+  const settingsUrl = 'http://127.0.0.1:'+server.address().port+'?settings';
+  await page.goto(settingsUrl);
+  const settingsPanel = page.getByRole('region',{name:'Proposal settings content'});
+  const openTab = name => settingsPanel.getByRole('button',{name,exact:true}).click();
+  const areas = settingsPanel.getByRole('region',{name:'Proposal areas'});
+  const areaNames = () => areas.getByRole('listitem').locator('span').allTextContents();
+  await openTab('Areas');
+  assert.deepEqual(await areaNames(), ['Kitchen', 'Garage']);
+  assert.equal(await settingsPanel.getByRole('heading',{name:'Class Grouping'}).count(), 0);
+  await areas.getByRole('textbox',{name:'New area name'}).fill('Patio');
+  await areas.getByRole('button',{name:'Add Area'}).click();
+  await areas.getByRole('button',{name:'Rename Patio'}).click();
+  await areas.getByRole('textbox',{name:'Area name',exact:true}).fill('Covered Patio');
+  await areas.getByRole('button',{name:'Save Name'}).click();
+  await areas.getByRole('button',{name:'Move Covered Patio up'}).click();
+  await areas.getByRole('button',{name:'Move Covered Patio up'}).click();
+  assert.deepEqual(await areaNames(), ['Covered Patio', 'Kitchen', 'Garage']);
+  assert.equal(await areas.getByRole('button',{name:'Move Covered Patio up'}).isDisabled(), true);
+  assert.equal(await areas.evaluate(node => node.scrollWidth > node.clientWidth), false);
+  await openTab('Class Grouping');
+  await settingsPanel.getByRole('checkbox',{name:'Show classes in proposal builder'}).waitFor();
+  await openTab('Cable Tracker');
+  await settingsPanel.getByText('No tracked cables in this proposal.').waitFor();
+  await openTab('Template');
+  await settingsPanel.getByRole('heading',{name:'Cover Page',exact:true}).waitFor();
+  assert.equal(await settingsPanel.getByRole('button',{name:'Cover Page',exact:true}).count(), 0);
+  await openTab('Revisions');
+  await settingsPanel.getByRole('button',{name:'View revision history'}).waitFor();
+  await page.goto(settingsUrl+'&locked');
+  await openTab('Areas');
+  assert.deepEqual(await areaNames(), ['Covered Patio', 'Kitchen', 'Garage']);
+  assert.equal(await areas.getByRole('button',{name:'Add Area'}).count(), 0);
+  assert.equal(await areas.getByRole('button',{name:'Rename Kitchen'}).count(), 0);
+  console.log('Proposal areas persist after add, rename, and reorder; settings tabs and locked proposal verified');
   assert.deepEqual(errors,[]);console.log('Desktop presentation, proposal actions, filters and settings scrolling passed; no browser errors');
 } finally {await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}
