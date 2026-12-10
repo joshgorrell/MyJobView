@@ -129,11 +129,11 @@ export function UserBusinessCardEditor() {
     };
   }, [editing, imageShareEnabled]);
 
-  function getShareText() {
+  function getShareText(url = getCardUrl()) {
     const name = card?.full_name ?? '';
     const companyName = company?.company_name?.trim();
     const introduction = companyName ? `${name} with ${companyName}` : name;
-    return `Great meeting you! This is ${introduction}. Here’s my contact information.\n\n${getCardUrl()}`;
+    return `Great meeting you! This is ${introduction}. Here’s my contact information.\n\n${url}`;
   }
 
   async function copyCardLink() {
@@ -153,7 +153,9 @@ export function UserBusinessCardEditor() {
     setShareMessage(null);
     setPreparedText(null);
     try {
-      const withImage = imageShareEnabled && shareImage ? { files: [shareImage], text } : null;
+      const withImage = imageShareEnabled && shareImage
+        ? { files: [shareImage], text: getShareText('https://elife.myjobview.com/card/josh') }
+        : null;
       const data = withImage && navigator.canShare(withImage) ? withImage : { text };
       if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
         await navigator.share(data);
