@@ -133,6 +133,7 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
     const tab = new URLSearchParams(window.location.search).get('orderTab') as TabType | null;
     return tab && validTabs.includes(tab) ? tab : (initialTab ?? 'scope');
   };
+  const [portalPreviewRequest, setPortalPreviewRequest] = useState<string | null>(null);
   const [punchlistView, setPunchlistView] = useState<'tasks' | 'cables'>('tasks');
   useEffect(() => { setPunchlistView('tasks'); }, [orderId]);
   const [activeTab, setActiveTabState] = useState<TabType>(getTabFromUrl);
@@ -405,7 +406,8 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
                 <RotateCcw className="size-3.5" />Revert
               </button>
             )}
-            <SalesOrderDocumentActions key={`document-${order.id}`} order={order} />
+            <SalesOrderDocumentActions key={`document-${order.id}`} order={order}
+              onViewPortal={order.proposal_id ? () => { setPortalPreviewRequest(order.id); setActiveTab('scope'); } : undefined} />
             {order.proposal_id && <AskMJV key={order.id} kind="sales_order" id={order.id} onReference={locateAskReference}
               onReviewAdditions={items => setAskChange({ orderId: order.id, items })} />}
           </div>
@@ -476,7 +478,9 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
           )}
         >
         {activeTab === 'scope' && (
-          <SalesOrderScopeTab order={order} onRefresh={loadChangeOrders} changeOrders={changeOrders} />
+          <SalesOrderScopeTab order={order} onRefresh={loadChangeOrders} changeOrders={changeOrders}
+            openPortalPreview={portalPreviewRequest === order.id}
+            onPortalPreviewOpened={() => setPortalPreviewRequest(null)} />
         )}
         {activeTab === 'tasks' && order.project?.id && (
           <div className="space-y-3">

@@ -57,7 +57,7 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
   const { tenant } = useTenant();
   const dealerName = tenant?.organizationName || 'Electronic Life';
   const dealerLogo = tenant?.logoUrl;
-  const [currentView, setCurrentView] = useState<string>(()=>['invoices', 'messages'].includes(new URLSearchParams(window.location.search).get('tab') || '') ? new URLSearchParams(window.location.search).get('tab')! : defaultModule);
+  const [currentView, setCurrentView] = useState<string>(()=>['invoices', 'messages', 'sales-orders'].includes(new URLSearchParams(window.location.search).get('tab') || '') ? new URLSearchParams(window.location.search).get('tab')! : defaultModule);
   const [stats, setStats] = useState<DashboardStats>({
     activeProposals: 0,
     activeProjects: 0,
@@ -407,7 +407,8 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
   const showPunchlist = moduleSettings.portal_tasks_enabled;
   const showServiceRequests = moduleSettings.portal_vip_service_requests_enabled ?? showPunchlist;
   const showSupportView = currentView === 'punchlist' ? showPunchlist
-    : currentView === 'service-requests' ? showServiceRequests : true;
+    : currentView === 'service-requests' ? showServiceRequests
+    : currentView === 'sales-orders' ? moduleSettings.portal_sales_orders_enabled : true;
 
   if (currentView !== 'dashboard' && showSupportView) {
     return (
@@ -422,7 +423,7 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
           {currentView === 'vip' && <PortalVIPServices isEmbedded />}
           {currentView === 'punchlist' && <PortalPunchlist key="projects" isEmbedded showProjects={showPunchlist} showServiceRequests={showServiceRequests} />}
           {currentView === 'service-requests' && <PortalPunchlist key="service" isEmbedded initialView="service" showProjects={showPunchlist} showServiceRequests={showServiceRequests} />}
-          {currentView === 'sales-orders' && <PortalSalesOrders isEmbedded />}
+          {currentView === 'sales-orders' && <PortalSalesOrders isEmbedded initialOrderId={new URLSearchParams(window.location.search).get('orderId')} />}
         </main>
       </div>
     );

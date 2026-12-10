@@ -137,6 +137,8 @@ interface SalesOrderScopeTabProps {
   order: SalesOrderFull;
   onRefresh?: () => void;
   changeOrders?: ChangeOrderSummary[];
+  openPortalPreview?: boolean;
+  onPortalPreviewOpened?: () => void;
 }
 
 function getRoomItemsSubtotal(room: Room): { parts: number; labor: number } {
@@ -175,7 +177,7 @@ function computeRoomTotal(
   return { modifiersTotal, taxTotal, areaTotal: itemsSubtotal + modifiersTotal + taxTotal };
 }
 
-export function SalesOrderScopeTab({ order, onRefresh: _onRefresh, changeOrders }: SalesOrderScopeTabProps) {
+export function SalesOrderScopeTab({ order, onRefresh: _onRefresh, changeOrders, openPortalPreview, onPortalPreviewOpened }: SalesOrderScopeTabProps) {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
   const [proposalTotals, setProposalTotals] = useState<ProposalTotals | null>(null);
@@ -184,6 +186,12 @@ export function SalesOrderScopeTab({ order, onRefresh: _onRefresh, changeOrders 
   const [portalVisible, setPortalVisible] = useState(false);
   const [togglingPortal, setTogglingPortal] = useState(false);
   const [showPortalPreview, setShowPortalPreview] = useState(false);
+  useEffect(() => {
+    if (openPortalPreview && !loading) {
+      setShowPortalPreview(true);
+      onPortalPreviewOpened?.();
+    }
+  }, [openPortalPreview, loading, onPortalPreviewOpened]);
 
   // Portal template state
   const [_portalTemplate, setPortalTemplate] = useState<PortalTemplate | null>(null);
