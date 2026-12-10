@@ -1,4 +1,4 @@
-import { loadProposalDocument } from '../../lib/proposalDocument';
+import { loadProposalDocument, prepareProposalPdf } from '../../lib/proposalDocument';
 import { useState, useEffect } from 'react';
 import { Mail, X, Send, User, AlertCircle, ChevronDown, ChevronUp, Paperclip, CheckSquare, Square, Loader2, Info, Pencil, Eye } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -9,6 +9,7 @@ interface EmailProposalModalProps {
   contactEmail: string;
   contactName: string;
   onClose: () => void;
+  deliveryMode?: 'link' | 'pdf';
 }
 
 interface DocumentAvailability {
@@ -77,6 +78,7 @@ export function EmailProposalModal({
   contactEmail,
   contactName,
   onClose,
+  deliveryMode = 'link',
 }: EmailProposalModalProps) {
   const [toEmail, setToEmail] = useState(contactEmail);
   const [ccEmails, setCcEmails] = useState('');
@@ -88,7 +90,7 @@ export function EmailProposalModal({
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState<'idle' | 'loading_docs' | 'sending'>('idle');
   const [error, setError] = useState('');
-  const [showAttachments, setShowAttachments] = useState(true);
+  const [showAttachments, setShowAttachments] = useState(deliveryMode === 'pdf');
   const [previewMode, setPreviewMode] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -97,7 +99,7 @@ export function EmailProposalModal({
   const [docsLoading, setDocsLoading] = useState(true);
 
   const [attachments, setAttachments] = useState<AttachmentState>({
-    proposal: true,
+    proposal: deliveryMode === 'pdf',
     terms: false,
     paymentSchedule: false,
     financing: false,
@@ -115,7 +117,7 @@ export function EmailProposalModal({
       .maybeSingle();
     const companyName = settings?.company_name || 'Your Company';
     setSubject(`Proposal #${proposalNumber} from ${companyName}`);
-    setMessage(`Dear ${contactName},\n\nPlease review your proposal #${proposalNumber}. We've carefully prepared this proposal to meet your needs and look forward to working with you.\n\nYour proposal is attached when the Proposal attachment option is selected.\n\nIf you have any questions, please don't hesitate to reach out.\n\nBest regards`);
+    setMessage(`Dear ${contactName},\n\nPlease review your proposal #${proposalNumber}. We've carefully prepared this proposal to meet your needs and look forward to working with you.\n\n${deliveryMode === 'pdf' ? 'Your proposal is attached as a PDF.' : 'Use the secure proposal link to review your proposal online.'}\n\nIf you have any questions, please don't hesitate to reach out.\n\nBest regards`);
   }
 
   async function loadDocumentAvailability() {
@@ -188,7 +190,7 @@ export function EmailProposalModal({
 
       // Attach the actual document; generation failures stop the send.
       if (attachments.proposal) {
-        const document = await loadProposalDocument(proposalId, proposalNumber);
+        const document = await prepareProposalPdf(await loadProposalDocument(proposalId, proposalNumber));
         emailAttachments.push({ filename: document.filename, content: document.content });
         sentAttachmentsRecord.proposal = true;
       }
@@ -272,7 +274,7 @@ export function EmailProposalModal({
               <Mail className="w-5 h-5 text-blue-400" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-semibold text-white">Email Proposal</h2>
+              <h2 className="text-base sm:text-lg font-semibold text-white">{deliveryMode === 'pdf' ? 'Email PDF' : 'Email Proposal Link'}</h2>
               <p className="text-xs text-gray-400">#{proposalNumber}</p>
             </div>
           </div>
@@ -417,8 +419,8 @@ export function EmailProposalModal({
                 </div>
 
                 <AttachmentToggle
-                  label="Printable proposal"
-                  description="Full proposal with line items, pricing, and totals"
+                  label="Proposal PDF"
+                  description="PDF using the saved proposal presentation and pricing visibility"
                   enabled={attachments.proposal}
                   available={true}
                   loading={false}
