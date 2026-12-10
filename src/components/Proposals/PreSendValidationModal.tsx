@@ -4,7 +4,7 @@ import { EmailProposalModal } from './EmailProposalModal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { downloadProposalPdf, loadProposalDocument, printProposalDocument, printProposalFrame, proposalPreviewUrl, type ProposalDocument } from '../../lib/proposalDocument';
-import { AlertCircle, Copy, Download, Mail, Printer, Eye, CalendarDays, Layers, Monitor, Send } from 'lucide-react';
+import { AlertCircle, Copy, Download, Mail, Printer, Eye, CalendarDays, Layers, Monitor, Send, FileText, Link, Presentation, ChevronRight } from 'lucide-react';
 import { checkProposalReadiness, markAllSectionsReviewed, type ProposalReadiness, type ValidationSection } from '../../lib/proposalValidation';
 
 const PortalProposalDetail = lazy(() => import('../Portal/PortalProposalDetail').then(m => ({ default: m.PortalProposalDetail })));
@@ -59,7 +59,6 @@ export function PreSendValidationModal({
   onClose,
   onSend,
   initialPortalVisibility = true,
-  onEmailProposal,
   onCopyLink,
   copyingLink = false,
   canCopyLink = false,
@@ -83,6 +82,8 @@ export function PreSendValidationModal({
   const [previewUrl, setPreviewUrl] = useState('');
   const [printReady, setPrintReady] = useState(false);
   const [previewEmailOpen, setPreviewEmailOpen] = useState(false);
+  const [emailMode, setEmailMode] = useState<'link' | 'pdf'>('link');
+  const [deliveryEmailOpen, setDeliveryEmailOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [previewError, setPreviewError] = useState('');
   const [templateOverrides, setTemplateOverrides] = useState<Record<string, boolean>>({});
@@ -319,10 +320,10 @@ export function PreSendValidationModal({
 
   return (<>
     {!previewOnly && !previewOpen && (
-      <ProposalFlowDialog key="delivery" labelledBy="submit-proposal-title" onDismiss={sending ? undefined : onClose}
+      <ProposalFlowDialog key="delivery" labelledBy="submit-proposal-title" onDismiss={sending || deliveryEmailOpen ? undefined : onClose}
         className="m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-3xl overflow-hidden rounded-2xl border border-slate-600 bg-[#0b1724] shadow-2xl">
       <div className="flex max-h-[90dvh] flex-col">
-        <ProposalFlowHeader titleId="submit-proposal-title" title={linkActivated ? 'Proposal delivery' : 'Submit Proposal'}
+        <ProposalFlowHeader titleId="submit-proposal-title" title="Share Proposal"
           subtitle={[customerName, proposalTitle].filter(Boolean).join(' | ')} onClose={onClose} busy={sending} />
         <div className="min-h-0 flex-1 overflow-y-auto px-5 sm:px-7 divide-y divide-slate-700">
           {!linkActivated && allowSubmission && presentationLocked && (
@@ -354,12 +355,23 @@ export function PreSendValidationModal({
             <div><h3 className="text-lg font-bold text-white">Delivery</h3>
               {!linkActivated && allowSubmission && <p className="text-sm text-slate-300">Submit the proposal to enable email delivery.</p>}
             </div>
-            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-              <button type="button" onClick={onEmailProposal} disabled={!onEmailProposal || !linkActivated || sending} className={deliveryClass}><Mail className="h-4 w-4" /> Email</button>
-              {visibleInPortal && (canCopyLink || linkActivated) && <button type="button" onClick={onCopyLink} disabled={!onCopyLink || copyingLink || sending} className={deliveryClass}><Copy className="h-4 w-4" /> {copyingLink ? 'Copying…' : 'Portal Link'}</button>}
-              <button type="button" onClick={() => void runDocumentAction('print')} disabled={!templatesLoaded || sending || !!documentAction} className={deliveryClass}><Printer className="h-4 w-4" /> {documentAction === 'print' ? 'Preparing…' : 'Print'}</button>
-              <button type="button" onClick={() => void runDocumentAction('download')} disabled={!templatesLoaded || sending || !!documentAction} className={deliveryClass}><Download className="h-4 w-4" /> {documentAction === 'download' ? 'Preparing…' : 'Download PDF'}</button>
+            <div className="divide-y divide-slate-700 rounded-xl border border-slate-700">
+              {[
+                { label: 'Present to Customer', description: 'Safe, full-screen customer view', Icon: Presentation, disabled: sending || !templatesLoaded, action: () => { setMode('portal'); setPreviewOpen(true); } },
+                { label: 'Email Proposal Link', description: 'Interactive proposal, approval and payment', Icon: Mail, disabled: !linkActivated || !visibleInPortal || sending || dirty, action: () => { setEmailMode('link'); setDeliveryEmailOpen(true); } },
+                { label: 'Email PDF', description: 'Traditional email attachment', Icon: FileText, disabled: !linkActivated || sending || dirty, action: () => { setEmailMode('pdf'); setDeliveryEmailOpen(true); } },
+                { label: 'Download PDF', description: 'Bid submissions and printing', Icon: Download, disabled: !templatesLoaded || sending || !!documentAction || dirty, action: () => void runDocumentAction('download') },
+                { label: 'Copy Proposal Link', description: 'Share through text or other channels', Icon: Link, disabled: !visibleInPortal || !(canCopyLink || linkActivated) || !onCopyLink || copyingLink || sending || dirty, action: onCopyLink },
+              ].map(({label, description, Icon, disabled, action}) => (
+                <button key={label} type="button" disabled={disabled} onClick={action} className="flex w-full items-center gap-3 p-3 text-left text-white hover:bg-slate-800 disabled:opacity-50">
+                  <Icon className="h-6 w-6 shrink-0 text-sky-400" />
+                  <span className="min-w-0 flex-1"><span className="block font-semibold">{label}{label === 'Email Proposal Link' && <span className="ml-2 text-xs text-emerald-300">Preferred</span>}</span><span className="block text-xs text-slate-300">{description}</span></span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                </button>
+              ))}
             </div>
+            {dirty && <p className="text-xs text-amber-300">Save presentation changes in Preview before sharing.</p>}
+            <button type="button" onClick={() => void runDocumentAction('print')} disabled={!templatesLoaded || sending || !!documentAction || dirty} className={deliveryClass}><Printer className="h-4 w-4" /> Print</button>
           </section>
           {templateError && <p role="alert" className="py-2 text-sm text-red-300">{templateError} <button type="button" onClick={() => void loadTemplates()} className="underline">Retry</button></p>}
           {submissionError && <p role="alert" className="text-sm text-red-300">{submissionError}</p>}
@@ -375,6 +387,7 @@ export function PreSendValidationModal({
           </div>
         </footer>
       </div>
+      {deliveryEmailOpen && <EmailProposalModal proposalId={proposalId} proposalNumber={proposalNumber} contactEmail={contactEmail} contactName={customerName || ''} deliveryMode={emailMode} onClose={() => setDeliveryEmailOpen(false)} />}
       </ProposalFlowDialog>
     )}
     {(previewOnly || previewOpen) && (
