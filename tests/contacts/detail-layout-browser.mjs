@@ -18,6 +18,9 @@ const rows = {
   proposals: [{ id: 'proposal', proposal_number: 'P-1', status: 'designing', total: 300, created_at: '2026-12-01T12:00:00Z' }],
   sales_orders: [{ id: 'order', order_number: 'SO-1', status: 'completed', contract_total: 400, created_at: '2026-12-01T12:00:00Z' }],
   work_orders: [{ id: 'work', work_order_number: 'WO-1', type: 'service', status: 'complete', notes: 'Work order visit recap.', created_at: '2026-12-01T12:00:00Z' }],
+  invoices: [{ id:'invoice', invoice_number:'INV-1', status:'paid', total:100, created_at:'2026-12-01T12:00:00Z' }],
+  payments: [{ id:'payment', invoice_id:'invoice', amount:100, payment_date:'2026-12-02', payment_method:'Card' }],
+  customer_locations: [{ id:'site', name:'Warehouse', street_address:'500 Warehouse St', city:'Topeka', state:'KS', zip_code:'66606' }],
   projects: [{ id: 'project', name: 'Home AV', status: 'active', created_at: '2026-12-01T12:00:00Z' }],
 };
 export const supabase = {
@@ -113,10 +116,41 @@ try {
     assert.ok(await page.getByRole('button', { name: 'Back to Contacts' }).isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     const sectionNav = page.getByRole('group', { name: 'Contact sections' });
-    assert.equal(await sectionNav.evaluate(el => el.scrollWidth > el.clientWidth), false);
+    assert.equal(await sectionNav.evaluate(el => new Set([...el.children].map(tab => tab.getBoundingClientRect().top)).size), 1);
+    const overview = sectionNav.getByRole('button', { name: 'Overview', exact: true });
+    assert.equal(await overview.getAttribute('aria-pressed'), 'true');
+    assert.ok(await page.getByRole('heading', {name:'Customer Details', exact:true}).isVisible());
+    assert.ok(await page.getByRole('heading', {name:'Addresses', exact:true}).isVisible());
     if (width >= 1024) assert.equal(await page.locator('main').evaluate(el => el.scrollHeight > el.clientHeight), false, `Overview should fit at ${width}px`);
   }
-  const shortcuts = page.getByRole('group', { name: 'History shortcuts' });
+  const shortcuts = page.getByRole('group', { name: 'Contact sections' });
+  await page.getByRole('link', {name:/500 Warehouse St/}).waitFor();
+  await shortcuts.getByRole('button', {name:'Payments 1', exact:true}).click();
+  assert.equal(await page.getByRole('link', {name:'Invoice #INV-1'}).getAttribute('href'), '/invoices?id=invoice');
+  await shortcuts.getByRole('button', {name:'Invoices 1', exact:true}).click();
+  await page.getByRole('link', {name:/Invoice INV-1/}).waitFor();
+  const workOrders = shortcuts.getByRole('button', {name:'Work Orders 1',exact:true});
+  await workOrders.click();
+  const workHistory = page.getByRole('region', {name:'Work order history'});
+  await workHistory.getByRole('button', {name:'Completed 1',exact:true}).click();
+  assert.ok(await workHistory.getByRole('link', {name:/WO-1/}).isVisible());
+  await workHistory.getByRole('searchbox').fill('unknown');
+  assert.ok(await workHistory.getByText('No work orders match.').isVisible());
+  await shortcuts.getByRole('button', {name:'Portal',exact:true}).click();
+  assert.ok(await page.getByRole('switch', {name:'Portal access'}).isChecked());
+  const portalActions = page.getByRole('group', {name:'Portal actions'});
+  assert.equal(await portalActions.evaluate(el => new Set([...el.children].map(button => button.getBoundingClientRect().top)).size), 1);
+  await page.evaluate(() => { window.open = (...args) => { window.previewArgs = args; }; });
+  await portalActions.getByRole('button', {name:'Open Portal'}).click();
+  const previewArgs = await page.evaluate(() => window.previewArgs);
+  assert.equal(new URL(previewArgs[0]).searchParams.get('portalPreview'), 'customer');
+  assert.equal(previewArgs[1], '_blank');
+  await portalActions.getByRole('button', {name:'Send Link'}).click();
+  assert.ok(await page.getByText('Send a portal sign-in link to john@example.test?').isVisible());
+  await page.getByRole('button', {name:'Cancel',exact:true}).click();
+  await portalActions.getByRole('button', {name:'Reset Access'}).click();
+  assert.ok(await page.getByText(/Revoke all existing sign-in links/).isVisible());
+  await page.getByRole('button', {name:'Cancel',exact:true}).click();
   await shortcuts.getByRole('button', { name: 'Proposals' }).click();
   await page.getByRole('link', { name: /Proposal P-1/ }).click();
   assert.equal(await page.evaluate(() => window.openedProposal), 'proposal');
@@ -133,7 +167,7 @@ try {
   await page.goto(url + '?contactHistory=sales_order');
   await page.getByRole('link', { name: /Sales Order SO-1/ }).waitFor();
   assert.equal(await page.getByRole('link', { name: /Proposal P-1/ }).count(), 0);
-  console.log('Contact overview fits on desktop, wraps on mobile, and opens proposals, sales orders, and job notes.');
+  console.log('Contact Overview, single-row navigation, counted work orders, Portal controls and history links pass.');
 } finally {
   await browser?.close();
   server.close();

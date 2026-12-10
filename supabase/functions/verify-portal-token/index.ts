@@ -28,7 +28,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: tokenRecord, error: tokenError } = await supabaseAdmin
       .from('portal_access_tokens')
-      .select('id, contact_id, expires_at, invalidated_at, use_count')
+      .select('id, contact_id, expires_at, invalidated_at, use_count, single_use')
       .eq('token', token)
       .maybeSingle();
 
@@ -39,7 +39,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    if (tokenRecord.invalidated_at) {
+    if (tokenRecord.invalidated_at || (tokenRecord.single_use && tokenRecord.use_count > 0)) {
       return new Response(
         JSON.stringify({ error: 'This link has been replaced by a newer one. Please use your most recent login link or request a new one.' }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -78,6 +78,16 @@ Deno.serve(async (req: Request) => {
         JSON.stringify({ error: 'No email address on file for this account.' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    if (tokenRecord.single_use) {
+      const { data: claimed, error: claimError } = await supabaseAdmin.rpc(
+        'consume_staff_portal_link', { p_token_id: tokenRecord.id },
+      );
+      if (claimError) throw claimError;
+      if (!claimed) return new Response(JSON.stringify({ error: 'This link is no longer valid. Please request a new one.' }), {
+        status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     let userId = contact.portal_user_id;
@@ -136,6 +146,14 @@ Deno.serve(async (req: Request) => {
           .update({ portal_user_id: userId })
           .eq('id', contact.id);
       } else {
+        const metadata = existingUser.user.app_metadata;
+        if (tokenRecord.single_use && (metadata?.is_portal_user !== true
+          || metadata.contact_id !== contact.id || metadata.organization_id !== contact.organization_id
+          || existingUser.user.email?.toLowerCase() !== contact.email.toLowerCase())) {
+          return new Response(JSON.stringify({ error: 'This portal account needs review. Contact your service provider.' }), {
+            status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
         await supabaseAdmin.auth.admin.updateUserById(userId, { app_metadata: portalMetadata });
       }
     }
@@ -155,13 +173,22 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    await supabaseAdmin
-      .from('portal_access_tokens')
-      .update({
-        last_used_at: now.toISOString(),
-        use_count: (tokenRecord.use_count || 0) + 1,
-      })
-      .eq('id', tokenRecord.id);
+    if (!tokenRecord.single_use) {
+      await supabaseAdmin
+        .from('portal_access_tokens')
+        .update({
+          last_used_at: now.toISOString(),
+          use_count: (tokenRecord.use_count || 0) + 1,
+        })
+        .eq('id', tokenRecord.id);
+    }
+
+    const { data: validToken, error: validityError } = await supabaseAdmin.from('portal_access_tokens')
+      .select('id').eq('id', tokenRecord.id).is('invalidated_at', null).maybeSingle();
+    if (validityError) throw validityError;
+    if (!validToken) return new Response(JSON.stringify({ error: 'This link was revoked. Please request a new one.' }), {
+      status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
 
     // Return the token_hash so the client can call verifyOtp to get a real session
     return new Response(

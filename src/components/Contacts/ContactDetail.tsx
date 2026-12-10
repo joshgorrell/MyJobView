@@ -2,15 +2,15 @@ import { RecordContactInformation } from './DuplicateContactReview';
 import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import Flow from '../Flow/Flow';
-import { useState, useEffect, useRef, type ReactNode } from 'react';
-import { ArrowLeft, ClipboardList, Mail, Phone, Building2, Tag, Calendar, User, CreditCard as Edit2, Save, X, Trash2, AlertCircle, Camera, MapPin, CheckCircle2, MessageSquare, Hash, Send, Shield, Eye, DollarSign, Clock, ListTodo, Plus, Video, Receipt, Target, Sparkles, UserCheck, Flame, Thermometer, ExternalLink, Zap, FileText, ShoppingCart, ChevronDown } from 'lucide-react';
+import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { ArrowLeft, Mail, Phone, Building2, Tag, Calendar, User, CreditCard as Edit2, Save, X, Trash2, AlertCircle, Camera, MapPin, CheckCircle2, MessageSquare, Hash, Shield, DollarSign, Clock, ListTodo, Plus, Video, Receipt, Target, Sparkles, UserCheck, Flame, Thermometer, ExternalLink, Zap, ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Contact, ContactTag, Profile, CompanyOffice, Task, DiscussionPost } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatPhoneNumber, formatCurrency } from '../../lib/utils';
 import { offlineSupabaseUpdate, offlineSupabaseDelete, offlineSupabaseInsert } from '../../lib/offlineSupport';
 import { lookupTaxRateByZip } from '../../lib/taxCalculations';
-import { ContactHistory } from './ContactHistory';
+import { ContactHistory, type ContactHistoryCounts } from './ContactHistory';
 import type { ContactHistoryFilter } from '../../lib/contactHistoryFilters';
 import DesignBriefModal from '../Sales/DesignBriefModal';
 import { CreateWorkOrderModal } from '../Production/CreateWorkOrderModal';
@@ -86,7 +86,7 @@ interface ContactDetailProps {
 }
 
 export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, onBack, onConverted, onNavigateToProposal }: ContactDetailProps) {
-  const { profile } = useAuth();
+  const { profile, companySettings } = useAuth();
   const [businessLinks, setBusinessLinks] = useState<{ id: string; contact_name: string; company_name: string | null }[]>([]);
   useEffect(() => {
     setBusinessLinks([]);
@@ -149,11 +149,44 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
   const [mentions, setMentions] = useState<DiscussionPost[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [sendingPortalInvite, setSendingPortalInvite] = useState(false);
+  const [portalLinkAction, setPortalLinkAction] = useState<'copy' | 'reset' | null>(null);
   const [portalAccessEnabled, setPortalAccessEnabled] = useState((contact as any).portal_access_enabled || false);
   const [punchlistExpirationEmailsEnabled, setPunchlistExpirationEmailsEnabled] = useState((contact as any).punchlist_expiration_emails_enabled !== false);
   const [savingPunchlistExpirationEmails, setSavingPunchlistExpirationEmails] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'history' | 'photos' | 'appointments' | 'portal' | 'flow' | 'payments_credits'>(initialHistoryFilter ? 'history' : 'overview');
   const [historyFilter, setHistoryFilter] = useState(initialHistoryFilter);
+  const [historyCounts, setHistoryCounts] = useState<ContactHistoryCounts>({});
+  const [paymentCount, setPaymentCount] = useState<number>();
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const [locations, setLocations] = useState<{ id: string; name: string; street_address: string; address_line_2: string | null; city: string; state: string; zip_code: string; country: string | null; is_default: boolean }[]>([]);
+  const [locationLoadFailed, setLocationLoadFailed] = useState(false);
+  const contactNavigation = useRef<HTMLDivElement>(null);
+  const updateHistoryCounts = useCallback((counts: ContactHistoryCounts) => setHistoryCounts(counts), []);
+
+  useEffect(() => {
+    let active = true;
+    setLocations([]);
+    setLocationLoadFailed(false);
+    void supabase.from('customer_locations').select('id, name, street_address, address_line_2, city, state, zip_code, country, is_default')
+      .eq('customer_contact_id', contact.id).eq('is_active', true)
+      .order('is_default', { ascending: false }).order('name')
+      .then(({ data, error }) => {
+        if (!active) return;
+        setLocationLoadFailed(!!error);
+        if (!error) setLocations(data ?? []);
+      });
+    return () => { active = false; };
+  }, [contact.id]);
+
+  useEffect(() => {
+    const strip = contactNavigation.current;
+    const selected = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!strip || !selected) return;
+    const rowBounds = strip.getBoundingClientRect();
+    const tabBounds = selected.getBoundingClientRect();
+    if (tabBounds.right > rowBounds.right) strip.scrollLeft += tabBounds.right - rowBounds.right;
+    if (tabBounds.left < rowBounds.left) strip.scrollLeft -= rowBounds.left - tabBounds.left;
+  }, [activeTab, historyFilter]);
   const [showDesignBrief, setShowDesignBrief] = useState(false);
   const [showCreateWorkOrder, setShowCreateWorkOrder] = useState(false);
   const [showCreateTask, setShowCreateTask] = useState(false);
@@ -169,7 +202,9 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
   const [grantingPunchlistAccess, setGrantingPunchlistAccess] = useState(false);
   const [showConversionModal, setShowConversionModal] = useState(false);
   const [conversionTarget, setConversionTarget] = useState<'lead' | 'customer' | 'prospect'>('lead');
-  const [showPortalPreview, setShowPortalPreview] = useState(false);
+  const [showPortalPreview, setShowPortalPreview] = useState(() =>
+    new URLSearchParams(window.location.search).get('portalPreview') === contact.id);
+
   const [convertingContact, setConvertingContact] = useState(false);
   const [showLogConnection, setShowLogConnection] = useState(false);
   const [competitorRelationships, setCompetitorRelationships] = useState<any[]>([]);
@@ -743,7 +778,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
   }
 
   async function handleTogglePortalAccess() {
-    if (!contact.email) {
+    if (!portalAccessEnabled && !contact.email) {
       notify('Contact must have an email address to enable portal access', { theme: 'blue', tone: 'warning' });
       return;
     }
@@ -804,13 +839,46 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
     }
   }
 
+  async function managePortalLink(action: 'copy' | 'reset') {
+    setPortalLinkAction(action);
+    try {
+      async function request() {
+        const { data, error } = await supabase.rpc('manage_customer_portal_link', { p_contact_id: contact.id, p_action: action });
+        if (error) throw new Error(error.message);
+        if (action === 'reset') return '';
+        if (typeof data !== 'string' || !data) throw new Error('Could not create a portal link.');
+        const url = new URL('/portal', companySettings?.portal_url || window.location.origin);
+        if (url.protocol !== 'https:' && url.origin !== window.location.origin) throw new Error('The portal URL is invalid.');
+        url.searchParams.set('portal_token', data);
+        return url.toString();
+      }
+      if (action === 'copy' && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': request().then(link => new Blob([link], { type: 'text/plain' })),
+        })]);
+      } else {
+        const link = await request();
+        if (action === 'copy') await navigator.clipboard.writeText(link);
+      }
+      notify(action === 'copy' ? 'Single-use portal link copied. It expires in 30 minutes.'
+        : 'Previous portal links and session renewals were revoked.', { theme: 'blue', tone: 'success' });
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not manage portal access.', { theme: 'blue', tone: 'error' });
+    } finally {
+      setPortalLinkAction(null);
+    }
+  }
+
   function handleViewAsCustomer() {
     if (!portalAccessEnabled && !punchlistAccess?.has_access) {
       notify('Portal access must be enabled or trial access granted for this contact first', { theme: 'blue', tone: 'warning' });
       return;
     }
 
-    setShowPortalPreview(true);
+    const url = new URL('/contacts', window.location.origin);
+    url.searchParams.set('contactId', contact.id);
+    url.searchParams.set('portalPreview', contact.id);
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 
   async function loadPunchlistAccess() {
@@ -1339,98 +1407,263 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
         </div>
 
         <div className="border-b border-subtle">
-          <div className="flex flex-wrap gap-x-1 px-2 sm:px-3" role="group" aria-label="Contact sections">
-            <button onClick={() => setActiveTab('flow')} aria-pressed={activeTab === 'flow'} className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 ${activeTab === 'flow' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-600'}`}>Flow</button>
-            <button
-              onClick={() => setActiveTab('overview')} aria-pressed={activeTab === 'overview'}
-              className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
-                activeTab === 'overview'
-                  ? 'border-blue-600 text-blue-600'
-                  : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <User className="w-4 h-4" />
-                Overview
-              </div>
-            </button>
-            <button onClick={() => setActiveTab('payments_credits')} aria-pressed={activeTab === 'payments_credits'} className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap ${activeTab === 'payments_credits' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-600 hover:text-gray-900'}`}><span className="flex items-center gap-2"><DollarSign className="w-4 h-4" />Payments &amp; Credits</span></button>
-            <button
-              onClick={() => { setHistoryFilter(undefined); setActiveTab('history'); }} aria-pressed={activeTab === 'history'}
-              className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
-                activeTab === 'history'
-                  ? 'border-blue-600 text-blue-600'
-                  : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4" />
-                History
-              </div>
-            </button>
-            <button
-              onClick={() => setActiveTab('photos')} aria-pressed={activeTab === 'photos'}
-              className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
-                activeTab === 'photos'
-                  ? 'border-blue-600 text-blue-600'
-                  : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <Camera className="w-4 h-4" />
-                Job Photos ({jobPhotos.length})
-              </div>
-            </button>
-            <button
-              onClick={() => setActiveTab('appointments')} aria-pressed={activeTab === 'appointments'}
-              className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
-                activeTab === 'appointments'
-                  ? 'border-blue-600 text-blue-600'
-                  : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4" />
-                Appointments ({appointments.length})
-              </div>
-            </button>
-            {!editing && contact.email && (profile?.can_send_portal_invites || profile?.role === 'admin') && (
-              <button
-                onClick={() => setActiveTab('portal')} aria-pressed={activeTab === 'portal'}
-                className={`px-2.5 py-2 text-xs sm:text-sm font-medium border-b-2 transition-colors touch-manipulation whitespace-nowrap ${
-                  activeTab === 'portal'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <Shield className="w-4 h-4" />
-                  Portal
-                </div>
-              </button>
-            )}
+          <div ref={contactNavigation} className="responsive-tabs flex gap-1 px-2 sm:px-3"
+            role="group" aria-label="Contact sections">
+            {([
+              { tab: 'overview', label: 'Overview' },
+              { tab: 'history', label: 'Activity' },
+              ...(profile?.can_send_portal_invites || profile?.role === 'admin'
+                ? [{ tab: 'portal', label: 'Portal' } as const] : []),
+              { tab: 'history', filter: 'work_order', label: 'Work Orders', count: historyCounts.work_order },
+              { tab: 'history', filter: 'job_note', label: 'Job Notes', count: historyCounts.job_note },
+              { tab: 'history', filter: 'proposal', label: 'Proposals', count: historyCounts.proposal },
+              { tab: 'history', filter: 'sales_order', label: 'Sales Orders', count: historyCounts.sales_order },
+              { tab: 'payments_credits', label: 'Payments', count: paymentCount },
+              { tab: 'history', filter: 'invoice', label: 'Invoices', count: historyCounts.invoice },
+            ] as const).map(item => {
+              const filter = 'filter' in item ? item.filter : undefined;
+              const selected = (activeTab === item.tab && (item.tab !== 'history' || historyFilter === filter))
+                || (item.label === 'Activity' && ['flow', 'appointments', 'photos'].includes(activeTab));
+              return (
+                <button key={item.label} type="button" aria-pressed={selected} disabled={editing && !selected}
+                  onClick={() => { setHistoryFilter(filter); setActiveTab(item.tab); }}
+                  className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 text-xs font-medium sm:text-sm ${
+                    selected ? 'border-blue-500 text-info' : 'border-transparent text-secondary hover:text-primary'
+                  } disabled:opacity-50`}>
+                  {item.label}
+                  {'count' in item && item.count !== undefined && (
+                    <span className="rounded-full bg-elevated px-1.5 py-0.5 text-xs tabular-nums text-primary">{item.count}</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 
         <div className="p-3 sm:p-4">
-          {activeTab === 'flow' ? (<Flow contactId={contact.id} />) : activeTab === 'payments_credits' ? (<ContactPaymentsCredits contactId={contact.id} />) : activeTab === 'overview' ? (
-            <div className="space-y-4">
-              {!editing && (
-                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="History shortcuts">
-                  {([
-                    { filter: 'proposal', label: 'Proposals', icon: FileText },
-                    { filter: 'sales_order', label: 'Sales Orders', icon: ShoppingCart },
-                    { filter: 'job_note', label: 'Job Notes', icon: ClipboardList },
-                  ] as const).map(({ filter, label, icon: Icon }) => (
-                    <button key={filter} type="button" onClick={() => { setHistoryFilter(filter); setActiveTab('history'); }}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-subtle px-2.5 text-sm font-medium text-secondary hover:bg-elevated hover:text-primary">
-                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      {label}
-                    </button>
-                  ))}
+          {activeTab === 'history' && historyFilter === 'invoice' && (
+                <div className="mt-3 pt-3 border-t border-gray-100">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-xs font-medium text-gray-700 uppercase tracking-wide">Open Invoices</p>
+                    {openInvoices.length > 0 && (
+                      <button
+                        onClick={() => setShowApplyPayment(true)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-green-600 text-white rounded text-xs font-medium hover:bg-green-700 transition-colors"
+                      >
+                        <DollarSign className="w-3 h-3" />
+                        Apply Payment
+                      </button>
+                    )}
+                  </div>
+                  {openInvoicesLoading ? (
+                    <p className="text-xs text-gray-400">Loading...</p>
+                  ) : openInvoices.length === 0 ? (
+                    <p className="text-xs text-gray-500">No outstanding balance</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {(() => {
+                        const totalBalance = openInvoices.reduce((sum, inv) => sum + (inv.total - (inv.amount_paid || 0)), 0);
+                        return (
+                          <>
+                            <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 mb-2">
+                              <span className="text-xs font-medium text-amber-800">Total Balance Due</span>
+                              <span className="text-sm font-bold text-amber-900">{formatCurrency(totalBalance)}</span>
+                            </div>
+                            {openInvoices.map(inv => {
+                              const balance = inv.total - (inv.amount_paid || 0);
+                              const isOverdue = inv.status === 'overdue' || (inv.due_date && new Date(inv.due_date) < new Date());
+                              return (
+                                <button
+                                  key={inv.id}
+                                  onClick={() => setViewingInvoiceId(inv.id)}
+                                  className="w-full text-left flex items-center justify-between px-2.5 py-2 bg-white border border-gray-200 rounded hover:border-blue-300 hover:bg-blue-50 transition-colors group"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-xs font-medium text-gray-900">{inv.invoice_number}</span>
+                                      <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium ${
+                                        inv.status === 'overdue' ? 'bg-red-100 text-red-700' :
+                                        inv.status === 'partial' ? 'bg-amber-100 text-amber-700' :
+                                        'bg-blue-100 text-blue-700'
+                                      }`}>
+                                        {inv.status.charAt(0).toUpperCase() + inv.status.slice(1)}
+                                      </span>
+                                      {isOverdue && inv.status !== 'overdue' && (
+                                        <span className="inline-flex items-center gap-0.5 text-xs text-red-600">
+                                          <AlertCircle className="w-3 h-3" /> Overdue
+                                        </span>
+                                      )}
+                                    </div>
+                                    {inv.due_date && (
+                                      <p className="text-xs text-gray-500 mt-0.5">
+                                        Due {new Date(inv.due_date).toLocaleDateString()}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 flex-shrink-0 ml-2">
+                                    <span className="text-sm font-semibold text-gray-900">{formatCurrency(balance)}</span>
+                                    <ExternalLink className="w-3 h-3 text-gray-400 group-hover:text-blue-500 transition-colors" />
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
                 </div>
-              )}
+          )}
+          <ContactHistory key={`history-${contact.id}`} contactId={contact.id} organizationId={profile?.organization_id}
+            initialFilter={historyFilter} visible={activeTab === 'history'} revision={historyRevision}
+            onCounts={updateHistoryCounts} onNavigateToProposal={onNavigateToProposal}
+            onOpenActivity={setActiveTab} />
+          {activeTab === 'history' && !historyFilter && (
+            <div className="mt-4 grid items-start gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <OverviewSection title={`Task History (${tasks.length})`}>
+            {tasks.length > 0 ? (
+              <div className="space-y-2">
+                {tasks.map((task) => (
+                  <div key={task.id} className="p-3 bg-gray-50 rounded-lg border border-gray-200">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1">
+                        <p className="font-medium text-gray-900">{task.title}</p>
+                        {task.description && (
+                          <p className="text-gray-300">{task.description}</p>
+                        )}
+                        <div className="flex items-center gap-3 mt-2 text-xs text-gray-500">
+                          <span className={`px-2 py-0.5 rounded-full ${
+                            task.status === 'completed' ? 'bg-green-100 text-green-700' :
+                            task.status === 'in_progress' ? 'bg-blue-100 text-blue-700' :
+                            task.status === 'cancelled' ? 'bg-gray-100 text-gray-700' :
+                            'bg-yellow-100 text-yellow-700'
+                          }`}>
+                            {task.status}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full ${
+                            task.priority === 'urgent' ? 'bg-red-100 text-red-700' :
+                            task.priority === 'high' ? 'bg-orange-100 text-orange-700' :
+                            task.priority === 'medium' ? 'bg-yellow-100 text-yellow-700' :
+                            'bg-gray-100 text-gray-700'
+                          }`}>
+                            {task.priority}
+                          </span>
+                          {task.profiles && (
+                            <span>Created by {task.profiles.full_name}</span>
+                          )}
+                          {task.due_date && (
+                            <span>Due: {new Date(task.due_date).toLocaleDateString()}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-gray-500 text-sm">No tasks associated with this contact</p>
+            )}
+          </OverviewSection>
 
+          <OverviewSection title={`Connection History (${connections.length})`}>
+            {connections.length > 0 ? (
+              <div className="space-y-2">
+                {connections.map((connection) => {
+                  const Icon = getConnectionIcon(connection.connection_type);
+                  return (
+                    <div key={connection.id} className="p-3 bg-gray-50 rounded-lg border border-gray-200">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2 bg-blue-50 rounded-lg flex-shrink-0">
+                          <Icon className="w-4 h-4 text-blue-600" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className="font-medium text-gray-900">
+                              {getConnectionLabel(connection.connection_type)}
+                            </span>
+                            <span className="text-xs text-gray-500">
+                              {new Date(connection.connection_date).toLocaleDateString()}
+                            </span>
+                            {connection.completed_at && (
+                              <span className="px-2 py-0.5 bg-green-100 text-green-700 rounded-full text-xs">
+                                Completed
+                              </span>
+                            )}
+                          </div>
+                          {connection.profile && (
+                            <p className="text-xs text-gray-500 mb-1">
+                              By {connection.profile.full_name}
+                            </p>
+                          )}
+                          {connection.notes && (
+                            <p className="text-sm text-gray-700 mt-2">{connection.notes}</p>
+                          )}
+                          {connection.follow_up_needed && connection.follow_up_description && (
+                            <div className="mt-2 p-2 bg-blue-50 rounded border border-blue-200">
+                              <p className="text-xs font-medium text-blue-900 mb-1">Follow-up Required</p>
+                              <p className="text-sm text-blue-800">{connection.follow_up_description}</p>
+                              {connection.reminder_date && (
+                                <p className="text-xs text-blue-600 mt-1">
+                                  Reminder: {new Date(connection.reminder_date).toLocaleString()}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-gray-500 text-sm">No connection history for this contact</p>
+            )}
+          </OverviewSection>
+
+          <OverviewSection title={`Mentions in Discussions (${mentions.length})`}>
+            {mentions.length > 0 ? (
+              <div className="space-y-2">
+                {mentions.map((post) => (
+                  <div key={post.id} className="p-3 bg-gray-50 rounded-lg border border-gray-200">
+                    <div className="flex items-start gap-2">
+                      <MessageSquare className="w-4 h-4 text-gray-400 mt-1 flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-1">
+                          {post.profiles && (
+                            <span className="text-sm font-medium text-gray-900">
+                              @{post.profiles.username}
+                            </span>
+                          )}
+                          <span className="text-xs text-gray-500">
+                            {new Date(post.created_at).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <p className="text-sm text-gray-700 break-words">{post.content}</p>
+                        {post.hashtags && post.hashtags.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-2">
+                            {post.hashtags.map((tag, idx) => (
+                              <span key={idx} className="text-xs px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full flex items-center gap-1">
+                                <Hash className="w-3 h-3" />
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-gray-500 text-sm">No mentions found in discussions</p>
+            )}
+          </OverviewSection>
+            </div>
+          )}
+          <ContactPaymentsCredits key={`payments-${contact.id}`} contactId={contact.id} visible={activeTab === 'payments_credits'}
+            revision={historyRevision} onCount={setPaymentCount} />
+          {activeTab === 'flow' ? (<Flow contactId={contact.id} />) : activeTab === 'overview' ? (
+            <div className="space-y-4">
               {/* Prospect Statistics */}
               {(() => {
                 const contactType = getContactType();
@@ -1742,6 +1975,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
                 </div>
               )}
 
+              {editing ? (
               <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-4">
             <div className="min-w-0 space-y-2">
               <h3 className="text-xs font-medium text-gray-700 uppercase tracking-wide pb-1.5 border-b border-gray-200">Contact Information</h3>
@@ -2098,82 +2332,96 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
                     </div>
                   </div>
                 )}
-                {/* Open Invoices */}
-                <div className="mt-3 pt-3 border-t border-gray-100">
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-xs font-medium text-gray-700 uppercase tracking-wide">Open Invoices</p>
-                    {openInvoices.length > 0 && (
-                      <button
-                        onClick={() => setShowApplyPayment(true)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-green-600 text-white rounded text-xs font-medium hover:bg-green-700 transition-colors"
-                      >
-                        <DollarSign className="w-3 h-3" />
-                        Apply Payment
-                      </button>
-                    )}
-                  </div>
-                  {openInvoicesLoading ? (
-                    <p className="text-xs text-gray-400">Loading...</p>
-                  ) : openInvoices.length === 0 ? (
-                    <p className="text-xs text-gray-500">No outstanding balance</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {(() => {
-                        const totalBalance = openInvoices.reduce((sum, inv) => sum + (inv.total - (inv.amount_paid || 0)), 0);
-                        return (
-                          <>
-                            <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 mb-2">
-                              <span className="text-xs font-medium text-amber-800">Total Balance Due</span>
-                              <span className="text-sm font-bold text-amber-900">{formatCurrency(totalBalance)}</span>
-                            </div>
-                            {openInvoices.map(inv => {
-                              const balance = inv.total - (inv.amount_paid || 0);
-                              const isOverdue = inv.status === 'overdue' || (inv.due_date && new Date(inv.due_date) < new Date());
-                              return (
-                                <button
-                                  key={inv.id}
-                                  onClick={() => setViewingInvoiceId(inv.id)}
-                                  className="w-full text-left flex items-center justify-between px-2.5 py-2 bg-white border border-gray-200 rounded hover:border-blue-300 hover:bg-blue-50 transition-colors group"
-                                >
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span className="text-xs font-medium text-gray-900">{inv.invoice_number}</span>
-                                      <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium ${
-                                        inv.status === 'overdue' ? 'bg-red-100 text-red-700' :
-                                        inv.status === 'partial' ? 'bg-amber-100 text-amber-700' :
-                                        'bg-blue-100 text-blue-700'
-                                      }`}>
-                                        {inv.status.charAt(0).toUpperCase() + inv.status.slice(1)}
-                                      </span>
-                                      {isOverdue && inv.status !== 'overdue' && (
-                                        <span className="inline-flex items-center gap-0.5 text-xs text-red-600">
-                                          <AlertCircle className="w-3 h-3" /> Overdue
-                                        </span>
-                                      )}
-                                    </div>
-                                    {inv.due_date && (
-                                      <p className="text-xs text-gray-500 mt-0.5">
-                                        Due {new Date(inv.due_date).toLocaleDateString()}
-                                      </p>
-                                    )}
-                                  </div>
-                                  <div className="flex items-center gap-2 flex-shrink-0 ml-2">
-                                    <span className="text-sm font-semibold text-gray-900">{formatCurrency(balance)}</span>
-                                    <ExternalLink className="w-3 h-3 text-gray-400 group-hover:text-blue-500 transition-colors" />
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </>
-                        );
-                      })()}
-                    </div>
-                  )}
-                </div>
               </>
             )}
             </div>
           </div>
+
+              ) : (
+                <div className="grid items-start gap-3 lg:grid-cols-2">
+                  <section className="min-w-0 rounded-lg border border-subtle bg-canvas p-3 sm:p-4">
+                    <h3 className="mb-3 font-semibold text-primary">Customer Details</h3>
+                    <div className="space-y-2">
+                  <RecordContactInformation record={contact} contactFieldsOnly hideAddress />
+                  {businessLinks.length > 0 && (
+                    <div className="space-y-1 border-t border-subtle pt-2">
+                      <p className="text-xs font-medium text-secondary">{contact.business_contact_id ? 'Linked business' : 'Associated contacts'}</p>
+                      <ul className="space-y-1 text-sm">
+                        {businessLinks.map(link => <li key={link.id}><a className="break-words text-info hover:underline" href={`/contacts?contactId=${encodeURIComponent(link.id)}`}>
+                          {contact.business_contact_id ? link.company_name || link.contact_name : link.contact_name}
+                        </a></li>)}
+                      </ul>
+                    </div>
+                  )}
+                      {contactOffice && <p className="text-sm text-secondary">Office <span className="ml-2 font-medium text-primary">{contactOffice.office_name}</span></p>}
+                      {assignedTo && <p className="text-sm text-secondary">Assigned to <span className="ml-2 font-medium text-primary">{assignedTo.full_name}</span></p>}
+                <div className="flex items-start gap-2">
+                  <DollarSign className="w-3.5 h-3.5 text-gray-400 mt-0.5 flex-shrink-0" />
+                  <div>
+                    <p className="text-xs text-gray-500">Tax Status</p>
+                    {(contact as any).is_tax_exempt ? (
+                      <div>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">Exempt</span>
+                        {(contact as any).tax_exemption_reason && (
+                          <p className="text-xs text-gray-700 mt-1">{(contact as any).tax_exemption_reason}</p>
+                        )}
+                      </div>
+                    ) : (
+                      <div>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">Taxable</span>
+                        {(contact as any).tax_rate && (
+                          <p className="text-xs font-medium text-gray-900 mt-1">
+                            {((contact as any).tax_rate * 100).toFixed(2)}%
+                          </p>
+                        )}
+                        {taxJurisdictionName && (
+                          <p className="text-xs text-gray-500 mt-0.5">{taxJurisdictionName}</p>
+                        )}
+                        {!(contact as any).tax_jurisdiction_id && (
+                          <p className="text-xs text-amber-600 mt-0.5 flex items-center gap-1">
+                            <AlertCircle className="w-3 h-3" /> No jurisdiction set
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {(contact as any).default_payment_terms && (
+                  <div className="flex items-start gap-2">
+                    <Clock className="w-3.5 h-3.5 text-gray-400 mt-0.5 flex-shrink-0" />
+                    <div>
+                      <p className="text-xs text-gray-500">Payment Terms</p>
+                      <p className="text-sm font-medium text-gray-900">{(contact as any).default_payment_terms}</p>
+                    </div>
+                  </div>
+                )}
+
+                    </div>
+                  </section>
+                  <section className="min-w-0 rounded-lg border border-subtle bg-canvas p-3 sm:p-4">
+                    <h3 className="mb-3 font-semibold text-primary">Addresses</h3>
+                    <dl className="divide-y divide-subtle">
+                      {[
+                        { id: 'primary', name: 'Primary address', address: [contact.street_address, contact.city, contact.state, contact.zip_code, contact.country].filter(Boolean).join(', ') },
+                        ...locations.map(location => ({
+                          id: location.id,
+                          name: location.is_default ? `${location.name} (default job site)` : location.name,
+                          address: [location.street_address, location.address_line_2, location.city, location.state, location.zip_code, location.country].filter(Boolean).join(', '),
+                        })),
+                      ].filter(location => location.address).map(location => (
+                        <div key={location.id} className="py-2 first:pt-0">
+                          <dt className="text-xs text-secondary">{location.name}</dt>
+                          <dd><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location.address)}`}
+                            target="_blank" rel="noopener noreferrer" className="break-words text-sm text-info hover:underline">{location.address}</a></dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {locationLoadFailed ? <p role="status" className="text-sm text-secondary">Job site addresses are unavailable.</p>
+                      : !locations.length && ![contact.street_address, contact.city, contact.state, contact.zip_code].some(Boolean)
+                      && <p className="text-sm text-secondary">No addresses on file.</p>}
+                  </section>
+                </div>
+              )}
 
           {tags.length > 0 && (
             <div className="border-t border-gray-200 pt-3 mt-4">
@@ -2267,155 +2515,10 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
                 </button>
               </OverviewSection>
             )}
-          <OverviewSection title={`Task History (${tasks.length})`}>
-            {tasks.length > 0 ? (
-              <div className="space-y-2">
-                {tasks.map((task) => (
-                  <div key={task.id} className="p-3 bg-gray-50 rounded-lg border border-gray-200">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex-1">
-                        <p className="font-medium text-gray-900">{task.title}</p>
-                        {task.description && (
-                          <p className="text-gray-300">{task.description}</p>
-                        )}
-                        <div className="flex items-center gap-3 mt-2 text-xs text-gray-500">
-                          <span className={`px-2 py-0.5 rounded-full ${
-                            task.status === 'completed' ? 'bg-green-100 text-green-700' :
-                            task.status === 'in_progress' ? 'bg-blue-100 text-blue-700' :
-                            task.status === 'cancelled' ? 'bg-gray-100 text-gray-700' :
-                            'bg-yellow-100 text-yellow-700'
-                          }`}>
-                            {task.status}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded-full ${
-                            task.priority === 'urgent' ? 'bg-red-100 text-red-700' :
-                            task.priority === 'high' ? 'bg-orange-100 text-orange-700' :
-                            task.priority === 'medium' ? 'bg-yellow-100 text-yellow-700' :
-                            'bg-gray-100 text-gray-700'
-                          }`}>
-                            {task.priority}
-                          </span>
-                          {task.profiles && (
-                            <span>Created by {task.profiles.full_name}</span>
-                          )}
-                          {task.due_date && (
-                            <span>Due: {new Date(task.due_date).toLocaleDateString()}</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-gray-500 text-sm">No tasks associated with this contact</p>
-            )}
-          </OverviewSection>
-
-          <OverviewSection title={`Connection History (${connections.length})`}>
-            {connections.length > 0 ? (
-              <div className="space-y-2">
-                {connections.map((connection) => {
-                  const Icon = getConnectionIcon(connection.connection_type);
-                  return (
-                    <div key={connection.id} className="p-3 bg-gray-50 rounded-lg border border-gray-200">
-                      <div className="flex items-start gap-3">
-                        <div className="p-2 bg-blue-50 rounded-lg flex-shrink-0">
-                          <Icon className="w-4 h-4 text-blue-600" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="font-medium text-gray-900">
-                              {getConnectionLabel(connection.connection_type)}
-                            </span>
-                            <span className="text-xs text-gray-500">
-                              {new Date(connection.connection_date).toLocaleDateString()}
-                            </span>
-                            {connection.completed_at && (
-                              <span className="px-2 py-0.5 bg-green-100 text-green-700 rounded-full text-xs">
-                                Completed
-                              </span>
-                            )}
-                          </div>
-                          {connection.profile && (
-                            <p className="text-xs text-gray-500 mb-1">
-                              By {connection.profile.full_name}
-                            </p>
-                          )}
-                          {connection.notes && (
-                            <p className="text-sm text-gray-700 mt-2">{connection.notes}</p>
-                          )}
-                          {connection.follow_up_needed && connection.follow_up_description && (
-                            <div className="mt-2 p-2 bg-blue-50 rounded border border-blue-200">
-                              <p className="text-xs font-medium text-blue-900 mb-1">Follow-up Required</p>
-                              <p className="text-sm text-blue-800">{connection.follow_up_description}</p>
-                              {connection.reminder_date && (
-                                <p className="text-xs text-blue-600 mt-1">
-                                  Reminder: {new Date(connection.reminder_date).toLocaleString()}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-gray-500 text-sm">No connection history for this contact</p>
-            )}
-          </OverviewSection>
-
-          <OverviewSection title={`Mentions in Discussions (${mentions.length})`}>
-            {mentions.length > 0 ? (
-              <div className="space-y-2">
-                {mentions.map((post) => (
-                  <div key={post.id} className="p-3 bg-gray-50 rounded-lg border border-gray-200">
-                    <div className="flex items-start gap-2">
-                      <MessageSquare className="w-4 h-4 text-gray-400 mt-1 flex-shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          {post.profiles && (
-                            <span className="text-sm font-medium text-gray-900">
-                              @{post.profiles.username}
-                            </span>
-                          )}
-                          <span className="text-xs text-gray-500">
-                            {new Date(post.created_at).toLocaleDateString()}
-                          </span>
-                        </div>
-                        <p className="text-sm text-gray-700 break-words">{post.content}</p>
-                        {post.hashtags && post.hashtags.length > 0 && (
-                          <div className="flex flex-wrap gap-1 mt-2">
-                            {post.hashtags.map((tag, idx) => (
-                              <span key={idx} className="text-xs px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full flex items-center gap-1">
-                                <Hash className="w-3 h-3" />
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-gray-500 text-sm">No mentions found in discussions</p>
-            )}
-          </OverviewSection>
           </div>
             </div>
-          ) : activeTab === 'history' ? (
-            <ContactHistory
-              contactId={contact.id}
-              organizationId={profile?.organization_id}
-              key={historyFilter ?? 'all'}
-              initialFilter={historyFilter}
-              onNavigateToProposal={onNavigateToProposal}
-            />
-          ) : activeTab === 'appointments' ? (
+          ) : activeTab === 'history' || activeTab === 'payments_credits' ? null :
+          activeTab === 'appointments' ? (
             <div className="space-y-6">
               {/* Header with Schedule Button */}
               <div className="flex items-center justify-between">
@@ -2605,8 +2708,8 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           ) : activeTab === 'portal' ? (
             <div className="space-y-6">
               {/* Customer Portal Access Section */}
-              {profile?.can_send_portal_invites && (
-                <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg p-4 sm:p-6 border border-blue-100">
+              {(profile?.can_send_portal_invites || profile?.role === 'admin') && (
+                <div className="rounded-lg border border-subtle bg-canvas p-3 sm:p-4">
                   <div className="flex flex-col gap-4 sm:gap-6">
                     <div className="flex items-start gap-3">
                       <div className={`p-2 sm:p-3 rounded-lg flex-shrink-0 ${portalAccessEnabled || punchlistAccess?.has_access ? 'bg-green-100' : 'bg-gray-200'}`}>
@@ -2626,6 +2729,57 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
                       </div>
                     </div>
 
+                    <div className="space-y-4">
+                      <label className="flex items-center gap-2 sm:gap-3 cursor-pointer group touch-manipulation">
+                        <span className="text-xs sm:text-sm font-medium text-gray-700">Portal Access:</span>
+                        <span className={`text-xs sm:text-sm font-semibold transition-colors ${portalAccessEnabled ? 'text-green-700' : punchlistAccess?.has_access ? 'text-blue-700' : 'text-gray-600'}`}>
+                          {portalAccessEnabled ? 'Active' : punchlistAccess?.has_access ? `Trial (${punchlistAccess.days_remaining}d)` : 'Inactive'}
+                        </span>
+                        <div className="relative">
+                          <input
+                            type="checkbox"
+                            checked={portalAccessEnabled}
+                            role="switch"
+                            aria-label="Portal access"
+                            onChange={handleTogglePortalAccess}
+                            className="sr-only"
+                          />
+                          <div className={`w-12 sm:w-14 h-6 sm:h-7 rounded-full transition-all ${
+                            portalAccessEnabled ? 'bg-green-500' : 'bg-gray-300 group-hover:bg-gray-400'
+                          }`}>
+                            <div className={`absolute top-1 left-1 w-4 sm:w-5 h-4 sm:h-5 bg-white rounded-full shadow-sm transition-transform ${
+                              portalAccessEnabled ? 'translate-x-6 sm:translate-x-7' : ''
+                            }`}></div>
+                          </div>
+                        </div>
+                      </label>
+
+                      {!contact.email && <p className="text-sm text-secondary">Add an email in Overview to send a portal link.</p>}
+                      <div className="flex flex-nowrap gap-1 overflow-x-auto sm:gap-2" role="group" aria-label="Portal actions">
+                        {profile?.role === 'admin' && (
+                          <button type="button" onClick={handleViewAsCustomer} disabled={!portalAccessEnabled && !punchlistAccess?.has_access}
+                            className="min-h-11 shrink-0 whitespace-nowrap rounded-md border border-strong px-2 text-xs text-primary hover:bg-surface disabled:opacity-50">Open Portal</button>
+                        )}
+                        <button type="button" onClick={() => void managePortalLink('copy')}
+                          disabled={!portalAccessEnabled || !contact.email || !!portalLinkAction}
+                          className="min-h-11 shrink-0 whitespace-nowrap rounded-md border border-strong px-2 text-xs text-primary hover:bg-surface disabled:opacity-50">Copy Link</button>
+                        <button type="button" onClick={() => setConfirmModal({
+                          title: 'Send Portal Link', message: `Send a portal sign-in link to ${contact.email}?`,
+                          onConfirm: handleSendPortalInvite,
+                        })} disabled={(!portalAccessEnabled && !punchlistAccess?.has_access) || !contact.email || sendingPortalInvite}
+                          className="min-h-11 shrink-0 whitespace-nowrap rounded-md border border-strong px-2 text-xs text-primary hover:bg-surface disabled:opacity-50">
+                          {sendingPortalInvite ? 'Sending…' : 'Send Link'}
+                        </button>
+                        {profile?.role === 'admin' && (
+                          <button type="button" onClick={() => setConfirmModal({
+                            title: 'Reset Portal Access',
+                            message: 'Revoke all existing sign-in links and prevent current sessions from renewing? Already-issued access may continue until it expires. You can then send a fresh link.',
+                            onConfirm: () => { void managePortalLink('reset'); },
+                          })} disabled={!!portalLinkAction}
+                            className="min-h-11 shrink-0 whitespace-nowrap rounded-md border border-amber-500 px-2 text-xs text-warning disabled:opacity-50">Reset Access</button>
+                        )}
+                      </div>
+                    </div>
                     <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 sm:p-4">
                       <label className="flex items-start gap-3 cursor-pointer">
                         <input
@@ -2640,53 +2794,6 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
                           <span className="block text-xs text-gray-600 mt-1">Turn off for test customers or customers who should not receive renewal reminders. Does not change portal access or VIP coverage.</span>
                         </span>
                       </label>
-                    </div>
-
-                    <div className="space-y-4">
-                      <label className="flex items-center gap-2 sm:gap-3 cursor-pointer group touch-manipulation">
-                        <span className="text-xs sm:text-sm font-medium text-gray-700">Portal Status:</span>
-                        <span className={`text-xs sm:text-sm font-semibold transition-colors ${portalAccessEnabled ? 'text-green-700' : punchlistAccess?.has_access ? 'text-blue-700' : 'text-gray-600'}`}>
-                          {portalAccessEnabled ? 'Active' : punchlistAccess?.has_access ? `Trial (${punchlistAccess.days_remaining}d)` : 'Inactive'}
-                        </span>
-                        <div className="relative">
-                          <input
-                            type="checkbox"
-                            checked={portalAccessEnabled}
-                            onChange={handleTogglePortalAccess}
-                            className="sr-only"
-                          />
-                          <div className={`w-12 sm:w-14 h-6 sm:h-7 rounded-full transition-all ${
-                            portalAccessEnabled ? 'bg-green-500' : 'bg-gray-300 group-hover:bg-gray-400'
-                          }`}>
-                            <div className={`absolute top-1 left-1 w-4 sm:w-5 h-4 sm:h-5 bg-white rounded-full shadow-sm transition-transform ${
-                              portalAccessEnabled ? 'translate-x-6 sm:translate-x-7' : ''
-                            }`}></div>
-                          </div>
-                        </div>
-                      </label>
-
-                      {(portalAccessEnabled || punchlistAccess?.has_access) && (
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3">
-                          <button
-                            onClick={() => setConfirmModal({ title: 'Send Portal Invite', message: `Send portal login link to ${contact.email}?`, onConfirm: handleSendPortalInvite })}
-                            disabled={sendingPortalInvite}
-                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed font-medium shadow-sm hover:shadow-md touch-manipulation"
-                          >
-                            <Send className="w-4 h-4" />
-                            {sendingPortalInvite ? 'Sending...' : 'Send Login Link'}
-                          </button>
-                          {profile?.role === 'admin' && (
-                            <button
-                              onClick={handleViewAsCustomer}
-                              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-all shadow-sm touch-manipulation"
-                              title="View portal as this customer"
-                            >
-                              <Eye className="w-4 h-4" />
-                              Preview Portal
-                            </button>
-                          )}
-                        </div>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -3067,6 +3174,8 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           onClose={() => setShowCreateWorkOrder(false)}
           onSuccess={() => {
             setShowCreateWorkOrder(false);
+            setHistoryRevision(value => value + 1);
+            setHistoryFilter('work_order');
             setActiveTab('history');
           }}
           contactId={contact.id}
@@ -3078,6 +3187,8 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           onClose={() => setShowCreateTask(false)}
           onSuccess={() => {
             setShowCreateTask(false);
+            setHistoryRevision(value => value + 1);
+            setHistoryFilter(undefined);
             setActiveTab('history');
           }}
           contactId={contact.id}
@@ -3102,6 +3213,8 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           onClose={() => setShowCreateInvoice(false)}
           onSuccess={(invoiceId: string) => {
             setShowCreateInvoice(false);
+            setHistoryRevision(value => value + 1);
+            setHistoryFilter('invoice');
             setActiveTab('history');
             setViewingInvoiceId(invoiceId);
           }}
@@ -3113,6 +3226,8 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           onClose={() => setShowCreateInvoiceFromWO(false)}
           onSuccess={(invoiceId: string) => {
             setShowCreateInvoiceFromWO(false);
+            setHistoryRevision(value => value + 1);
+            setHistoryFilter('invoice');
             setActiveTab('history');
             setViewingInvoiceId(invoiceId);
           }}
@@ -3132,7 +3247,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
           contactId={contact.id}
           contactName={(contact as any).contact_name || `${(contact as any).first_name || ''} ${(contact as any).last_name || ''}`.trim() || 'Customer'}
           onClose={() => setShowApplyPayment(false)}
-          onSuccess={() => { setShowApplyPayment(false); loadOpenInvoices(); }}
+          onSuccess={() => { setShowApplyPayment(false); loadOpenInvoices(); setHistoryRevision(value => value + 1); }}
         />
       )}
 
@@ -3239,11 +3354,18 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
       )}
 
       {/* Portal Preview Modal */}
-      {showPortalPreview && (
+      {showPortalPreview && profile?.role === 'admin' && (portalAccessEnabled || punchlistAccess?.has_access) && (
         <PortalPreviewModal
           contactId={contact.id}
           contactName={contact.contact_name}
-          onClose={() => setShowPortalPreview(false)}
+          readOnly
+          onClose={() => {
+            setShowPortalPreview(false);
+            const url = new URL(window.location.href);
+            url.searchParams.delete('portalPreview');
+            window.history.replaceState(window.history.state, '', url);
+            window.close();
+          }}
         />
       )}
 

@@ -54,9 +54,10 @@ export function DuplicateContactWarning({ review, disabled = false, continueLabe
   );
 }
 
-export function RecordContactInformation({ record, contactFieldsOnly = false }: {
+export function RecordContactInformation({ record, contactFieldsOnly = false, hideAddress = false }: {
   record: DuplicateRecord;
   contactFieldsOnly?: boolean;
+  hideAddress?: boolean;
 }) {
   const address = [record.street_address, record.city, record.state, record.zip_code].filter(Boolean).join(', ');
   const fields = [
@@ -69,7 +70,7 @@ export function RecordContactInformation({ record, contactFieldsOnly = false }: 
     { label: 'Phone', value: record.phone, href: record.phone && `tel:${record.phone}` },
     { label: 'Mobile phone', value: record.mobile_phone, href: record.mobile_phone && `tel:${record.mobile_phone}` },
     { label: 'Business phone', value: record.business_phone, href: record.business_phone && `tel:${record.business_phone}` },
-    { label: 'Address', value: address, href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`, external: true },
+    ...(!hideAddress ? [{ label: 'Address', value: address, href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`, external: true }] : []),
     ...(!contactFieldsOnly ? [{
       label: record.opportunity_description ? 'Opportunity' : 'Notes',
       value: record.opportunity_description || record.notes,

@@ -28,7 +28,7 @@ export function PortalLimitedDashboard({onOpenInvoices, onOpenMessages}:{onOpenI
 
   async function loadData() {
     try {
-      const impersonatingContactId = localStorage.getItem('admin_impersonating_contact');
+      const impersonatingContactId = sessionStorage.getItem('admin_impersonating_contact');
       let targetContactId: string | null = null;
 
       if (impersonatingContactId) {
@@ -88,11 +88,11 @@ export function PortalLimitedDashboard({onOpenInvoices, onOpenMessages}:{onOpenI
   }
 
   async function handleSignOut() {
-    const isImpersonating = localStorage.getItem('admin_impersonating_contact');
+    const isImpersonating = sessionStorage.getItem('admin_impersonating_contact');
 
     if (isImpersonating) {
-      localStorage.removeItem('admin_impersonating_contact');
-      localStorage.removeItem('admin_impersonating_name');
+      sessionStorage.removeItem('admin_impersonating_contact');
+      sessionStorage.removeItem('admin_impersonating_name');
       window.close();
     } else {
       await supabase.auth.signOut();
@@ -112,8 +112,8 @@ export function PortalLimitedDashboard({onOpenInvoices, onOpenMessages}:{onOpenI
     window.location.href = '/portal/contact';
   }
 
-  const isImpersonating = localStorage.getItem('admin_impersonating_contact');
-  const impersonatingName = localStorage.getItem('admin_impersonating_name');
+  const isImpersonating = sessionStorage.getItem('admin_impersonating_contact');
+  const impersonatingName = sessionStorage.getItem('admin_impersonating_name');
 
   if (loading) {
     return (

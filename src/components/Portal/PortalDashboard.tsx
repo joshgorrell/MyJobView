@@ -139,7 +139,7 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
 
   async function loadDashboardData() {
     try {
-      const impersonatingContactId = localStorage.getItem('admin_impersonating_contact');
+      const impersonatingContactId = sessionStorage.getItem('admin_impersonating_contact');
       let contactId: string | null = null;
 
       if (impersonatingContactId) {
@@ -219,7 +219,7 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
           isExpiringSoon: daysRemaining <= 14
         });
 
-        const isImpersonatingNow = localStorage.getItem('admin_impersonating_contact');
+        const isImpersonatingNow = sessionStorage.getItem('admin_impersonating_contact');
         const hasSeenWelcome = localStorage.getItem(`test_tune_welcome_${contactId}`);
         if (!hasSeenWelcome && !isImpersonatingNow) {
           setShowWelcomeModal(true);
@@ -320,10 +320,10 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
   }, [contactId]);
 
   async function handleSignOut() {
-    const isImpersonating = localStorage.getItem('admin_impersonating_contact');
+    const isImpersonating = sessionStorage.getItem('admin_impersonating_contact');
     if (isImpersonating) {
-      localStorage.removeItem('admin_impersonating_contact');
-      localStorage.removeItem('admin_impersonating_name');
+      sessionStorage.removeItem('admin_impersonating_contact');
+      sessionStorage.removeItem('admin_impersonating_name');
       window.close();
     } else {
       await supabase.auth.signOut();
@@ -331,8 +331,8 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
     }
   }
 
-  const isImpersonating = localStorage.getItem('admin_impersonating_contact');
-  const impersonatingName = localStorage.getItem('admin_impersonating_name');
+  const isImpersonating = sessionStorage.getItem('admin_impersonating_contact');
+  const impersonatingName = sessionStorage.getItem('admin_impersonating_name');
 
   if (loading) {
     return (

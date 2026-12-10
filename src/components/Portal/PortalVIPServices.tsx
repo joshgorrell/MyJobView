@@ -36,7 +36,7 @@ export function PortalVIPServices({ isEmbedded = false }: { isEmbedded?: boolean
 
   async function loadVIPWorkOrders() {
     try {
-      const impersonatingContactId = localStorage.getItem('admin_impersonating_contact');
+      const impersonatingContactId = sessionStorage.getItem('admin_impersonating_contact');
       let contactId: string | null = null;
 
       if (impersonatingContactId) {

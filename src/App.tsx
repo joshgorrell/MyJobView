@@ -493,7 +493,7 @@ function AppContent() {
   // Save active tab to localStorage and update URL whenever state changes
   useEffect(() => {
     if (isGuestAssist || !profile || isPortalUser || isPasswordRecovery || loading) return;
-    if (isPortalProposalRoute(currentPath, window.location.search, isPortalUser, !!localStorage.getItem('admin_impersonating_contact'))) return;
+    if (isPortalProposalRoute(currentPath, window.location.search, isPortalUser, !!sessionStorage.getItem('admin_impersonating_contact'))) return;
     if (currentPath !== '/' && !workspacePage(currentPath)) return;
     const urlParams = new URLSearchParams(window.location.search);
     urlParams.delete('tab');
@@ -678,10 +678,10 @@ function AppContent() {
   if (currentPath === '/login' || currentPath === '/portal') {
     const portalTokenParam = new URLSearchParams(window.location.search).get('portal_token');
     if (portalTokenParam) {
-      localStorage.removeItem('admin_impersonating_contact');
-      localStorage.removeItem('admin_impersonating_name');
+      sessionStorage.removeItem('admin_impersonating_contact');
+      sessionStorage.removeItem('admin_impersonating_name');
     }
-    const impersonatingContactId = localStorage.getItem('admin_impersonating_contact');
+    const impersonatingContactId = sessionStorage.getItem('admin_impersonating_contact');
     if (impersonatingContactId) {
       return (
         <Suspense fallback={<LoadingFallback />}>
@@ -704,7 +704,7 @@ function AppContent() {
     );
   }
 
-  if (isPortalProposalRoute(currentPath, window.location.search, isPortalUser, !!localStorage.getItem('admin_impersonating_contact'))) {
+  if (isPortalProposalRoute(currentPath, window.location.search, isPortalUser, !!sessionStorage.getItem('admin_impersonating_contact'))) {
     return (
       <Suspense fallback={<LoadingFallback />}>
         <PortalModuleGuard moduleKey="portal_proposals_enabled">

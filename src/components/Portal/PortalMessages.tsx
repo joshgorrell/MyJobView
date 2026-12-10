@@ -26,7 +26,7 @@ interface Message {
 
 export default function PortalMessages() {
   const { profile } = useAuth();
-  const contactId = profile?.contact_id || localStorage.getItem('admin_impersonating_contact');
+  const contactId = profile?.contact_id || sessionStorage.getItem('admin_impersonating_contact');
   const [threads, setThreads] = useState<Thread[]>([]);
   const [selectedThread, setSelectedThread] = useState<Thread | null>(null);
   const activeThread = useRef<string | null>(null);

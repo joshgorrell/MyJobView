@@ -79,13 +79,13 @@ export function PortalPunchlist({
   const contactId =
     previewContactId ||
     new URLSearchParams(window.location.search).get("contact") ||
-    localStorage.getItem("admin_impersonating_contact") ||
+    sessionStorage.getItem("admin_impersonating_contact") ||
     profile?.contact_id ||
     user?.app_metadata?.contact_id;
   const preview = !!(
     previewContactId ||
     new URLSearchParams(window.location.search).get("contact") ||
-    localStorage.getItem("admin_impersonating_contact")
+    sessionStorage.getItem("admin_impersonating_contact")
   );
   const [data, setData] = useState<Support | null>(null);
   const [error, setError] = useState("");

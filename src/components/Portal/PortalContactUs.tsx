@@ -1,8 +1,8 @@
 import { Mail, ArrowLeft } from 'lucide-react';
 
 export function PortalContactUs() {
-  const isImpersonating = localStorage.getItem('admin_impersonating_contact');
-  const impersonatingName = localStorage.getItem('admin_impersonating_name');
+  const isImpersonating = sessionStorage.getItem('admin_impersonating_contact');
+  const impersonatingName = sessionStorage.getItem('admin_impersonating_name');
 
   return (
     <div className="min-h-screen bg-gray-50">
