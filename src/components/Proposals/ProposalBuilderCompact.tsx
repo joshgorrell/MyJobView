@@ -2116,6 +2116,9 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   }
 
   async function applyLineItemUpdate(itemId: string, updates: any) {
+    if (!isCoMode && proposal?.is_locked && (Object.keys(updates).length !== 1 || !Object.prototype.hasOwnProperty.call(updates, 'cost'))) {
+      throw new Error('Return to Designing before changing published proposal details.');
+    }
     // Internal cost changes must not recalculate or rewrite the customer offer.
     if (!isCoMode && Object.keys(updates).length === 1 && Object.prototype.hasOwnProperty.call(updates, 'cost')) {
       const cost = Number(updates.cost);
@@ -2299,6 +2302,10 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
   async function handleBulkUpdateAll() {
     if (!pendingBulkUpdate) return;
+    if (!isCoMode && proposal?.is_locked && (pendingBulkUpdate.fieldName !== 'cost' || Object.keys(pendingBulkUpdate.fullUpdates).length !== 1)) {
+      notify('Return to Designing before changing published proposal details.', { theme: 'violet', tone: 'error' });
+      return;
+    }
     setBulkUpdateLoading(true);
     try {
       if (!isCoMode && pendingBulkUpdate.fieldName === 'cost' && Object.keys(pendingBulkUpdate.fullUpdates).length === 1) {
@@ -2379,6 +2386,10 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   }
 
   function startEditingItem(itemId: string, field: string, currentValue: any) {
+    if (!isCoMode && proposal?.is_locked && field !== 'cost') {
+      notify('Return to Designing before changing published proposal details.', { theme: 'violet', tone: 'error' });
+      return;
+    }
     editingField.current = field;
     setEditingItemId(itemId);
     setEditingValues({
@@ -3105,6 +3116,12 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         <p className="border-b border-subtle bg-surface px-3 py-2 text-xs text-secondary sm:px-4">
           To add or edit items, choose Return to Designing from the status dropdown.
         </p>
+      )}
+
+      {!isCoMode && presentation.locked && (
+        <div className="border-b border-subtle bg-surface px-3 py-2 text-xs text-secondary sm:px-4">
+          <span className="font-semibold text-primary">Customer proposal locked.</span> Dealer cost edits remain available. Return to Designing to change published item details.
+        </div>
       )}
 
       {/* Warning Banner for Unlocked Live Proposals */}
