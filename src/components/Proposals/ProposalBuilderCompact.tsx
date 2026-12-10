@@ -2116,6 +2116,19 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   }
 
   async function applyLineItemUpdate(itemId: string, updates: any) {
+    // Internal cost changes must not recalculate or rewrite the customer offer.
+    if (!isCoMode && Object.keys(updates).length === 1 && Object.prototype.hasOwnProperty.call(updates, 'cost')) {
+      const cost = Number(updates.cost);
+      if (!Number.isFinite(cost) || cost < 0) throw new Error('Invalid dealer cost');
+      const { data, error } = await supabase.from('proposal_line_items')
+        .update({ cost }).eq('proposal_id', proposalId).eq('id', itemId).select('id').single();
+      if (error || !data) throw error || new Error('Dealer cost was not saved');
+      setRooms(previous => previous.map(room => ({
+        ...room, line_items: room.line_items.map(item => item.id === itemId ? { ...item, cost } : item)
+      })));
+      return;
+    }
+
     const currentItem = rooms.flatMap(r => r.line_items).find(i => i.id === itemId);
     if (currentItem) {
       const merged = { ...currentItem, ...updates };
@@ -2288,6 +2301,19 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     if (!pendingBulkUpdate) return;
     setBulkUpdateLoading(true);
     try {
+      if (!isCoMode && pendingBulkUpdate.fieldName === 'cost' && Object.keys(pendingBulkUpdate.fullUpdates).length === 1) {
+        const cost = Number(pendingBulkUpdate.newValue);
+        if (!Number.isFinite(cost) || cost < 0) throw new Error('Invalid dealer cost');
+        const { data, error } = await supabase.from('proposal_line_items')
+          .update({ cost }).eq('proposal_id', proposalId).eq('product_id', pendingBulkUpdate.productId).select('id');
+        if (error || !data?.length) throw error || new Error('Dealer costs were not saved');
+        const updatedIds = new Set(data.map(row => row.id));
+        setRooms(previous => previous.map(room => ({
+          ...room, line_items: room.line_items.map(item => updatedIds.has(item.id) ? { ...item, cost } : item)
+        })));
+        setPendingBulkUpdate(null);
+        return;
+      }
       const priceUpdate: any = {};
       priceUpdate[pendingBulkUpdate.fieldName] = pendingBulkUpdate.newValue;
 
