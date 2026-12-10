@@ -19,12 +19,14 @@ Deno.serve(async req => {
     const { data: proposal, error: proposalError } = await db.from('proposals')
       .select('id,organization_id,proposal_number,title,status,total,current_portal_version,expires_at,valid_until,sent_at,is_active_revision,is_portal_visible')
       .eq('id', link.proposal_id).eq('organization_id', link.organization_id).maybeSingle();
-    if (proposalError || !proposal || !proposal.is_active_revision || !proposal.is_portal_visible || !['sent', 'viewed', 'portal', 'approved', 'approved_pending_action'].includes(proposal.status)) return json({ error: 'This proposal link is no longer valid' }, 410);
+    if (proposalError || !proposal || !proposal.is_active_revision) return json({ error: 'This proposal link is no longer valid' }, 410);
     // A newly published portal revision invalidates an older shared document link.
     // The sender must explicitly issue a link for the current revision.
     if (Number(link.portal_version) !== Number(proposal.current_portal_version ?? 1)) {
       return json({ error: 'This proposal has been revised. Please request the latest link.' }, 410);
     }
+    if (!proposal.is_portal_visible && proposal.status === 'designing' && proposal.sent_at) return json({ state: 'updating' });
+    if (!proposal.is_portal_visible || !['sent', 'viewed', 'portal', 'approved', 'approved_pending_action'].includes(proposal.status)) return json({ error: 'This proposal link is no longer valid' }, 410);
     // Viewing links retain their submission window even after approval.
     if (!proposal.sent_at || !Number.isFinite(Date.parse(proposal.sent_at)) ||
       (!proposal.expires_at || (proposalDeadline(proposal) ?? 0) <= Date.now())) {
