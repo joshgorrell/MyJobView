@@ -43,7 +43,7 @@ export function buildPackageLines(pkg: ProductPackage) {
 
 export function buildPackageProposalRows(pkg: ProductPackage, proposalId: string, roomIds: string[], classId: string | null) {
   const lines = buildPackageLines(pkg);
-  return (roomIds.length ? [...new Set(roomIds)] : [null]).flatMap(roomId => lines.map((line, index) => ({
-    ...line, proposal_id: proposalId, room_id: roomId, class_id: classId, sort_order: 9999 + index,
+  return (roomIds.length ? [...new Set(roomIds)] : [null]).flatMap(roomId => lines.map(line => ({
+    ...line, proposal_id: proposalId, room_id: roomId, class_id: classId,
   })));
 }

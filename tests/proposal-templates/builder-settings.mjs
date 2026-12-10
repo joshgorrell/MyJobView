@@ -144,17 +144,55 @@ const addAst = ts.createSourceFile('add.tsx', addSource, ts.ScriptTarget.Latest,
 const phaseSource = await readFile('src/components/Products/AdditionalLaborPhases.tsx', 'utf8');
 const phaseAst = ts.createSourceFile('phases.tsx', phaseSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const phaseHandlers = handler('validAdditionalLaborPhases', phaseAst) + handler('snapshotAdditionalLabor', phaseAst);
-async function addCase(rooms, fail = false, additionalLabor = []) {
+const appendSource = await readFile('src/components/Proposals/insertProposalItemsAtEnd.ts', 'utf8');
+const appendAst = ts.createSourceFile('append.ts', appendSource, ts.ScriptTarget.Latest, true);
+const appendHandler = handler('insertProposalItemsAtEnd', appendAst);
+const roomMaxOrders = new Map([['living', 9999], ['patio', 25], ['room-a', 18], ['room-b', 9999]]);
+
+function itemOrderDatabase(writes, insertError = null, readError = null) {
+  return {
+    from(table) {
+      let roomId;
+      return {
+        select(columns) { assert.equal(columns, 'sort_order'); return this; },
+        eq(column, value) {
+          if (column === 'room_id') roomId = value;
+          else assert.deepEqual([column, value], ['proposal_id', 'proposal']);
+          return this;
+        },
+        is(column, value) { assert.equal(column, 'room_id'); roomId = value; return this; },
+        order(column, options) {
+          assert.equal(column, 'sort_order');
+          assert.equal(options.ascending, false);
+          assert.equal(options.nullsFirst, false);
+          return this;
+        },
+        limit(count) { assert.equal(count, 1); return this; },
+        async maybeSingle() {
+          assert.notEqual(roomId, undefined, 'Read the maximum for the destination only');
+          const max = roomMaxOrders.get(roomId);
+          return { data: max == null ? null : { sort_order: max }, error: readError };
+        },
+        async insert(rows, options) {
+          writes.push({ table, rows, options });
+          return { error: insertError };
+        },
+      };
+    },
+  };
+}
+
+async function addCase(rooms, fail = false, additionalLabor = [], readError = null) {
   const writes = [], messages = []; let saved = false, added = false, sequence = 0;
   const context = vm.createContext({
     additionalLabor, laborPhases: [{id:'programming', name:'Programming', default_price:125}],
     selectedProduct: {id:'product'}, saving:false, saved:false, itemSaveLock:{current:false}, proposalId:'proposal', selectedRooms:new Set(rooms),
     form:{description:'Speaker',quantity:2,unit:'ea',unit_price:100,cost:50,class_id:'class',labor_hours:1,labor_rate:75,labor_phase_id:'phase',item_type:'material',display_mode:'bundle',is_taxable:true},
     pendingAccessories:[{product:{id:'accessory',unit:'ea'},quantity:3,unit_price:10,cost:5,description:'Mount'}],
-    crypto:{randomUUID:()=> 'parent-'+(++sequence)}, supabase:{from(table){return {async insert(rows,options){writes.push({table,rows,options});return {error:fail?{message:'test failure'}:null}}}}},
+    crypto:{randomUUID:()=> 'parent-'+(++sequence)}, supabase: itemOrderDatabase(writes, fail ? { message: 'test failure' } : null, readError),
     setSaving(){},setSaved(value){saved=value},notify(message){messages.push(message)},setTimeout(fn){fn()},onItemsAdded(){added=true},
   });
-  await vm.runInContext(phaseHandlers + handler('handleSave',addAst)+'; Promise.all([handleSave(), handleSave()])',context);
+  await vm.runInContext(appendHandler + phaseHandlers + handler('handleSave',addAst)+'; Promise.all([handleSave(), handleSave()])',context);
   return {writes,messages,saved,added};
 }
 for (const rooms of [[],['living','patio']]) {
@@ -162,14 +200,19 @@ for (const rooms of [[],['living','patio']]) {
   assert.equal(writes.length,1);assert.equal(writes[0].options.defaultToNull,false);assert.equal(saved,true);assert.equal(added,true);
   const rows=writes[0].rows;assert.equal(rows.length,Math.max(rooms.length,1)*2);
   for(let i=0;i<rows.length;i+=2){const [parent,child]=rows.slice(i,i+2);assert.equal(parent.room_id,rooms[i/2]??null);assert.equal(child.room_id,parent.room_id);assert.equal(child.parent_item_id,parent.id);assert.equal(parent.class_id,'class');assert.equal(parent.line_total,200);assert.equal(parent.labor_total,150);assert.equal(child.line_total,30);}
+  assert.deepEqual(Array.from(rows, row => row.sort_order), rooms.length ? [10000, 10001, 26, 27] : [0, 1]);
   if(rooms.length>1)assert.notEqual(rows[0].id,rows[2].id);
 }
 const failedAdd=await addCase(['living','patio'],true);assert.equal(failedAdd.writes.length,1);assert.equal(failedAdd.saved,false);assert.equal(failedAdd.added,false);assert.match(failedAdd.messages[0],/test failure/);
 console.log('Multi-room item and accessory save uses a single batch, preserves totals and reports failure without success callback.');
+const failedRead = await addCase(['living', 'patio'], false, [], { message: 'order lookup failed' });
+assert.equal(failedRead.writes.length, 0);
+assert.match(failedRead.messages[0], /order lookup failed/);
 const phased = await addCase(['living', 'patio'], false, [{phase_id:'programming',hours:3}]);
 assert.equal(phased.saved, true);
 assert.equal(phased.writes.length, 1);
 assert.equal(phased.writes[0].rows.length, 6);
+assert.deepEqual(Array.from(phased.writes[0].rows, row => row.sort_order), [10000, 10001, 10002, 26, 27, 28]);
 for (const room of ['living', 'patio']) {
   const phase = phased.writes[0].rows.find(row => row.room_id === room && row.labor_phase_id === 'programming');
   assert.equal(phase.item_type, 'labor');
@@ -230,14 +273,9 @@ async function exercisePackageSave(pkg, rooms, databaseError = null, duplicate =
     onItemsAdded() { completed++; },
     setTimeout(callback) { callback(); },
     notify(message) { notices.push(message); },
-    supabase: { from(table) {
-      return { async insert(rows) {
-        writes.push({table, rows});
-        return {error: databaseError};
-      }};
-    }},
+    supabase: itemOrderDatabase(writes, databaseError),
   });
-  await vm.runInContext(handler('handleSavePackage', addAst) + (duplicate ? '; Promise.all([handleSavePackage(), handleSavePackage()])' : '; handleSavePackage()'), context);
+  await vm.runInContext(appendHandler + handler('handleSavePackage', addAst) + (duplicate ? '; Promise.all([handleSavePackage(), handleSavePackage()])' : '; handleSavePackage()'), context);
   assert.equal(saving, false);
   return {writes, notices, saved, completed};
 }
@@ -246,6 +284,7 @@ const successfulPackageSave = await exercisePackageSave(configuredPackage, ['roo
 assert.equal(successfulPackageSave.writes.length, 1);
 assert.equal(successfulPackageSave.writes[0].table, 'proposal_line_items');
 assert.deepEqual(Array.from(successfulPackageSave.writes[0].rows, row => row.room_id), ['room-a', 'room-b']);
+assert.deepEqual(Array.from(successfulPackageSave.writes[0].rows, row => row.sort_order), [19, 10000]);
 assert.equal(successfulPackageSave.saved, true);
 assert.equal(successfulPackageSave.completed, 1);
 
