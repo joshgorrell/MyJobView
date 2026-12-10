@@ -73,7 +73,7 @@ async function editorBrandingScenario({code=null, subdomainFailure=false, retry=
   else assert.ok(nodes(actual).some(n=>n.type==='img'&&n.props.src===(banner||'/images/electronic-life-card-banner.webp')));
   assert.ok(queries.filter(q=>q.table==='company_settings').every(q=>q.org==='org-a'));
   if(shareBehavior){
-    const shareButton=nodes(preview).find(n=>n.type==='button'&&text(n)==='Text My Card');
+    const shareButton=nodes(preview).find(n=>n.type==='button'&&n.props['aria-label']==='Text my card');
     await shareButton.props.onClick();
     shareBehavior.check(editor.render({},'UserBusinessCardEditor'));
   }
