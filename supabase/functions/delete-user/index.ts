@@ -39,13 +39,13 @@ Deno.serve(async (req: Request) => {
       throw new Error("Unauthorized");
     }
 
-    const { data: profile } = await supabaseClient
+    const { data: profile, error: profileLookupError } = await supabaseClient
       .from("profiles")
-      .select("role")
+      .select("role, organization_id, is_active, is_global_admin")
       .eq("id", user.id)
       .single();
 
-    if (profile?.role !== "admin") {
+    if (profileLookupError || profile?.role !== "admin" || profile.is_active !== true || !profile.organization_id) {
       throw new Error("Only admins can delete users");
     }
 
@@ -57,6 +57,18 @@ Deno.serve(async (req: Request) => {
 
     if (userId === user.id) {
       throw new Error("Cannot delete your own account");
+    }
+
+    // Service-role operations bypass RLS. Authorize the target before any privileged write.
+    const { data: target, error: targetError } = await supabaseClient
+      .from("profiles")
+      .select("id, organization_id, is_global_admin, role")
+      .eq("id", userId)
+      .eq("organization_id", profile.organization_id)
+      .single();
+    if (targetError || !target || target.organization_id !== profile.organization_id ||
+        (target.is_global_admin && (!profile.is_global_admin || userId !== user.id))) {
+      throw new Error("User is unavailable or protected");
     }
 
     // Get user details before deletion for logging
@@ -72,7 +84,9 @@ Deno.serve(async (req: Request) => {
     const { error: profileDeleteError } = await supabaseClient
       .from("profiles")
       .delete()
-      .eq("id", userId);
+      .eq("id", userId)
+      .eq("organization_id", profile.organization_id)
+      .select("id").single();
 
     if (profileDeleteError) {
       console.error("Profile deletion error:", profileDeleteError);

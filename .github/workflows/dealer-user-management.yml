@@ -1,0 +1,44 @@
+name: Dealer user management
+on:
+  pull_request:
+    paths:
+      - 'src/components/Admin/**'
+      - 'src/components/BusinessCard/**'
+      - 'src/lib/permissionCatalog.ts'
+      - 'src/lib/types.ts'
+      - 'supabase/functions/**'
+      - 'supabase/migrations/**'
+      - 'tests/admin-users/**'
+      - 'tests/user-setup/**'
+      - 'tests/permissions/**'
+      - 'tests/business-card/**'
+      - 'package*.json'
+      - '.github/workflows/dealer-user-management.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VITE_SUPABASE_URL: https://user-management-test.supabase.co
+      VITE_SUPABASE_ANON_KEY: test-key
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: node tests/admin-users/account-boundaries.mjs
+      - run: npm run typecheck
+      - run: npm run test:permissions
+      - run: npm run test:user-setup
+      - run: npm run test:business-card
+      - run: npm run build
+      - run: npx playwright install --only-shell chromium
+      - run: node tests/user-setup/browser.mjs
+      - run: node tests/permissions/browser.mjs

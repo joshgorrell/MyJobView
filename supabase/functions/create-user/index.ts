@@ -93,11 +93,14 @@ serve(async (req) => {
 
     // Validate the role before creating an Auth account; IDs must belong to the
     // requesting administrator's organization and match the selected role key.
-    const { data: selectedRole, error: roleError } = await supabaseClient.from('roles')
-      .select('id, role_key').eq('organization_id', requesterProfile.organization_id)
-      .eq('is_active', true).eq('id', role_id).single();
-    if (roleError || !selectedRole || selectedRole.role_key !== role) {
-      throw new Error('Select an active role from your organization');
+    const noRole = role === 'no_role' && !role_id;
+    if (!noRole) {
+      const { data: selectedRole, error: roleError } = await supabaseClient.from('roles')
+        .select('id, role_key').eq('organization_id', requesterProfile.organization_id)
+        .eq('is_active', true).eq('id', role_id).single();
+      if (roleError || !selectedRole || selectedRole.role_key !== role) {
+        throw new Error('Select an active role from your organization');
+      }
     }
 
     if (!Array.isArray(additional_role_ids) ||
@@ -105,6 +108,7 @@ serve(async (req) => {
       new Set(additional_role_ids).size !== additional_role_ids.length) {
       throw new Error('Choose distinct roles from your organization');
     }
+    if (noRole && additional_role_ids.length) throw new Error("Select a primary role before adding additional roles");
     if (additional_role_ids.length) {
       const { data: additionalRoles, error: additionalRoleError } = await supabaseClient.from('roles')
         .select('id').eq('organization_id', requesterProfile.organization_id)
@@ -123,7 +127,7 @@ serve(async (req) => {
       user_metadata: {
         full_name,
         email,
-        role: selectedRole.role_key,
+        role: role,
         organization_id: requesterProfile.organization_id,
       },
     });
@@ -193,8 +197,8 @@ serve(async (req) => {
       can_send_lost_opportunity_reviews: can_send_lost_opportunity_reviews ?? ['sales','sales_v2','sales_manager','admin','manager'].includes(role || 'sales'),
       can_view_lost_opportunity_submissions: can_view_lost_opportunity_submissions ?? (role === 'admin'),
       notify_lost_opportunity_submissions: notify_lost_opportunity_submissions ?? false,
-      can_edit_contacts: can_edit_contacts ?? true,
-      has_calendar_access: has_calendar_access ?? true,
+      can_edit_contacts: can_edit_contacts ?? !noRole,
+      has_calendar_access: has_calendar_access ?? !noRole,
       proposal_visibility_scope: proposal_visibility_scope || (['admin', 'manager'].includes(role) ? 'company' : 'own'),
       discussion_visibility_scope: discussion_visibility_scope || 'all',
       employment_type: finalEmploymentType,
@@ -241,7 +245,7 @@ serve(async (req) => {
 
       if (officeError) {
         console.error("Office assignment error:", officeError);
-        if (usesSetupLink) {
+        {
           const { error: cleanupError } = await supabaseClient.auth.admin.deleteUser(newUser.user.id);
           if (cleanupError) throw new Error('The account exists. Open the user in the directory to finish office setup.');
           throw new Error('Office assignment failed. The account was not created.');
@@ -249,7 +253,7 @@ serve(async (req) => {
       }
     }
 
-    try {
+    if (!noRole) try {
       const { error: starredError } = await supabaseClient.rpc('populate_default_starred_modules', {
         p_user_id: newUser.user.id,
         p_role: role || 'sales'
@@ -302,3 +306,4 @@ serve(async (req) => {
     );
   }
 });
+

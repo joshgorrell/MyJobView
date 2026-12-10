@@ -96,7 +96,7 @@ export function BusinessCardForm({ card, profiles, managedUser, onClose, onSucce
 
     const url = await uploadPhoto(file);
     if (url) {
-      setFormData({ ...formData, photo_url: url });
+      setFormData(previous => ({ ...previous, photo_url: url }));
       setPhotoPreview(url);
     }
   }
@@ -142,7 +142,7 @@ export function BusinessCardForm({ card, profiles, managedUser, onClose, onSucce
       const file = new File([blob], 'camera-photo.jpg', { type: 'image/jpeg' });
       const url = await uploadPhoto(file);
       if (url) {
-        setFormData({ ...formData, photo_url: url });
+        setFormData(previous => ({ ...previous, photo_url: url }));
         setPhotoPreview(url);
         stopCamera();
       }
@@ -181,7 +181,10 @@ export function BusinessCardForm({ card, profiles, managedUser, onClose, onSucce
     try {
       if (card) {
         let update = supabase.from('business_cards').update({ ...formData, updated_at: new Date().toISOString() }).eq('id', card.id);
-        if (managedUser) update = update.eq('organization_id', managedUser.organization_id).eq('user_id', managedUser.id);
+        if (managedUser) {
+          update = update.eq('user_id', managedUser.id);
+          update = card.organization_id == null ? update.is('organization_id', null) : update.eq('organization_id', managedUser.organization_id);
+        }
         const { error } = await update.select('id').single();
         if (error) throw error;
       } else {
@@ -468,3 +471,4 @@ export function BusinessCardForm({ card, profiles, managedUser, onClose, onSucce
     </dialog>
   );
 }
+

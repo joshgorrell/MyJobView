@@ -196,11 +196,11 @@ export function validateSetup(
     (!String(profile.full_name || '').trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(profile.email || '')))
   )
     return 'Enter a full name and valid email on Profile.';
-  if (section === 'access' && (!profile.role_id || String(profile.password || '').length < 6))
+  if (section === 'access' && ((!profile.role_id && profile.role !== 'no_role') || String(profile.password || '').length < 6))
     return 'Select a role and enter a password of at least six characters on Access.';
   if (section === 'access' && !['employee', 'non_employee'].includes(classification))
     return 'Choose Employee or Non-Employee in Access & Employment.';
-  if (section === 'permissions' && !hasDepartment) return 'Enable at least one department in Permissions.';
+  if (section === 'permissions' && !hasDepartment && profile.role !== 'no_role') return 'Enable at least one department in Permissions.';
   if (section === 'pay' && !['employee', 'non_employee'].includes(classification))
     return 'Choose Employee or Non-Employee in Access & Employment.';
   if (section === 'pay' && classification === 'employee' && (!employee.hire_date || !employee.pay_schedule_id))
@@ -267,12 +267,14 @@ export function UserDataCard({
   classification,
   employee,
   offices,
+  draft = false,
   roleName,
   paySchedule,
   access,
 }: {
   profile: Record<string, unknown>;
   classification: string;
+  draft?: boolean;
   employee: Record<string, unknown>;
   offices: string[];
   roleName?: string;
@@ -300,6 +302,7 @@ export function UserDataCard({
     doc.close();
     const copy = card.current.cloneNode(true) as HTMLDivElement;
     copy.querySelectorAll('details').forEach(section => { section.open = true; });
+    if (draft) { const warning = doc.createElement("p"); warning.textContent = "DRAFT — unsaved proposed settings"; copy.prepend(warning); }
     doc.body.appendChild(copy);
     requestAnimationFrame(() => {
       const el = doc.body.firstElementChild as HTMLElement;
@@ -441,3 +444,4 @@ export function UserDataCard({
     </div>
   );
 }
+

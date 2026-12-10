@@ -20,6 +20,7 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
   const [companySettings, setCompanySettings] = useState<CardBranding | null>(null);
   const [offices, setOffices] = useState<Pick<CompanyOffice, 'id' | 'office_name' | 'phone' | 'address_line1' | 'address_line2' | 'city' | 'state' | 'zip'>[]>([]);
   const [loading, setLoading] = useState(true);
+  const [brandingResolved, setBrandingResolved] = useState(false);
   const [contactPhone, setContactPhone] = useState('');
   const [contactName, setContactName] = useState('');
   const [sending, setSending] = useState(false);
@@ -60,6 +61,7 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
   }
 
   async function loadCompanyInfo() {
+    setBrandingResolved(false);
     setCompanySettings(null);
     setOffices([]);
     try {
@@ -78,7 +80,7 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
       setOffices(locations || []);
     } catch (error) {
       console.error('Error loading company info:', error);
-    }
+    } finally { setBrandingResolved(true); }
   }
 
   async function downloadVCard() {
@@ -201,7 +203,7 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
     await copyCardLink();
   }
 
-  if (loading) {
+  if (loading || (!isOwnCard && !brandingResolved)) {
     return (
       <div className={isOwnCard ? "text-center py-12" : "min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 flex items-center justify-center"}>
         <div className="text-gray-300 text-lg">Loading...</div>
@@ -209,7 +211,7 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
     );
   }
 
-  if (!card && slug !== 'temp') {
+  if ((!card || (!isOwnCard && card.user_id && !companySettings)) && slug !== 'temp') {
     if (isOwnCard) {
       return (
         <div className="text-center py-12">
@@ -435,3 +437,4 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
     </div>
   );
 }
+

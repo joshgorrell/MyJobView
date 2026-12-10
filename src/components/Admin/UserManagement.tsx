@@ -177,7 +177,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
 
   function rolesFor(user: Profile) {
     return [
-      { id: user.role_id || user.role, name: (user.role_id && metadata?.roles.get(user.role_id)) || formatRoleName(user.role) },
+      { id: user.role_id || user.role, name: (user.role_id && metadata?.roles.get(user.role_id)) || (String(user.role) === "no_role" ? "No role" : formatRoleName(user.role)) },
       ...(user.additional_role_ids || []).map(id => ({ id, name: metadata?.roles.get(id) || 'Role information unavailable' })),
     ];
   }
@@ -216,16 +216,19 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
   const setFilter = (key: keyof typeof initialFilters, value: string) => setFilters(previous => ({ ...previous, [key]: value }));
   async function toggleUserStatus(userId: string, currentStatus: boolean) {
     try {
+      const { data: { user: actor } } = await supabase.auth.getUser();
+      if (!actor || (currentStatus && actor.id === userId)) throw new Error('You cannot suspend your own account.');
       const { error } = await supabase
         .from('profiles')
         .update({ is_active: !currentStatus })
-        .eq('id', userId);
+        .eq('id', userId)
+        .select('id').single();
 
       if (error) throw error;
       void loadUsers();
     } catch (error) {
       console.error('Error updating user status:', error);
-      toast.error('Failed to update user status');
+      toast.error(error instanceof Error ? error.message : 'Failed to update user status');
     }
   }
 
@@ -471,3 +474,4 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
     </>
   );
 }
+

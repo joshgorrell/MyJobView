@@ -133,6 +133,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('permissions-changed', refresh);
   }, [user?.id, isPortalUser]);
 
+  // Recheck staff account status when returning to the application and while
+  // it remains open. This is a UI/session safeguard, not a substitute for RLS.
+  useEffect(() => {
+    if (!user?.id || profile?.id !== user.id || isPortalUser || isPasswordRecovery) return;
+    const staffId = user.id;
+    let cancelled = false;
+    let checking = false;
+    const checkStatus = async () => {
+      if (cancelled || checking || document.visibilityState !== 'visible') return;
+      checking = true;
+      try {
+        const { data, error } = await supabase.from('profiles')
+          .select('is_active').eq('id', staffId).maybeSingle();
+        if (!cancelled && !error && (!data || data.is_active === false)) {
+          setProfile(null);
+          await supabase.auth.signOut({ scope: 'local' });
+        }
+      } catch {
+        // Temporary network failures must not be treated as suspension.
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = window.setInterval(() => void checkStatus(), 60_000);
+    window.addEventListener('focus', checkStatus);
+    document.addEventListener('visibilitychange', checkStatus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', checkStatus);
+      document.removeEventListener('visibilitychange', checkStatus);
+    };
+  }, [user?.id, profile?.id, isPortalUser, isPasswordRecovery]);
+
   async function loadProfile(userId: string, portalUser: boolean) {
     if (loadingProfile) return;
 
@@ -185,6 +219,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setLoading(false);
         setLoadingProfile(false);
         await supabase.auth.signOut();
+        return;
+      }
+
+      if (!portalUser && data.is_active === false) {
+        setProfile(null);
+        await supabase.auth.signOut({ scope: 'local' });
         return;
       }
 
@@ -648,3 +688,4 @@ export function useAuth() {
   }
   return context;
 }
+

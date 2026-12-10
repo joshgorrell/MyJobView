@@ -39,20 +39,33 @@ Deno.serve(async (req: Request) => {
       throw new Error("Unauthorized");
     }
 
-    const { data: profile } = await supabaseClient
+    const { data: profile, error: profileLookupError } = await supabaseClient
       .from("profiles")
-      .select("role")
+      .select("role, organization_id, is_active, is_global_admin")
       .eq("id", user.id)
       .single();
 
-    if (profile?.role !== "admin") {
+    if (profileLookupError || profile?.role !== "admin" || profile.is_active !== true || !profile.organization_id) {
       throw new Error("Only admins can update user emails");
     }
 
-    const { userId, newEmail } = await req.json();
+    const { userId, newEmail: inputEmail } = await req.json();
+    const newEmail = typeof inputEmail === "string" ? inputEmail.trim().toLowerCase() : "";
 
     if (!userId || !newEmail) {
       throw new Error("userId and newEmail are required");
+    }
+
+    // Service-role operations bypass RLS. Authorize the target before any privileged write.
+    const { data: target, error: targetError } = await supabaseClient
+      .from("profiles")
+      .select("id, organization_id, is_global_admin, role")
+      .eq("id", userId)
+      .eq("organization_id", profile.organization_id)
+      .single();
+    if (targetError || !target || target.organization_id !== profile.organization_id ||
+        (target.is_global_admin && (!profile.is_global_admin || userId !== user.id))) {
+      throw new Error("User is unavailable or protected");
     }
 
     // Validate email format
@@ -61,19 +74,10 @@ Deno.serve(async (req: Request) => {
       throw new Error("Invalid email format");
     }
 
-    // Check if email is already in use
-    const { data: existingUsers } = await supabaseClient.auth.admin.listUsers();
-    const emailExists = existingUsers?.users?.some(
-      u => u.email?.toLowerCase() === newEmail.toLowerCase() && u.id !== userId
-    );
-
-    if (emailExists) {
-      throw new Error("Email is already in use by another user");
-    }
-
     // Get current user data to preserve other metadata
-    const { data: currentUser } = await supabaseClient.auth.admin.getUserById(userId);
-    
+    const { data: currentUser, error: currentUserError } = await supabaseClient.auth.admin.getUserById(userId);
+
+    if (currentUserError || !currentUser?.user) throw new Error("Authentication account is unavailable");
     // Update user email in auth.users and metadata
     const { error: updateError } = await supabaseClient.auth.admin.updateUserById(
       userId,
@@ -94,9 +98,16 @@ Deno.serve(async (req: Request) => {
     const { error: profileError } = await supabaseClient
       .from("profiles")
       .update({ email: newEmail })
-      .eq("id", userId);
+      .eq("id", userId)
+      .eq("organization_id", profile.organization_id)
+      .select("id").single();
 
     if (profileError) {
+      const { error: rollbackError } = await supabaseClient.auth.admin.updateUserById(userId, {
+        email: currentUser.user.email,
+        user_metadata: currentUser.user.user_metadata,
+      });
+      if (rollbackError) throw new Error("Email reconciliation required; contact platform support.");
       throw profileError;
     }
 
