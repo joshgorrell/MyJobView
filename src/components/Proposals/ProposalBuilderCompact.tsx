@@ -2,7 +2,6 @@ import { AskMJV, revealAskMJVTarget, type AskMJVAddition } from '../AIAssistant/
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { proposalPresentation, proposalStatusLabel } from '../../lib/proposalPresentation';
-import { proposalCustomerName } from '../../../supabase/functions/_shared/proposalCustomerName';
 import { ProposalActivityDialog } from './ProposalActivityDialog';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import LaborRemovalChoice, { itemHasLabor } from './LaborRemovalChoice';
@@ -48,6 +47,7 @@ const PromoteRevisionModal = lazy(() => import('./PromoteRevisionModal').then(m 
 const PortalVersionHistoryModal = lazy(() => import('./PortalVersionHistoryModal').then(m => ({ default: m.PortalVersionHistoryModal })));
 const EmailProposalModal = lazy(() => import('./EmailProposalModal').then(m => ({ default: m.EmailProposalModal })));
 import { checkProposalReadiness, type ValidationSection } from '../../lib/proposalValidation';
+import { proposalCustomerName } from '../../../supabase/functions/_shared/proposalCustomerName';
 import { getTaxApplicability, computeTaxTotals, calculateTaxJarTax, type TaxEnvironment, type TaxProjectType } from '../../lib/taxCalculations';
 
 interface ProposalBuilderCompactProps {
@@ -2974,7 +2974,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 title={presentation.expired ? 'Reopen the proposal for customer submission' : 'Review submission and delivery options'}
               >
                 <Send className="h-4 w-4" />
-                <span>{presentation.expired ? 'Resubmit' : alreadySubmitted || proposal.status === 'declined' ? 'Share / Delivery' : 'Submit'}</span>
+                <span>{presentation.expired ? 'Resubmit' : ['sent', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status) ? 'Share / Delivery' : 'Submit'}</span>
               </button>
             )}
             {canApprove && (
