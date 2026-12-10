@@ -23,6 +23,7 @@ export function UserBusinessCardEditor() {
   const [subdomain, setSubdomain] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [preparedText, setPreparedText] = useState<string | null>(null);
+  const [shareImage, setShareImage] = useState<File | null>(null);
   const [brandingError, setBrandingError] = useState('');
   const [brandingAttempt, setBrandingAttempt] = useState(0);
 
@@ -91,6 +92,58 @@ export function UserBusinessCardEditor() {
     return getBusinessCardUrl(card?.slug || '', subdomain);
   }
 
+  const imageShareEnabled = Boolean(card?.is_active)
+    && typeof window !== 'undefined'
+    && window.location.origin === 'https://elife.myjobview.com'
+    && getCardUrl() === 'https://elife.myjobview.com/josh'
+    && typeof navigator.share === 'function'
+    && typeof navigator.canShare === 'function';
+
+  useEffect(() => {
+    setShareImage(null);
+    if (editing || !imageShareEnabled) return;
+
+    const controller = new AbortController();
+    // Load before the tap so the native share call retains the user gesture.
+    void fetch('/josh/share-image.jpg', {
+      credentials: 'omit', cache: 'no-store', signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/jpeg')) return;
+      const blob = await response.blob();
+      if (!blob.size || blob.size > 2_000_000 || controller.signal.aborted) return;
+      const file = new File([blob], 'Electronic-Life-business-card.jpg', { type: 'image/jpeg' });
+      if (navigator.canShare({ files: [file] })) setShareImage(file);
+    }).catch(() => {
+      // The standard text action is available if the pilot image cannot load.
+    });
+    return () => controller.abort();
+  }, [editing, imageShareEnabled]);
+
+  function getShareText() {
+    const name = card?.full_name ?? '';
+    const companyName = company?.company_name?.trim();
+    const introduction = companyName ? `${name} with ${companyName}` : name;
+    return `Great meeting you! This is ${introduction}. Here’s my contact information.\n\n${getCardUrl()}`;
+  }
+
+  async function shareCardWithImage() {
+    if (!imageShareEnabled || !shareImage) return;
+    const text = getShareText();
+    const data = { files: [shareImage], text };
+    setShareMessage(null);
+    setPreparedText(null);
+    try {
+      if (navigator.canShare(data)) {
+        await navigator.share(data);
+        return;
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+    }
+    setShareMessage('Image sharing is unavailable in this browser.');
+    setPreparedText(text);
+  }
+
   async function copyCardLink() {
     setPreparedText(null);
     try {
@@ -103,9 +156,7 @@ export function UserBusinessCardEditor() {
 
   async function shareCardLink() {
     if (!card?.slug || !card.is_active) return;
-    const companyName = company?.company_name?.trim();
-    const introduction = companyName ? `${card.full_name} with ${companyName}` : card.full_name;
-    const text = `Great meeting you! This is ${introduction}. Here’s my contact information.\n\n${getCardUrl()}`;
+    const text = getShareText();
 
     setShareMessage(null);
     setPreparedText(null);
@@ -341,6 +392,11 @@ export function UserBusinessCardEditor() {
                     <Copy className="h-4 w-4 shrink-0" />Copy
                   </button>
                 </div>
+                {imageShareEnabled && shareImage && (
+                  <button type="button" onClick={shareCardWithImage} className="mx-auto mt-2 block min-h-11 px-3 text-sm text-brand">
+                    Text with image
+                  </button>
+                )}
               </div>
             ) : <p className="mt-5 text-center sm:text-left text-sm text-muted">Add your details to create your digital business card.</p>}
             {preparedText && (

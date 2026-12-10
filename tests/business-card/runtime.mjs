@@ -62,7 +62,7 @@ async function editorBrandingScenario({code=null, subdomainFailure=false, retry=
     const data=error?null:table==='company_settings'?{company_name:'  Electronic   Life  ',company_logo_url:'company-logo',website:'electroniclife.com',...(projection.includes('business_card_banner_url')?{business_card_banner_url:banner}:{})}:table==='organizations'?{subdomain:'elife'}:records.business_cards;
     return Promise.resolve({data,error}).then(resolve,reject);
   };if(key==='select')return value=>{projection=value;return q};if(key==='eq')return (field,value)=>{if(field==='organization_id')org=value;return q};return()=>q}});return q}};
-  const editor=harness('src/components/BusinessCard/UserBusinessCardEditor.tsx',{'../../lib/supabase':{supabase:editorSupabase},'../../contexts/AuthContext':{useAuth:()=>({user:{id:'owner'},profile:{id:'owner',organization_id:'org-a',full_name:'Josh Gorrell'},setProfileAvatar(){}})},'../ui/ConfirmModal':{default:'Confirm'},'../../lib/businessCardLinks':{getBusinessCardUrl:()=> 'https://elife.myjobview.com/josh'},'./BusinessCardIdentity':identityMock},{DOMException,navigator:shareBehavior?.navigator});
+  const editor=harness('src/components/BusinessCard/UserBusinessCardEditor.tsx',{'../../lib/supabase':{supabase:editorSupabase},'../../contexts/AuthContext':{useAuth:()=>({user:{id:'owner'},profile:{id:'owner',organization_id:'org-a',full_name:'Josh Gorrell'},setProfileAvatar(){}})},'../ui/ConfirmModal':{default:'Confirm'},'../../lib/businessCardLinks':{getBusinessCardUrl:()=> 'https://elife.myjobview.com/josh'},'./BusinessCardIdentity':identityMock},{DOMException,navigator:shareBehavior?.navigator,...shareBehavior?.globals});
   editor.render({},'UserBusinessCardEditor');let preview=await editor.settle({},'UserBusinessCardEditor');
   if(retry){assert.ok(text(preview).includes('Company logo and artwork could not load.'));currentCode=null;nodes(preview).find(n=>n.type==='button'&&text(n)==='Retry').props.onClick();editor.render({},'UserBusinessCardEditor');preview=await editor.settle({},'UserBusinessCardEditor');}
   const company=nodes(preview).find(n=>n.type==='Identity').props.company;
@@ -73,7 +73,9 @@ async function editorBrandingScenario({code=null, subdomainFailure=false, retry=
   else assert.ok(nodes(actual).some(n=>n.type==='img'&&n.props.src===(banner||'/images/electronic-life-card-banner.webp')));
   assert.ok(queries.filter(q=>q.table==='company_settings').every(q=>q.org==='org-a'));
   if(shareBehavior){
-    const shareButton=nodes(preview).find(n=>n.type==='button'&&n.props['aria-label']==='Text my card');
+    if (shareBehavior.button === 'Text with image') preview=await editor.settle({},'UserBusinessCardEditor');
+    const shareButton=nodes(preview).find(n=>n.type==='button'&&(shareBehavior.button
+      ? text(n)===shareBehavior.button : n.props['aria-label']==='Text my card'));
     await shareButton.props.onClick();
     shareBehavior.check(editor.render({},'UserBusinessCardEditor'));
   }
@@ -105,3 +107,27 @@ await editorBrandingScenario({shareBehavior:{
   check:preview=>assert.equal(nodes(preview).find(n=>n.type==='textarea').props.value,preparedText),
 }});
 console.log('Text My Card prepares the live URL and handles blocked, cancelled and unavailable native share.');
+
+let imageShared = false;
+await editorBrandingScenario({shareBehavior:{
+  button:'Text with image',
+  globals:{
+    window:{location:{origin:'https://elife.myjobview.com'}},
+    AbortController, File,
+    fetch:async (url,options)=>{
+      assert.equal(url,'/josh/share-image.jpg');
+      assert.equal(options.credentials,'omit');
+      return new Response(new Uint8Array([255,216,255,217]),{headers:{'Content-Type':'image/jpeg'}});
+    },
+  },
+  navigator:{
+    canShare:data=>data.files?.[0].type==='image/jpeg',
+    share:async data=>{
+      assert.equal(data.text,preparedText);
+      assert.equal(data.files[0].name,'Electronic-Life-business-card.jpg');
+      imageShared=true;
+    },
+  },
+  check:()=>assert.ok(imageShared),
+}});
+console.log('Text with image hands the prepared text and a JPEG file to native sharing.');
