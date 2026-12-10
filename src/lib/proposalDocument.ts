@@ -47,7 +47,8 @@ async function createDocumentFrame(file: ProposalDocument) {
       frame.onload = () => { window.clearTimeout(timer); resolve(); };
       frame.onerror = () => { window.clearTimeout(timer); reject(new Error('Could not open the proposal document.')); };
       frame.src = url;
-      document.body.appendChild(frame);
+      const activeDialog = document.activeElement?.closest('dialog:modal');
+      (activeDialog ?? document.body).appendChild(frame);
     });
     return { frame, remove };
   } catch (error) {

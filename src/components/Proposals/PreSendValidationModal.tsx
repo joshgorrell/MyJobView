@@ -1,10 +1,10 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
-import { createPortal } from 'react-dom';
+import { ProposalFlowDialog, ProposalFlowHeader } from './ProposalFlowDialog';
 import { EmailProposalModal } from './EmailProposalModal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { downloadProposalPdf, loadProposalDocument, printProposalDocument, printProposalFrame, proposalPreviewUrl, type ProposalDocument } from '../../lib/proposalDocument';
-import { X, AlertCircle, Copy, Download, Mail, Printer, Eye, CalendarDays, Layers, Monitor, Send } from 'lucide-react';
+import { AlertCircle, Copy, Download, Mail, Printer, Eye, CalendarDays, Layers, Monitor, Send } from 'lucide-react';
 import { checkProposalReadiness, markAllSectionsReviewed, type ProposalReadiness, type ValidationSection } from '../../lib/proposalValidation';
 
 const PortalProposalDetail = lazy(() => import('../Portal/PortalProposalDetail').then(m => ({ default: m.PortalProposalDetail })));
@@ -297,9 +297,8 @@ export function PreSendValidationModal({
   const submitButton = !previewOnly && !linkActivated && allowSubmission && (
     <button type="button" onClick={() => void handleSend()} disabled={submitDisabled} className="rounded-xl bg-gradient-to-b from-sky-500 to-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50">{sending ? 'Submitting…' : 'Submit Proposal'}</button>
   );
-  const readinessNotice = !linkActivated && allowSubmission && (
+  const readinessNotice = !previewOnly && !linkActivated && allowSubmission && (
     <>
-      {presentationLocked && <p className="py-2 text-sm text-amber-300">Unlock this proposal in the builder to submit it.</p>}
       {validating && <p role="status" className="py-2 text-sm text-slate-300">Checking proposal readiness…</p>}
       {!validating && !readinessError && incompleteSections.length > 0 && (
         <div role="alert" className="py-2 text-sm text-amber-300 space-y-2">
@@ -310,18 +309,25 @@ export function PreSendValidationModal({
       {readinessError && <p role="alert" className="py-2 text-sm text-red-300">{readinessError} <button type="button" onClick={() => void loadAndAutoConfirm()} className="underline">Retry</button></p>}
     </>
   );
+  function closePreview() {
+    if (previewOnly) onClose();
+    else {
+      setPreviewEmailOpen(false);
+      setPreviewOpen(false);
+    }
+  }
+
   return (<>
-    {!previewOnly && !previewOpen && createPortal(<div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[9999] p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="submit-proposal-title" className="bg-[#0b1724] border border-slate-600 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90dvh] overflow-hidden flex flex-col">
-        <header className="flex items-center justify-between gap-4 px-6 py-4 border-b border-sky-800 bg-gradient-to-r from-[#0b1724] to-[#10283e]">
-          <img src="/MJV_icon.PNG" alt="" className="h-12 w-12 shrink-0 object-contain" />
-          <div className="min-w-0 flex-1 border-l border-slate-500 pl-4">
-            <h2 id="submit-proposal-title" className="text-2xl font-bold text-white">{linkActivated ? 'Proposal delivery' : 'Submit Proposal'}</h2>
-            <p className="text-sm text-gray-300 mt-1 break-words">{[customerName, proposalTitle].filter(Boolean).join(' | ')}</p>
-          </div>
-          <button type="button" aria-label="Close" onClick={onClose} disabled={sending} className="text-gray-400 hover:text-white p-2"><X className="w-5 h-5" /></button>
-        </header>
+    {!previewOnly && !previewOpen && (
+      <ProposalFlowDialog key="delivery" labelledBy="submit-proposal-title" onDismiss={sending ? undefined : onClose}
+        className="m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-3xl overflow-hidden rounded-2xl border border-slate-600 bg-[#0b1724] shadow-2xl">
+      <div className="flex max-h-[90dvh] flex-col">
+        <ProposalFlowHeader titleId="submit-proposal-title" title={linkActivated ? 'Proposal delivery' : 'Submit Proposal'}
+          subtitle={[customerName, proposalTitle].filter(Boolean).join(' | ')} onClose={onClose} busy={sending} />
         <div className="min-h-0 flex-1 overflow-y-auto px-5 sm:px-7 divide-y divide-slate-700">
+          {!linkActivated && allowSubmission && presentationLocked && (
+            <p className="py-2 text-sm text-amber-300">Unlock this proposal in the builder to submit it.</p>
+          )}
           {readinessNotice}
           <section className="relative py-5 sm:pl-14 space-y-3">
             <Layers className="hidden sm:block absolute left-0 top-5 h-8 w-8 text-sky-400" />
@@ -369,16 +375,18 @@ export function PreSendValidationModal({
           </div>
         </footer>
       </div>
-    </div>, document.body)}
-    {(previewOnly || previewOpen) && createPortal(
-      <div role="dialog" aria-modal="true" aria-label="Proposal Preview" className="fixed inset-0 z-[9999] flex flex-col bg-[#0b1724] text-white">
+      </ProposalFlowDialog>
+    )}
+    {(previewOnly || previewOpen) && (
+      <ProposalFlowDialog key="preview" label="Proposal Preview" onDismiss={sending || previewEmailOpen ? undefined : closePreview}
+        className="m-0 h-[100dvh] max-h-none w-screen max-w-none overflow-hidden bg-[#0b1724]">
+      <div className="flex h-full flex-col">
         <header className="flex shrink-0 flex-wrap items-center gap-2 p-3 sm:gap-3 sm:p-4 border-b border-slate-700">
           <img src="/MJV_icon.PNG" alt="" className="h-10 w-10 object-contain" />
           <div className="flex-1 min-w-40">
             <h1 className="font-bold text-lg">{reportDraft ? 'Print Layout Preview' : 'Proposal Preview'}</h1>
             <p className="break-words text-sm text-slate-300">{[customerName, proposalTitle, statusLabel].filter(Boolean).join(' · ')}</p>
             {reportDraft && <p className="text-xs text-slate-300">{reportDraft.templateName || 'Selected template'} · Unsaved report options</p>}
-            {templatesLoaded && <p className="text-xs text-slate-300">{baseTemplate?.name || (selectedTemplateId ? 'Assigned template' : 'Dealer default')}</p>}
           </div>
           {!reportDraft && <div className="flex gap-1" role="group" aria-label="Preview format">
             <button type="button" className={deliveryClass + " aria-pressed:border-sky-400 aria-pressed:bg-sky-900"} aria-pressed={mode === 'portal'} onClick={() => setMode('portal')}>Customer Portal</button>
@@ -392,7 +400,7 @@ export function PreSendValidationModal({
             onClick={() => void runDocumentAction('download')}><Download className="h-4 w-4" /> {documentAction === 'download' ? 'Preparing…' : 'Download PDF'}</button>
           {!previewOnly && visibleInPortal && (canCopyLink || linkActivated) && <button className={deliveryClass} disabled={!onCopyLink || copyingLink || sending} onClick={onCopyLink}>Copy Portal Link</button>}
           {submitButton}
-          <button className={deliveryClass} disabled={sending} onClick={() => { if (previewOnly) onClose(); else { setPreviewEmailOpen(false); setPreviewOpen(false); } }}>{previewOnly && dirty ? 'Discard & Close' : 'Close Preview'}</button>
+          <button className={deliveryClass} disabled={sending} onClick={closePreview}>{previewOnly && dirty ? 'Discard & Close' : 'Close Preview'}</button>
         </header>
         {readinessNotice}
         {submissionError && <p role="alert" className="p-3 text-red-300">{submissionError}</p>}
@@ -435,6 +443,8 @@ export function PreSendValidationModal({
           </main>
         </div>
         {previewEmailOpen && <EmailProposalModal proposalId={proposalId} proposalNumber={proposalNumber} contactEmail={contactEmail} contactName={customerName || ""} onClose={() => setPreviewEmailOpen(false)} />}
-      </div>, document.body)}
+      </div>
+      </ProposalFlowDialog>
+    )}
   </>);
 }

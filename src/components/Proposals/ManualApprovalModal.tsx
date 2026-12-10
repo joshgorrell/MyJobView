@@ -1,7 +1,8 @@
+import { ProposalFlowDialog, ProposalFlowHeader } from './ProposalFlowDialog';
 import { TaxExemptionCertificateRequest } from '../Shared/TaxExemptionCertificateRequest';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
-import { X, CheckCircle, Percent, ArrowRight, Mail, CreditCard as Edit2, AlertCircle } from 'lucide-react';
+import { CheckCircle, Percent, ArrowRight, Mail, CreditCard as Edit2, AlertCircle } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -24,6 +25,7 @@ export function ManualApprovalModal({
 }: ManualApprovalModalProps) {
   const { profile } = useAuth();
   const [submitting, setSubmitting] = useState(false);
+  const [approvalError, setApprovalError] = useState('');
   const [showSuccessAnimation, setShowSuccessAnimation] = useState(false);
   const [successPhase, setSuccessPhase] = useState<'magic' | 'done'>('magic');
   const [_newSalesOrderId, setNewSalesOrderId] = useState<string | null>(null);
@@ -172,10 +174,11 @@ export function ManualApprovalModal({
 
   async function handleApprove() {
     if (acceptanceMethod === 'purchase_order' && !purchaseOrderNumber.trim()) {
-      notify('Please enter a purchase order number', { theme: 'violet', tone: 'warning' });
+      setApprovalError('Please enter a purchase order number.');
       return;
     }
 
+    setApprovalError('');
     setSubmitting(true);
     setSuccessPhase('magic');
     setShowSuccessAnimation(true);
@@ -274,7 +277,7 @@ export function ManualApprovalModal({
       console.error('Error approving proposal:', error);
       setShowSuccessAnimation(false);
       setSuccessPhase('magic');
-      notify(error.message || 'Error approving proposal. Please try again.', { theme: 'violet', tone: 'error' });
+      setApprovalError(error.message || 'Error approving proposal. Please try again.');
       setSubmitting(false);
     }
   }
@@ -283,8 +286,8 @@ export function ManualApprovalModal({
   if (showSuccessAnimation) {
     const isMagic = successPhase === 'magic';
     return (
-      <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-        <div className="bg-gray-900 rounded-2xl shadow-2xl p-10 flex flex-col items-center gap-6 max-w-sm w-full mx-4 border border-gray-700" style={{ animation: 'fadeIn 0.25s ease-out both' }}>
+      <ProposalFlowDialog key="approval-progress" label="Proposal approval progress" className="m-auto w-[calc(100%-1.5rem)] max-w-sm overflow-hidden rounded-2xl bg-transparent">
+        <div className="bg-gray-900 rounded-2xl shadow-2xl p-8 flex flex-col items-center gap-6 w-full border border-gray-700" style={{ animation: 'fadeIn 0.25s ease-out both' }}>
 
           {isMagic ? (
             <>
@@ -348,24 +351,16 @@ export function ManualApprovalModal({
             50% { transform: translateY(-6px); }
           }
         `}</style>
-      </div>
+      </ProposalFlowDialog>
     );
   }
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-3 sm:p-4">
-      <div className="bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col border border-gray-700">
-
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-gray-700 flex items-center justify-between flex-shrink-0">
-          <div>
-            <h2 className="text-lg font-bold text-white">Approve Proposal</h2>
-            <p className="text-xs text-gray-400 mt-0.5">{proposalNumber} · Contract total: <span className="text-white font-semibold">${proposalTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></p>
-          </div>
-          <button onClick={onClose} disabled={submitting} className="p-1.5 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors">
-            <X size={18} />
-          </button>
-        </div>
+    <ProposalFlowDialog key="approval" labelledBy="approve-proposal-title" onDismiss={submitting ? undefined : onClose}
+      className="m-auto max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-lg overflow-hidden rounded-2xl border border-slate-600 bg-[#0b1724] shadow-2xl">
+      <div className="flex max-h-[92dvh] flex-col">
+        <ProposalFlowHeader titleId="approve-proposal-title" title="Approve Proposal" onClose={onClose} busy={submitting}
+          subtitle={<>{proposalNumber} · Contract total: <strong className="text-white">${proposalTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong></>} />
 
         {/* Scrollable body */}
         <div className="overflow-y-auto flex-1 px-5 py-4 space-y-5">
@@ -584,12 +579,15 @@ export function ManualApprovalModal({
           )}
         </div>
 
+        {approvalError && <p role="alert" className="px-5 pb-2 text-sm text-red-300">{approvalError}</p>}
+
         {/* Footer */}
         <div className="px-5 py-4 border-t border-gray-700 flex items-center justify-between flex-shrink-0 gap-3">
-          <button onClick={onClose} disabled={submitting} className="px-4 py-2.5 text-sm text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors disabled:opacity-50">
+          <button type="button" onClick={onClose} disabled={submitting} className="min-h-10 rounded-lg border border-slate-600 px-3 text-sm font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50">
             Cancel
           </button>
           <button
+            type="button"
             onClick={handleApprove}
             disabled={submitting || loadingBilling}
             className="flex items-center gap-2 px-5 py-2.5 bg-green-600 hover:bg-green-500 text-white rounded-xl font-semibold text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-green-900/30"
@@ -609,6 +607,6 @@ export function ManualApprovalModal({
           </button>
         </div>
       </div>
-    </div>
+    </ProposalFlowDialog>
   );
 }

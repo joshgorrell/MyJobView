@@ -17,7 +17,7 @@ permissions:
   contents: read
 jobs:
   acceptance:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +30,11 @@ jobs:
       - run: node tests/projects/cable-tracker-reconcile.mjs
       - run: node tests/projects/cable-tracker-print.mjs
       - run: node tests/projects/cable-tracker-package.mjs
-      - run: npx playwright install --with-deps chromium
+      - name: Install and verify headless Chromium
+        timeout-minutes: 5
+        run: |
+          npx playwright install --only-shell chromium
+          node --input-type=module -e 'import { chromium } from "playwright"; const browser = await chromium.launch({headless: true}); await browser.close();'
       - run: npm run build
         env:
           VITE_SUPABASE_URL: https://example.supabase.co
