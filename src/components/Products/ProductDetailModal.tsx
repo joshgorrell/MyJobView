@@ -1,7 +1,8 @@
+import AdditionalLaborPhases, { additionalLaborPerUnit, validAdditionalLaborPhases, type AdditionalLaborPhase, type LaborPhaseOption } from './AdditionalLaborPhases';
 import CatalogProductOverview from './CatalogProductOverview';
 import ProductAccessories from './ProductAccessories';
 import { useState, useEffect, useRef } from 'react';
-import { X, Pencil as Edit, Search, Upload, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, Pencil as Edit, Search, Upload, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { ProductUsageHistory } from './ProductUsageHistory';
 import { useAuth } from '../../contexts/AuthContext';
@@ -37,7 +38,18 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
   const [cablePrefixes,setCablePrefixes]=useState<{prefix:string;description:string;active:boolean}[]>([]);
   const [prefixError,setPrefixError]=useState('');
   useEffect(()=>{let active=true;setCablePrefixes([]);setPrefixError('');if(profile?.organization_id)void supabase.rpc('list_cable_prefixes').then(({data,error})=>{if(active){if(error)setPrefixError(error.message);else setCablePrefixes(data||[]);}});return()=>{active=false;};},[profile?.organization_id]);
-  const startEditing = () => { if (!canEdit || !panelData) return; setDraft({ ...panelData }); setCableEnabled(!!savedCablePrefix); setDraftCablePrefix(savedCablePrefix); setDraftNotes({ purchase: catalogNotes.purchase || '', specifications: catalogNotes.specifications || '', instructions: catalogNotes.instructions || '' }); setEditError(''); setIsEditing(true); };
+  const [laborPhases, setLaborPhases] = useState<LaborPhaseOption[]>([]);
+  const [savedAdditionalLabor, setSavedAdditionalLabor] = useState<AdditionalLaborPhase[]>([]);
+  const [draftAdditionalLabor, setDraftAdditionalLabor] = useState<AdditionalLaborPhase[]>([]);
+  useEffect(() => {
+    let active = true;
+    if (profile?.organization_id) {
+      void supabase.from('labor_phases').select('id,name,default_price').eq('organization_id', profile.organization_id).eq('is_active', true)
+        .then(({ data }) => { if (active) setLaborPhases(data || []); });
+    }
+    return () => { active = false; };
+  }, [profile?.organization_id]);
+  const startEditing = () => { if (!canEdit || !panelData) return; setDraft({ ...panelData }); setDraftAdditionalLabor(savedAdditionalLabor); setCableEnabled(!!savedCablePrefix); setDraftCablePrefix(savedCablePrefix); setDraftNotes({ purchase: catalogNotes.purchase || '', specifications: catalogNotes.specifications || '', instructions: catalogNotes.instructions || '' }); setEditError(''); setIsEditing(true); };
   const cancelEditing = () => { if (savingEdits) return; setIsEditing(false); setDraft(null); setEditError(''); };
   const changeField = (key: 'modelNumber' | 'sku' | 'itemColor' | 'unitPrice' | 'cost' | 'quantity' | 'unit' | 'laborHours' | 'description', value: string) => {
     setDraft(prev => prev ? { ...prev, [key]: ['unitPrice','cost','quantity','laborHours'].includes(key) ? Number(value) : value } : prev);
@@ -46,6 +58,10 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
     if (!draft || savingEdits || !canEdit || !profile?.organization_id) return;
     if (!Number.isFinite(draft.unitPrice) || !Number.isFinite(draft.cost) || !Number.isFinite(draft.quantity) || !Number.isFinite(draft.laborHours) || draft.unitPrice < 0 || draft.cost < 0 || draft.quantity <= 0 || draft.laborHours < 0) {
       setEditError('Enter valid pricing, a quantity greater than zero, and nonnegative labor hours.');
+      return;
+    }
+    if (!validAdditionalLaborPhases(draftAdditionalLabor, draft.laborPhaseId)) {
+      setEditError('Select distinct phases and enter positive hours for each additional phase.');
       return;
     }
     if(cableEnabled && (!draftCablePrefix || (draftCablePrefix!==savedCablePrefix && !cablePrefixes.some(p=>p.active&&p.prefix===draftCablePrefix)))){setEditError('Select an active cable prefix.');return;}
@@ -59,7 +75,8 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         our_price: draft.unitPrice, unit_price: draft.unitPrice, cost: draft.cost,
         margin_percent: draft.unitPrice > 0 ? (draft.unitPrice - draft.cost) / draft.unitPrice * 100 : 0,
         default_qty: draft.quantity,
-        unit: draft.unit, default_labor_hours: draft.laborHours,
+        unit: draft.unit, default_labor_hours: draft.laborHours, labor_phase_id: draft.laborPhaseId,
+        additional_labor_phases: draftAdditionalLabor,
         sales_description: draft.description || null, description: draft.description || null,
         purchase_description: draftNotes.purchase || null,
         specifications: draftNotes.specifications || null, default_install_task: draftNotes.instructions || null,
@@ -91,6 +108,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
   const [photoError, setPhotoError] = useState('');
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [accessoryCount, setAccessoryCount] = useState(0);
+  const [accessoryRevision, setAccessoryRevision] = useState(0);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -216,6 +234,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
       setProductStatus({ is_active: p.is_active, is_discontinued: p.is_discontinued });
       setManufacturerId(p.manufacturer_id || null);
       setModel(p.manufacturer_model_number || '');
+      setSavedAdditionalLabor(p.additional_labor_phases || []);
       setPanelData({
         productId: p.id,
         productName: p.name || p.manufacturer_model_number || '',
@@ -230,7 +249,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         manufacturerName: p.manufacturers?.name || null,
         vendorName: taxonomy.vendorName || null,
         imageUrl: p.image_url || p.thumbnail_url || null,
-        manufacturerUrl: p.manufacturer_url || p.product_link || null,
+        manufacturerUrl: p.product_link || p.manufacturer_url || null,
         supplierUrl: p.supplier_url || null,
         productSheetUrl: p.product_sheet_url || null,
         installVideoUrl: p.install_video_url || null,
@@ -262,7 +281,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
   useEffect(() => {
     if (!productId) return;
     supabase.from('product_accessories').select('id', { count: 'exact', head: true }).eq('parent_product_id', productId).then(({ count }) => setAccessoryCount(count ?? 0));
-  }, [productId]);
+  }, [productId, accessoryRevision]);
 
   if (loading) {
     return (
@@ -276,15 +295,22 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
   }
 
   if (!panelData) return null;
+  const displayProduct = (isEditing && draft) || panelData;
+  const displayAdditionalLabor = isEditing ? draftAdditionalLabor : savedAdditionalLabor;
+  const pricing = {
+    parentQuantity: displayProduct.quantity,
+    baseMaterial: displayProduct.unitPrice * displayProduct.quantity,
+    baseLabor: (displayProduct.laborHours * displayProduct.laborRate + additionalLaborPerUnit(displayAdditionalLabor, laborPhases)) * displayProduct.quantity,
+  };
 
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-start sm:items-center justify-center z-50 p-0 sm:p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="catalog-product-title" className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl w-full max-w-6xl flex flex-col h-[100dvh] sm:h-[calc(100dvh-2rem)] min-h-0 overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-labelledby="catalog-product-title" className="catalog-product-detail bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl w-full max-w-5xl flex flex-col h-[100dvh] sm:h-[calc(100dvh-2rem)] min-h-0 overflow-hidden">
         {/* Header */}
-        <div className="px-3 sm:px-6 pt-3 sm:pt-4 pb-2 sm:pb-3 border-b border-gray-200 grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-2 gap-y-1 shrink-0">
+        <div className="px-3 sm:px-4 py-2 border-b border-gray-200 grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-2 gap-y-1 shrink-0">
           <div className="min-w-0 flex-1">
-            <h2 id="catalog-product-title" className="text-lg font-semibold text-gray-900 break-words">{panelData.productName}</h2>
+            <div className="flex items-center gap-2 min-w-0"><h2 id="catalog-product-title" className="text-lg font-semibold text-gray-900 break-words min-w-0">{panelData.productName}</h2>{panelData.manufacturerUrl && /^https?:\/\//i.test(panelData.manufacturerUrl) && <a href={panelData.manufacturerUrl} target="_blank" rel="noopener noreferrer" title={panelData.manufacturerUrl} aria-label="Open product source" className="shrink-0 p-1 text-blue-600 hover:bg-blue-50 rounded"><ExternalLink className="w-4 h-4" /></a>}</div>
             <ProductStatusNotice product={productStatus} />
             {panelData.category && (
               <p className="text-xs text-gray-500 mt-0.5 truncate">
@@ -293,8 +319,8 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
             )}
           </div>
           <div className="contents">
-            <div className="col-span-full order-last w-full min-w-0 lg:col-span-1 lg:w-auto lg:order-none flex gap-1 overflow-x-auto overscroll-x-contain bg-gray-100 p-1 rounded-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {(['overview','details','instructions','accessories','history'] as const).map(tab => <button key={tab} type="button" onClick={() => { setEditError(''); setActiveTab(tab); }} aria-pressed={activeTab === tab} className={`shrink-0 px-3 py-2 text-xs font-medium rounded-lg whitespace-nowrap ${activeTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{({ overview: 'Overview', details: 'Details', instructions: 'Instructions & Tasks', accessories: accessoryCount > 0 ? `Accessories (${accessoryCount})` : 'Accessories', history: 'History' })[tab]}</button>)}
+            <div className="col-span-full order-last w-full min-w-0 lg:col-span-1 lg:w-auto lg:order-none flex flex-wrap gap-1 bg-gray-100 p-1 rounded-xl">
+              {(['overview','details','instructions','accessories','history'] as const).map(tab => <button key={tab} type="button" onClick={() => { setEditError(''); setActiveTab(tab); }} aria-pressed={activeTab === tab} className={`min-w-0 px-2 sm:px-3 py-2 text-xs font-medium rounded-lg ${activeTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{({ overview: 'Overview', details: 'Details', instructions: 'Instructions & Tasks', accessories: accessoryCount > 0 ? `Accessories (${accessoryCount})` : 'Accessories', history: 'History' })[tab]}</button>)}
             </div>
             {canEdit && (
               <button type="button" onClick={isEditing ? cancelEditing : startEditing} disabled={savingEdits} aria-label={isEditing ? 'Cancel editing' : 'Edit product'} title="Edit product"
@@ -312,11 +338,26 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
         <div key={activeTab} data-product-tab-content className="flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] p-2 sm:p-3 bg-gray-50/50">
           {activeTab === 'overview' ? (
             <>
-              <CatalogProductOverview data={isEditing && draft ? draft : panelData} editing={isEditing} onFieldChange={changeField} />
+              <CatalogProductOverview data={isEditing && draft ? draft : panelData} editing={isEditing} onFieldChange={changeField}
+                primaryPhaseControl={isEditing && draft ? (
+                  <label className="flex items-center justify-between gap-2 py-1 text-xs text-gray-500">
+                    Phase
+                    <select value={draft.laborPhaseId || ''} className="min-h-8 min-w-0 rounded border bg-gray-50 px-2"
+                      onChange={event => {
+                        const phase = laborPhases.find(option => option.id === event.target.value);
+                        setDraft(prev => prev ? { ...prev, laborPhaseId: phase?.id || null, laborPhaseName: phase?.name || null, laborRate: phase?.default_price ?? 0 } : prev);
+                      }}>
+                      <option value="">Select phase</option>
+                      {draft.laborPhaseId && !laborPhases.some(phase => phase.id === draft.laborPhaseId) && <option value={draft.laborPhaseId}>{draft.laborPhaseName || 'Unavailable phase'}</option>}
+                      {laborPhases.map(phase => <option key={phase.id} value={phase.id}>{phase.name}</option>)}
+                    </select>
+                  </label>
+                ) : undefined}
+                additionalLabor={<AdditionalLaborPhases rows={displayAdditionalLabor}
+                  phases={laborPhases} primaryPhase={(isEditing && draft ? draft : panelData).laborPhaseId} onChange={isEditing ? setDraftAdditionalLabor : undefined} />} />
               <section aria-label="Cable Tracker" className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-white px-3 py-2 text-xs">
                 {isEditing ? <><label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={cableEnabled} onChange={e=>{setCableEnabled(e.target.checked);if(!e.target.checked)setDraftCablePrefix('');}}/>Cable Tracker</label>{cableEnabled&&<><select aria-label="Cable prefix" value={draftCablePrefix} onChange={e=>setDraftCablePrefix(e.target.value)} className="rounded border bg-white px-2 py-1"><option value="">Select prefix</option>{Array.from(new Set([...cablePrefixes.filter(p=>p.active).map(p=>p.prefix),...(savedCablePrefix?[savedCablePrefix]:[])])).map(prefix=><option key={prefix} value={prefix}>{prefix} {cablePrefixes.find(p=>p.prefix===prefix)?.description}</option>)}</select>{draftCablePrefix&&<span>{draftCablePrefix}-001</span>}</>}{prefixError&&<span role="alert">{prefixError}</span>}</>:<><span className="font-medium">Cable Tracker</span><span>{savedCablePrefix ? savedCablePrefix+' · '+savedCablePrefix+'-001' : 'Not tracked'}</span></>}
               </section>
-              <div className="mt-2"><ProductAccessories productId={productId} readOnly summaryOnly parentQuantity={panelData.quantity} baseMaterial={panelData.unitPrice * panelData.quantity} baseLabor={panelData.laborHours * panelData.laborRate * panelData.quantity} /></div>
               {photoOpen && canEdit && (
                 <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 p-4 space-y-3" onPaste={e => {
                   const file = Array.from(e.clipboardData.files).find(item => item.type.startsWith('image/'));
@@ -362,26 +403,29 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
                     <button type="button" disabled={(!photoFile && !photoUrl.trim()) || savingPhoto} onClick={savePhoto} className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 hover:bg-blue-700">{savingPhoto ? 'Saving…' : 'Save photo'}</button></div>
                 </div>
               )}
+            </>
+          ) : activeTab === 'details' ? (
+            <div className="grid md:grid-cols-2 gap-4"><ProductTechsafeExclusion key={productId} productId={productId} canEdit={canEdit} />{([['Sales description','sales'],['Purchase description','purchase'],['Specifications','specifications']] as const).map(([label,key]) => <section key={key} className="rounded-lg border bg-white p-4"><h3 className="text-sm font-semibold mb-2">{label}</h3>{isEditing ? <textarea aria-label={label} value={key === 'sales' ? draft?.description || '' : draftNotes[key]} onChange={e => { if (key === 'sales') changeField('description', e.target.value); else setDraftNotes(prev => ({...prev,[key]:e.target.value})); }} rows={5} className="w-full rounded border border-gray-300 bg-white text-gray-900 p-2 text-sm" /> : <p className="text-sm whitespace-pre-wrap break-words">{catalogNotes[key] || 'Not provided.'}</p>}</section>)}
               {auditInfo && (
-                <div className="mt-2 pt-2 border-t border-gray-100 flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-500">
+                <div className="md:col-span-2 pt-2 border-t border-gray-100 flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-500">
                   <span>Created {new Date(auditInfo.createdAt).toLocaleDateString()} by {auditInfo.createdBy}</span>
                   <span>Updated {new Date(auditInfo.updatedAt).toLocaleDateString()} by {auditInfo.updatedBy}</span>
                 </div>
               )}
-            </>
-          ) : activeTab === 'details' ? (
-            <div className="grid md:grid-cols-2 gap-4"><ProductTechsafeExclusion key={productId} productId={productId} canEdit={canEdit} />{([['Sales description','sales'],['Purchase description','purchase'],['Specifications','specifications']] as const).map(([label,key]) => <section key={key} className="rounded-lg border bg-white p-4"><h3 className="text-sm font-semibold mb-2">{label}</h3>{isEditing ? <textarea aria-label={label} value={key === 'sales' ? draft?.description || '' : draftNotes[key]} onChange={e => { if (key === 'sales') changeField('description', e.target.value); else setDraftNotes(prev => ({...prev,[key]:e.target.value})); }} rows={5} className="w-full rounded border border-gray-300 bg-white text-gray-900 p-2 text-sm" /> : <p className="text-sm whitespace-pre-wrap break-words">{catalogNotes[key] || 'Not provided.'}</p>}</section>)}</div>
+            </div>
           ) : activeTab === 'instructions' ? (
             <div className="grid md:grid-cols-2 gap-4"><section className="rounded-lg border bg-white p-4"><h3 className="font-semibold text-sm">Install Instructions</h3><p className="text-xs text-gray-500 mt-1">A general note for installing this product.</p>{isEditing ? <textarea aria-label="Install Instructions" value={draftNotes.instructions} onChange={e => setDraftNotes(prev => ({...prev,instructions:e.target.value}))} rows={5} className="w-full rounded border border-gray-300 bg-white text-gray-900 p-2 text-sm" /> : <p className="text-sm whitespace-pre-wrap mt-3">{catalogNotes.instructions || 'No install instructions.'}</p>}</section><section className="rounded-lg border bg-white p-4"><h3 className="font-semibold text-sm">Default Tasks</h3><p className="text-xs text-gray-500 mt-1">Individual work items created for this product on the project.</p>{defaultTasks.length ? defaultTasks.map(task => <div key={task.id} className="mt-3"><h4 className="text-sm font-medium">{task.title}</h4><p className="text-xs whitespace-pre-wrap">{task.description}</p></div>) : <p className="text-sm mt-3">No default tasks.</p>}</section></div>
           ) : activeTab === 'accessories' ? (
-            <ProductAccessories productId={productId} readOnly={!isEditing} parentQuantity={(isEditing && draft ? draft : panelData).quantity} baseMaterial={(isEditing && draft ? draft : panelData).unitPrice * (isEditing && draft ? draft : panelData).quantity} baseLabor={(isEditing && draft ? draft : panelData).laborHours * (isEditing && draft ? draft : panelData).laborRate * (isEditing && draft ? draft : panelData).quantity} />
+            <ProductAccessories productId={productId} readOnly={!isEditing} showPricing={false} onSaved={() => setAccessoryRevision(revision => revision + 1)} {...pricing} />
           ) : (
             <ProductUsageHistory productId={productId} />
           )}
         </div>
 
         {/* Footer */}
-        <div className="px-3 sm:px-6 py-2 border-t border-gray-200 bg-gray-50 flex items-center justify-between shrink-0">
+        <div className="shrink-0 space-y-1 border-t border-gray-200 bg-gray-50 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3">
+          <ProductAccessories key={productId + ':' + accessoryRevision} productId={productId} readOnly summaryOnly {...pricing} />
+          <div className="flex flex-wrap items-center justify-end gap-2">
           {editError && <p role="alert" className="text-xs text-red-600">{editError}</p>}
           {isEditing && <button onClick={() => void saveEdits()} disabled={savingEdits} className="px-4 py-2.5 rounded-lg bg-blue-600 text-white disabled:opacity-50">{savingEdits ? 'Saving...' : 'Save Product'}</button>}
           <button
@@ -391,6 +435,7 @@ export function ProductDetailModal({ productId, onClose, onSaved }: ProductDetai
           >
             {isEditing ? 'Cancel' : 'Close'}
           </button>
+          </div>
         </div>
       </div>
     </div>

@@ -1,7 +1,9 @@
+import { isProposalExpired, proposalValidityDate } from '../../../supabase/functions/_shared/proposalValidity';
 import { LossFeedbackModal } from './LossFeedbackModal';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { proposalStatusLabel } from '../../lib/proposalPresentation';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useId } from 'react';
+import { createWorkspacePortal } from '../ui/workspacePortal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { Proposal } from '../../lib/types';
@@ -50,15 +52,17 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
   const [activityData, setActivityData] = useState<any>(null);
   const [activityTab, setActivityTab] = useState<'summary' | 'timeline'>('summary');
   const [selectedProposal, setSelectedProposal] = useState<Proposal | null>(null);
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [menuOpenAbove, setMenuOpenAbove] = useState(false);
+  const [openMenu, setOpenMenu] = useState<{ proposalId: string; trigger: HTMLButtonElement } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(25);
   const [totalCount, setTotalCount] = useState(0);
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
-  const [showFilterPanel, setShowFilterPanel] = useState(false);
+  const [filterTrigger, setFilterTrigger] = useState<HTMLButtonElement | null>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
+  const filterPanelId = useId();
   const [pendingDepositSalesOrders, setPendingDepositSalesOrders] = useState<Record<string, string>>({});
   const [showDeclineModal, setShowDeclineModal] = useState(false);
   const [lossFeedbackId,setLossFeedbackId]=useState<string|null>(null);
@@ -128,20 +132,21 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      const target = event.target as HTMLElement;
-      if (!target.closest('.menu-dropdown') && !target.closest('.menu-button')) {
-        setOpenMenuId(null);
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (!menuRef.current?.contains(target) && !target.closest('.proposal-actions-trigger')) {
+        setOpenMenu(null);
       }
-      if (!target.closest('.filter-panel') && !target.closest('.filter-button')) {
-        setShowFilterPanel(false);
+      if (!filterPanelRef.current?.contains(target) && !target.closest('.filter-button')) {
+        setFilterTrigger(null);
       }
     }
 
-    if (openMenuId || showFilterPanel) {
+    if (openMenu || filterTrigger) {
       document.addEventListener('click', handleClickOutside);
       return () => document.removeEventListener('click', handleClickOutside);
     }
-  }, [openMenuId, showFilterPanel]);
+  }, [openMenu, filterTrigger]);
 
   async function loadPreferences() {
     try {
@@ -262,10 +267,11 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
       if (showExpired === 'active') {
         // Active means not expired AND not declined
         query = query
-          .or('expires_at.is.null,expires_at.gte.' + new Date().toISOString())
-          .neq('status', 'declined');
+          .neq('status', 'declined')
+          .neq('status', 'expired')
+          .or('status.not.in.(sent,portal,viewed),expires_at.is.null,expires_at.gt.' + new Date().toISOString());
       } else if (showExpired === 'expired') {
-        query = query.lt('expires_at', new Date().toISOString());
+        query = query.or('status.eq.expired,and(status.in.(sent,portal,viewed),expires_at.lte.' + new Date().toISOString() + ')');
       }
 
       // Apply sorting - use simpler approach for status
@@ -364,7 +370,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
     const url = `${window.location.origin}/proposals-fullscreen?id=${proposalId}`;
     const features = 'width=1600,height=900,menubar=no,toolbar=no,location=no,status=no';
     window.open(url, '_blank', features);
-    setOpenMenuId(null);
   }
 
   async function handleDeleteProposal(proposal: Proposal) {
@@ -385,7 +390,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
       if (error) throw error;
 
       setProposals(proposals.filter(p => p.id !== proposal.id));
-      setOpenMenuId(null);
     } catch (error) {
       console.error('Error deleting proposal:', error);
       notify('Failed to delete proposal. Please try again.', { theme: 'violet', tone: 'error' });
@@ -426,7 +430,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
       if (error) throw error;
 
       await loadProposals();
-      setOpenMenuId(null);
       notify('Proposal recalled successfully!', { theme: 'violet', tone: 'success' });
     } catch (error) {
       console.error('Error recalling proposal:', error);
@@ -442,7 +445,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
         .eq('id', proposalId);
       if (error) throw error;
       await loadProposals();
-      setOpenMenuId(null);
     } catch (error) {
       console.error('Error refreshing proposal:', error);
     }
@@ -469,7 +471,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
       if (error) throw error;
 
       await loadProposals();
-      setOpenMenuId(null);
     } catch (error) {
       console.error('Error archiving proposal:', error);
       notify('Failed to archive proposal. Please try again.', { theme: 'violet', tone: 'error' });
@@ -479,7 +480,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
   async function handleUnarchiveProposal(proposal: Proposal) {
     setSelectedProposal(proposal);
     setShowReactivateModal(true);
-    setOpenMenuId(null);
   }
 
   async function handleViewActivity(proposal: Proposal) {
@@ -494,7 +494,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
       setSelectedProposal(proposal);
       setActivityTab('summary');
       setShowActivityModal(true);
-      setOpenMenuId(null);
 
       // Mark activity as viewed to clear the "New" indicator - update local state only, no full reload
       try {
@@ -606,9 +605,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
   const STALE_DAYS = 30;
 
   function isExpired(proposal: any): boolean {
-    if (!proposal.expires_at) return false;
-    if (!POST_SEND_STATUSES.includes(proposal.status)) return false;
-    return new Date(proposal.expires_at) < new Date();
+    return POST_SEND_STATUSES.includes(proposal.status) && isProposalExpired(proposal);
   }
 
   function isStale(proposal: any): boolean {
@@ -688,10 +685,76 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
     return pending ? { ...proposal, deposit_amount_due: pending.deposit_amount_due } : proposal;
   }), ...extraPendingDeposits];
 
+  const menuProposal = loading ? undefined : listProposals.find(proposal => proposal.id === openMenu?.proposalId);
+
+  useLayoutEffect(() => {
+    const menu = filterTrigger ? filterPanelRef.current : menuRef.current;
+    const trigger = filterTrigger ?? openMenu?.trigger;
+    if (!menu || !trigger) return;
+
+    function closeOverlay() {
+      if (filterTrigger) setFilterTrigger(null);
+      else setOpenMenu(null);
+    }
+
+    const anchor = trigger.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const { clientHeight, clientWidth } = document.documentElement;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const viewportBottom = viewportTop + (viewport?.height ?? clientHeight);
+    const viewportLeft = viewport?.offsetLeft ?? 0;
+    const viewportRight = viewportLeft + (viewport?.width ?? clientWidth);
+    const inset = 8;
+    const gap = 4;
+    menu.style.maxWidth = `${Math.max(0, viewportRight - viewportLeft - 2 * inset)}px`;
+    menu.style.maxHeight = '';
+    const below = viewportBottom - inset - anchor.bottom - gap;
+    const above = anchor.top - gap - viewportTop - inset;
+    const left = Math.min(viewportRight - inset, Math.max(anchor.right, viewportLeft + inset + menu.offsetWidth)) - menu.offsetWidth;
+    const opensAbove = menu.offsetHeight > below && above > below;
+
+    menu.style.left = `${left}px`;
+    menu.style.maxHeight = `${Math.max(0, opensAbove ? above : below)}px`;
+    menu.style.bottom = opensAbove ? `${clientHeight - anchor.top + gap}px` : '';
+    menu.style.top = opensAbove ? '' : `${anchor.bottom + gap}px`;
+
+    menu.querySelector<HTMLElement>(filterTrigger ? 'select' : 'button')?.focus({ preventScroll: true });
+
+    function closeOnScroll(event: Event) {
+      if (event.target instanceof Node && menu?.contains(event.target)) return;
+      closeOverlay();
+    }
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      closeOverlay();
+      trigger.focus({ preventScroll: true });
+    };
+
+    window.addEventListener('scroll', closeOnScroll, true);
+    window.addEventListener('resize', closeOverlay);
+    viewport?.addEventListener('scroll', closeOverlay);
+    viewport?.addEventListener('resize', closeOverlay);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('scroll', closeOnScroll, true);
+      window.removeEventListener('resize', closeOverlay);
+      viewport?.removeEventListener('scroll', closeOverlay);
+      viewport?.removeEventListener('resize', closeOverlay);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [openMenu, menuProposal?.id, filterTrigger]);
+
   useEffect(() => {
     setExpandedProposalId(null);
-    setOpenMenuId(null);
+    setOpenMenu(null);
   }, [currentPage, debouncedSearch, filterStatus, showExpired, selectedRepId]);
+
+  function closeFilters() {
+    setFilterTrigger(null);
+    filterTrigger?.focus({ preventScroll: true });
+  }
 
   // Pagination calculations
   const totalPages = Math.ceil(totalCount / itemsPerPage);
@@ -823,9 +886,11 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
               </div>
               <div className="relative">
                 <button
-                  onClick={() => setShowFilterPanel(!showFilterPanel)}
+                  type="button"
+                  onClick={(event) => setFilterTrigger(filterTrigger ? null : event.currentTarget)}
+                  aria-controls={filterTrigger ? filterPanelId : undefined}
                   aria-label="Filter proposals"
-                  aria-expanded={showFilterPanel}
+                  aria-expanded={!!filterTrigger}
                   className="filter-button px-3 py-2.5 bg-canvas border border-subtle hover:bg-surface active:bg-elevated text-primary rounded-lg text-sm font-medium transition-colors flex items-center gap-2 min-h-[44px]"
                 >
                   <Filter size={16} />
@@ -835,174 +900,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                     </span>
                   )}
                 </button>
-
-                {/* Filter Panel Dropdown - shared for mobile and desktop */}
-                {showFilterPanel && (
-                  <div className="filter-panel absolute right-0 top-full mt-2 w-[calc(100vw-2rem)] max-w-[320px] sm:w-80 max-h-[calc(100dvh-8rem)] flex flex-col bg-surface border border-subtle rounded-lg shadow-xl z-50">
-                    {/* Header */}
-                    <div className="flex items-center justify-between p-4 border-b border-subtle">
-                      <h3 className="text-sm font-semibold text-primary">Filter Proposals</h3>
-                      <button
-                        onClick={() => setShowFilterPanel(false)}
-                        className="text-muted hover:text-primary transition-colors"
-                      >
-                        <X size={18} />
-                      </button>
-                    </div>
-
-                    {/* Filter Content */}
-                    <div className="p-4 space-y-4 flex-1 min-h-0 overflow-y-auto">
-                      {/* Status Filter */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Status</label>
-                        <select
-                          value={filterStatus}
-                          onChange={(e) => setFilterStatus(e.target.value)}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="all">All Status</option>
-                          <option value="designing">Designing</option>
-                          <option value="ready_to_submit">Ready to Send</option>
-                          <option value="sent">Sent to Customer</option>
-                          <option value="viewed">Viewed by Customer</option>
-                          <option value="approved">Approved</option>
-                          <option value="declined">Declined</option>
-                          <option value="cancelled">Cancelled</option>
-                          <option value="archived">Archived</option>
-                        </select>
-                      </div>
-
-                      {/* Expiration Filter */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Expiration</label>
-                        <select
-                          value={showExpired}
-                          onChange={(e) => setShowExpired(e.target.value as 'all' | 'active' | 'expired')}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="all">All</option>
-                          <option value="active">Active Only</option>
-                          <option value="expired">Expired Only</option>
-                        </select>
-                      </div>
-
-                      {/* Sort */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Sort By</label>
-                        <select
-                          value={`${sortField}-${sortDirection}`}
-                          onChange={(e) => {
-                            const [field, direction] = e.target.value.split('-');
-                            setSortField(field as SortField);
-                            setSortDirection(direction as SortDirection);
-                          }}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="created_at-desc">Newest First</option>
-                          <option value="created_at-asc">Oldest First</option>
-                          <option value="total-desc">Highest Value</option>
-                          <option value="total-asc">Lowest Value</option>
-                          <option value="status-asc">Status A-Z</option>
-                          <option value="status-desc">Status Z-A</option>
-                          <option value="proposal_number-asc">Number A-Z</option>
-                          <option value="proposal_number-desc">Number Z-A</option>
-                        </select>
-                      </div>
-
-                      {/* Visibility Options */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Visibility</label>
-                        <div className="space-y-2">
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideDeclined}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideDeclined(newValue);
-                                savePreference('proposals_hide_declined', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Declined Proposals</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideArchived}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideArchived(newValue);
-                                savePreference('proposals_hide_archived', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Archived Proposals</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideApproved}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideApproved(newValue);
-                                savePreference('proposals_hide_approved', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Approved Proposals</span>
-                          </label>
-                        </div>
-                      </div>
-
-                      {/* Sales Rep Filter — admin / manager / sales_manager only */}
-                      {isAdminOrManager && salesReps.length > 0 && (
-                        <div>
-                          <label className="block text-xs font-medium text-muted mb-2">Sales Rep</label>
-                          <select
-                            value={selectedRepId ?? ''}
-                            onChange={(e) => setSelectedRepId(e.target.value || null)}
-                            className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm mb-3"
-                          >
-                            <option value="">All Reps</option>
-                            {salesReps.map(rep => (
-                              <option key={rep.id} value={rep.id}>
-                                {rep.full_name || rep.first_name || 'Unknown'}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Footer */}
-                    <div className="p-4 border-t border-subtle flex items-center justify-between">
-                      <button
-                        onClick={() => {
-                          setFilterStatus('all');
-                          setShowExpired('all');
-                          setSortField('created_at');
-                          setSortDirection('desc');
-                          setHideDeclined(false);
-                          setHideArchived(false);
-                          setHideApproved(true);
-                          savePreference('proposals_hide_declined', false);
-                          savePreference('proposals_hide_archived', false);
-                          savePreference('proposals_hide_approved', true);
-                        }}
-                        className="px-3 py-1.5 text-sm text-muted hover:text-primary transition-colors"
-                      >
-                        Clear All
-                      </button>
-                      <button
-                        onClick={() => setShowFilterPanel(false)}
-                        className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
-                      >
-                        Done
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           </div>
@@ -1024,7 +921,10 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
               </div>
               <div className="relative">
                 <button
-                  onClick={() => setShowFilterPanel(!showFilterPanel)}
+                  type="button"
+                  onClick={(event) => setFilterTrigger(filterTrigger ? null : event.currentTarget)}
+                  aria-controls={filterTrigger ? filterPanelId : undefined}
+                  aria-expanded={!!filterTrigger}
                   className="filter-button px-3 py-2 bg-canvas border border-subtle hover:bg-surface text-primary rounded-lg text-sm font-medium transition-colors flex items-center gap-2 whitespace-nowrap"
                 >
                   <Filter size={16} />
@@ -1035,174 +935,6 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                     </span>
                   )}
                 </button>
-
-                {/* Filter Panel Dropdown - shared */}
-                {showFilterPanel && (
-                  <div className="filter-panel absolute right-0 top-full mt-2 w-[calc(100vw-2rem)] max-w-[320px] sm:w-80 max-h-[calc(100dvh-8rem)] flex flex-col bg-surface border border-subtle rounded-lg shadow-xl z-50">
-                    {/* Header */}
-                    <div className="flex items-center justify-between p-4 border-b border-subtle">
-                      <h3 className="text-sm font-semibold text-primary">Filter Proposals</h3>
-                      <button
-                        onClick={() => setShowFilterPanel(false)}
-                        className="text-muted hover:text-primary transition-colors"
-                      >
-                        <X size={18} />
-                      </button>
-                    </div>
-
-                    {/* Filter Content */}
-                    <div className="p-4 space-y-4 flex-1 min-h-0 overflow-y-auto">
-                      {/* Status Filter */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Status</label>
-                        <select
-                          value={filterStatus}
-                          onChange={(e) => setFilterStatus(e.target.value)}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="all">All Status</option>
-                          <option value="designing">Designing</option>
-                          <option value="ready_to_submit">Ready to Send</option>
-                          <option value="sent">Sent to Customer</option>
-                          <option value="viewed">Viewed by Customer</option>
-                          <option value="approved">Approved</option>
-                          <option value="declined">Declined</option>
-                          <option value="cancelled">Cancelled</option>
-                          <option value="archived">Archived</option>
-                        </select>
-                      </div>
-
-                      {/* Expiration Filter */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Expiration</label>
-                        <select
-                          value={showExpired}
-                          onChange={(e) => setShowExpired(e.target.value as 'all' | 'active' | 'expired')}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="all">All</option>
-                          <option value="active">Active Only</option>
-                          <option value="expired">Expired Only</option>
-                        </select>
-                      </div>
-
-                      {/* Sort */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Sort By</label>
-                        <select
-                          value={`${sortField}-${sortDirection}`}
-                          onChange={(e) => {
-                            const [field, direction] = e.target.value.split('-');
-                            setSortField(field as SortField);
-                            setSortDirection(direction as SortDirection);
-                          }}
-                          className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                        >
-                          <option value="created_at-desc">Newest First</option>
-                          <option value="created_at-asc">Oldest First</option>
-                          <option value="total-desc">Highest Value</option>
-                          <option value="total-asc">Lowest Value</option>
-                          <option value="status-asc">Status A-Z</option>
-                          <option value="status-desc">Status Z-A</option>
-                          <option value="proposal_number-asc">Number A-Z</option>
-                          <option value="proposal_number-desc">Number Z-A</option>
-                        </select>
-                      </div>
-
-                      {/* Visibility Options */}
-                      <div>
-                        <label className="block text-xs font-medium text-muted mb-2">Visibility</label>
-                        <div className="space-y-2">
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideDeclined}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideDeclined(newValue);
-                                savePreference('proposals_hide_declined', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Declined Proposals</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideArchived}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideArchived(newValue);
-                                savePreference('proposals_hide_archived', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Archived Proposals</span>
-                          </label>
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={hideApproved}
-                              onChange={(e) => {
-                                const newValue = e.target.checked;
-                                setHideApproved(newValue);
-                                savePreference('proposals_hide_approved', newValue);
-                              }}
-                              className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
-                            />
-                            <span className="text-sm text-secondary group-hover:text-primary">Hide Approved Proposals</span>
-                          </label>
-                        </div>
-                      </div>
-
-                      {/* Sales Rep Filter — admin / manager / sales_manager only */}
-                      {isAdminOrManager && salesReps.length > 0 && (
-                        <div>
-                          <label className="block text-xs font-medium text-muted mb-2">Sales Rep</label>
-                          <select
-                            value={selectedRepId ?? ''}
-                            onChange={(e) => setSelectedRepId(e.target.value || null)}
-                            className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm mb-3"
-                          >
-                            <option value="">All Reps</option>
-                            {salesReps.map(rep => (
-                              <option key={rep.id} value={rep.id}>
-                                {rep.full_name || rep.first_name || 'Unknown'}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Footer */}
-                    <div className="p-4 border-t border-subtle flex items-center justify-between">
-                      <button
-                        onClick={() => {
-                          setFilterStatus('all');
-                          setShowExpired('all');
-                          setSortField('created_at');
-                          setSortDirection('desc');
-                          setHideDeclined(false);
-                          setHideArchived(false);
-                          setHideApproved(true);
-                          savePreference('proposals_hide_declined', false);
-                          savePreference('proposals_hide_archived', false);
-                          savePreference('proposals_hide_approved', true);
-                        }}
-                        className="px-3 py-1.5 text-sm text-muted hover:text-primary transition-colors"
-                      >
-                        Clear All
-                      </button>
-                      <button
-                        onClick={() => setShowFilterPanel(false)}
-                        className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
-                      >
-                        Done
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -1373,7 +1105,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                   : isStale(proposal)
                   ? 'border-amber-900/40 bg-amber-950/5'
                   : 'border-subtle'
-              } ${openMenuId === proposal.id ? 'z-[100]' : 'z-0'}`}
+              }`}
             >
               {/* Mobile: dense summary, details and actions expand in place */}
               <div className="sm:hidden">
@@ -1382,7 +1114,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                   aria-controls={`proposal-details-${proposal.id}`}
                   onClick={() => {
                     setExpandedProposalId(expandedProposalId === proposal.id ? null : proposal.id);
-                    setOpenMenuId(null);
+                    setOpenMenu(null);
                   }}
                   className="w-full h-[76px] px-3 py-2 text-left flex items-center gap-2">
                   <div className="flex-1 min-w-0">
@@ -1412,7 +1144,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                       <p>Portal: {proposal.is_portal_visible ? 'Visible' : 'Hidden'}</p>
                       <p>Created: {formatDate(proposal.created_at)}</p>
                       {proposal.sent_at && <p>Sent: {formatDate(proposal.sent_at)}</p>}
-                      {proposal.expires_at && <p>Expires: {formatDate(proposal.expires_at)}</p>}
+                      {proposal.expires_at && <p>{isExpired(proposal) ? 'Expired on' : 'Valid until'} {proposalValidityDate(proposal)}</p>}
                       {(proposal.revision_count ?? 0) > 1 && <p>Revision: {proposal.revision_count}</p>}
                       {proposal.bill_to_contact && <p>Billed to: {(proposal.bill_to_contact as any).company_name || (proposal.bill_to_contact as any).full_name}</p>}
                       {proposal.require_deposit && <p>Deposit: {proposal.deposit_paid ? 'Paid' : `Awaiting payment — $${(proposal.deposit_amount_due ?? proposal.deposit_amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</p>}
@@ -1464,184 +1196,17 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                     </div>
                     <div className="relative">
                       <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setMenuOpenAbove(window.innerHeight - e.currentTarget.getBoundingClientRect().bottom < 320);
-                          setOpenMenuId(openMenuId === proposal.id ? null : proposal.id);
+                        type="button"
+                        onClick={e => {
+                          setOpenMenu(openMenu?.trigger === e.currentTarget ? null : { proposalId: proposal.id, trigger: e.currentTarget });
                         }}
+                        aria-expanded={openMenu?.proposalId === proposal.id}
                         aria-label="Proposal actions"
-                        className="menu-button p-2.5 min-w-[44px] min-h-[44px] text-muted hover:text-primary hover:bg-elevated active:bg-strong/30 rounded-lg transition-colors flex items-center justify-center"
-                        data-menu-id={proposal.id}
+                        className="proposal-actions-trigger p-2.5 min-w-[44px] min-h-[44px] text-muted hover:text-primary hover:bg-elevated active:bg-strong/30 rounded-lg transition-colors flex items-center justify-center"
+                        aria-controls={openMenu?.proposalId === proposal.id ? "proposal-actions-menu" : undefined}
                       >
                         <MoreVertical className="w-4 h-4" />
                       </button>
-                      {openMenuId === proposal.id && (
-                        <div className={`menu-dropdown absolute right-0 w-52 max-w-[calc(100vw-1rem)] bg-elevated border border-strong rounded-lg shadow-xl z-[200] max-h-[80vh] overflow-y-auto ${menuOpenAbove ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
-                          {proposal.status === 'expired' && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedProposal(proposal);
-                                setShowReactivateModal(true);
-                                setOpenMenuId(null);
-                              }}
-                              className="w-full px-4 py-3 text-left text-sm text-attention hover:bg-strong/25 hover:text-attention transition-colors flex items-center gap-2.5 border-b border-strong"
-                            >
-                              <RotateCcw className="w-4 h-4 flex-shrink-0" />
-                              Reopen for Customer
-                            </button>
-                          )}
-                          {isStale(proposal) && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleRefreshProposal(proposal.id);
-                              }}
-                              className="w-full px-4 py-3 text-left text-sm text-warning hover:bg-strong/25 hover:text-warning transition-colors flex items-center gap-2.5 border-b border-strong"
-                            >
-                              <RefreshCw className="w-4 h-4 flex-shrink-0" />
-                              Mark as Active
-                            </button>
-                          )}
-                          {(proposal.status === 'sent' || proposal.status === 'portal') && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedProposal(proposal);
-                                setShowManualApprovalModal(true);
-                                setOpenMenuId(null);
-                              }}
-                              className="w-full px-4 py-3 text-left text-sm text-success hover:bg-strong/25 hover:text-success transition-colors flex items-center gap-2.5 border-b border-strong"
-                            >
-                              <ThumbsUp className="w-4 h-4 flex-shrink-0" />
-                              Manual Approve
-                            </button>
-                          )}
-                          {(proposal.status === 'sent' || proposal.status === 'portal' || proposal.status === 'approved' || proposal.status === 'approved_pending_action') && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleRecallProposal(proposal.id, proposal.status);
-                              }}
-                              className="w-full px-4 py-3 text-left text-sm text-warning hover:bg-strong/25 hover:text-warning transition-colors flex items-center gap-2.5 border-b border-strong"
-                            >
-                              <RotateCcw className="w-4 h-4 flex-shrink-0" />
-                              Recall from Portal
-                            </button>
-                          )}
-                          {(proposal.status==='declined'||(proposal.status==='archived'&&proposal.auto_archived))&&<button onClick={e=>{e.stopPropagation();setLossFeedbackId(proposal.id);setOpenMenuId(null);}} className="w-full min-h-11 px-4 py-3 text-left text-sm text-cyan-300 hover:bg-strong/25">Record loss feedback</button>}
-                          {(proposal.status !== 'declined' && proposal.status !== 'cancelled' && proposal.status !== 'archived' && proposal.status !== 'approved') && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedProposal(proposal);
-                                setDeclineModalMode('decline');
-                                setShowDeclineModal(true);
-                                setOpenMenuId(null);
-                              }}
-                              className="w-full px-4 py-3 text-left text-sm text-danger hover:bg-strong/25 hover:text-danger transition-colors flex items-center gap-2.5 border-b border-strong"
-                            >
-                              <XCircle className="w-4 h-4 flex-shrink-0" />
-                              Mark as Declined
-                            </button>
-                          )}
-                          {(proposal.status !== 'cancelled' && proposal.status !== 'archived') && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedProposal(proposal);
-                                setDeclineModalMode('cancel');
-                                setShowDeclineModal(true);
-                                setOpenMenuId(null);
-                              }}
-                              className="w-full px-4 py-3 text-left text-sm text-muted hover:bg-strong/25 hover:text-secondary transition-colors flex items-center gap-2.5 border-b border-strong"
-                            >
-                              <Ban className="w-4 h-4 flex-shrink-0" />
-                              Cancel Proposal
-                            </button>
-                          )}
-                          {(proposal.status === 'sent' || proposal.status === 'portal' || proposal.status === 'approved' || proposal.status === 'approved_pending_action' || proposal.status === 'declined' || proposal.status === 'cancelled' || proposal.status === 'expired') && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleViewActivity(proposal);
-                              }}
-                              className="w-full px-4 py-3 text-left text-sm text-info hover:bg-strong/25 hover:text-info transition-colors flex items-center gap-2.5 border-b border-strong"
-                            >
-                              <Activity className="w-4 h-4 flex-shrink-0" />
-                              Proposal Activity
-                            </button>
-                          )}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handlePopOutProposal(proposal.id);
-                            }}
-                            className="w-full px-4 py-3 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2.5 border-b border-strong"
-                          >
-                            <Maximize2 className="w-4 h-4 flex-shrink-0" />
-                            Pop Out
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedProposal(proposal);
-                              setShowDuplicateModal(true);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-4 py-3 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2.5 border-b border-strong"
-                          >
-                            <Copy className="w-4 h-4 flex-shrink-0" />
-                            Duplicate
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedProposal(proposal);
-                              setShowVersionHistory(true);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-4 py-3 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2.5 border-b border-strong"
-                          >
-                            <History className="w-4 h-4 flex-shrink-0" />
-                            Version History
-                          </button>
-                          {proposal.status === 'archived' ? (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleUnarchiveProposal(proposal);
-                              }}
-                              className="w-full px-4 py-3 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2.5 border-b border-strong"
-                            >
-                              <ArchiveRestore className="w-4 h-4 flex-shrink-0" />
-                              Unarchive
-                            </button>
-                          ) : (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleArchiveProposal(proposal);
-                              }}
-                              className="w-full px-4 py-3 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2.5 border-b border-strong"
-                            >
-                              <Archive className="w-4 h-4 flex-shrink-0" />
-                              Archive
-                            </button>
-                          )}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteProposal(proposal);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-4 py-3 text-left text-sm text-danger hover:bg-strong/25 hover:text-danger transition-colors flex items-center gap-2.5 rounded-b-lg"
-                          >
-                            <Trash2 className="w-4 h-4 flex-shrink-0" />
-                            Delete
-                          </button>
-                        </div>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -1730,7 +1295,7 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                           <span className="flex-shrink-0">•</span>
                           <span className={`whitespace-nowrap flex-shrink-0 flex items-center gap-1 ${isExpired(proposal) ? 'text-danger' : ''}`}>
                             <Clock size={10} />
-                            Expires: {formatDate(proposal.expires_at)}
+                            {isExpired(proposal) ? 'Expired on' : 'Valid until'} {proposalValidityDate(proposal)}
                           </span>
                         </>
                       )}
@@ -1770,182 +1335,17 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
                   </div>
                   <div className="relative">
                     <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMenuOpenAbove(window.innerHeight - e.currentTarget.getBoundingClientRect().bottom < 320);
-                        setOpenMenuId(openMenuId === proposal.id ? null : proposal.id);
+                      type="button"
+                      onClick={e => {
+                        setOpenMenu(openMenu?.trigger === e.currentTarget ? null : { proposalId: proposal.id, trigger: e.currentTarget });
                       }}
-                      className="menu-button p-1.5 text-muted hover:text-primary hover:bg-elevated rounded transition-colors"
-                      data-menu-id={proposal.id}
+                      aria-expanded={openMenu?.proposalId === proposal.id}
+                      aria-label="Proposal actions"
+                      className="proposal-actions-trigger p-1.5 text-muted hover:text-primary hover:bg-elevated rounded transition-colors"
+                      aria-controls={openMenu?.proposalId === proposal.id ? "proposal-actions-menu" : undefined}
                     >
                       <MoreVertical className="w-4 h-4" />
                     </button>
-                    {openMenuId === proposal.id && (
-                      <div className={`menu-dropdown absolute right-0 w-52 max-w-[calc(100vw-1rem)] bg-elevated border border-strong rounded-lg shadow-xl z-[200] max-h-[80vh] overflow-y-auto ${menuOpenAbove ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
-                        {proposal.status === 'expired' && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedProposal(proposal);
-                              setShowReactivateModal(true);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3 py-2 text-left text-sm text-attention hover:bg-strong/25 hover:text-attention transition-colors flex items-center gap-2 border-b border-strong"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            Reopen for Customer
-                          </button>
-                        )}
-                        {isStale(proposal) && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRefreshProposal(proposal.id);
-                            }}
-                            className="w-full px-3 py-2 text-left text-sm text-warning hover:bg-strong/25 hover:text-warning transition-colors flex items-center gap-2 border-b border-strong"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            Mark as Active
-                          </button>
-                        )}
-                        {(proposal.status === 'sent' || proposal.status === 'portal') && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedProposal(proposal);
-                              setShowManualApprovalModal(true);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3 py-2 text-left text-sm text-success hover:bg-strong/25 hover:text-success transition-colors flex items-center gap-2 border-b border-strong"
-                          >
-                            <ThumbsUp className="w-3.5 h-3.5" />
-                            Manual Approve
-                          </button>
-                        )}
-                        {(proposal.status === 'sent' || proposal.status === 'portal' || proposal.status === 'approved' || proposal.status === 'approved_pending_action') && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRecallProposal(proposal.id, proposal.status);
-                            }}
-                            className="w-full px-3 py-2 text-left text-sm text-warning hover:bg-strong/25 hover:text-warning transition-colors flex items-center gap-2 border-b border-strong"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            Recall from Portal
-                          </button>
-                        )}
-                        {(proposal.status==='declined'||(proposal.status==='archived'&&proposal.auto_archived))&&<button onClick={e=>{e.stopPropagation();setLossFeedbackId(proposal.id);setOpenMenuId(null);}} className="w-full min-h-11 px-4 py-3 text-left text-sm text-cyan-300 hover:bg-strong/25">Record loss feedback</button>}
-                          {(proposal.status !== 'declined' && proposal.status !== 'cancelled' && proposal.status !== 'archived' && proposal.status !== 'approved') && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedProposal(proposal);
-                              setDeclineModalMode('decline');
-                              setShowDeclineModal(true);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3 py-2 text-left text-sm text-danger hover:bg-strong/25 hover:text-danger transition-colors flex items-center gap-2 border-b border-strong"
-                          >
-                            <XCircle className="w-3.5 h-3.5" />
-                            Mark as Declined
-                          </button>
-                        )}
-                        {(proposal.status !== 'cancelled' && proposal.status !== 'archived') && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedProposal(proposal);
-                              setDeclineModalMode('cancel');
-                              setShowDeclineModal(true);
-                              setOpenMenuId(null);
-                            }}
-                            className="w-full px-3 py-2 text-left text-sm text-muted hover:bg-strong/25 hover:text-secondary transition-colors flex items-center gap-2 border-b border-strong"
-                          >
-                            <Ban className="w-3.5 h-3.5" />
-                            Cancel Proposal
-                          </button>
-                        )}
-                        {(proposal.status === 'sent' || proposal.status === 'portal' || proposal.status === 'approved' || proposal.status === 'approved_pending_action' || proposal.status === 'declined' || proposal.status === 'cancelled' || proposal.status === 'expired') && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleViewActivity(proposal);
-                            }}
-                            className="w-full px-3 py-2 text-left text-sm text-info hover:bg-strong/25 hover:text-info transition-colors flex items-center gap-2 border-b border-strong"
-                          >
-                            <Activity className="w-3.5 h-3.5" />
-                            Proposal Activity
-                          </button>
-                        )}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlePopOutProposal(proposal.id);
-                          }}
-                          className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
-                        >
-                          <Maximize2 className="w-3.5 h-3.5" />
-                          Pop Out
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedProposal(proposal);
-                            setShowDuplicateModal(true);
-                            setOpenMenuId(null);
-                          }}
-                          className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                          Duplicate
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedProposal(proposal);
-                            setShowVersionHistory(true);
-                            setOpenMenuId(null);
-                          }}
-                          className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
-                        >
-                          <History className="w-3.5 h-3.5" />
-                          Version History
-                        </button>
-                        {proposal.status === 'archived' ? (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleUnarchiveProposal(proposal);
-                            }}
-                            className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
-                          >
-                            <ArchiveRestore className="w-3.5 h-3.5" />
-                            Unarchive
-                          </button>
-                        ) : (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleArchiveProposal(proposal);
-                            }}
-                            className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
-                          >
-                            <Archive className="w-3.5 h-3.5" />
-                            Archive
-                          </button>
-                        )}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteProposal(proposal);
-                          }}
-                          className="w-full px-3 py-2 text-left text-sm text-danger hover:bg-dangerSoft/30 hover:text-danger transition-colors flex items-center gap-2"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Delete
-                        </button>
-                      </div>
-                    )}
                   </div>
                 </div>
               </div>
@@ -1954,6 +1354,337 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
           </div>
         )}
       </div>
+
+      {filterTrigger && createWorkspacePortal(
+        <div
+          ref={filterPanelRef}
+          id={filterPanelId}
+          role="group"
+          aria-labelledby={`${filterPanelId}-title`}
+          className="fixed z-[200] w-80 overflow-y-auto overscroll-contain rounded-lg border border-subtle bg-surface shadow-xl"
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between p-4 border-b border-subtle">
+            <h3 id={`${filterPanelId}-title`} className="text-sm font-semibold text-primary">Filter Proposals</h3>
+            <button
+              onClick={closeFilters}
+              aria-label="Close filters"
+              className="text-muted hover:text-primary transition-colors"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          {/* Filter Content */}
+          <div className="p-4 space-y-4">
+            {/* Status Filter */}
+            <div>
+              <label htmlFor={`${filterPanelId}-status`} className="block text-xs font-medium text-muted mb-2">Status</label>
+              <select
+                id={`${filterPanelId}-status`}
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+                className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              >
+                <option value="all">All Status</option>
+                <option value="designing">Designing</option>
+                <option value="ready_to_submit">Ready to Send</option>
+                <option value="sent">Sent to Customer</option>
+                <option value="viewed">Viewed by Customer</option>
+                <option value="approved">Approved</option>
+                <option value="declined">Declined</option>
+                <option value="cancelled">Cancelled</option>
+                <option value="archived">Archived</option>
+              </select>
+            </div>
+
+            {/* Expiration Filter */}
+            <div>
+              <label htmlFor={`${filterPanelId}-expiration`} className="block text-xs font-medium text-muted mb-2">Expiration</label>
+              <select
+                id={`${filterPanelId}-expiration`}
+                value={showExpired}
+                onChange={(e) => setShowExpired(e.target.value as 'all' | 'active' | 'expired')}
+                className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              >
+                <option value="all">All</option>
+                <option value="active">Active Only</option>
+                <option value="expired">Expired Only</option>
+              </select>
+            </div>
+
+            {/* Sort */}
+            <div>
+              <label htmlFor={`${filterPanelId}-sort`} className="block text-xs font-medium text-muted mb-2">Sort By</label>
+              <select
+                id={`${filterPanelId}-sort`}
+                value={`${sortField}-${sortDirection}`}
+                onChange={(e) => {
+                  const [field, direction] = e.target.value.split('-');
+                  setSortField(field as SortField);
+                  setSortDirection(direction as SortDirection);
+                }}
+                className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              >
+                <option value="created_at-desc">Newest First</option>
+                <option value="created_at-asc">Oldest First</option>
+                <option value="total-desc">Highest Value</option>
+                <option value="total-asc">Lowest Value</option>
+                <option value="status-asc">Status A-Z</option>
+                <option value="status-desc">Status Z-A</option>
+                <option value="proposal_number-asc">Number A-Z</option>
+                <option value="proposal_number-desc">Number Z-A</option>
+              </select>
+            </div>
+
+            {/* Visibility Options */}
+            <div>
+              <div className="text-xs font-medium text-muted mb-2">Visibility</div>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer group">
+                  <input
+                    type="checkbox"
+                    checked={hideDeclined}
+                    onChange={(e) => {
+                      const newValue = e.target.checked;
+                      setHideDeclined(newValue);
+                      savePreference('proposals_hide_declined', newValue);
+                    }}
+                    className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="text-sm text-secondary group-hover:text-primary">Hide Declined Proposals</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer group">
+                  <input
+                    type="checkbox"
+                    checked={hideArchived}
+                    onChange={(e) => {
+                      const newValue = e.target.checked;
+                      setHideArchived(newValue);
+                      savePreference('proposals_hide_archived', newValue);
+                    }}
+                    className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="text-sm text-secondary group-hover:text-primary">Hide Archived Proposals</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer group">
+                  <input
+                    type="checkbox"
+                    checked={hideApproved}
+                    onChange={(e) => {
+                      const newValue = e.target.checked;
+                      setHideApproved(newValue);
+                      savePreference('proposals_hide_approved', newValue);
+                    }}
+                    className="w-4 h-4 rounded border-strong bg-elevated text-blue-600 focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="text-sm text-secondary group-hover:text-primary">Hide Approved Proposals</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Sales Rep Filter — admin / manager / sales_manager only */}
+            {isAdminOrManager && salesReps.length > 0 && (
+              <div>
+                <label htmlFor={`${filterPanelId}-sales-rep`} className="block text-xs font-medium text-muted mb-2">Sales Rep</label>
+                <select
+                  id={`${filterPanelId}-sales-rep`}
+                  value={selectedRepId ?? ''}
+                  onChange={(e) => setSelectedRepId(e.target.value || null)}
+                  className="w-full px-3 py-2 bg-canvas border border-subtle text-primary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm mb-3"
+                >
+                  <option value="">All Reps</option>
+                  {salesReps.map(rep => (
+                    <option key={rep.id} value={rep.id}>
+                      {rep.full_name || rep.first_name || 'Unknown'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="p-4 border-t border-subtle flex items-center justify-between">
+            <button
+              onClick={() => {
+                setFilterStatus('all');
+                setShowExpired('all');
+                setSortField('created_at');
+                setSortDirection('desc');
+                setHideDeclined(false);
+                setHideArchived(false);
+                setHideApproved(true);
+                savePreference('proposals_hide_declined', false);
+                savePreference('proposals_hide_archived', false);
+                savePreference('proposals_hide_approved', true);
+              }}
+              className="px-3 py-1.5 text-sm text-muted hover:text-primary transition-colors"
+            >
+              Clear All
+            </button>
+            <button
+              onClick={closeFilters}
+              className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
+            >
+              Done
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {openMenu && menuProposal && createWorkspacePortal(
+        <div
+          ref={menuRef}
+          id="proposal-actions-menu"
+          role="group"
+          aria-label="Proposal actions"
+          className="fixed z-[200] w-52 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-lg border border-strong bg-elevated shadow-xl"
+          onClick={event => {
+            if (!(event.target instanceof Element) || !event.target.closest('button')) return;
+            setOpenMenu(null);
+            openMenu.trigger.focus({ preventScroll: true });
+          }}
+        >
+          {isExpired(menuProposal) && (
+            <button
+              onClick={() => {
+                setSelectedProposal(menuProposal);
+                setShowReactivateModal(true);
+              }}
+              className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-attention hover:bg-strong/25 hover:text-attention transition-colors flex items-center gap-2 border-b border-strong"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+              Reopen for Customer
+            </button>
+          )}
+          {isStale(menuProposal) && (
+            <button
+              onClick={() => handleRefreshProposal(menuProposal.id)}
+              className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-warning hover:bg-strong/25 hover:text-warning transition-colors flex items-center gap-2 border-b border-strong"
+            >
+              <RefreshCw className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+              Mark as Active
+            </button>
+          )}
+          {(menuProposal.status === 'sent' || menuProposal.status === 'portal') && (
+            <button
+              onClick={() => {
+                setSelectedProposal(menuProposal);
+                setShowManualApprovalModal(true);
+              }}
+              className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-success hover:bg-strong/25 hover:text-success transition-colors flex items-center gap-2 border-b border-strong"
+            >
+              <ThumbsUp className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+              Manual Approve
+            </button>
+          )}
+          {(menuProposal.status === 'sent' || menuProposal.status === 'portal' || menuProposal.status === 'approved' || menuProposal.status === 'approved_pending_action') && (
+            <button
+              onClick={() => handleRecallProposal(menuProposal.id, menuProposal.status)}
+              className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-warning hover:bg-strong/25 hover:text-warning transition-colors flex items-center gap-2 border-b border-strong"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+              Recall from Portal
+            </button>
+          )}
+          {(menuProposal.status === 'declined' || (menuProposal.status === 'archived' && menuProposal.auto_archived)) && (
+            <button
+              onClick={() => setLossFeedbackId(menuProposal.id)}
+              className="w-full min-h-11 px-3 py-2 text-left text-sm text-cyan-300 hover:bg-strong/25"
+            >
+              Record loss feedback
+            </button>
+          )}
+          {(menuProposal.status !== 'declined' && menuProposal.status !== 'cancelled' && menuProposal.status !== 'archived' && menuProposal.status !== 'approved') && (
+            <button
+              onClick={() => {
+                setSelectedProposal(menuProposal);
+                setDeclineModalMode('decline');
+                setShowDeclineModal(true);
+              }}
+              className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-danger hover:bg-strong/25 hover:text-danger transition-colors flex items-center gap-2 border-b border-strong"
+            >
+              <XCircle className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+              Mark as Declined
+            </button>
+          )}
+          {(menuProposal.status !== 'cancelled' && menuProposal.status !== 'archived') && (
+            <button
+              onClick={() => {
+                setSelectedProposal(menuProposal);
+                setDeclineModalMode('cancel');
+                setShowDeclineModal(true);
+              }}
+              className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-muted hover:bg-strong/25 hover:text-secondary transition-colors flex items-center gap-2 border-b border-strong"
+            >
+              <Ban className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+              Cancel Proposal
+            </button>
+          )}
+          {(menuProposal.status === 'sent' || menuProposal.status === 'portal' || menuProposal.status === 'approved' || menuProposal.status === 'approved_pending_action' || menuProposal.status === 'declined' || menuProposal.status === 'cancelled' || menuProposal.status === 'expired') && (
+            <button
+              onClick={() => handleViewActivity(menuProposal)}
+              className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-info hover:bg-strong/25 hover:text-info transition-colors flex items-center gap-2 border-b border-strong"
+            >
+              <Activity className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+              Proposal Activity
+            </button>
+          )}
+          <button
+            onClick={() => handlePopOutProposal(menuProposal.id)}
+            className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
+          >
+            <Maximize2 className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+            Pop Out
+          </button>
+          <button
+            onClick={() => {
+              setSelectedProposal(menuProposal);
+              setShowDuplicateModal(true);
+            }}
+            className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
+          >
+            <Copy className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+            Duplicate
+          </button>
+          <button
+            onClick={() => {
+              setSelectedProposal(menuProposal);
+              setShowVersionHistory(true);
+            }}
+            className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
+          >
+            <History className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+            Version History
+          </button>
+          {menuProposal.status === 'archived' ? (
+            <button
+              onClick={() => handleUnarchiveProposal(menuProposal)}
+              className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
+            >
+              <ArchiveRestore className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+              Unarchive
+            </button>
+          ) : (
+            <button
+              onClick={() => handleArchiveProposal(menuProposal)}
+              className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-secondary hover:bg-strong/25 hover:text-primary transition-colors flex items-center gap-2 border-b border-strong"
+            >
+              <Archive className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+              Archive
+            </button>
+          )}
+          <button
+            onClick={() => handleDeleteProposal(menuProposal)}
+            className="w-full min-h-11 px-3 py-2 sm:min-h-0 text-left text-sm text-danger hover:bg-dangerSoft/30 hover:text-danger transition-colors flex items-center gap-2"
+          >
+            <Trash2 className="w-4 h-4 shrink-0 sm:w-3.5 sm:h-3.5" />
+            Delete
+          </button>
+        </div>,
+        document.body, menuProposal.id)}
 
       {/* Pagination Controls */}
       {!loading && totalCount > 0 && totalPages > 1 && (
@@ -2079,9 +1810,9 @@ export default function ProposalsList({ onSelectProposal, onCreateNew, onSelectS
       {showManualApprovalModal && selectedProposal && (
         <ManualApprovalModal
           proposalId={selectedProposal.id}
+          expectedStatus={selectedProposal.status}
           proposalNumber={selectedProposal.proposal_number}
           contactEmail={selectedProposal.contacts?.email || ''}
-          depositAmount={selectedProposal.deposit_amount_due || 0}
           onClose={() => {
             setShowManualApprovalModal(false);
             setSelectedProposal(null);

@@ -10,6 +10,7 @@ on:
       - 'supabase/migrations/*service_request_creator_flow.sql'
       - 'tests/service-requests/creator-*'
       - 'tests/service-requests/compact-rows-browser.mjs'
+      - 'tests/service-requests/flow-link-browser.mjs'
       - 'src/components/Shared/CompactRequestRow.tsx'
       - '.github/workflows/service-request-creator-updates.yml'
   workflow_dispatch:
@@ -31,3 +32,4 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: node tests/service-requests/compact-rows-browser.mjs
+      - run: node tests/service-requests/flow-link-browser.mjs

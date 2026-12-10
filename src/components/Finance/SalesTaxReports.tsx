@@ -188,6 +188,7 @@ async function fetchPayments(startDate: string, endDate: string): Promise<Paymen
         )
       )
     `)
+    .or('provider_environment.is.null,provider_environment.neq.sandbox')
     .gte('payment_date', startDate)
     .lte('payment_date', endDate)
     .order('payment_date', { ascending: true });

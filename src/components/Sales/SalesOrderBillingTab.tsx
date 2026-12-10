@@ -1,3 +1,4 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -885,15 +886,7 @@ export function SalesOrderBillingTab({ order, changeOrders, onRefresh }: SalesOr
             )}
           </div>
           <div className="flex items-center gap-2">
-            {activeInvoices.length > 0 && (
-              <button
-                onClick={() => setShowTaxReport(true)}
-                className="flex items-center gap-1.5 px-3 py-2 bg-gray-700 text-gray-200 text-sm font-medium rounded-lg hover:bg-gray-600 active:bg-gray-500 transition-colors touch-manipulation"
-              >
-                <FileText className="w-4 h-4" />
-                Tax Report
-              </button>
-            )}
+            {activeInvoices.length > 0 && <SalesTaxLabel onDetails={() => setShowTaxReport(true)} />}
             <button
               onClick={openCreateManual}
               className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 active:bg-blue-800 transition-colors touch-manipulation"
@@ -1159,7 +1152,7 @@ export function SalesOrderBillingTab({ order, changeOrders, onRefresh }: SalesOr
           salesOrderId={order.id}
           taxEnvironment={(order.proposal?.tax_environment as TaxEnvironment) ?? 'residential'}
           taxProjectType={(order.proposal?.tax_project_type as TaxProjectType) ?? 'original_construction'}
-          taxRate={order.contact?.tax_rate ?? 0.0935}
+          taxRate={order.proposal?.tax_rate ?? 0}
           onClose={() => setShowTaxReport(false)}
         />
       )}

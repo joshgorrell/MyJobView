@@ -159,6 +159,7 @@ export function PipelineStageOverview({
           .select('id, title, proposal_number, status', { count: 'exact' })
           .eq('is_revision', false).is('sales_order_id', null)
           .in('status', ACTIVE_PROPOSAL_STATUSES)
+          .or(`status.not.in.(sent,viewed,portal),expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
           .order('created_at', { ascending: false }).order('id').limit(STAGE_PREVIEW_LIMIT);
         let orderQuery = supabase.from('sales_orders')
           .select('id, order_number, status', { count: 'exact' })

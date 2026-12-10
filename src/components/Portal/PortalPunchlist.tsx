@@ -66,10 +66,14 @@ export function PortalPunchlist({
   previewContactId,
   isEmbedded = false,
   initialView = "projects",
+  showProjects = true,
+  showServiceRequests = true,
 }: {
   previewContactId?: string;
   isEmbedded?: boolean;
   initialView?: "projects" | "service";
+  showProjects?: boolean;
+  showServiceRequests?: boolean;
 } = {}) {
   const { profile, user } = useAuth();
   const contactId =
@@ -87,12 +91,12 @@ export function PortalPunchlist({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<"projects" | "service">(
-    new URLSearchParams(window.location.search).get("tab") ===
-      "service-requests"
-      ? "service"
-      : initialView,
+  const [requestedView, setView] = useState<"projects" | "service">(
+    !isEmbedded && new URLSearchParams(window.location.search).get("tab") === "service-requests" ? "service" : initialView,
   );
+  const view = !showProjects ? "service" : !showServiceRequests ? "projects" : requestedView;
+  const title = showProjects && showServiceRequests ? "Punchlist & Service Requests"
+    : showProjects ? "Project Punchlist" : "VIP Service Requests";
   const [projectId, setProjectId] = useState("");
   const [description, setDescription] = useState("");
   const [address, setAddress] = useState("");
@@ -322,6 +326,7 @@ export function PortalPunchlist({
     }
   }
   async function changeView(next: "projects" | "service") {
+    if (next === "projects" ? !showProjects : !showServiceRequests) return;
     if (description || files.length) {
       if (!(await requestConfirmation("Discard this unsent draft?"))) return;
     }
@@ -334,13 +339,15 @@ export function PortalPunchlist({
   }
   const content = (
     <section
-      aria-label="Punchlist and Service Requests"
+      aria-label={title}
       className="space-y-4 rounded-2xl bg-gray-50 p-4 sm:p-6 text-gray-900"
     >
       <div>
-        <h1 className="text-xl font-bold">Punchlist & Service Requests</h1>
+        <h1 className="text-xl font-bold">{title}</h1>
         <p className="text-sm text-gray-600">
-          Project punchlist and ongoing VIP support.
+          {showProjects && showServiceRequests ? "Project punchlist and ongoing VIP support."
+            : showProjects ? "Shared project items and included Test & Tune adjustments."
+            : "Online service requests for eligible VIP customers."}
         </p>
       </div>
       {preview && (
@@ -349,22 +356,22 @@ export function PortalPunchlist({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <button
+        {showProjects && showServiceRequests && <button
           disabled={busy}
           onClick={() => changeView("projects")}
           aria-pressed={view === "projects"}
           className={`min-h-11 rounded-xl px-4 border ${view === "projects" ? "bg-blue-600 text-white" : "bg-white"}`}
         >
           Project Punchlist
-        </button>
-        <button
+        </button>}
+        {showProjects && showServiceRequests && <button
           disabled={busy}
           onClick={() => changeView("service")}
           aria-pressed={view === "service"}
           className={`min-h-11 rounded-xl px-4 border ${view === "service" ? "bg-blue-600 text-white" : "bg-white"}`}
         >
-          Service Requests
-        </button>
+          VIP Service Requests
+        </button>}
         <button
           disabled={busy}
           onClick={() => void load()}
@@ -373,8 +380,8 @@ export function PortalPunchlist({
           Refresh
         </button>
       </div>
-      {data?.submission_updates_enabled !== undefined && <label className="flex min-h-11 items-center gap-2 text-sm text-gray-600"><input type="checkbox" checked={data.submission_updates_enabled} disabled={preview || busy} onChange={e => void updateSubmissionPreference(e.target.checked)} />Show Test &amp; Tune submission updates in my portal</label>}
-      {!!data?.submission_updates?.length && <details className="rounded-xl border p-3"><summary>Service request updates ({data.submission_updates.length})</summary><ul className="space-y-2 pt-2">{data.submission_updates.map(update => <li key={update.request_id} className="text-sm">Your service request for {update.item_count} punchlist item{update.item_count === 1 ? '' : 's'} was submitted on {new Date(update.submitted_at).toLocaleDateString()}. Our team will arrange scheduling.</li>)}</ul></details>}
+      {showProjects && data?.submission_updates_enabled !== undefined && <label className="flex min-h-11 items-center gap-2 text-sm text-gray-600"><input type="checkbox" checked={data.submission_updates_enabled} disabled={preview || busy} onChange={e => void updateSubmissionPreference(e.target.checked)} />Show Test &amp; Tune submission updates in my portal</label>}
+      {showProjects && !!data?.submission_updates?.length && <details className="rounded-xl border p-3"><summary>Service request updates ({data.submission_updates.length})</summary><ul className="space-y-2 pt-2">{data.submission_updates.map(update => <li key={update.request_id} className="text-sm">Your service request for {update.item_count} punchlist item{update.item_count === 1 ? '' : 's'} was submitted on {new Date(update.submitted_at).toLocaleDateString()}. Our team will arrange scheduling.</li>)}</ul></details>}
       {loading && <p>Loading your items…</p>}
       {error && (
         <p role="alert" className="rounded-xl bg-red-50 text-red-700 p-3">
@@ -438,10 +445,10 @@ export function PortalPunchlist({
                   : `View-only. Your included Test & Tune period ended ${dateLabel(project.end_date)}.`}</p>
                 <ProjectScopeNotice />
                 <p><strong>What happens afterward?</strong> This project punchlist becomes view-only. Unfinished items remain for our team to resolve.</p>
-                <p>{data.vip_service_access
+                {showServiceRequests && <p>{data.vip_service_access
                   ? 'Your active VIP plan lets you submit new general service requests online. Plan benefits determine any service charges.'
-                  : 'An active paid or complimentary VIP plan enables new general service requests online. Your shared project items remain viewable either way.'}</p>
-                <button type="button" disabled={busy} onClick={() => changeView('service')} className="min-h-11 text-blue-700 underline">{data.vip_service_access ? 'Open VIP Service Requests' : 'View Service Request Access'}</button>
+                  : 'An active paid or complimentary VIP plan enables new general service requests online. Your shared project items remain viewable either way.'}</p>}
+                {showServiceRequests && <button type="button" disabled={busy} onClick={() => changeView('service')} className="min-h-11 text-blue-700 underline">{data.vip_service_access ? 'Open VIP Service Requests' : 'View Service Request Access'}</button>}
               </aside>
               <div className="space-y-3">
                 {project.tasks.map((item) => (

@@ -298,6 +298,7 @@ export function CommissionReportPage() {
       const { data: paymentsData } = await supabase
         .from('payments')
         .select('invoice_id, payment_method, payment_date, amount')
+        .or('provider_environment.is.null,provider_environment.neq.sandbox')
         .in('invoice_id', invoiceIds)
         .order('payment_date', { ascending: false });
 

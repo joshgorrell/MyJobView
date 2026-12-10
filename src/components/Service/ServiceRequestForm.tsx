@@ -822,11 +822,12 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
   return (
     <>
     <QuickActionModal
+      responsiveQuickAction
       title={isEditMode ? 'Update & Resubmit' : 'Work Order Request'}
       subtitle={isEditMode ? 'Address feedback, then resubmit for review' : 'Request service or project work'}
       icon={isEditMode ? <RotateCcw className="w-5 h-5 text-primary" /> : <FileText className="w-5 h-5 text-primary" />}
       accentColor={isEditMode ? 'from-amber-600 to-orange-700' : 'from-blue-600 to-cyan-700'}
-      onClose={onClose}
+      onClose={() => { if (!submittingRef.current) onClose(); }}
       scrollBody={false}
       mobilePageScroll
       wide
@@ -1357,6 +1358,7 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
             <button
               type="button"
               onClick={onClose}
+              disabled={loading || uploadingPhotos}
               className="flex-1 px-4 py-2.5 border border-subtle rounded-lg text-secondary font-medium hover:bg-surface transition-colors"
             >
               Cancel

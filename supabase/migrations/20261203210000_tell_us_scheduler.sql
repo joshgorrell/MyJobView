@@ -17,4 +17,8 @@ end;
 $$;
 revoke all on function public.tell_us_schedule_tick() from public,anon,authenticated;
 grant execute on function public.tell_us_schedule_tick() to service_role;
+-- Retire the earlier independent schedules before registering the canonical worker.
+select cron.unschedule(jobid) from cron.job
+ where jobname in ('tell-us-investigation-worker','tell-us-notification-worker');
+revoke execute on function public.tell_us_dispatch_worker(text) from service_role;
 select cron.schedule('tell-us-background-worker','* * * * *','select public.tell_us_schedule_tick()');

@@ -1,13 +1,15 @@
 import { showWorkspaceMenu, workspaceMenuLabel } from '../lib/workspaceNavigation';
 import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { supabase } from '../lib/supabase';
-import { effectiveModuleAccess, isNavigationModule, isPermissionModule, isPreferredNavigationCopy, permissionLabel } from '../lib/permissionCatalog';
+import { combineRolePageGrants, effectiveModuleAccess, isNavigationModule, isPermissionModule, isPreferredNavigationCopy, permissionLabel } from '../lib/permissionCatalog';
 import { useAuth } from './AuthContext';
 
 // Personal preferences live behind the avatar; Messages lives inside Flow.
 // Keep the module records for access checks and saved links, but omit their menus.
 const isDepartmentNavigationModule = (key: string, access: (key: string) => boolean = () => false) =>
   showWorkspaceMenu(key, access) && isNavigationModule({id: '', department_id: '', module_key: key});
+
+const MAX_FAVORITES = 8;
 
 export interface Department {
   id: string;
@@ -109,7 +111,8 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
 
       if (!profile) return;
 
-      const roleId = (profile as any).role_id;
+      const roleId = profile.role_id;
+      const additionalRoles = profile.additional_role_ids || [];
 
       // Batch all queries in parallel for faster loading - INCLUDING starred modules
       const [
@@ -122,7 +125,9 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
       ] = await Promise.all([
         supabase.from('departments').select('*').eq('is_active', true).order('sort_order'),
         supabase.from('department_modules').select('*').eq('is_active', true).order('sort_order'),
-        roleId ? supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId) : Promise.resolve({ data: null, error: null }),
+        roleId && additionalRoles.length
+          ? supabase.from('role_module_access').select('module_id, has_access, roles!inner(is_active)').in('role_id', [roleId, ...additionalRoles]).eq('roles.is_active', true)
+          : roleId ? supabase.from('role_module_access').select('module_id, has_access').eq('role_id', roleId) : Promise.resolve({ data: null, error: null }),
         supabase.from('user_permission_overrides').select('module_id, override_type').eq('user_id', profile.id),
         // Load starred modules in parallel
         supabase
@@ -192,10 +197,7 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
       setModules(mods);
 
       // Build role-based module access map keyed by module_id
-      const roleModAccessMap = new Map<string, boolean>();
-      roleModAccessResult.data?.forEach(item => {
-        roleModAccessMap.set(item.module_id, item.has_access);
-      });
+      const roleModAccessMap = combineRolePageGrants(roleModAccessResult.data || []);
       setModuleRoleAccess(roleModAccessMap);
 
       // Build user-specific permission overrides map keyed by module_id
@@ -246,7 +248,7 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
 
       const starred = starredSource
         .filter(s => s.module && isDepartmentNavigationModule((s.module as any).module_key, checkAccess) && checkAccess(s.module.module_key))
-        .slice(0, 6)
+        .slice(0, MAX_FAVORITES)
         .map(s => ({
           ...(s.module as any),
           display_name: (s.module as any).module_key === 'reviews'
@@ -310,6 +312,7 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
     const key = typeof moduleKey === 'string' ? moduleKey : moduleKey.module_key;
     if (key === 'rewards_dashboard' && !['admin', 'owner', 'super_admin'].includes(profile.role) && !employeeRewardsVisible) return false;
     if (key === 'my_time_off') return (profile as any).employment_classification === 'employee';
+    if (key === 'credit_memos') return ['admin','finance'].includes(profile.role) && effectiveModuleAccess('invoices', modules, moduleRoleAccess, moduleUserOverrides, profile.role);
     return effectiveModuleAccess(key, modules, moduleRoleAccess, moduleUserOverrides, profile.role);
   }
 
@@ -332,16 +335,16 @@ export function DepartmentProvider({ children }: { children: ReactNode }) {
 
       // Check against the accessible starred count (what the user actually sees)
       // This avoids counting orphaned entries for modules the user lost access to
-      if (starredModules.length >= 6) {
-        throw new Error('You can only star up to 6 modules. Please unstar another module first.');
+      if (starredModules.length >= MAX_FAVORITES) {
+        throw new Error(`You can only star up to ${MAX_FAVORITES} modules. Please unstar another module first.`);
       }
 
-      // If order not provided, find the first available order slot (1-6)
+      // If order not provided, find the first available order slot
       // Use the accessible starredModules state so orphaned entries don't block slots
       let starOrder = order;
       if (!starOrder) {
         const usedOrders = new Set(starredModules.map(sm => sm.star_order));
-        for (let i = 1; i <= 6; i++) {
+        for (let i = 1; i <= MAX_FAVORITES; i++) {
           if (!usedOrders.has(i)) {
             starOrder = i;
             break;

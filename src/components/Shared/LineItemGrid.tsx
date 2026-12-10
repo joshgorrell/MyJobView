@@ -108,6 +108,9 @@ function effectiveCost(item: GridLineItem): number | null {
 }
 
 interface LineItemGridProps {
+  renderProgress?: (item: GridLineItem) => React.ReactNode;
+  progressColumns?: Array<{ label: string; render: (item: GridLineItem) => React.ReactNode }>;
+  quantityLabel?: string;
   sections: GridSection[];
   visibleColumns: Set<GridColumnKey>;
   roomOrGroupLabel?: string;
@@ -124,6 +127,9 @@ interface LineItemGridProps {
 export function LineItemGrid({
   sections,
   visibleColumns,
+  renderProgress,
+  progressColumns = [],
+  quantityLabel = COLUMN_LABELS.qty,
   roomOrGroupLabel = 'Room / Area',
   onRowClick,
   onSkuClick,
@@ -162,7 +168,7 @@ export function LineItemGrid({
     }
   }
 
-  const colCount = visibleColumns.size + 1;
+  const colCount = visibleColumns.size + 1 + progressColumns.length;
 
   return (
     <div className="rounded-lg border border-gray-700 overflow-hidden">
@@ -196,8 +202,11 @@ export function LineItemGrid({
                 <th className="text-left py-2 px-3 whitespace-nowrap text-xs">{roomOrGroupLabel}</th>
               )}
               {visibleColumns.has('qty') && (
-                <th className="text-right py-2 px-3 whitespace-nowrap text-xs">{COLUMN_LABELS.qty}</th>
+                <th className="text-right py-2 px-3 whitespace-nowrap text-xs">{quantityLabel}</th>
               )}
+              {progressColumns.map(({ label }) => (
+                <th key={label} scope="col" className="px-3 py-2 text-right text-xs">{label}</th>
+              ))}
               {visibleColumns.has('cost') && (
                 <th className="text-right py-2 px-3 whitespace-nowrap text-xs">{COLUMN_LABELS.cost}</th>
               )}
@@ -276,6 +285,7 @@ export function LineItemGrid({
                     <GridRow
                       key={item.id}
                       item={item}
+                      progressColumns={progressColumns}
                       visibleColumns={visibleColumns}
                       onRowClick={onRowClick}
                       onSkuClick={onSkuClick}
@@ -336,6 +346,7 @@ export function LineItemGrid({
                     <MobileGridCard
                       key={item.id}
                       item={item}
+                      progress={renderProgress?.(item)}
                       visibleColumns={visibleColumns}
                       onRowClick={onRowClick}
                       onSkuClick={onSkuClick}
@@ -357,6 +368,7 @@ export function LineItemGrid({
 
 function GridRow({
   item,
+  progressColumns,
   visibleColumns,
   onRowClick,
   onSkuClick,
@@ -364,6 +376,7 @@ function GridRow({
   onToggleSelect,
 }: {
   item: GridLineItem;
+  progressColumns: NonNullable<LineItemGridProps['progressColumns']>;
   visibleColumns: Set<GridColumnKey>;
   onRowClick?: (item: GridLineItem) => void;
   onSkuClick?: (item: GridLineItem) => void;
@@ -378,6 +391,7 @@ function GridRow({
 
   return (
     <tr
+      data-sales-line={item.id}
       className={`border-t border-gray-700/60 transition-colors h-10 ${
         selected ? 'bg-blue-900/20' : 'hover:bg-gray-800/40'
       } ${onRowClick ? 'cursor-pointer' : ''}`}
@@ -456,6 +470,9 @@ function GridRow({
           )}
         </td>
       )}
+      {progressColumns.map(({ label, render }) => (
+        <td key={label} className="px-3 py-2 text-right text-xs">{render(item)}</td>
+      ))}
       {visibleColumns.has('cost') && (
         <td className="py-2 px-3 text-xs text-gray-300 text-right whitespace-nowrap">
           {cost != null ? `$${fmt(cost)}` : <span className="text-gray-700">—</span>}
@@ -519,11 +536,13 @@ function GridRow({
 
 function MobileGridCard({
   item,
+  progress,
   visibleColumns,
   onRowClick,
   onSkuClick,
 }: {
   item: GridLineItem;
+  progress?: React.ReactNode;
   visibleColumns: Set<GridColumnKey>;
   onRowClick?: (item: GridLineItem) => void;
   onSkuClick?: (item: GridLineItem) => void;
@@ -540,6 +559,7 @@ function MobileGridCard({
       className={`px-4 py-3 space-y-1.5 ${onRowClick ? 'cursor-pointer active:bg-gray-800/50' : ''}`}
       onClick={onRowClick ? () => onRowClick(item) : undefined}
     >
+      {progress}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2 min-w-0 flex-1">
           {classColor && (

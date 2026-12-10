@@ -1,3 +1,5 @@
+import { revealAskMJVTarget, type AskMJVReference } from '../AIAssistant/AskMJV';
+import { PurchasingCounts, PurchasingHistory, type PurchasingProgress } from './SalesOrderPurchasingProgress';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -12,10 +14,19 @@ import {
 } from '../Shared/LineItemGrid';
 
 interface SalesOrderProductsTabProps {
+  askTarget?: AskMJVReference | null;
   order: SalesOrderFull;
 }
 
-type ProductLineItem = GridLineItem;
+type ProductLineItem = GridLineItem & { poReplacement?: boolean };
+
+interface POReplacement {
+  line_id: string;
+  product_id: string;
+  product_name: string;
+  model_number: string | null;
+  unit_cost: number;
+}
 
 interface Room {
   id: string;
@@ -48,7 +59,6 @@ const COLUMN_OPTIONS: { key: GridColumnKey; label: string }[] = [
   { key: 'sku', label: 'SKU' },
   { key: 'description', label: 'Description' },
   { key: 'roomOrGroup', label: 'Room / Area' },
-  { key: 'qty', label: 'Qty' },
   { key: 'cost', label: 'Cost' },
   { key: 'price', label: 'Price' },
   { key: 'laborPhase', label: 'Labor Phase' },
@@ -109,7 +119,7 @@ function summarizeDuplicates(items: ProductLineItem[]): ProductLineItem[] {
   return merged;
 }
 
-export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
+export function SalesOrderProductsTab({ order, askTarget }: SalesOrderProductsTabProps) {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [items, setItems] = useState<ProductLineItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -121,6 +131,48 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
   const [showColumnsMenu, setShowColumnsMenu] = useState(false);
   const [showGroupMenu, setShowGroupMenu] = useState(false);
   const [stockMap, setStockMap] = useState<Record<string, number>>({});
+  const [purchasingProgress, setPurchasingProgress] = useState<Map<string, PurchasingProgress>>(new Map());
+  const [purchasingHistory, setPurchasingHistory] = useState<{ progress: PurchasingProgress; product: string } | null>(null);
+
+  function openPurchasingHistory(item: GridLineItem, progress: PurchasingProgress) {
+    setPurchasingHistory({ progress, product: item.description });
+  }
+
+  function renderPurchasingProgress(item: GridLineItem) {
+    const progress = purchasingProgress.get(item.id);
+    return progress ? <PurchasingCounts progress={progress} sold={item.quantity}
+      onHistory={() => openPurchasingHistory(item, progress)} /> : null;
+  }
+
+  function renderPurchaseColumn(item: GridLineItem, status: 'requested' | 'ordered') {
+    const progress = purchasingProgress.get(item.id);
+    if (!progress) return null;
+    const quantity = progress[status];
+    return (
+      <div className="whitespace-nowrap">
+        {quantity > 0 && (
+          <button type="button" className="text-cyan-300 underline"
+            aria-label={`${quantity} ${status} for ${item.description}, view history`}
+            onClick={(event) => { event.stopPropagation(); openPurchasingHistory(item, progress); }}>
+            {quantity}
+          </button>
+        )}
+        {status === 'ordered' && progress.draft > 0 && (
+          <button type="button" className="block ml-auto text-cyan-300 underline"
+            onClick={(event) => { event.stopPropagation(); openPurchasingHistory(item, progress); }}>
+            Draft PO {progress.draft}
+          </button>
+        )}
+        {status === 'ordered' && progress.awaiting_staging > 0 && (
+          <span className="block text-gray-400">Awaiting Staging {progress.awaiting_staging}</span>
+        )}
+        {status === 'requested' && progress.needs_sourcing > 0 && (
+          <span className="block text-amber-300">Needs Sourcing {progress.needs_sourcing}</span>
+        )}
+      </div>
+    );
+  }
+
   const [requestingItem, setRequestingItem] = useState<ProductLineItem | null>(null);
   const [requestSaving, setRequestSaving] = useState(false);
   const [summarize, setSummarize] = useState(false);
@@ -150,7 +202,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
   async function loadData() {
     try {
-      const [roomsRes, itemsRes] = await Promise.all([
+      const [roomsRes, itemsRes, replacementsRes, splitsRes, progressRes] = await Promise.all([
         supabase
           .from('proposal_rooms')
           .select('id, name, sort_order')
@@ -168,6 +220,9 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
           `)
           .eq('proposal_id', order.proposal_id)
           .order('sort_order'),
+        supabase.rpc('get_sales_order_po_replacements', { p_sales_order_id: order.id }),
+        supabase.rpc('get_sales_order_po_split_equipment', { p_sales_order_id: order.id }),
+        supabase.rpc('get_sales_order_purchasing_progress', { p_sales_order_id: order.id }),
       ]);
 
       if (roomsRes.error) throw roomsRes.error;
@@ -176,14 +231,30 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
       const roomMap: Record<string, string> = {};
       (roomsRes.data || []).forEach((r: any) => { roomMap[r.id] = r.name; });
 
+      if (replacementsRes.error) throw replacementsRes.error;
+      const replacementRows: POReplacement[] = replacementsRes.data ?? [];
+      const replacements = new Map(replacementRows.map((replacement) => [replacement.line_id, replacement]));
+      if (splitsRes.error) throw splitsRes.error;
+      const splitRows: Array<{ line_id: string; equipment: string; unit_cost: number }> = splitsRes.data ?? [];
+      const splits = new Map(splitRows.map((split) => [split.line_id, split]));
       const allItems: ProductLineItem[] = (itemsRes.data || []).map((item: any) => {
         const prod = Array.isArray(item.products) ? item.products[0] ?? null : item.products;
         if (prod) {
           prod.vendors = Array.isArray(prod.vendors) ? prod.vendors[0] ?? null : prod.vendors;
         }
+        const replacement = replacements.get(item.id);
+        const split = splits.get(item.id);
         return {
           ...item,
-          products: prod,
+          description: split?.equipment ?? replacement?.product_name ?? item.description,
+          product_id: replacement?.product_id ?? item.product_id,
+          cost: split?.unit_cost ?? replacement?.unit_cost ?? item.cost,
+          poReplacement: Boolean(replacement || split),
+          products: split
+            ? { ...prod, name: split.equipment, sku: split.equipment, cost: split.unit_cost }
+            : replacement
+            ? { name: replacement.product_name, sku: replacement.model_number, vendor: null, cost: replacement.unit_cost }
+            : prod,
           labor_phases: Array.isArray(item.labor_phases) ? item.labor_phases[0] ?? null : item.labor_phases,
           proposal_classes: Array.isArray(item.proposal_classes) ? item.proposal_classes[0] ?? null : item.proposal_classes,
           _roomName: item.room_id ? (roomMap[item.room_id] ?? null) : null,
@@ -192,6 +263,9 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
       setRooms(roomsRes.data || []);
       setItems(allItems);
+      if (progressRes.error) console.error('Error loading purchasing progress:', progressRes.error);
+      const progressRows: PurchasingProgress[] = progressRes.data ?? [];
+      setPurchasingProgress(new Map(progressRows.map((row) => [row.line_id, row])));
 
       const productIds = allItems.map(i => i.product_id).filter(Boolean) as string[];
       if (productIds.length > 0) {
@@ -259,7 +333,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
   }
 
   async function submitPartRequest(item: ProductLineItem) {
-    if (!item.product_id || !item.quantity) return;
+    if (!item.product_id || !item.quantity || item.poReplacement) return;
     setRequestSaving(true);
     try {
       const { data: userData } = await supabase.auth.getUser();
@@ -296,6 +370,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
 
       notify('Parts request created successfully! Purchasing has been notified.', { theme: 'violet', tone: 'success' });
       setRequestingItem(null);
+      void loadData();
     } catch (err: any) {
       notify(`Error creating parts request: ${err.message}`, { theme: 'violet', tone: 'error' });
     } finally {
@@ -304,7 +379,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
   }
 
   async function submitBulkPartRequest(selected: ProductLineItem[]) {
-    const requestable = selected.filter(i => i.product_id && i.quantity && isVisibleItem(i) && !i.is_hidden);
+    const requestable = selected.filter(i => i.product_id && i.quantity && !i.poReplacement && isVisibleItem(i) && !i.is_hidden);
     if (requestable.length === 0) {
       notify('No requestable products selected.', { theme: 'violet', tone: 'warning' });
       return;
@@ -362,6 +437,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
       }
 
       notify(`Created ${createdCount} parts request${createdCount !== 1 ? 's' : ''} (${byVendor.size} vendor${byVendor.size !== 1 ? 's' : ''}). Purchasing has been notified.`, { theme: 'violet', tone: 'success' });
+      void loadData();
       clearSelection();
     } catch (err: any) {
       notify(`Error creating parts requests: ${err.message}`, { theme: 'violet', tone: 'error' });
@@ -369,6 +445,21 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
       setBulkRequestSaving(false);
     }
   }
+
+  useEffect(() => {
+    if (!askTarget || loading) return;
+    setSummarize(false);
+    setCollapsed(new Set());
+    const frame = window.requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`[data-sales-line="${askTarget.id}"]`);
+      if (row) revealAskMJVTarget(row);
+      else {
+        const item = items.find(candidate => candidate.id === askTarget.id);
+        if (item) setSelectedItem(item);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [askTarget, loading, items]);
 
   if (loading) {
     return (
@@ -381,7 +472,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
   const visibleItems = items.filter(i => isVisibleItem(i) && !i.is_hidden);
   const displayItems = summarize ? summarizeDuplicates(visibleItems) : visibleItems;
 
-  if (visibleItems.length === 0) {
+  if (visibleItems.length === 0 && !selectedItem) {
     return (
       <div className="text-center py-16">
         <Package className="w-10 h-10 text-gray-600 mx-auto mb-3" />
@@ -624,11 +715,16 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
       {viewMode === 'grid' ? (
         <LineItemGrid
           sections={sections}
-          visibleColumns={
-            groupBy === 'room'
-              ? new Set([...visibleColumns].filter(c => c !== 'roomOrGroup') as GridColumnKey[])
-              : visibleColumns
-          }
+          renderProgress={renderPurchasingProgress}
+          quantityLabel="Sold"
+          progressColumns={[
+            { label: 'Requested', render: (item) => renderPurchaseColumn(item, 'requested') },
+            { label: 'Ordered', render: (item) => renderPurchaseColumn(item, 'ordered') },
+          ]}
+          visibleColumns={new Set<GridColumnKey>([
+            ...[...visibleColumns].filter((column) => groupBy !== 'room' || column !== 'roomOrGroup'),
+            'qty',
+          ])}
           roomOrGroupLabel={roomOrGroupLabel}
           onRowClick={setSelectedItem}
           onSkuClick={setSelectedItem}
@@ -643,6 +739,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
         />
       ) : (
         <CleanView
+          renderProgress={renderPurchasingProgress}
           sections={sections}
           collapsedSections={collapsed}
           onToggleSection={toggleSection}
@@ -660,6 +757,7 @@ export function SalesOrderProductsTab({ order }: SalesOrderProductsTabProps) {
         />
       )}
 
+      {purchasingHistory && <PurchasingHistory {...purchasingHistory} onClose={() => setPurchasingHistory(null)} />}
       {/* Bulk request action bar */}
       {hasSelection && (
         <div className="fixed bottom-0 left-0 right-0 z-40 bg-gray-900/95 backdrop-blur border-t border-blue-500/30 px-4 py-3 flex items-center justify-between gap-4">
@@ -814,6 +912,7 @@ function buildSections(items: ProductLineItem[], groupBy: GroupBy, rooms: Room[]
 
 function CleanView({
   sections,
+  renderProgress,
   collapsedSections,
   onToggleSection,
   onClickItem,
@@ -829,6 +928,7 @@ function CleanView({
   onToggleSelectSection,
 }: {
   sections: SectionDef[];
+  renderProgress: (item: GridLineItem) => React.ReactNode;
   collapsedSections: Set<string>;
   onToggleSection: (key: string) => void;
   onClickItem: (item: ProductLineItem) => void;
@@ -888,6 +988,7 @@ function CleanView({
                   <CleanItemRow
                     key={item.id}
                     item={item}
+                    progress={renderProgress(item)}
                     onClickItem={onClickItem}
                     onSkuClick={onSkuClick}
                     stockMap={stockMap}
@@ -914,6 +1015,7 @@ function CleanView({
 
 function CleanItemRow({
   item,
+  progress,
   onClickItem,
   onSkuClick,
   stockMap,
@@ -925,6 +1027,7 @@ function CleanItemRow({
   onToggleSelect,
 }: {
   item: ProductLineItem;
+  progress?: React.ReactNode;
   onClickItem: (item: ProductLineItem) => void;
   onSkuClick: (item: ProductLineItem) => void;
   stockMap: Record<string, number>;
@@ -942,6 +1045,7 @@ function CleanItemRow({
 
   return (
     <div
+      data-sales-line={item.id}
       className="px-4 py-3 cursor-pointer hover:bg-gray-800/30 transition-colors"
       onClick={() => onClickItem(item)}
     >
@@ -998,7 +1102,9 @@ function CleanItemRow({
             </div>
           )}
           {/* Stock indicator and request button */}
-          {item.product_id && item.quantity && !isLaborOnly && (
+          {progress}
+          {item.poReplacement && <span className="text-xs text-blue-400">PO substitution</span>}
+          {!item.poReplacement && item.product_id && item.quantity && !isLaborOnly && (
             <div className="mt-1.5 flex items-center justify-end gap-2">
               {(() => {
                 const onHand = stockMap[item.product_id!] || 0;

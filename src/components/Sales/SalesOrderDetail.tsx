@@ -1,3 +1,5 @@
+import { CreateChangeOrderModal } from '../Production/CreateChangeOrderModal';
+import { AskMJV, type AskMJVReference, type AskMJVAddition } from '../AIAssistant/AskMJV';
 import { ProjectCableTracker } from '../Projects/ProjectCableTracker';
 import ProjectTasksList from '../Projects/ProjectTasksList';
 import { useState, useEffect, useCallback } from 'react';
@@ -46,6 +48,12 @@ export interface SalesOrderFull {
     id: string;
     proposal_number: string;
     title: string;
+    tax_rate?: number | null;
+    tax_amount?: number | null;
+    jobsite_address?: string | null;
+    jobsite_city?: string | null;
+    jobsite_state?: string | null;
+    jobsite_zip?: string | null;
     tax_environment?: string;
     tax_project_type?: string;
     total?: number;
@@ -134,6 +142,13 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
     else url.searchParams.set('orderTab', tab);
     window.history.pushState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, []);
+  const [askChange, setAskChange] = useState<{ orderId: string; items: AskMJVAddition[] } | null>(null);
+  const [askTarget, setAskTarget] = useState<(AskMJVReference & { orderId: string }) | null>(null);
+  function locateAskReference(reference: AskMJVReference) {
+    setAskTarget({ ...reference, orderId });
+    setActiveTab(reference.kind === 'line' ? 'products' : 'change_orders');
+  }
+
   const [showCommissions, setShowCommissions] = useState(false);
   const [showRevertModal, setShowRevertModal] = useState(false);
   const [reverting, setReverting] = useState(false);
@@ -191,7 +206,7 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
         .select(`
           *,
           contact:contacts(id, full_name, company_name, email, phone, tax_rate, default_payment_terms),
-          proposal:proposals!sales_orders_proposal_id_fkey(id, proposal_number, title, tax_environment, tax_project_type, total, deposit_amount),
+          proposal:proposals!sales_orders_proposal_id_fkey(id, proposal_number, title, tax_rate, tax_amount, jobsite_address, jobsite_city, jobsite_state, jobsite_zip, tax_environment, tax_project_type, total, deposit_amount),
           project:projects!projects_sales_order_id_fkey(
             id, project_number, name, status, assigned_pm,
             start_date, target_completion_date, substantial_completion_date,
@@ -339,7 +354,16 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
 
   return (
     <div className="space-y-0">
-      <div className="bg-surface rounded-t-lg border border-subtle border-b-0 px-2 sm:px-5 pt-2 sm:pt-3 pb-2 sm:pb-3">
+      <div className="relative bg-surface rounded-t-lg border border-subtle border-b-0 pl-2 pr-14 sm:pl-5 sm:pr-16 pt-2 sm:pt-3 pb-2 sm:pb-3">
+        {order.proposal_id && <div className="absolute right-1.5 top-1 sm:right-4">
+          <AskMJV key={order.id} kind="sales_order" id={order.id} onReference={locateAskReference}
+            onReviewAdditions={items => setAskChange({ orderId: order.id, items })} />
+        </div>}
+        {askChange?.orderId === order.id && (
+          <CreateChangeOrderModal isOpen salesOrderId={order.id} initialAdditions={askChange.items}
+            onClose={() => setAskChange(null)}
+            onSuccess={() => { setAskChange(null); void loadChangeOrders(); setActiveTab('change_orders'); }} />
+        )}
         {/* Phone layout: stacked rows */}
         <div className="lg:hidden space-y-2">
           <div className="flex items-center gap-2">
@@ -584,7 +608,7 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
           <SalesOrderPrimaryScopeTab order={order} />
         )}
         {activeTab === 'products' && (
-          <SalesOrderProductsTab order={order} />
+          <SalesOrderProductsTab order={order} askTarget={askTarget?.orderId === orderId && askTarget.kind === 'line' ? askTarget : null} />
         )}
         {activeTab === 'billing' && (
           <SalesOrderBillingTab
@@ -598,6 +622,7 @@ export function SalesOrderDetail({ orderId, onBack, onRevertToProposal, isStanda
             order={order}
             changeOrders={changeOrders}
             onRefresh={loadChangeOrders}
+            askTarget={askTarget?.orderId === orderId && askTarget.kind === 'change_order' ? askTarget : null}
           />
         )}
         {activeTab === 'project' && (

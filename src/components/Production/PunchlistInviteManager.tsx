@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   Mail,
   CheckCircle2,
@@ -120,6 +121,9 @@ function CustomerDetailModal({
         @keyframes slideUpSheet{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:translateY(0)}}
       `}</style>
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Customer access: ${customer.contact_name}`}
         className="bg-gray-900 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden border-t border-gray-700/60 sm:border"
         style={{ animation: 'slideUpSheet 0.22s ease-out', maxHeight: '92dvh' }}
         onClick={e => e.stopPropagation()}
@@ -148,6 +152,7 @@ function CustomerDetailModal({
             </div>
             <button
               onClick={onClose}
+              aria-label="Close customer access"
               className="w-8 h-8 flex items-center justify-center rounded-full bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700 transition-colors flex-shrink-0 mt-0.5"
             >
               <X className="w-4 h-4" />
@@ -290,7 +295,7 @@ function CustomerDetailModal({
             </button>
 
             {/* Suspend / Resume */}
-            {hasGrant && (
+            {hasGrant && !isExpired && (
               <button
                 onClick={onSuspendToggle}
                 className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl transition-colors font-medium text-sm border ${
@@ -312,7 +317,7 @@ function CustomerDetailModal({
                 className="w-full flex items-center gap-3 px-4 py-3.5 bg-red-900/20 hover:bg-red-900/40 active:bg-red-900/60 border border-red-800/60 text-red-400 hover:text-red-300 rounded-2xl transition-colors font-medium text-sm"
               >
                 <Trash2 className="w-5 h-5 flex-shrink-0" />
-                Delete Access & All Tasks
+                Remove Access
               </button>
             )}
           </div>
@@ -423,8 +428,39 @@ function ResendConfirmModal({
   );
 }
 
+const ACCESS_CHECK_INTERVAL = 30_000;
+type TestTuneGrant = {
+  id: string;
+  status: string;
+  expiration_date: string | null;
+  contact_id: string | null;
+  project_id: string | null;
+};
+
+function currentAccessDate() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function accessStatusOnDate(grant: TestTuneGrant & { access_type: string }, day: string) {
+  if (grant.access_type === 'test_and_tune' && grant.status === 'active' &&
+      grant.expiration_date && grant.expiration_date < day) return 'expired';
+  return grant.status;
+}
+
+function testTuneAccessSnapshot(grants: TestTuneGrant[]) {
+  return JSON.stringify(grants.map(grant => [
+    grant.id, grant.status, grant.expiration_date, grant.contact_id, grant.project_id,
+  ]).sort((first, second) => String(first[0]).localeCompare(String(second[0]))));
+}
+
 export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTasks, onOpenSalesOrder }: PunchlistInviteManagerProps) {
   const toast = useToast();
+  const { profile } = useAuth();
+  const organizationId = profile?.organization_id;
+  const [accessDate, setAccessDate] = useState(currentAccessDate);
+  const accessSnapshot = useRef<string>();
+  const activeOrganization = useRef<string | undefined>();
+  const loadRevision = useRef(0);
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   const [pendingAcceptance, setPendingAcceptance] = useState<any[]>([]);
   const [activeAccess, setActiveAccess] = useState<any[]>([]);
@@ -432,7 +468,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   const [declinedInvites, setDeclinedInvites] = useState<PendingInvite[]>([]);
   const [allCustomers, setAllCustomers] = useState<any[]>([]);
   const [accessTypeFilter, setAccessTypeFilter] = useState<'all' | 'vip_membership' | 'test_and_tune' | 'test_and_tune_no_portal' | 'vip_trial'>('all');
-  const [selectedTab, setSelectedTab] = useState<'all' | 'pending' | 'awaiting' | 'active' | 'expired' | 'declined'>('all');
+  const [selectedTab, setSelectedTab] = useState<'all' | 'pending' | 'awaiting' | 'active' | 'suspended' | 'expired' | 'declined'>('all');
   const [loading, setLoading] = useState(true);
   const [declineReason, setDeclineReason] = useState('');
   const [decliningId, setDecliningId] = useState<string | null>(null);
@@ -496,10 +532,15 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   const [deleteConfirm, setDeleteConfirm] = useState<{
     grantId: string;
     contactName: string;
+    projectName?: string | null;
   } | null>(null);
   const [actionInProgress, setActionInProgress] = useState(false);
   const [_infoPopoverFor, _setInfoPopoverFor] = useState<string | null>(null);
-  const [selectedCustomerDetail, setSelectedCustomerDetail] = useState<any | null>(null);
+  const [selectedCustomer, setSelectedCustomer] = useState<{
+    contactId: string;
+    grantId: string | null;
+    accessType: string;
+  } | null>(null);
   const [resendConfirm, setResendConfirm] = useState<{
     type: 'invite_email' | 'magic_link';
     customer: any;
@@ -515,23 +556,63 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   }
 
   useEffect(() => {
-    loadInvites();
+    if (!organizationId) return;
+
+    activeOrganization.current = organizationId;
+    accessSnapshot.current = undefined;
+    setSelectedCustomer(null);
+    setLoading(true);
+    void loadInvites();
+
+    let disposed = false;
+    let checking = false;
+    const checkAccess = async () => {
+      if (disposed || checking || document.hidden) return;
+      checking = true;
+      try {
+        const { data, error } = await supabase
+          .from('punchlist_access_grants')
+          .select('id,status,expiration_date,contact_id,project_id')
+          .eq('organization_id', organizationId)
+          .eq('access_type', 'test_and_tune');
+
+        if (!disposed && !error && testTuneAccessSnapshot(data || []) !== accessSnapshot.current) {
+          await loadInvites();
+        }
+      } catch (error) {
+        if (!disposed) console.error('Error checking Test & Tune access:', error);
+      } finally {
+        checking = false;
+      }
+    };
+    const onVisible = () => {
+      if (document.hidden) return;
+      setAccessDate(currentAccessDate());
+      void checkAccess();
+    };
+    const timer = window.setInterval(onVisible, ACCESS_CHECK_INTERVAL);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
 
     const subscription = supabase
-      .channel('pending_invites_changes')
+      .channel(`pending-invites:${organizationId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'pending_punchlist_invites' },
-        () => {
-          loadInvites();
-        }
+        { event: '*', schema: 'public', table: 'pending_punchlist_invites', filter: `organization_id=eq.${organizationId}` },
+        () => void loadInvites()
       )
       .subscribe();
 
     return () => {
-      subscription.unsubscribe();
+      disposed = true;
+      activeOrganization.current = undefined;
+      loadRevision.current += 1;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(subscription);
     };
-  }, []);
+  }, [organizationId]);
 
   useEffect(() => {
     if (openInviteCount > 0) {
@@ -549,6 +630,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   }, [selectedContact]);
 
   async function loadInvites() {
+    if (!organizationId || activeOrganization.current !== organizationId) return;
+    const revision = ++loadRevision.current;
     try {
       // Load pending and declined invites
       const { data: invitesData, error: invitesError } = await supabase
@@ -556,6 +639,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
         .select('*')
         .order('created_at', { ascending: false });
 
+      if (revision !== loadRevision.current) return;
       if (invitesError) throw invitesError;
 
       const pending = invitesData?.filter(i => i.status === 'pending') || [];
@@ -572,6 +656,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           contact:contacts(id, full_name, email, phone),
           project:projects(id, name, project_number)
         `)
+        .eq('organization_id', organizationId)
         .order('created_at', { ascending: false });
 
       if (accessError) throw accessError;
@@ -595,6 +680,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
         })
       );
 
+      if (revision !== loadRevision.current) return;
+      accessSnapshot.current = testTuneAccessSnapshot((accessData || []).filter(grant => grant.access_type === 'test_and_tune'));
       const pendingAcc = accessWithStats.filter(a => a.status === 'pending') || [];
       const active = accessWithStats.filter(a => a.status === 'active' || a.status === 'suspended') || [];
       const expired = accessWithStats.filter(a => a.status === 'expired') || [];
@@ -628,22 +715,60 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           })
         );
 
+        if (revision !== loadRevision.current) return;
         setAllCustomers(customersWithStats);
       }
 
       // Load upcoming customers (in-progress projects not yet on T&T)
       const { data: upcomingData, error: upcomingError } = await supabase.rpc('get_upcoming_punchlist_customers');
+      if (revision !== loadRevision.current) return;
       if (upcomingError) {
         console.error('Error loading upcoming customers:', upcomingError);
       } else {
         setUpcomingCustomers((upcomingData as UpcomingCustomer[]) || []);
       }
     } catch (error) {
-      console.error('Error loading invites:', error);
+      if (revision === loadRevision.current) console.error('Error loading invites:', error);
     } finally {
-      setLoading(false);
+      if (revision === loadRevision.current) setLoading(false);
     }
   }
+
+  const matchesAccessType = (customer: { access_type?: string | null }) =>
+    accessTypeFilter === 'all' || customer.access_type === accessTypeFilter ||
+    (accessTypeFilter === 'vip_trial' && customer.access_type === 'promotional');
+  const grantsById = new Map([...activeAccess, ...expiredAccess].map(grant => [grant.id, grant]));
+  const customersWithCurrentAccess = allCustomers.map(customer => {
+    const grant = grantsById.get(customer.grant_id);
+    if (customer.access_type !== 'test_and_tune' || !grant) return customer;
+
+    const status = accessStatusOnDate(grant, accessDate);
+    const daysRemaining = grant.expiration_date
+      ? Math.max(0, (Date.parse(grant.expiration_date) - Date.parse(accessDate)) / 86_400_000)
+      : null;
+    return { ...customer, status, days_remaining: daysRemaining };
+  });
+  const visibleCustomers = customersWithCurrentAccess.filter(matchesAccessType);
+  const selectedCustomerDetail = selectedCustomer && customersWithCurrentAccess.find(customer =>
+    customer.contact_id === selectedCustomer.contactId &&
+    (customer.grant_id ?? null) === selectedCustomer.grantId &&
+    customer.access_type === selectedCustomer.accessType);
+  useEffect(() => {
+    if (selectedCustomer && !selectedCustomerDetail) setSelectedCustomer(null);
+  }, [selectedCustomer, selectedCustomerDetail]);
+
+  const visiblePending = pendingAcceptance.filter(matchesAccessType);
+  const visibleActive = activeAccess.filter(grant => accessStatusOnDate(grant, accessDate) === 'active' && matchesAccessType(grant));
+  const visibleSuspended = activeAccess.filter(grant => grant.status === 'suspended' && matchesAccessType(grant));
+  const visibleExpired = [
+    ...expiredAccess,
+    ...activeAccess.filter(grant => accessStatusOnDate(grant, accessDate) === 'expired'),
+  ].filter(matchesAccessType);
+  const visibleSubscriptions = visibleCustomers.filter(customer =>
+    !customer.grant_id && (customer.status === 'active' || customer.status === 'trial') &&
+    (customer.access_type === 'vip_membership' || customer.access_type === 'vip_trial'));
+  const visibleCustomerCards = selectedTab === 'active' ? visibleSubscriptions : visibleCustomers;
+  const visibleAccessGrants = selectedTab === 'suspended' ? visibleSuspended : visibleActive;
 
   function prepareToSendInvite(inviteId: string) {
     const invite = pendingInvites.find(i => i.id === inviteId);
@@ -915,15 +1040,20 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   }
 
   async function handleSuspendToggle() {
-    if (!suspendConfirm) return;
+    if (!suspendConfirm || actionInProgress) return;
     setActionInProgress(true);
     try {
-      const { error } = await supabase.rpc('toggle_punchlist_access_suspension', {
-        p_access_grant_id: suspendConfirm.grantId
+      const { error } = await supabase.rpc('set_punchlist_access_suspension', {
+        p_access_grant_id: suspendConfirm.grantId,
+        p_status: suspendConfirm.currentStatus === 'suspended' ? 'active' : 'suspended',
       });
+      if (error?.code === 'P0001') {
+        setSuspendConfirm(null);
+        void loadInvites();
+      }
       if (error) throw error;
       setSuspendConfirm(null);
-      loadInvites();
+      void loadInvites();
     } catch (error: any) {
       console.error('Error toggling suspension:', error);
       toast.error(error.message, 'Failed to update access');
@@ -933,32 +1063,23 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   }
 
   async function handleDeleteAccessGrant() {
-    if (!deleteConfirm) return;
+    if (!deleteConfirm || !organizationId || actionInProgress) return;
     setActionInProgress(true);
     try {
-      const { data: grant } = await supabase
-        .from('punchlist_access_grants')
-        .select('contact_id')
-        .eq('id', deleteConfirm.grantId)
-        .maybeSingle();
-
-      if (grant?.contact_id) {
-        await supabase
-          .from('punchlist_tasks')
-          .delete()
-          .eq('contact_id', grant.contact_id);
-      }
-
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('punchlist_access_grants')
         .delete()
-        .eq('id', deleteConfirm.grantId);
+        .eq('organization_id', organizationId)
+        .eq('id', deleteConfirm.grantId)
+        .select('id')
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error('This access grant could not be removed. It may already be gone or you may no longer have permission.');
       setDeleteConfirm(null);
-      loadInvites();
+      void loadInvites();
     } catch (error: any) {
-      console.error('Error deleting access grant:', error);
-      toast.error(error.message, 'Failed to delete');
+      console.error('Error removing access grant:', error);
+      toast.error(error.message, 'Failed to remove access');
     } finally {
       setActionInProgress(false);
     }
@@ -1376,8 +1497,13 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             {/* Type dropdown */}
             <div className="relative">
               <select
+                aria-label="Customer access type"
                 value={accessTypeFilter}
-                onChange={e => { setAccessTypeFilter(e.target.value as typeof accessTypeFilter); setSelectedTab('all'); }}
+                onChange={e => {
+                  const type = e.target.value as typeof accessTypeFilter;
+                  setAccessTypeFilter(type);
+                  if (type !== 'all' && (selectedTab === 'pending' || selectedTab === 'declined')) setSelectedTab('all');
+                }}
                 className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
               >
                 <option value="all">All Types</option>
@@ -1391,16 +1517,18 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             {/* Status dropdown */}
             <div className="relative">
               <select
+                aria-label="Customer access status"
                 value={selectedTab}
                 onChange={e => setSelectedTab(e.target.value as typeof selectedTab)}
                 className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
               >
-                <option value="all">All Statuses ({allCustomers.length})</option>
-                <option value="pending">Pending Review ({pendingInvites.length})</option>
-                <option value="awaiting">Awaiting Accept ({pendingAcceptance.length})</option>
-                <option value="active">Active Access ({activeAccess.length})</option>
-                <option value="expired">Expired ({expiredAccess.length})</option>
-                <option value="declined">Rejected ({declinedInvites.length})</option>
+                <option value="all">All Statuses ({visibleCustomers.length})</option>
+                <option value="pending" disabled={accessTypeFilter !== 'all'}>Pending Review ({pendingInvites.length})</option>
+                <option value="awaiting">Awaiting Accept ({visiblePending.length})</option>
+                <option value="active">Active Access ({visibleActive.length + visibleSubscriptions.length})</option>
+                <option value="suspended">Suspended ({visibleSuspended.length})</option>
+                <option value="expired">Expired ({visibleExpired.length})</option>
+                <option value="declined" disabled={accessTypeFilter !== 'all'}>Rejected ({declinedInvites.length})</option>
               </select>
               <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-400 pointer-events-none" />
             </div>
@@ -1681,11 +1809,9 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
         </div>
       )}
 
-      {selectedTab === 'all' && (
+      {(selectedTab === 'all' || (selectedTab === 'active' && visibleSubscriptions.length > 0)) && (
         <div className="space-y-2">
-          {allCustomers
-            .filter(c => accessTypeFilter === 'all' || c.access_type === accessTypeFilter)
-            .map(customer => {
+          {visibleCustomerCards.map(customer => {
             // Determine access type icon and label
             let accessIcon: React.ReactNode, accessLabel: string, accessColor: string, daysRemaining: number | null;
 
@@ -1723,7 +1849,11 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               <button
                 key={customer.contact_id}
                 type="button"
-                onClick={() => setSelectedCustomerDetail(customer)}
+                onClick={() => setSelectedCustomer({
+                  contactId: customer.contact_id,
+                  grantId: customer.grant_id ?? null,
+                  accessType: customer.access_type,
+                })}
                 className={`w-full text-left bg-gray-800 border rounded-xl px-4 py-3 transition-colors hover:border-gray-500 active:bg-gray-750 focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${
                   isSuspended
                     ? 'border-yellow-700/50 opacity-80'
@@ -1798,7 +1928,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             );
           })}
 
-          {allCustomers.filter(c => accessTypeFilter === 'all' || c.access_type === accessTypeFilter).length === 0 && (
+          {visibleCustomers.length === 0 && (
             <div className="text-center py-12 text-gray-400">
               <Users className="w-12 h-12 mx-auto mb-3 opacity-50" />
               {accessTypeFilter !== 'all' ? (
@@ -1945,7 +2075,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
       {selectedTab === 'awaiting' && (
         <div className="space-y-2">
-          {pendingAcceptance.map(access => (
+          {visiblePending.map(access => (
             <div
               key={access.id}
               className="bg-gray-800 border border-yellow-700 rounded-lg p-3"
@@ -1967,7 +2097,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     </div>
                     <div className="flex items-center gap-1">
                       <Calendar className="w-3 h-3" />
-                      <span>Will expire: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString() : 'Never'}</span>
+                      <span>Will expire: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Never'}</span>
                     </div>
                     {access.notes && (
                       <div className="mt-2 p-2 bg-gray-900 rounded border border-gray-700">
@@ -2008,7 +2138,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             </div>
           ))}
 
-          {pendingAcceptance.length === 0 && (
+          {visiblePending.length === 0 && (
             <div className="text-center py-12 text-gray-400">
               <Mail className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>No invites awaiting customer acceptance</p>
@@ -2018,9 +2148,9 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
         </div>
       )}
 
-      {selectedTab === 'active' && (
+      {(selectedTab === 'active' || selectedTab === 'suspended') && (
         <div className="space-y-2">
-          {activeAccess.map(access => {
+          {visibleAccessGrants.map(access => {
             const isSuspended = access.status === 'suspended';
             return (
               <div
@@ -2059,7 +2189,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                       </div>
                       <div className="flex items-center gap-1">
                         <Calendar className="w-3 h-3" />
-                        <span>Expires: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString() : 'Never'}</span>
+                        <span>Expires: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Never'}</span>
                       </div>
                       {access.taskStats && access.taskStats.total > 0 && (
                         <div className="flex items-center gap-2 mt-2 pt-2 border-t border-gray-700">
@@ -2162,11 +2292,12 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                           e.stopPropagation();
                           setDeleteConfirm({
                             grantId: access.id,
-                            contactName: access.contact?.full_name || 'this customer'
+                            contactName: access.contact?.full_name || 'this customer',
+                            projectName: access.project?.name,
                           });
                         }}
                         className="p-1.5 text-gray-500 hover:bg-red-900/30 hover:text-red-400 rounded transition-colors"
-                        title="Delete access grant and all tasks"
+                        title="Remove access" aria-label="Remove access"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -2177,10 +2308,10 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             );
           })}
 
-          {activeAccess.length === 0 && (
+          {visibleAccessGrants.length === 0 && (selectedTab === 'suspended' || visibleSubscriptions.length === 0) && (
             <div className="text-center py-12 text-gray-400">
               <CheckCircle2 className="w-12 h-12 mx-auto mb-3 opacity-50" />
-              <p>No active access grants</p>
+              <p>{selectedTab === 'suspended' ? 'No suspended access grants' : 'No active access grants'}</p>
             </div>
           )}
         </div>
@@ -2188,7 +2319,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
       {selectedTab === 'expired' && (
         <div className="space-y-2">
-          {expiredAccess.map(access => (
+          {visibleExpired.map(access => (
             <div
               key={access.id}
               className="bg-gray-800 border border-orange-700 rounded-lg p-3"
@@ -2201,7 +2332,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     {access.project && <div className="truncate">Project: {access.project.name}</div>}
                     <div className="flex items-center gap-1">
                       <Calendar className="w-3 h-3" />
-                      <span>Expired: {new Date(access.expiration_date).toLocaleDateString()}</span>
+                      <span>Expired: {new Date(access.expiration_date).toLocaleDateString(undefined, { timeZone: 'UTC' })}</span>
                     </div>
                   </div>
                 </div>
@@ -2225,7 +2356,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             </div>
           ))}
 
-          {expiredAccess.length === 0 && (
+          {visibleExpired.length === 0 && (
             <div className="text-center py-12 text-gray-400">
               <AlertCircle className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>No expired access grants</p>
@@ -2744,20 +2875,20 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             accessColor={accessColor}
             daysRemaining={daysRemaining}
             isSuspended={isSuspended}
-            onClose={() => setSelectedCustomerDetail(null)}
+            onClose={() => setSelectedCustomer(null)}
             onViewTasks={(status) => {
               onViewCustomerTasks?.(customer.contact_id, customer.contact_name, status);
             }}
             onResendEmail={() => {
-              setSelectedCustomerDetail(null);
+              setSelectedCustomer(null);
               setResendConfirm({ type: 'invite_email', customer });
             }}
             onResendMagicLink={() => {
-              setSelectedCustomerDetail(null);
+              setSelectedCustomer(null);
               setResendConfirm({ type: 'magic_link', customer });
             }}
             onSuspendToggle={() => {
-              setSelectedCustomerDetail(null);
+              setSelectedCustomer(null);
               setSuspendConfirm({
                 grantId: customer.grant_id,
                 contactName: customer.contact_name,
@@ -2765,10 +2896,11 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               });
             }}
             onDelete={() => {
-              setSelectedCustomerDetail(null);
+              setSelectedCustomer(null);
               setDeleteConfirm({
                 grantId: customer.grant_id,
-                contactName: customer.contact_name
+                contactName: customer.contact_name,
+                projectName: customer.project_name,
               });
             }}
             resendingEmail={resendingEmailFor === customer.contact_id}
@@ -2803,7 +2935,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       {/* Suspend Confirmation Modal */}
       {suspendConfirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl max-w-sm w-full p-6">
+          <div role="dialog" aria-modal="true" aria-labelledby="suspend-access-title"
+            className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl max-w-sm w-full p-6">
             <div className="flex items-start gap-3 mb-4">
               <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
                 suspendConfirm.currentStatus === 'suspended'
@@ -2816,13 +2949,13 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 }
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">
+                <h3 id="suspend-access-title" className="text-base font-semibold text-white">
                   {suspendConfirm.currentStatus === 'suspended' ? 'Restore Access' : 'Suspend Access'}
                 </h3>
                 <p className="text-sm text-gray-400 mt-1">
                   {suspendConfirm.currentStatus === 'suspended'
-                    ? `Restore portal access for ${suspendConfirm.contactName}? They will be able to log in immediately.`
-                    : `Suspend portal access for ${suspendConfirm.contactName}? They will be blocked from logging in immediately. No notification will be sent.`
+                    ? `Restore this access grant for ${suspendConfirm.contactName}?`
+                    : `Suspend this access grant for ${suspendConfirm.contactName}? No notification will be sent.`
                   }
                 </p>
               </div>
@@ -2866,19 +2999,19 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       {/* Delete Confirmation Modal */}
       {deleteConfirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 border border-red-900/60 rounded-xl shadow-2xl max-w-sm w-full p-6">
+          <div role="dialog" aria-modal="true" aria-labelledby="remove-access-title"
+            className="bg-gray-900 border border-red-900/60 rounded-xl shadow-2xl max-w-sm w-full p-6">
             <div className="flex items-start gap-3 mb-4">
               <div className="w-10 h-10 rounded-full bg-red-900/40 border border-red-700 flex items-center justify-center flex-shrink-0">
                 <Trash2 className="w-5 h-5 text-red-400" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-white">Delete Access Grant</h3>
+                <h3 id="remove-access-title" className="text-base font-semibold text-white">Remove Access Grant</h3>
                 <p className="text-sm text-gray-400 mt-1">
-                  Permanently delete access for <span className="text-white font-medium">{deleteConfirm.contactName}</span>?
+                  Remove this access grant for <span className="text-white font-medium">{deleteConfirm.contactName}</span>
+                  {deleteConfirm.projectName ? <> on <span className="text-white font-medium">{deleteConfirm.projectName}</span></> : null}?
                 </p>
-                <p className="text-sm text-red-400 mt-2">
-                  This will also delete all of their punchlist tasks and history. This cannot be undone.
-                </p>
+                <p className="text-sm text-gray-400 mt-2">Punchlist tasks and project history will be kept.</p>
               </div>
             </div>
             <div className="flex gap-3">
@@ -2892,7 +3025,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 ) : (
                   <>
                     <Trash2 className="w-4 h-4" />
-                    Delete Permanently
+                    Remove Access
                   </>
                 )}
               </button>

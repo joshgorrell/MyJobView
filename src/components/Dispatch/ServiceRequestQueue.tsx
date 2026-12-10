@@ -12,7 +12,7 @@ import { markActivitySeen } from '../../hooks/useActivityCounts';
 import { CreateWorkOrderModal } from '../Production/CreateWorkOrderModal';
 import type { ServiceRequestContext } from '../Production/CreateWorkOrderModal';
 import { WorkOrderSchedulePicker } from '../Production/WorkOrderSchedulePicker';
-import { QuickActionModal } from '../Shared/QuickActionModal';
+import { ServiceScheduleDialog } from '../Production/ServiceScheduleDialog';
 import ConfirmModal from '../ui/ConfirmModal';
 import {
   AlertCircle,
@@ -107,9 +107,11 @@ interface Technician {
   id: string;
   full_name: string;
   role: string;
+  primary_office_id?: string | null;
+  default_office_id?: string | null;
 }
 
-export function ServiceRequestQueue({ requestId, canViewTestTune = false, navigation }: { requestId?: string | null; canViewTestTune?: boolean; navigation?: ReactNode }) {
+export function ServiceRequestQueue({ requestId, canViewTestTune = false, canViewWorkOrders = false, navigation }: { requestId?: string | null; canViewTestTune?: boolean; canViewWorkOrders?: boolean; navigation?: ReactNode }) {
   const { profile, loading: authLoading } = useAuth();
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [techs, setTechs] = useState<Technician[]>([]);
@@ -130,6 +132,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
   const [filterPriority, setFilterPriority] = useState<string>('all');
   const [filterSourceType, setFilterSourceType] = useState<string>('all');
   const [showFilters, setShowFilters] = useState(false);
+  const [scheduledOrders, setScheduledOrders] = useState<Array<{ id: string; work_order_number: string }>>([]);
   const [convertingTo, setConvertingTo] = useState<string | null>(null);
   const [kickbackTarget, setKickbackTarget] = useState<ServiceRequest | null>(null);
   const [resubmitTarget, setResubmitTarget] = useState<ServiceRequest | null>(null);
@@ -141,6 +144,9 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
   const [quickViewContactId, setQuickViewContactId] = useState<string | null>(null);
   const [contactLogTarget, setContactLogTarget] = useState<ServiceRequest | null>(null);
   const [contactLogRevision, setContactLogRevision] = useState(0);
+  const requestLoadRevision = useRef(0);
+  const activeRequestScope = useRef<string | null>(null);
+  const requestScope = JSON.stringify([profile?.id, profile?.organization_id, requestId, filterPriority, filterSourceType]);
 
   const isManager = profile?.role === 'admin' ||
     String(profile?.role) === 'service_manager' ||
@@ -149,11 +155,14 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
   useEffect(() => {
     if (authLoading) return;
     if (!profile) {
+      setRequests([]);
       setLoading(false);
       return;
     }
-    loadData();
-    loadTechs();
+
+    activeRequestScope.current = requestScope;
+    void loadData();
+    void loadTechs();
 
     const channel = supabase
       .channel('service-requests-queue')
@@ -165,11 +174,15 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
       .subscribe();
 
     return () => {
+      activeRequestScope.current = null;
+      requestLoadRevision.current += 1;
       channel.unsubscribe();
     };
-  }, [profile, authLoading, filterPriority, filterSourceType, requestId]);
+  }, [profile, authLoading, requestScope]);
 
   async function loadData() {
+    if (activeRequestScope.current !== requestScope) return;
+    const revision = ++requestLoadRevision.current;
     setLoadError('');
     try {
       let query = supabase
@@ -218,10 +231,10 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
 
       const { data, error } = await query;
 
+      if (revision !== requestLoadRevision.current) return;
       if (error) throw error;
       setRequests(data || []);
       if (requestId && data?.length) {
-        setExpandedRequest(requestId);
         const action = new URLSearchParams(window.location.search).get('serviceRequestAction');
         const target = (data as ServiceRequest[]).find(item => item.id === requestId);
         if (target && !['cancelled', 'closed'].includes(target.status)) {
@@ -237,10 +250,11 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
         }
       }
     } catch (error) {
+      if (revision !== requestLoadRevision.current) return;
       console.error('Error loading service requests:', error);
       setLoadError('Unable to load the service request. Please try again.');
     } finally {
-      setLoading(false);
+      if (revision === requestLoadRevision.current) setLoading(false);
     }
   }
 
@@ -248,7 +262,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
     try {
       const { data, error } = await supabase
         .from('profiles')
-        .select('id, full_name, role')
+        .select('id, full_name, role, primary_office_id, default_office_id')
         .eq('is_technician', true).eq('is_active', true)
         .order('full_name');
 
@@ -429,7 +443,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
           {showFilters ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
         </button>}
       </div>
-      {requestId && <a href="/service-requests" className="inline-flex min-h-11 items-center text-sm text-blue-500 underline">Back to service request queue</a>}
+      {requestId && <a href="/service-requests" className="inline-flex min-h-11 items-center text-sm text-blue-500 underline">Back to Service Queue</a>}
 
       {/* Tabs */}
       {!requestId && <div className="flex gap-1 p-1 bg-canvas rounded-lg max-w-full min-w-0 w-auto">
@@ -474,7 +488,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
       </div>
 
         <div className="min-w-0 flex-1">
-          <h2 className="text-base sm:text-lg font-bold text-primary">{requestId ? 'Service Request' : 'Service Requests'}</h2>
+          <h2 className="text-base sm:text-lg font-bold text-primary">{requestId ? 'Service Request' : 'Service Queue'}</h2>
           {!requestId && <p className="text-muted text-xs mt-0.5">
             {queueRequests.length} active {queueRequests.length === 1 ? 'request' : 'requests'}
             {needsInfoRequests.length > 0 && (
@@ -874,7 +888,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
                             className="col-span-2 sm:col-span-1 min-w-0 px-3 py-2.5 sm:py-2 bg-orange-600 text-primary rounded-lg hover:bg-orange-700 transition-colors text-xs font-semibold flex items-center justify-center gap-1.5"
                           >
                             <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                            Schedule Work Order
+                            Schedule Service
                           </button>
 
                           <button
@@ -922,12 +936,21 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
         </div>
       )}
 
+      {scheduledOrders.length > 0 && <div role="status" className="fixed bottom-4 right-4 z-30 max-w-[calc(100%-2rem)] rounded-lg border border-subtle bg-surface p-4 shadow-lg">
+        <div className="flex items-start justify-between gap-4">
+          <p className="font-semibold text-primary">Service scheduled</p>
+          <button type="button" aria-label="Dismiss scheduling confirmation" onClick={() => setScheduledOrders([])}><XCircle size={18} /></button>
+        </div>
+        {canViewWorkOrders && scheduledOrders.map(order => <a key={order.id} href={'/work-orders?workOrderId=' + encodeURIComponent(order.id)} className="block text-sm text-info underline mt-1">Open work order {order.work_order_number}</a>)}
+      </div>}
       {showCombineModal && selectedRequests.length >= 2 && (
         <CombineWorkOrderModal
           serviceRequests={selectedRequests}
           techs={techs}
+          canViewWorkOrders={canViewWorkOrders}
           onClose={() => setShowCombineModal(false)}
-          onSuccess={() => {
+          onSuccess={orders => {
+            setScheduledOrders(orders);
             setShowCombineModal(false);
             setSelectedRequestIds(new Set());
             loadData();
@@ -953,6 +976,7 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
           notes: req.notes,
           earliest_date: req.earliest_date,
           customer_contact_instruction: req.customer_contact_instruction,
+          customer_contact_confirmed_at: req.customer_contact_confirmed_at,
           warranty_type: req.warranty_type,
           warranty_reference: req.warranty_reference,
           warranty_notes: req.warranty_notes,
@@ -970,8 +994,10 @@ export function ServiceRequestQueue({ requestId, canViewTestTune = false, naviga
         return (
           <CreateWorkOrderModal
             serviceRequest={srContext}
+            canViewWorkOrders={canViewWorkOrders}
             onClose={() => setConvertingTo(null)}
-            onSuccess={() => {
+            onSuccess={orders => {
+              setScheduledOrders(orders || []);
               setConvertingTo(null);
               loadData();
             }}
@@ -1157,10 +1183,11 @@ interface CombineWorkOrderModalProps {
   serviceRequests: ServiceRequest[];
   techs: Technician[];
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (orders: Array<{ id: string; work_order_number: string }>) => void;
+  canViewWorkOrders?: boolean;
 }
 
-function CombineWorkOrderModal({ serviceRequests, techs, onClose, onSuccess }: CombineWorkOrderModalProps) {
+function CombineWorkOrderModal({ serviceRequests, techs, onClose, onSuccess, canViewWorkOrders }: CombineWorkOrderModalProps) {
   const { profile } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -1187,25 +1214,41 @@ function CombineWorkOrderModal({ serviceRequests, techs, onClose, onSuccess }: C
       for (const [index, technicianId] of [...selectedTechs].sort().entries()) {
         await notifyTechJobAssigned(technicianId, { work_order_number: data?.[index]?.work_order_number || '', title: description.trim(), customer_name: serviceRequests[0].customer_name, scheduled_date: schedule.date, address: [serviceRequests[0].job_location_address, serviceRequests[0].job_location_city, serviceRequests[0].job_location_state, serviceRequests[0].job_location_zip].filter(Boolean).join(', ') });
       }
-      onSuccess();
+      onSuccess(data || []);
     } catch (e) { setError((e as { message?: string }).message || 'Unable to combine requests. Try again.'); }
     finally { submitting.current = false; setLoading(false); }
   }
-  return <QuickActionModal title="Combine service requests" subtitle={serviceRequests[0]?.customer_name} icon={<Layers />} scrollBody={false} onClose={() => { if (!loading) onClose(); }}>
-    <div className="flex flex-col min-h-0">
-      <div className="overflow-y-auto min-h-0 p-4 space-y-4">
-        <p className="text-sm text-secondary">Combine {serviceRequests.length} requests into one scheduled visit per technician. All work orders stay linked.</p>
+  return <ServiceScheduleDialog title="Schedule Combined Service" saving={loading} onClose={onClose}>
+    <form className="service-schedule-form" onSubmit={event => { event.preventDefault(); void save(); }}>
+      <div className="service-schedule-calendar">
+        <WorkOrderSchedulePicker
+          organizationId={profile?.organization_id}
+          officeId={profile?.primary_office_id || profile?.default_office_id}
+          technicians={techs}
+          technicianIds={selectedTechs}
+          onTechniciansChange={setSelectedTechs}
+          value={schedule}
+          onChange={setSchedule}
+          onValidationChange={setScheduleError}
+          earliestDate={earliest}
+          estimatedMinutes={Number(hours) > 0 ? Math.round(Number(hours) * 60) : undefined}
+          canViewWorkOrders={canViewWorkOrders}
+          serviceWorkspace
+        />
+      </div>
+      <div className="service-schedule-panel space-y-3">
+        <p className="font-semibold">{serviceRequests[0]?.customer_name}</p>
+        <p className="text-sm text-secondary">{serviceRequests.length} requests · one linked work order per technician</p>
         <label className="block text-sm">Visit description<textarea aria-label="Combined visit description" value={description} onChange={e => setDescription(e.target.value)} rows={4} className="block w-full rounded-lg border border-subtle bg-canvas p-2" /></label>
         <label className="block text-sm">Estimated hours per technician<input aria-label="Combined estimated hours" type="number" min="0.1" step="0.1" value={hours} onChange={e => setHours(e.target.value)} className="block w-full rounded-lg border border-subtle bg-canvas p-2" /></label>
-        <WorkOrderSchedulePicker organizationId={profile?.organization_id} technicians={techs} technicianIds={selectedTechs} onTechniciansChange={setSelectedTechs} value={schedule} onChange={setSchedule} onValidationChange={setScheduleError} earliestDate={earliest} initialMode="manual" />
         <div className="rounded-lg border border-subtle p-3"><p className="text-sm">{serviceAddress || "No service address on file"}</p><label className="flex items-center gap-3 text-sm min-h-11"><input type="checkbox" checked={addressVerified} onChange={e => setAddressVerified(e.target.checked)} />I have verified this is the correct service address.</label></div>
         <label className="flex items-center gap-3 text-sm min-h-11"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />Customer confirmed this visit</label>
-        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       </div>
-      <div className="shrink-0 p-4 border-t border-subtle flex gap-3">
-        <button type="button" disabled={loading} onClick={onClose} className="flex-1 min-h-11 rounded-lg border border-subtle">Cancel</button>
-        <button type="button" disabled={loading || !valid} onClick={save} className="flex-1 min-h-11 rounded-lg bg-blue-600 text-white disabled:opacity-50">{loading ? 'Saving…' : `Create ${selectedTechs.length || ''} scheduled visit${selectedTechs.length === 1 ? '' : 's'}`}</button>
+      <div className="service-schedule-footer">
+        {error && <p role="alert" className="service-save-error text-sm text-danger">{error}</p>}
+        <button type="button" disabled={loading} onClick={onClose} className="min-h-11 rounded-lg border border-subtle px-4">Cancel</button>
+        <button type="submit" disabled={loading || !valid} className="min-h-11 rounded-lg bg-blue-600 px-4 text-white disabled:opacity-50">{loading ? 'Saving…' : 'Schedule Service'}</button>
       </div>
-    </div>
-  </QuickActionModal>;
+    </form>
+  </ServiceScheduleDialog>;
 }

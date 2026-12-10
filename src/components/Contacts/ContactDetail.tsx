@@ -1,8 +1,9 @@
+import { RecordContactInformation } from './DuplicateContactReview';
 import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import Flow from '../Flow/Flow';
 import { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Mail, Phone, Building2, Tag, Calendar, User, CreditCard as Edit2, Save, X, Trash2, AlertCircle, Camera, Image as ImageIcon, MapPin, CheckCircle2, MessageSquare, Hash, Users, Send, Shield, Eye, DollarSign, Clock, ListTodo, Plus, Video, Receipt, Target, Sparkles, UserCheck, Flame, Thermometer, ExternalLink, Navigation, Zap } from 'lucide-react';
+import { ArrowLeft, Mail, Phone, Building2, Tag, Calendar, User, CreditCard as Edit2, Save, X, Trash2, AlertCircle, Camera, Image as ImageIcon, MapPin, CheckCircle2, MessageSquare, Hash, Users, Send, Shield, Eye, DollarSign, Clock, ListTodo, Plus, Video, Receipt, Target, Sparkles, UserCheck, Flame, Thermometer, ExternalLink, Zap } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Contact, ContactTag, Profile, CompanyOffice, Task, DiscussionPost } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
@@ -72,6 +73,20 @@ interface ContactDetailProps {
 
 export function ContactDetail({ contact, canEdit = true, onBack, onConverted, onNavigateToProposal }: ContactDetailProps) {
   const { profile } = useAuth();
+  const [businessLinks, setBusinessLinks] = useState<{ id: string; contact_name: string; company_name: string | null }[]>([]);
+  useEffect(() => {
+    setBusinessLinks([]);
+    if (!profile?.organization_id || (!contact.business_contact_id && contact.contact_type !== 'business')) return;
+    const controller = new AbortController();
+    let query = supabase.from('contacts').select('id, contact_name, company_name').eq('organization_id', profile.organization_id);
+    query = contact.business_contact_id
+      ? query.eq('id', contact.business_contact_id)
+      : query.eq('business_contact_id', contact.id).order('contact_name');
+    void query.abortSignal(controller.signal).then(({ data }) => {
+      if (!controller.signal.aborted) setBusinessLinks(data ?? []);
+    });
+    return () => controller.abort();
+  }, [contact.id, contact.business_contact_id, contact.contact_type, profile?.organization_id]);
   const [tags, setTags] = useState<ContactTag[]>([]);
   const [creator, setCreator] = useState<Profile | null>(null);
   const [assignedTo, setAssignedTo] = useState<Profile | null>(null);
@@ -569,10 +584,6 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
       notify('Office Location is required. Please select an office.', { theme: 'blue', tone: 'warning' });
       return;
     }
-    if (!editData.is_tax_exempt && (!editData.tax_jurisdiction_id || editData.tax_jurisdiction_id === '')) {
-      notify('A sales tax jurisdiction is required. Please enter a valid ZIP code so the jurisdiction can be determined automatically, or check the Tax Exempt box if this contact is exempt.', { theme: 'blue', tone: 'warning' });
-      return;
-    }
     try {
       const fullName = `${editData.first_name} ${editData.last_name}`.trim();
       let businessCardPhotoUrl = businessCardPhotoPreview;
@@ -600,6 +611,8 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
       const updateData = {
         contact_type: editData.contact_type,
         company_name: editData.company_name || null,
+        ...(contact.business_contact_id && (editData.company_name !== (contact.company_name || '') || editData.contact_type === 'business')
+          ? { business_contact_id: null } : {}),
         first_name: editData.first_name || null,
         last_name: editData.last_name || null,
         contact_name: fullName,
@@ -1797,80 +1810,16 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
                 </>
               ) : (
                 <>
-                  {contact.email && (
-                    <div className="flex items-start gap-2">
-                      <Mail className="w-3.5 h-3.5 text-gray-400 mt-0.5 flex-shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-xs text-gray-500">Email</p>
-                        <a href={`mailto:${contact.email}`} className="text-blue-600 hover:underline text-sm break-all">
-                          {contact.email}
-                        </a>
-                      </div>
+                  <RecordContactInformation record={contact} contactFieldsOnly />
+                  {businessLinks.length > 0 && (
+                    <div className="space-y-1 border-t border-subtle pt-2">
+                      <p className="text-xs font-medium text-secondary">{contact.business_contact_id ? 'Linked business' : 'Associated contacts'}</p>
+                      <ul className="space-y-1 text-sm">
+                        {businessLinks.map(link => <li key={link.id}><a className="break-words text-info hover:underline" href={`/contacts?contactId=${encodeURIComponent(link.id)}`}>
+                          {contact.business_contact_id ? link.company_name || link.contact_name : link.contact_name}
+                        </a></li>)}
+                      </ul>
                     </div>
-                  )}
-                  {contact.phone && (
-                    <div className="flex items-start gap-2">
-                      <Phone className="w-3.5 h-3.5 text-gray-400 mt-0.5 flex-shrink-0" />
-                      <div>
-                        <p className="text-xs text-gray-500">Cell</p>
-                        <a href={`tel:${contact.phone}`} className="text-blue-600 hover:underline text-sm">
-                          {contact.phone}
-                        </a>
-                      </div>
-                    </div>
-                  )}
-                  {contact.business_phone && (
-                    <div className="flex items-start gap-2">
-                      <Phone className="w-3.5 h-3.5 text-gray-400 mt-0.5 flex-shrink-0" />
-                      <div>
-                        <p className="text-xs text-gray-500">Business</p>
-                        <a href={`tel:${contact.business_phone}`} className="text-blue-600 hover:underline text-sm">
-                          {contact.business_phone}
-                        </a>
-                      </div>
-                    </div>
-                  )}
-                  {((contact as any).street_address || (contact as any).city || (contact as any).state || (contact as any).zip_code) && (() => {
-                    const parts = [
-                      (contact as any).street_address,
-                      (contact as any).city,
-                      (contact as any).state,
-                      (contact as any).zip_code,
-                    ].filter(Boolean);
-                    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parts.join(', '))}`;
-                    return (
-                      <div className="flex items-start gap-2">
-                        <MapPin className="w-3.5 h-3.5 text-gray-400 mt-0.5 flex-shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <p className="text-xs text-gray-500">Address</p>
-                            <a
-                              href={mapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-0.5 text-xs text-blue-600 hover:text-blue-700 font-medium"
-                              title="Open in Google Maps"
-                            >
-                              <Navigation className="w-3 h-3" />
-                              Navigate
-                            </a>
-                          </div>
-                          <div className="text-xs text-gray-900">
-                            {(contact as any).street_address && <div>{(contact as any).street_address}</div>}
-                            {((contact as any).city || (contact as any).state || (contact as any).zip_code) && (
-                              <div>
-                                {(contact as any).city && `${(contact as any).city}`}
-                                {(contact as any).state && `, ${(contact as any).state}`}
-                                {(contact as any).zip_code && ` ${(contact as any).zip_code}`}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                  {!contact.email && !contact.phone && !contact.business_phone && !(contact as any).street_address && (
-                    <p className="text-xs text-gray-500">No contact information available</p>
                   )}
                 </>
               )}

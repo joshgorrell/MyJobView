@@ -1,6 +1,6 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.57.4';
 import {executeSandboxRecurringCharge} from '../_shared/stripe-recurring-execution.mjs';
-import {retrieveRecurringSettlement} from '../_shared/stripe-recurring-settlement.mjs';
+import {retrieveRecurringSettlement,RecurringSettlementPendingError} from '../_shared/stripe-recurring-settlement.mjs';
 Deno.serve(async(req:Request)=>{
  const reply=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
  const url=Deno.env.get('SUPABASE_URL'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -28,5 +28,7 @@ Deno.serve(async(req:Request)=>{
  const evidence=await retrieveRecurringSettlement(context);
  const paymentId=await rpc('record_sandbox_recurring_settlement',{...args,p_intent:evidence.paymentIntentId,p_method:evidence.method,p_details:evidence.details});
  return reply(200,{paymentId});
- }catch{return reply(409,{error:'reconciliation_required'});}
+ }catch(error){
+ if(error instanceof RecurringSettlementPendingError)return reply(202,{status:'processing'});
+ return reply(409,{error:'reconciliation_required'});}
 });

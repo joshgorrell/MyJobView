@@ -81,7 +81,7 @@ export default function SecurityOnboardingPortal({ token: propToken }: SecurityO
             <h1 className="text-2xl font-bold text-gray-900">{agreement.status === 'active' ? 'Security agreement' : agreement.status === 'cancelled' ? 'Cancelled agreement' : 'Agreement submitted'}</h1>
             <p className="text-gray-700">Agreement {agreement.document.contract_number} · {(agreement.status === 'rejected' ? 'pending approval' : agreement.status.replace(/_/g, ' '))}</p>
             {['pending_approval', 'rejected'].includes(agreement.status) && <p className="text-gray-700">Your agreement is awaiting review. Our team will confirm monitoring activation separately.</p>}
-            {agreement.summary && <SecurityContractSummary summary={agreement.summary} />}
+            {agreement.summary && <SecurityContractSummary summary={agreement.summary} status={agreement.status} />}
             {agreement.summary?.billing_mode === 'autopay' && !agreement.summary.autopay_revoked_at && <div className="text-sm text-gray-600 space-y-2">
               <p>You can revoke future automatic payments. Amounts owed and your monitoring agreement remain in effect. Contact your provider to arrange payment; a debit already submitted requires provider follow-up.</p>
               <button className="border rounded-lg px-3 py-2 text-gray-900" disabled={revoking} onClick={async () => {
@@ -112,7 +112,7 @@ export default function SecurityOnboardingPortal({ token: propToken }: SecurityO
             {agreements.map(item => <a key={item.id} href={`/portal/security?contract=${encodeURIComponent(item.id)}`} className="block bg-white border border-gray-200 rounded-xl p-5 hover:border-blue-400">
               <div className="flex items-center justify-between gap-3"><div><p className="font-semibold text-gray-900">Agreement {item.contract_number}</p>
                 <p className="text-sm text-gray-600 mt-1">{formatCurrency(Number(item.monthly_price))}/month · {(item.status === 'rejected' ? 'pending approval' : item.status.replace(/_/g, ' '))}</p>
-                {item.summary && <p className="text-sm text-gray-600 mt-1">Balance: {item.summary.amount_due === null ? 'Awaiting reconciliation' : formatCurrency(Number(item.summary.amount_due))} · Initial term: {item.summary.months_remaining === null ? 'Awaiting activation' : `${item.summary.months_remaining} months remaining`}</p>}
+                {item.summary && <p className="text-sm text-gray-600 mt-1">Balance: {item.summary.amount_due === null ? 'Awaiting reconciliation' : formatCurrency(Number(item.summary.amount_due))} · Initial term: {item.summary.months_remaining === null ? 'Awaiting service start' : `${item.summary.months_remaining} months remaining`}</p>}
                 {!item.customer_completed_at && item.saved_at && <p className="text-sm text-green-800 mt-2">Saved at step {item.current_step} of 6 · {new Date(item.saved_at).toLocaleString()}</p>}
               </div><span className="flex items-center gap-2 text-blue-800 font-semibold text-sm">{item.customer_completed_at || ['active','cancelled'].includes(item.status) ? 'View agreement' : item.saved_at ? 'Resume' : 'Start'}<ArrowRight className="w-4 h-4" /></span></div>
             </a>)}

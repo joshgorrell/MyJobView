@@ -1,3 +1,5 @@
+import { useDuplicateContactReview } from '../../hooks/useDuplicateContactReview';
+import { DuplicateContactDetails, DuplicateContactWarning } from '../Contacts/DuplicateContactReview';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { Users, Search, UserCheck, Plus } from 'lucide-react';
@@ -39,6 +41,7 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
   const [officeChangedByUser, setOfficeChangedByUser] = useState(false);
   const [formData, setFormData] = useState({
     company_name: '',
+    business_contact_id: '',
     contact_name: '',
     is_business: false,
     email: '',
@@ -49,6 +52,7 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
     office_id: '',
     assignment: 'fishbowl' as 'fishbowl' | string,
   });
+  const submitting = useRef(false);
   const [customerExpanded, setCustomerExpanded] = useState(false);
   const searchVersion = useRef(0);
   const [searchError, setSearchError] = useState('');
@@ -64,6 +68,13 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resultsRef = useRef<HTMLDivElement | null>(null);
 
+  const review = useDuplicateContactReview({
+    contact_name: formData.contact_name,
+    company_name: formData.company_name,
+    email: formData.email,
+    phone: formData.phone,
+  }, contactMode === 'new', formData.business_contact_id);
+
   // Auto-save hook
   const { restoreSavedData, clearSavedData } = useAutoSave({
     key: 'lead_new',
@@ -78,7 +89,7 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
     // Auto-restore saved data on mount
     const savedData = restoreSavedData();
     if (savedData) {
-      setFormData(previous => ({ ...previous, ...savedData, is_business: Boolean(savedData.company_name) }));
+      setFormData(previous => ({ ...previous, ...savedData, is_business: !savedData.business_contact_id && Boolean(savedData.company_name) }));
     }
   }, []);
 
@@ -158,6 +169,7 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
       ...formData,
       contact_name: contact.contact_name || contact.company_name || '',
       company_name: contact.company_name || '',
+      business_contact_id: '',
       email: contact.email || '',
       phone: contact.phone || '',
       is_business: Boolean(contact.company_name),
@@ -177,6 +189,7 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
       ...formData,
       contact_name: '',
       company_name: '',
+      business_contact_id: '',
       email: '',
       phone: '',
       is_business: false,
@@ -214,11 +227,14 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting.current || review.selected) return;
+    submitting.current = true;
     setLoading(true);
     let newlyCreatedContactId: string | null = null;
     let leadSaved = false;
 
     try {
+      const companyName = formData.is_business || formData.business_contact_id ? formData.company_name.trim() || null : null;
       const isFishbowl = formData.assignment === 'fishbowl';
       const assignedTo = isFishbowl ? null : formData.assignment;
 
@@ -227,13 +243,17 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
       let contactId = selectedContact?.id || null;
       if (!contactId) {
         if (!formData.contact_name.trim()) throw new Error('Contact name is required.');
+        const contactOffice = formData.office_id || offices[0]?.id;
+        if (!contactOffice) throw new Error('Choose a sales office before creating the contact.');
         const { data: createdContact, error: contactError } = await supabase.from('contacts').insert({
           contact_name: formData.contact_name.trim(),
           username,
-          company_name: formData.is_business ? formData.company_name.trim() || null : null,
+          company_name: companyName,
+          ...(formData.business_contact_id ? { business_contact_id: formData.business_contact_id } : {}),
           phone: formData.phone.trim() || null,
           email: formData.email.trim() || null,
           created_by: profile?.id,
+          office_id: contactOffice,
           organization_id: profile?.organization_id,
           contact_type: formData.is_business ? 'business' : 'person',
         }).select('id').single();
@@ -242,7 +262,7 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
         newlyCreatedContactId = createdContact.id;
       }
       const leadData = {
-        company_name: (formData.is_business ? formData.company_name : null) || null,
+        company_name: companyName,
         contact_name: formData.contact_name,
         username: username,
         email: formData.email || null,
@@ -426,11 +446,14 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
       console.error('Error creating lead:', error);
       notify('Failed to create lead. Please try again.', { theme: 'blue', tone: 'error' });
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   }
 
   function handleClose() {
+    if (review.selected) { review.close(); return; }
+    if (submitting.current) return;
     // Clear saved data when user explicitly closes the form
     clearSavedData();
     onClose();
@@ -440,15 +463,46 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
 
   return (
     <QuickActionModal
+      responsiveQuickAction
       pageScroll
-      title="New Lead"
-      subtitle="Add a new sales opportunity"
+      title={review.selected ? "Review existing record" : "New Lead"}
       icon={<Users className="w-5 h-5 text-primary" />}
       accentColor="from-emerald-600 to-teal-700"
       onClose={handleClose}
       showSuccess={showSuccess}
       successMessage="Lead Created!"
     >
+      <DuplicateContactDetails
+        review={review}
+        onAddToBusiness={record => {
+          setFormData(current => ({
+            ...current,
+            is_business: false,
+            company_name: record.company_name || '',
+            business_contact_id: record.id,
+          }));
+          review.close();
+          requestAnimationFrame(() => document.getElementById('lead-new-contact-name')?.focus());
+        }}
+        onUse={record => {
+          selectContact({
+            ...record,
+            contact_name: record.contact_name ?? null,
+            company_name: record.company_name ?? null,
+            email: record.email ?? null,
+            phone: record.phone ?? null,
+            street_address: record.street_address ?? null,
+            city: record.city ?? null,
+            state: record.state ?? null,
+            zip_code: record.zip_code ?? null,
+            assigned_to: record.assigned_to ?? null,
+          });
+          setContactMode('existing');
+          review.close();
+          requestAnimationFrame(() => document.getElementById('lead-opportunity-description')?.focus());
+        }}
+      />
+      <div hidden={Boolean(review.selected)}>
         <form onSubmit={handleSubmit} className="px-4 sm:px-6 py-4 space-y-3 min-w-0">
           {contactMode === 'new' && <AIFormFill kind="lead" onFill={prefill => setFormData(previous => ({ ...previous, contact_name: prefill.contactName ?? previous.contact_name, company_name: prefill.company ?? previous.company_name, is_business: prefill.company ? true : previous.is_business, email: prefill.email ?? previous.email, phone: prefill.phone ?? previous.phone, opportunity_description: prefill.description ?? previous.opportunity_description, priority: ['low', 'medium', 'high', 'urgent'].includes(prefill.priority ?? '') ? prefill.priority! : previous.priority }))} />}
           <div className="flex items-center justify-between gap-3">
@@ -547,15 +601,16 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
 
           {contactMode === 'new' && <>
           <p className="text-xs text-amber-400">{missingContactFields({ full_name: formData.contact_name, phone: formData.phone, email: formData.email }).length > 0 ? 'Incomplete contact — missing: ' + missingContactFields({ full_name: formData.contact_name, phone: formData.phone, email: formData.email }).join(', ') : 'Additional address details can be completed later in the customer record.'}</p>
-          <label className="flex items-center gap-2 text-sm text-secondary"><input type="checkbox" checked={formData.is_business} onChange={e => setFormData({ ...formData, is_business: e.target.checked, company_name: '' })} />Business customer</label>
+          <label className="flex items-center gap-2 text-sm text-secondary"><input type="checkbox" checked={formData.is_business} onChange={e => setFormData({ ...formData, is_business: e.target.checked, company_name: '', business_contact_id: '' })} />Business customer</label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1.5">
+              <label htmlFor="lead-new-contact-name" className="block text-sm font-medium text-secondary mb-1.5">
                 Contact Name <span className="text-red-400">*</span>
               </label>
               <input
                 type="text"
                 required
+                id="lead-new-contact-name"
                 value={formData.contact_name}
                 onChange={(e) => setFormData({ ...formData, contact_name: e.target.value })}
                 className={inputClass}
@@ -599,11 +654,21 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
             </div>
           </div>
 
+          <DuplicateContactWarning review={review} disabled={loading} />
+          {formData.business_contact_id && (
+            <p className="text-sm text-secondary">
+              Linked to {formData.company_name}.{' '}
+              <button type="button" className="underline" onClick={() => setFormData(current => ({
+                ...current, business_contact_id: '', is_business: true,
+              }))}>Remove link</button>
+            </p>
+          )}
           </>}
 
           <div>
-            <label className="block text-sm font-medium text-secondary mb-1.5">Opportunity / Description</label>
+            <label htmlFor="lead-opportunity-description" className="block text-sm font-medium text-secondary mb-1.5">Opportunity / Description</label>
             <textarea
+              id="lead-opportunity-description"
               value={formData.opportunity_description}
               onChange={(e) => setFormData({ ...formData, opportunity_description: e.target.value })}
               rows={2}
@@ -690,6 +755,7 @@ export function LeadForm({ onClose, onSuccess, aiPrefill }: LeadFormProps) {
             </button>
           </div>
         </form>
+      </div>
     </QuickActionModal>
   );
 }

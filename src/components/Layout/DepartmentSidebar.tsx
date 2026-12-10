@@ -15,6 +15,7 @@ interface DepartmentSidebarProps {
   activeModule: string;
   onModuleChange: (moduleKey: string) => void;
   isOpen?: boolean;
+  phone?: boolean;
   onToggle?: () => void;
   isPinned?: boolean;
   onPinToggle?: () => void;
@@ -22,7 +23,7 @@ interface DepartmentSidebarProps {
   onBookmarksToggle?: () => void;
 }
 
-export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: externalIsOpen, onToggle, isPinned = false, onPinToggle, bookmarksVisible, onBookmarksToggle }: DepartmentSidebarProps) {
+export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: externalIsOpen, onToggle, isPinned = false, onPinToggle, bookmarksVisible, onBookmarksToggle, phone = false }: DepartmentSidebarProps) {
   const toast = useToast();
   const assistEnabled = useAssistMenu();
   const { mainDepartments, footerDepartments, getUserModules, starredModules, starModule, unstarModule, loading, hasModuleAccess } = useDepartments();
@@ -65,13 +66,14 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
     const allDepts = [...mainDepartments, ...footerDepartments];
     allDepts.forEach(dept => {
       const modules = getUserModules(dept.id);
-      if (modules.some(m => (m.module_key === activeModule || m.module_key === workspaceMenuKey(activeModule)))) {
+      if ((dept.name==='finance' && activeModule==='credit_memos' && hasModuleAccess('credit_memos')) || modules.some(m => (m.module_key === activeModule || m.module_key === workspaceMenuKey(activeModule)))) {
         setExpandedDepartments(prev => new Set(prev).add(dept.id));
       }
     });
   }, [activeModule, mainDepartments, footerDepartments]);
 
   useEffect(() => {
+    if (phone) return;
     const handleClickOutside = (event: MouseEvent) => {
       if (isPinned) return;
       if (isOpen && sidebarRef.current && !sidebarRef.current.contains(event.target as Node)) {
@@ -88,7 +90,17 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
 
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isOpen, onToggle, isPinned]);
+  }, [isOpen, onToggle, isPinned, phone]);
+
+  useEffect(() => {
+    if (!phone || !isOpen) return;
+    const trigger = document.activeElement;
+    sidebarRef.current?.focus();
+    return () => {
+      setSearchQuery('');
+      if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
+    };
+  }, [phone, isOpen]);
 
   const renderIcon = (iconName: string, className: string = "w-4 h-4") => {
     const IconComponent = getIcon(iconName);
@@ -111,6 +123,7 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
     // TV Dashboards should open in a new window for full-screen display
     if (moduleKey === 'tv_dashboard') {
       window.open('/tv-dashboard', '_blank', 'fullscreen=yes,width=1920,height=1080');
+      if (phone) toggleSidebar();
       return;
     } else if (moduleKey === 'sales_tv_dashboard') {
       window.open('/sales-tv-dashboard', '_blank', 'fullscreen=yes,width=1920,height=1080');
@@ -166,9 +179,16 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
   };
 
   const allDepartments = [...mainDepartments, ...footerDepartments];
+  const menuModules = (dept: typeof allDepartments[number]) => {
+    const items = getUserModules(dept.id);
+    if (dept.name !== 'finance' || !hasModuleAccess('credit_memos')) return items;
+    const entry = {id:'credit-memos-workspace',department_id:dept.id,module_key:'credit_memos',display_name:'Credit Memos',description:'Customer credits and returns',icon:'FileText',sort_order:0,is_active:true,parent_module_id:null,is_quick_access:false};
+    const index=items.findIndex(m=>m.module_key==='invoices');
+    return [...items.slice(0,index<0?items.length:index+1),entry,...items.slice(index<0?items.length:index+1)];
+  };
   const filteredDepartments = allDepartments.map(dept => ({
     ...dept,
-    modules: dept.display_name.toLowerCase().includes(searchQuery.trim().toLowerCase()) ? getUserModules(dept.id) : filterModules(getUserModules(dept.id))
+    modules: dept.display_name.toLowerCase().includes(searchQuery.trim().toLowerCase()) ? menuModules(dept) : filterModules(menuModules(dept))
   })).filter(dept => dept.modules.length > 0 || !searchQuery.trim());
 
   const allExpanded = filteredDepartments.length > 0 && filteredDepartments.every(d => expandedDepartments.has(d.id));
@@ -183,13 +203,13 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
 
   // Search results render expanded without modifying the user's saved expansion preferences.
 
-  if (loading) {
+  if (loading || (phone && !isOpen)) {
     return null;
   }
 
   return (
     <>
-      {isOpen && !isPinned && (
+      {isOpen && !isPinned && !phone && (
         <div
           className="fixed inset-0 bg-black/50 z-30 backdrop-blur-sm"
           onClick={toggleSidebar}
@@ -198,11 +218,30 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
 
       <aside
         ref={sidebarRef}
-        className={`theme-chrome fixed top-14 left-0 h-[calc(100vh-3.5rem)] bg-canvas border-r border-subtle transition-transform duration-300 ease-in-out w-64 overflow-hidden shadow-2xl ${
-          isPinned ? 'z-20' : 'z-40'
-        } ${
-          isOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        role={phone ? 'dialog' : undefined}
+        aria-label={phone ? 'Departments and pages' : undefined}
+        aria-modal={phone || undefined}
+        tabIndex={phone ? -1 : undefined}
+        onKeyDown={phone ? event => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            toggleSidebar();
+          }
+          if (event.key !== 'Tab') return;
+          const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), input');
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          if (event.shiftKey && (event.target === first || event.target === event.currentTarget)) {
+            event.preventDefault();
+            last?.focus();
+          } else if (!event.shiftKey && (event.target === last || event.target === event.currentTarget)) {
+            event.preventDefault();
+            first?.focus();
+          }
+        } : undefined}
+        className={`theme-chrome bg-canvas fixed overflow-hidden ${phone
+          ? 'phone-department-menu mobile-navigation-panel inset-0 z-[55] outline-none'
+          : `top-14 left-0 h-[calc(100vh-3.5rem)] border-r border-subtle transition-transform duration-300 ease-in-out w-64 shadow-2xl ${isPinned ? 'z-20' : 'z-40'} ${isOpen ? 'translate-x-0' : '-translate-x-full'}`}`}
       >
         <div className="flex flex-col h-full">
           <div className="p-4 border-b border-subtle flex items-center justify-between">
@@ -262,6 +301,7 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
               <input
+                aria-label="Search menu pages"
                 type="text"
                 placeholder="Search menu pages..."
                 value={searchQuery}
@@ -271,7 +311,20 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
             </div>
           </div>
 
-          <nav className="flex-1 overflow-y-auto p-2 space-y-1">
+          <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 space-y-1" aria-label="Pages">
+            {phone && !searchQuery.trim() && starredModules.length > 0 && (
+              <section aria-label="Favorites">
+                <h3 className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted">Favorites</h3>
+                {starredModules.map(module => (
+                  <button key={module.id} type="button" onClick={() => handleModuleClick(module.module_key)}
+                    aria-current={activeModule === module.module_key ? 'page' : undefined}
+                    className={`flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm ${activeModule === module.module_key ? 'bg-blue-500/20 text-brand' : 'text-muted hover:bg-surface'}`}>
+                    {module.module_key === 'feed' ? <FlowWaveIcon className="h-4 w-4" /> : renderIcon(module.icon, 'h-4 w-4 shrink-0')}
+                    {module.display_name}
+                  </button>
+                ))}
+              </section>
+            )}
             {filteredDepartments.map((dept) => {
               const modules = dept.modules;
               const isExpanded = Boolean(searchQuery.trim()) || expandedDepartments.has(dept.id);
@@ -286,6 +339,7 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
                         ? 'bg-blue-500/10 text-brand'
                         : 'text-muted hover:bg-surface hover:text-gray-200'
                     }`}
+                    aria-expanded={modules.length ? isExpanded : undefined}
                     title={dept.description}
                   >
                     {modules.length > 0 && (
@@ -321,6 +375,7 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
                                   ? 'text-brand'
                                   : 'text-muted group-hover:text-gray-200'
                               }`}
+                              aria-current={isActive ? 'page' : undefined}
                               title={module.description || ''}
                             >
                               {module.module_key === 'feed' ? <FlowWaveIcon className="w-4 h-4 text-lg" /> : renderIcon(module.icon, "w-4 h-4 flex-shrink-0")}
@@ -346,17 +401,17 @@ export function DepartmentSidebar({ activeModule, onModuleChange, isOpen: extern
                                 </span>
                               )}
                             </button>
-                            <button
+                            {module.module_key !== 'credit_memos' && <button
                               onClick={(e) => handleStarToggle(e, module.id)}
                               className={`px-2 py-2 transition-colors flex-shrink-0 ${
                                 starred
                                   ? 'text-yellow-400 hover:text-yellow-300'
-                                  : 'text-gray-600 hover:text-yellow-400 opacity-0 group-hover:opacity-100'
+                                  : phone ? 'text-muted hover:text-yellow-400' : 'text-gray-600 hover:text-yellow-400 opacity-0 group-hover:opacity-100'
                               }`}
                               title={starred ? 'Remove from Quick Access' : 'Add to Quick Access'}
                             >
                               <Star className={`w-3.5 h-3.5 ${starred ? 'fill-current' : ''}`} />
-                            </button>
+                            </button>}
                           </div>
                         );
                       })}

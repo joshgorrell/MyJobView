@@ -1,6 +1,6 @@
 import { notify } from '../../lib/feedback';
 import { useEffect, useState } from 'react';
-import { Send, Check, MapPin, Edit3, Download, QrCode, X, Copy, Share2 } from 'lucide-react';
+import { Send, Check, MapPin, Edit3, Download, X, Copy, Share2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { BusinessCard, CompanyOffice } from '../../lib/types';
@@ -25,9 +25,6 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
-  const [qrCode, setQrCode] = useState<string | null>(null);
-  const [loadingQR, setLoadingQR] = useState(false);
-  const [showQRModal, setShowQRModal] = useState(false);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -71,9 +68,13 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
       if (error) throw error;
       if (!data) return;
       setCompanySettings(data);
+      if (Array.isArray(data.offices)) {
+        setOffices(data.offices);
+        return;
+      }
       const { data: locations } = await supabase.from('company_offices')
         .select('id, office_name, phone, address_line1, address_line2, city, state, zip')
-        .eq('organization_id', data.organization_id).order('display_order', { ascending: true });
+        .eq('organization_id', data.organization_id).eq('is_active', true).order('display_order', { ascending: true });
       setOffices(locations || []);
     } catch (error) {
       console.error('Error loading company info:', error);
@@ -120,50 +121,6 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
     } catch (error) {
       console.error('Error downloading vCard:', error);
       notify('Failed to download contact card', { theme: 'blue', tone: 'error' });
-    }
-  }
-
-  async function generateQRCode() {
-    if (!card) return;
-
-    const cardUrl = getBusinessCardUrl(card.slug, getSubdomainFromCurrentHost());
-
-    setLoadingQR(true);
-
-    try {
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-qr-vcard`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            url: cardUrl,
-            fullName: card.full_name,
-            title: card.title,
-            email: card.email,
-            phone: card.phone,
-            company: companySettings?.company_name,
-            website: companySettings?.website,
-            linkedinUrl: card.linkedin_url,
-            photoUrl: card.photo_url,
-            bio: card.bio,
-          }),
-        }
-      );
-
-      if (!response.ok) throw new Error('Failed to generate QR code');
-
-      const data = await response.json();
-      setQrCode(data.qrCode);
-      setShowQRModal(true);
-    } catch (error) {
-      console.error('Error generating QR code:', error);
-      notify('Failed to generate QR code', { theme: 'blue', tone: 'error' });
-    } finally {
-      setLoadingQR(false);
     }
   }
 
@@ -302,11 +259,19 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
 
   if (!card) return null;
 
+  const saveContactClass = 'flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-3 font-medium text-white';
+  const saveContactLabel = <><Download className="h-4 w-4" />Add to Contacts</>;
+  const usePilotContact = card.slug === 'josh'
+    && typeof window !== 'undefined' && window.location.hostname === 'elife.myjobview.com';
+
   return (
     <div className={isOwnCard ? "p-0" : "min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 p-4 py-12"}>
       <div className="max-w-lg mx-auto">
         <div data-theme-fixed className="bg-gradient-to-br from-[#111c30] via-[#111729] to-[#090f1d] rounded-3xl shadow-2xl border border-purple-400/30 overflow-hidden">
-          <BusinessCardIdentity fullName={card.full_name} title={card.title} email={card.email} phone={card.phone} linkedinUrl={card.linkedin_url} photoUrl={card.photo_url} company={companySettings} bannerUrl={(card as BusinessCard & { banner_url?: string | null }).banner_url} />
+          <BusinessCardIdentity fullName={card.full_name} title={card.title} email={card.email} phone={card.phone} linkedinUrl={card.linkedin_url} photoUrl={card.photo_url} company={companySettings} bannerUrl={(card as BusinessCard & { banner_url?: string | null }).banner_url}
+            primaryAction={!isOwnCard && (usePilotContact
+              ? <a className={saveContactClass} href="https://mjv-el-card-pilot.josh463206.chatgpt.site/contact.vcf">{saveContactLabel}</a>
+              : <button type="button" onClick={downloadVCard} className={saveContactClass}>{saveContactLabel}</button>)} />
           <div className="px-6 sm:px-8 pb-6">
             {card.bio && (
               <div className="mb-6 p-4 bg-gray-800/30 rounded-lg border border-gray-700">
@@ -322,8 +287,8 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
                   Office Locations
                 </h4>
                 <div className="space-y-3">
-                  {offices.map((office) => (
-                    <div key={office.id} className="text-sm text-gray-400 pl-6 border-l-2 border-gray-700">
+                  {offices.map((office, index) => (
+                    <div key={office.id ?? `${office.office_name}-${index}`} className="text-sm text-gray-400 pl-6 border-l-2 border-gray-700">
                       <p className="font-medium text-white">{office.office_name}</p>
                       {office.phone && (
                         <a href={`tel:${office.phone}`} className="hover:text-cyan-400 block">
@@ -349,27 +314,7 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
               </div>
             )}
 
-            {!isOwnCard && (
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  onClick={downloadVCard}
-                  className="flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 text-white rounded-lg hover:shadow-lg hover:shadow-cyan-500/50 transition-all font-medium"
-                >
-                  <Download className="w-4 h-4" />
-                  Save Contact
-                </button>
-                <button
-                  onClick={generateQRCode}
-                  disabled={loadingQR}
-                  className="flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-purple-500 to-pink-600 text-white rounded-lg hover:shadow-lg hover:shadow-purple-500/50 transition-all font-medium disabled:opacity-50"
-                >
-                  <QrCode className="w-4 h-4" />
-                  {loadingQR ? 'Generating...' : 'QR Code'}
-                </button>
-              </div>
-            )}
-
-            <div className="mt-3 grid grid-cols-2 gap-3">
+            {isOwnCard && <div className="mt-3 grid grid-cols-2 gap-3">
               <button onClick={copyCardLink} className="flex items-center justify-center gap-2 px-4 py-3 bg-white/10 text-white rounded-lg hover:bg-white/15 transition-all font-medium">
                 <Copy className="w-4 h-4" />
                 {shareMessage || 'Copy Link'}
@@ -378,12 +323,12 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
                 <Share2 className="w-4 h-4" />
                 Share
               </button>
-            </div>
+            </div>}
           </div>
           <BusinessCardFooter company={companySettings} />
         </div>
 
-        {profile && (
+        {isOwnCard && profile && (
           <div className="mt-8 bg-gray-900/90 backdrop-blur-xl rounded-2xl shadow-2xl border border-purple-500/30 p-8">
           <h2 className="text-xl sm:text-2xl font-bold text-white mb-2">Share This Card</h2>
           <p className="text-gray-400 mb-6">
@@ -463,42 +408,6 @@ export function BusinessCardPage({ slug, isOwnCard = false, onCardUpdated }: Bus
           </div>
         )}
       </div>
-
-      {showQRModal && qrCode && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-gray-900/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-purple-500/30 p-6 sm:p-8 max-w-md w-full">
-            <div className="flex justify-between items-center mb-4 sm:mb-6">
-              <h3 className="text-lg sm:text-xl font-bold text-white">Scan to Open Card</h3>
-              <button
-                onClick={() => setShowQRModal(false)}
-                className="text-gray-400 hover:text-white transition-colors"
-              >
-                <X className="w-6 h-6" />
-              </button>
-            </div>
-            <div className="bg-white p-3 sm:p-4 rounded-lg mb-4 sm:mb-6">
-              <img src={qrCode} alt="QR Code" className="w-full h-auto" />
-            </div>
-            <p className="text-gray-400 text-xs sm:text-sm text-center mb-4">
-              Scan this QR code with your phone camera to open this business card
-            </p>
-            <button
-              onClick={() => {
-                const link = document.createElement('a');
-                link.href = qrCode;
-                link.download = `${card?.full_name.replace(/\s+/g, '_')}_QR.png`;
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-              }}
-              className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 text-white py-3 rounded-lg font-semibold hover:shadow-lg hover:shadow-purple-500/50 transition-all flex items-center justify-center gap-2 text-sm sm:text-base"
-            >
-              <Download className="w-4 h-4" />
-              Download QR Code
-            </button>
-          </div>
-        </div>
-      )}
 
       {showEditor && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-2 sm:p-4 z-50 overflow-y-auto">

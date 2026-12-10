@@ -1,0 +1,79 @@
+name: MJV Pay Connect regression
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/_shared/mjv-pay-*.mjs'
+      - 'supabase/functions/mjv-pay-connect-*/**'
+      - 'supabase/migrations/*mjv_pay*'
+      - 'tests/billing/mjv-pay-*'
+      - '.github/workflows/mjv-pay-connect.yml'
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: node --test tests/billing/mjv-pay-*.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check --node-modules-dir=none supabase/functions/mjv-pay-connect-status/index.ts supabase/functions/mjv-pay-connect-onboarding/index.ts
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: connect-ci
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify sandbox mapping constraints and role grants
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon;
+          CREATE ROLE authenticated;
+          CREATE ROLE service_role BYPASSRLS;
+          CREATE TABLE organizations(id uuid PRIMARY KEY);
+          INSERT INTO organizations VALUES ('00000000-0000-0000-0000-000000000001'), ('00000000-0000-0000-0000-000000000002'), ('00000000-0000-0000-0000-000000000003');
+          SQL
+          docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/20261204032500_mjv_pay_connect_sandbox.sql
+          docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/20261204131000_mjv_pay_connect_provisioning.sql
+          docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          SET ROLE service_role;
+          INSERT INTO mjv_pay_connect_provisioning (organization_id) VALUES ('00000000-0000-0000-0000-000000000001') ON CONFLICT DO NOTHING;
+          INSERT INTO mjv_pay_connect_accounts (organization_id,stripe_account_id)
+            VALUES ('00000000-0000-0000-0000-000000000001','acct_test');
+          DO $$
+          BEGIN
+            BEGIN
+              INSERT INTO mjv_pay_connect_accounts (organization_id,stripe_account_id)
+                VALUES ('00000000-0000-0000-0000-000000000002','acct_test');
+              RAISE EXCEPTION 'Account reused across dealers';
+            EXCEPTION WHEN unique_violation THEN NULL;
+            END;
+            BEGIN
+              UPDATE mjv_pay_connect_accounts SET environment='live';
+              RAISE EXCEPTION 'Live mapping accepted';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+          END $$;
+          SET ROLE authenticated;
+          DO $$
+          BEGIN
+            BEGIN
+              PERFORM 1 FROM mjv_pay_connect_accounts;
+              RAISE EXCEPTION 'Authenticated role can read private mappings';
+            EXCEPTION WHEN insufficient_privilege THEN NULL;
+            END;
+          END $$;
+          SQL
+          docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < supabase/migrations/20261205220000_mjv_pay_connect_activation.sql
+          docker exec -i "$DB_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < tests/billing/mjv-pay-activation.sql

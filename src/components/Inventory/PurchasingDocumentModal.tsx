@@ -1,3 +1,4 @@
+import { requestConfirmation } from '../../lib/feedback';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import { useAuth } from "../../contexts/AuthContext";
 import { useEffect, useState, useRef } from "react";
@@ -15,6 +16,13 @@ type Line = {
   unit_price: number;
   job_reference: string;
   vendor?: string;
+  product_id?: string;
+  quantity_received?: number;
+  product_request_item_id?: string;
+  sales_order_id?: string;
+  work_order_id?: string;
+  project_id?: string;
+  service_request_id?: string;
 };
 export function PurchasingDocumentModal({
   requestItems,
@@ -45,6 +53,15 @@ export function PurchasingDocumentModal({
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true);
   const { profile } = useAuth();
+  const [replacing, setReplacing] = useState<Line | null>(null);
+  const canReplace = (profile?.can_create_purchase_orders === true || profile?.role === 'admin')
+    && doc?.document_type === 'po'
+    && ['draft', 'submitted', 'sent', 'partial'].includes(doc.status);
+
+  function canReplaceLine(line: Line) {
+    const received = Number(line.quantity_received ?? 0);
+    return canReplace && received < line.quantity;
+  }
   const [activeDocumentId, setActiveDocumentId] = useState(documentId);
   const retry = useRef(crypto.randomUUID());
   useEffect(() => {
@@ -395,6 +412,15 @@ export function PurchasingDocumentModal({
                 <span>Override discontinued items — purchasing has confirmed vendor stock is available.</span>
               </label>
             )}
+            {replacing && profile?.organization_id && (
+              <POItemReplacement
+                key={replacing.id}
+                line={replacing}
+                organizationId={profile.organization_id}
+                onCancel={() => setReplacing(null)}
+                onSaved={() => { setReplacing(null); void load(); onSuccess(); }}
+              />
+            )}
             <div className="overflow-x-auto border rounded">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50">
@@ -420,6 +446,11 @@ export function PurchasingDocumentModal({
                         <span className="block text-xs text-gray-500">
                           {l.model_number}
                         </span>
+                        {canReplaceLine(l) && (
+                          <button type="button" className="mt-1 text-blue-700 underline" onClick={() => setReplacing(l)}>
+                            Replace Item
+                          </button>
+                        )}
                       </td>
                       <td className="p-2">{l.quantity}</td>
                       {!quote && (
@@ -619,5 +650,128 @@ export function PurchasingDocumentModal({
         )}
       </div>
     </div>
+  );
+}
+
+type ReplacementProduct = { id: string; name: string; sku: string | null; cost: number | null };
+
+function POItemReplacement({ line, organizationId, onCancel, onSaved }: {
+  line: Line;
+  organizationId: string;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [choices, setChoices] = useState<ReplacementProduct[]>([]);
+  const [product, setProduct] = useState<ReplacementProduct | null>(null);
+  const [cost, setCost] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const term = search.trim();
+    if (term.length < 2 || product) {
+      setChoices([]);
+      return;
+    }
+    let ignore = false;
+    const timer = setTimeout(async () => {
+      const pattern = `%${term.replace(/[%_,()]/g, ' ')}%`;
+      const { data, error: searchError } = await supabase.from('products')
+        .select('id,name,sku,cost')
+        .eq('organization_id', organizationId)
+        .eq('is_active', true)
+        .or('is_discontinued.is.null,is_discontinued.eq.false')
+        .or(`name.ilike.${pattern},sku.ilike.${pattern}`)
+        .limit(15);
+      if (ignore) return;
+      if (searchError) setError(searchError.message);
+      else setChoices((data || []).filter((candidate) => candidate.id !== line.product_id));
+    }, 250);
+    return () => { ignore = true; clearTimeout(timer); };
+  }, [search, product, organizationId, line.product_id]);
+
+  const received = Number(line.quantity_received ?? 0);
+  const remaining = Number(line.quantity) - received;
+
+  async function confirmReplacement() {
+    if (!product || !cost.trim() || !Number.isFinite(Number(cost)) || Number(cost) < 0) return;
+    setSaving(true);
+    setError('');
+    try {
+      const { data, error: previewError } = await supabase.rpc('preview_po_item_replacement', { p_po_item_id: line.id });
+      if (previewError) { setError(previewError.message); return; }
+      const jobs: Array<{ order_number: string; quantity: number; current_unit_cost: number | null }> = data || [];
+      const jobSummary = jobs.map((job) => {
+        const changedQuantity = received ? remaining : job.quantity;
+        const costChange = received
+          ? Number(line.unit_price) * received + Number(cost) * remaining - Number(job.current_unit_cost ?? 0) * job.quantity
+          : (Number(cost) - Number(job.current_unit_cost ?? 0)) * changedQuantity;
+        return `${job.order_number}: ${changedQuantity} units at ${formatCurrency(Number(job.current_unit_cost ?? 0))} → ${formatCurrency(Number(cost))} each. Projected profit change ${formatCurrency(-costChange)}.`;
+      }).join(' ');
+      if (!(await requestConfirmation(
+        `Replace ${line.model_number || line.product_name} with ${product.sku || product.name} for ${remaining} outstanding units? ${received ? `${received} received units stay on the original model.` : ''} Unit cost changes from ${formatCurrency(line.unit_price)} to ${formatCurrency(Number(cost))}. ${jobSummary}`,
+        { theme: 'amber' },
+      ))) return;
+      const { error: saveError } = await supabase.rpc('replace_open_po_item', {
+        p_po_item_id: line.id,
+        p_expected_product_id: line.product_id ?? null,
+        p_expected_unit_cost: line.unit_price,
+        p_expected_quantity: line.quantity,
+        p_replacement_id: product.id,
+        p_unit_cost: Number(cost),
+        p_confirmed_jobs: jobs,
+        p_expected_received: received,
+      });
+      if (saveError) { setError(saveError.message); return; }
+      onSaved();
+    } catch {
+      setError('Could not replace this PO item. Reload the purchase order and try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3 rounded border border-blue-200 bg-blue-50 p-4" aria-label="Replace PO item">
+      <h3 className="font-semibold">Replace {line.model_number || line.product_name}</h3>
+      <p className="text-sm">{remaining} outstanding · Current unit cost {formatCurrency(line.unit_price)}</p>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <label className="block text-sm">
+        Replacement product or model
+        <input className="mt-1 block w-full rounded border bg-white p-2" value={search} disabled={saving}
+          onChange={(event) => { setProduct(null); setCost(''); setError(''); setChoices([]); setSearch(event.target.value); }} />
+      </label>
+      {choices.length > 0 && (
+        <ul className="max-h-48 overflow-auto rounded border bg-white">
+          {choices.map((choice) => (
+            <li key={choice.id}>
+              <button type="button" className="w-full p-2 text-left text-sm hover:bg-blue-50"
+                onClick={() => {
+                  setProduct(choice);
+                  setSearch([choice.sku, choice.name].filter(Boolean).join(' · '));
+                  setCost(choice.cost == null ? '' : String(choice.cost));
+                }}>
+                {[choice.sku, choice.name].filter(Boolean).join(' · ')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {product && (
+        <label className="block text-sm">
+          Replacement unit cost
+          <input className="mt-1 block rounded border bg-white p-2" type="number" min="0" step="0.01"
+            value={cost} onChange={(event) => setCost(event.target.value)} disabled={saving} />
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="rounded border px-3 py-2 text-sm" disabled={saving} onClick={onCancel}>Cancel</button>
+        <button type="button" className="rounded bg-blue-700 px-3 py-2 text-sm text-white disabled:opacity-50"
+          disabled={saving || !product || !cost.trim() || Number(cost) < 0} onClick={() => void confirmReplacement()}>
+          Review and Replace
+        </button>
+      </div>
+    </section>
   );
 }

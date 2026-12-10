@@ -27,6 +27,7 @@ async function scenario({
   active = true,
   role = "sales",
   wrongTenant = false,
+  availableAdditional = ["tech"],
   payload = {},
 } = {}) {
   const calls = [];
@@ -51,9 +52,13 @@ async function scenario({
       const result = () =>
         table === "roles"
           ? {
-              data: wrongTenant ? null : { id: "role", role_key: role },
+              data: filters.requested
+                ? filters.requested.filter(id => availableAdditional.includes(id)).map(id => ({ id }))
+                : wrongTenant ? null : { id: "role", role_key: role },
               error: null,
             }
+          : table === "company_offices"
+            ? { data: (filters.requested || []).filter(id => id === "office").map(id => ({ id })), error: null }
           : update
             ? ((updated = update), { error: null })
             : filters.id === "admin"
@@ -78,6 +83,11 @@ async function scenario({
                 filters[k] = v;
                 return q;
               };
+            if (key === "in")
+              return (_, ids) => {
+                filters.requested = ids;
+                return q;
+              };
             if (key === "update")
               return (v) => {
                 update = v;
@@ -96,6 +106,7 @@ async function scenario({
     client,
     Request,
     Response,
+    crypto: globalThis.crypto,
     Deno: { env: { get: () => "" } },
     console: { log() {}, error() {} },
     setTimeout: (fn) => fn(),
@@ -153,6 +164,31 @@ assert.equal(explicit.updated.can_create_proposals, false);
 assert.equal(explicit.updated.can_create_work_orders, true);
 assert.equal(explicit.updated.can_create_purchase_orders, true);
 assert.equal(explicit.updated.can_view_all_tasks, true);
+const combined = await scenario({ payload: { additional_role_ids: ["tech"] } });
+assert.equal(combined.body.success, true);
+assert.deepEqual(combined.updated.additional_role_ids, ["tech"]);
+for (const additional_role_ids of [["other-tenant-role"], ["role"], ["tech", "tech"], null]) {
+  const result = await scenario({ payload: { additional_role_ids } });
+  assert.equal(result.calls.length, 0);
+  assert.ok(result.body.error);
+}
 console.log(
   "New-user role validation, disabled-admin denial, tenant metadata, conservative defaults and explicitly selected permissions passed.",
 );
+
+
+const passwordless = await scenario({ payload: { password: undefined, password_setup_by_email: true, office_ids: ["office"] } });
+assert.equal(passwordless.body.success, true);
+assert.equal(passwordless.body.password_setup_by_email, true);
+assert.ok(passwordless.calls[0].password.length >= 36);
+assert.equal("password" in passwordless.body, false);
+
+for (const payload of [
+  { password: undefined },
+  { password: undefined, password_setup_by_email: true, office_ids: ["foreign-office"] },
+  { password: undefined, password_setup_by_email: true, role_id: "role", additional_role_ids: ["foreign-role"] },
+]) {
+  const rejected = await scenario({ payload });
+  assert.equal(rejected.calls.length, 0);
+  assert.ok(rejected.body.error);
+}

@@ -25,7 +25,8 @@ for (const [table, fields] of Object.entries(columns)) {
   const defs=fields.map(f=>`"${f.name}" ${f.type==='ARRAY'?'text[]':f.type}${f.nullable==='NO'?' NOT NULL':''}${f.default?' DEFAULT '+f.default:''}${f.name==='id'?' PRIMARY KEY':''}`);
   await db.exec(`CREATE TABLE public.${table}(${defs.join(',')})`);
 }
-await db.exec(`CREATE TABLE proposal_rooms(id uuid PRIMARY KEY,proposal_id uuid,organization_id uuid,name text,sort_order integer);
+await db.exec(`CREATE TABLE invoice_payments(company_id uuid, invoice_id uuid, proposal_id uuid, payment_date timestamptz, amount numeric, payment_method text, reference_number text, notes text, created_by uuid);
+CREATE TABLE proposal_rooms(id uuid PRIMARY KEY,proposal_id uuid,organization_id uuid,name text,sort_order integer);
 CREATE TABLE proposal_line_items(id uuid PRIMARY KEY,proposal_id uuid,organization_id uuid,sort_order integer,line_total numeric,labor_total numeric);
 CREATE TABLE proposal_report_templates(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),organization_id uuid DEFAULT get_user_org_id(),company_id uuid,created_by uuid,is_personal boolean DEFAULT false,is_default boolean DEFAULT false,name text);
 ALTER TABLE proposal_activity ADD CONSTRAINT proposal_activity_activity_type_check CHECK(activity_type IN ('viewed','downloaded','shared','accepted','declined','time_spent'));
@@ -50,6 +51,18 @@ await db.exec(await read('supabase/rollouts/customer-proposals/20261022190730_cu
 await db.exec(await read('supabase/migrations/20261023103044_customer_representative_office_contact.sql'));
 await db.exec(await read('supabase/migrations/20261023103445_customer_proposal_account_organization.sql'));
 await db.exec('CREATE TRIGGER approval BEFORE UPDATE ON proposals FOR EACH ROW EXECUTE FUNCTION handle_unified_proposal_approval(); CREATE TRIGGER pending AFTER UPDATE ON proposals FOR EACH ROW EXECUTE FUNCTION notify_pending_deposit(); CREATE TRIGGER deposit AFTER UPDATE ON proposals FOR EACH ROW EXECUTE FUNCTION notify_deposit_completed();');
+// Install the same presentation and validity stack applied in production.
+await db.exec("ALTER TABLE organizations ADD COLUMN phone text; CREATE TABLE contracts(id uuid, organization_id uuid, name text, content text);");
+await db.exec("ALTER TABLE proposals ADD COLUMN IF NOT EXISTS valid_until date; ALTER TABLE proposals ADD COLUMN IF NOT EXISTS include_promise_page boolean DEFAULT true; ALTER TABLE proposal_settings ADD COLUMN IF NOT EXISTS contract_id uuid;");
+const originalValidity = await read('supabase/migrations/20251122042119_add_proposal_expiration_and_renewal.sql');
+await db.exec(originalValidity.slice(originalValidity.indexOf('CREATE OR REPLACE FUNCTION sync_valid_until'), originalValidity.indexOf('-- Update existing sent proposals')));
+for (const file of [
+  '20261201160000_proposal_representative_direct_phone.sql',
+  '20261201201000_proposal_specific_display_overrides.sql',
+  '20261201201200_expand_proposal_display_overrides.sql',
+  '20261208163000_align_proposal_validity_and_presentation.sql',
+  '20261209235500_defer_manual_proposal_billing.sql',
+]) await db.exec(await read('supabase/migrations/' + file));
 const scalar=async(q,p=[])=>Object.values((await db.query(q,p)).rows[0])[0];
 const as=async actor=>db.exec(`RESET ROLE;SELECT set_config('test.uid','${actor??''}',false);SET ROLE authenticated`);
 const denied=async(q,p=[])=>assert.rejects(()=>db.query(q,p));
@@ -102,6 +115,51 @@ proposal=await seed(104,{expires_at:'2020-01-01'});await assert.rejects(()=>deci
 proposal=await seed(105,{is_active_revision:false});await assert.rejects(()=>decide(proposal,'approve',{method:'payment'}));
 proposal=await seed(106);await as(creator);await scalar('select record_proposal_decline($1,\'other\',\'Manual assessment\',\'staff_assessment\')',[proposal]);
 await db.exec('RESET ROLE');
+const mismatched = await seed(108, { valid_until: '2020-10-07' });
+await assert.rejects(() => decide(mismatched, 'approve', { method: 'payment' }), /no longer available/);
+await db.exec('RESET ROLE');
+assert.equal(await scalar("select (expires_at at time zone 'UTC')::date::text from proposals where id=$1", [mismatched]), '2020-10-07');
+await assert.rejects(() => db.query("insert into invoices (proposal_id, invoice_type) values ($1, 'deposit')", [mismatched]), /Renew the expired proposal/);
+await assert.rejects(() => db.query("update proposals set status='approved' where id=$1", [mismatched]), /Renew the expired proposal before approval/);
+await db.query("update proposals set expires_at='2099-10-07T16:00:00Z' where id=$1", [mismatched]);
+await as(portal);
+assert.equal((await decide(mismatched, 'approve', { method: 'payment' })).status, 'approved');
+
+await db.exec('RESET ROLE');
+await db.query("update profiles set customer_contact_phone='785-555-0101' where id=$1", [rep]);
+await as(portal);
+assert.equal((await scalar('select get_customer_proposal_representative($1)', [mismatched])).rep_phone, '785-555-0101');
+await as(stranger);
+await denied('select get_customer_proposal_representative($1)', [mismatched]);
+
+const draft = await seed(109, { status: 'designing' });
+await as(creator);
+await db.query("update proposals set report_display_overrides='{\"show_product_images\":false}' where id=$1", [draft]);
+assert.equal(await scalar("select get_proposal_display_template($1,null)->'template'->'show_product_images'", [draft]), false);
+await denied('update proposals set include_promise_page=false where id=$1', [mismatched]);
+await db.exec('RESET ROLE');
+const manual = await seed(110, { status: 'designing', require_deposit: true });
+await denied("update proposals set status='approved', billing_action_type='manual_billing' where id=$1", [manual]);
+await as(creator);
+await db.query(
+  "update proposals set status='approved', approved_by=$2, accepted_via_method='verbal', billing_action_type='manual_billing' where id=$1",
+  [manual, creator],
+);
+const manualResult = (await db.query(
+  'select p.deposit_invoice_id, p.deposit_paid, p.require_deposit, p.billing_action_type, s.status, s.project_id from proposals p join sales_orders s on s.id=p.sales_order_id where p.id=$1',
+  [manual],
+)).rows[0];
+assert.equal(manualResult.status, 'planning');
+assert.ok(manualResult.project_id);
+assert.equal(manualResult.billing_action_type, 'manual_billing');
+assert.equal(manualResult.deposit_invoice_id, null);
+assert.equal(manualResult.deposit_paid, false);
+assert.equal(manualResult.require_deposit, true);
+assert.equal(await scalar('select count(*)::int from invoices where proposal_id=$1', [manual]), 0);
+assert.equal(await scalar('select count(*)::int from invoice_payments where proposal_id=$1', [manual]), 0);
+assert.equal(await scalar("select count(*)::int from notifications where related_id=$1 and title='Deposit Payment Needed'", [manual]), 0);
+await db.exec('RESET ROLE');
+
 // Leave a clean sent proposal for separate PostgreSQL concurrency sessions.
 await seed(107);await db.exec('RESET ROLE');
 await db.exec(await read('supabase/tests/customer_assignment_invariants.sql'));

@@ -397,3 +397,11 @@ verify_jwt = false
 
 [functions.tell-us-notification-worker]
 verify_jwt = false
+
+# External Stripe Connect requests authenticate against the signed event body.
+[functions.mjv-pay-connect-webhook]
+verify_jwt = false
+
+[functions.tv-sales-snapshot]
+verify_jwt = false
+import_map = "./functions/tv-sales-snapshot/deno.json"

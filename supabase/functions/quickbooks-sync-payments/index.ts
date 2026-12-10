@@ -1,4 +1,6 @@
-import { validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
+import { isExportedQboCreditAdvance } from '../_shared/qbo-credit-advance-application.mjs';
+import { requireUnambiguousQboImport, bindReferencedMjvPayReceipt, mjvPayAccountingReference } from '../_shared/qbo-invoice-payment-classification.ts';
+import { readQboPaymentQuery, validQboPaymentIdentity, buildQboInvoicePaymentRow, classifyInvoiceOnlyQboPayment, ensureQboInvoiceAllocation, compareQboInvoiceBalance } from '../_shared/qbo-invoice-payment-classification.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 import {
   corsHeaders,
@@ -10,6 +12,8 @@ import {
   upsertEntityMapping,
   logSyncOperation,
 } from '../_shared/qbo-client.ts';
+
+import { exportMjvPayReceipt, recoverMjvPayQboExport } from '../_shared/mjv-pay-qbo-export.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
@@ -30,7 +34,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: profile } = await authClient
       .from('profiles')
-      .select('organization_id')
+      .select('organization_id, role, is_active')
       .eq('id', user.id)
       .maybeSingle();
     if (!profile?.organization_id) return jsonResponse({ error: 'No organization found' }, 403);
@@ -40,8 +44,57 @@ Deno.serve(async (req: Request) => {
     if (!connection) return jsonResponse({ error: 'QuickBooks not connected' }, 400);
 
     const body = await req.json().catch(() => ({}));
+    if(['export_mjv_pay','export_mjv_pay_batch','mjv_pay_export_status','mjv_pay_export_review','mjv_pay_export_recover','mjv_pay_export_find'].includes(body.action)){
+      if(profile.role!=='admin'||profile.is_active!==true)return jsonResponse({error:'Administrator required'},403);
+      if(connection.environment!=='sandbox'||Deno.env.get('MJV_PAY_SANDBOX_QBO_EXPORT_ENABLED')!=='true'||!Deno.env.get('SUPABASE_URL')||Deno.env.get('SUPABASE_URL')!==Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL'))return jsonResponse({error:'Sandbox export disabled'},409);
+      if(body.action==='mjv_pay_export_recover'||body.action==='mjv_pay_export_find'){
+        const explicit=body.action==='mjv_pay_export_recover';
+        if(explicit&&typeof body.qboPaymentId!=='string')return jsonResponse({error:'QuickBooks payment ID required'},400);
+        return jsonResponse(await recoverMjvPayQboExport(supabase,connection,profile.organization_id,body.localPaymentId,explicit?body.qboPaymentId:undefined));
+      }
+      if(body.action==='mjv_pay_export_review'){
+        const {data,error}=await supabase.rpc('list_sandbox_mjv_pay_qbo_export_review',{
+          p_org:profile.organization_id,p_realm:connection.realm_id,
+        });
+        if(error)throw error;
+        return jsonResponse({items:data??[]});
+      }
+      if(body.action==='mjv_pay_export_status'){
+        const {data,error}=await supabase.rpc('read_sandbox_mjv_pay_qbo_export_status',{p_org:profile.organization_id});
+        if(error)throw error;
+        return jsonResponse({status:data});
+      }
+      if(body.action==='export_mjv_pay_batch'){
+        const {data,error}=await supabase.rpc('list_sandbox_mjv_pay_qbo_export_candidates',{p_org:profile.organization_id});
+        if(error)throw error;
+        const outcomes=[];
+        const started=Date.now();
+        for(const id of data??[]){
+          if(Date.now()-started>15000)break;
+          try {
+            const { data: claimed, error: claimError } = await supabase.rpc('claim_sandbox_mjv_pay_qbo_export_check', {
+              p_org: profile.organization_id, p_payment: id,
+            });
+            if (claimError) throw claimError;
+            if (claimed !== true) {
+              outcomes.push({ paymentId: id, status: 'already_reserved' });
+              continue;
+            }
+            outcomes.push({paymentId:id,...await exportMjvPayReceipt(supabase,connection,profile.organization_id,id)});
+          }
+          catch{outcomes.push({paymentId:id,status:'review_required'});}
+        }
+        return jsonResponse({outcomes,remaining:(data??[]).length-outcomes.length});
+      }
+      const result=await exportMjvPayReceipt(supabase,connection,profile.organization_id,body.localPaymentId);
+      return jsonResponse(result,result.status==='confirmed'?200:409);
+    }
     const runId = await createSyncRun(supabase, profile.organization_id, body.runType === 'manual' ? 'manual' : 'scheduled', 'payment');
-    const paymentId = body.paymentId as string | undefined;
+    const paymentId = body.paymentId;
+    if (paymentId != null && (typeof paymentId !== 'string' || !paymentId.trim() || paymentId !== paymentId.trim())) {
+      if (runId) await completeSyncRun(supabase, runId, 'failed', 0, 'Invalid QuickBooks payment ID');
+      return jsonResponse({ error: 'Invalid QuickBooks payment ID' }, 400);
+    }
 
     if (paymentId) {
       const result = await syncPayment(supabase, connection, profile.organization_id, paymentId);
@@ -55,12 +108,15 @@ Deno.serve(async (req: Request) => {
       'GET',
       'query?query=select%20*%20from%20Payment%20STARTPOSITION%201%20MAXRESULTS%201000'
     );
-    if (!result.ok) {
-      if (runId) await completeSyncRun(supabase, runId, 'failed', 0, 'Failed to fetch payments');
+    const payments = result.ok ? readQboPaymentQuery(result.data) : null;
+    if (payments === null) {
+      await supabase
+        .from('quickbooks_settings')
+        .update({ payment_sync_status: 'error', sync_health: 'degraded' })
+        .eq('id', connection.id);
+      if (runId) await completeSyncRun(supabase, runId, 'failed', 0, 'Failed to fetch a valid QuickBooks payment list');
       return jsonResponse({ error: 'Failed to fetch payments from QuickBooks' }, 500);
     }
-
-    const payments = result.data?.QueryResponse?.Payment || [];
     let synced = 0;
     let failed = 0;
     for (const payment of payments) {
@@ -82,7 +138,7 @@ Deno.serve(async (req: Request) => {
     if (runId) {
       await completeSyncRun(supabase, runId, failed > 0 ? 'failed' : 'completed', synced, failed > 0 ? `${failed} payment records failed` : null);
     }
-    return jsonResponse({ success: true, total: payments.length, synced, failed });
+    return jsonResponse({ success: failed === 0, total: payments.length, synced, failed });
   } catch (error: any) {
     console.error('Payment sync error:', error);
     return jsonResponse({ error: 'Payment sync failed' }, 500);
@@ -95,8 +151,11 @@ async function syncPayment(
   organizationId: string,
   paymentId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const result = await qboRequest(supabase, connection, 'GET', `payment/${paymentId}?minorversion=40`);
+  const result = await qboRequest(supabase, connection, 'GET', `payment/${encodeURIComponent(paymentId)}?minorversion=40`);
   if (!result.ok || !result.data?.Payment) return { success: false, error: 'Payment not found in QuickBooks' };
+  if (String(result.data.Payment.Id) !== paymentId) {
+    return { success: false, error: 'Provider payment ID does not match requested payment' };
+  }
   return syncPaymentData(supabase, connection, organizationId, result.data.Payment);
 }
 
@@ -109,6 +168,7 @@ async function syncPaymentData(
   const qboPaymentId = String(payment.Id);
   try {
     if (!validQboPaymentIdentity(payment.Id, payment.TxnDate)) throw new Error('Invalid provider payment identity or date');
+    if (await isExportedQboCreditAdvance({db:supabase,organizationId,connection,payment})) return { success: true };
     const customerId = payment.CustomerRef?.value;
     const { data: contact, error: contactError } = await supabase
       .from('contacts')
@@ -145,13 +205,24 @@ async function syncPaymentData(
 
     let linked = 0;
     for (const { invoiceId, qboInvoiceId, amount } of mappedAllocations) {
+        if(await bindReferencedMjvPayReceipt({payment,invoiceId,amount,organizationId,db:supabase,realm:connection.realm_id,sandbox:connection.environment==='sandbox' && Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')===Deno.env.get('SUPABASE_URL') && !!Deno.env.get('SUPABASE_URL')})){
+          await reconcileInvoiceBalance(supabase,connection,organizationId,invoiceId,qboInvoiceId);
+          linked++;
+          continue;
+        }
+        if(connection.environment==='sandbox' && !!Deno.env.get('SUPABASE_URL') && Deno.env.get('MJV_PAY_CONNECT_SANDBOX_PROJECT_URL')===Deno.env.get('SUPABASE_URL') && mjvPayAccountingReference(payment))
+          throw Error('Referenced Stripe receipt unavailable');
         const recorded = await ensureQboInvoiceAllocation(amount, async () => {
           const { data, error } = await supabase.from('payments').select('id, amount, convenience_fee_amount')
             .eq('organization_id', organizationId).eq('invoice_id', invoiceId).eq('qbo_payment_id', qboPaymentId).maybeSingle();
           if (error) throw error;
           return data;
         }, async () => {
-          const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
+    const {data:stripeRows,error:stripeError}=await supabase.from('payments').select('qbo_payment_id')
+      .eq('organization_id',organizationId).eq('invoice_id',invoiceId).eq('payment_processor','stripe');
+    if(stripeError)throw stripeError;
+    requireUnambiguousQboImport(stripeRows??[],qboPaymentId);
+    const { data, error } = await supabase.from('payments').insert(buildQboInvoicePaymentRow({
             organizationId, invoiceId: invoiceId, qboPaymentId, amount, date: payment.TxnDate, reference: payment.PaymentRefNum,
           })).select('id').maybeSingle();
           if (error && error.code !== '23505') throw error;
@@ -182,7 +253,7 @@ async function reconcileInvoiceBalance(
   const invoiceResult = await qboRequest(supabase, connection, 'GET', `invoice/${qboInvoiceId}?minorversion=40`);
   if (!invoiceResult.ok || !invoiceResult.data?.Invoice) throw new Error('Provider invoice unavailable for reconciliation');
   const { data: local, error } = await supabase.from('invoices')
-    .select('total, amount_paid, amount_due').eq('id', invoiceId).eq('organization_id', organizationId).maybeSingle();
+    .select('total, amount_paid, amount_due, credit_applied_amount').eq('id', invoiceId).eq('organization_id', organizationId).maybeSingle();
   if (error || !local) throw new Error('Local invoice unavailable for reconciliation');
   const comparison = compareQboInvoiceBalance(invoiceResult.data.Invoice, local);
   if (comparison !== 'matched') throw new Error(`Invoice balance requires reconciliation review: ${comparison}`);
@@ -267,3 +338,4 @@ function jsonResponse(data: any, status = 200): Response {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
 }
+

@@ -3,6 +3,7 @@ import { X, CheckCircle2 } from 'lucide-react';
 import './feedback.css';
 
 interface QuickActionModalProps {
+  responsiveQuickAction?: boolean;
   stableHeight?: boolean;
   scrollBody?: boolean;
   wide?: boolean;
@@ -21,6 +22,7 @@ interface QuickActionModalProps {
 }
 
 export function QuickActionModal({
+  responsiveQuickAction = false,
   stableHeight = false,
   scrollBody = true,
   wide = false,
@@ -88,6 +90,17 @@ export function QuickActionModal({
       cancelAnimationFrame(frame);
     };
   }, [mobilePageScroll, viewport]);
+
+  useEffect(() => {
+    if (!responsiveQuickAction || !viewport || !window.matchMedia('(pointer: coarse)').matches) return;
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement) || field.closest('[role="dialog"]') !== dialogRef.current ||
+        !field.matches('input, textarea, select') || viewport.height >= window.innerHeight - 80) return;
+    const bounds = field.getBoundingClientRect();
+    if (bounds.bottom > viewport.top + viewport.height - 20 || bounds.top < viewport.top) {
+      field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [responsiveQuickAction, viewport]);
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -198,6 +211,25 @@ export function QuickActionModal({
           .qam-body input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
           .qam-body select { min-height: 44px; }
         }
+        .qam-responsive-action .qam-body {
+          padding-left: env(safe-area-inset-left, 0px);
+          padding-right: env(safe-area-inset-right, 0px);
+        }
+        .qam-responsive-action .qam-sticky-header {
+          position: sticky;
+          top: 0;
+          z-index: 10;
+        }
+        @media (pointer: coarse) {
+          .qam-responsive-action .qam-body input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+          .qam-responsive-action .qam-body select,
+          .qam-responsive-action .qam-body textarea {
+            min-height: 44px;
+          }
+        }
+        @media (max-height: 460px) {
+          .qam-responsive-action .qam-header-icon { display: none; }
+        }
         @media (prefers-reduced-motion: reduce) {
           .qam-sheet, .qam-backdrop { animation: none !important; }
         }
@@ -213,6 +245,7 @@ export function QuickActionModal({
       {/* Sheet / Dialog */}
       <div
         ref={mobileScrollRef}
+        onClick={responsiveQuickAction ? event => { if (event.target === event.currentTarget) onClose(); } : undefined}
         className={`
           fixed inset-0 z-[61]
           ${pageScroll ? 'overflow-y-auto overscroll-contain block p-0 sm:p-4' : mobilePageScroll ? 'qam-scroll overflow-y-auto block p-0 scroll-pt-24 lg:flex lg:items-center lg:justify-center lg:p-4 lg:overflow-hidden' : 'flex items-end sm:flex sm:items-center sm:justify-center sm:p-4'}
@@ -221,7 +254,7 @@ export function QuickActionModal({
       >
         <div
           className={`
-            qam-sheet ${mobilePageScroll ? 'qam-mobile-page mx-auto' : ''} min-w-0 outline-none bg-canvas text-primary w-full sm:max-w-2xl ${wide ? 'lg:max-w-6xl' : ''}
+            qam-sheet ${responsiveQuickAction ? 'qam-responsive-action' : ''} ${mobilePageScroll ? 'qam-mobile-page mx-auto' : ''} min-w-0 outline-none bg-canvas text-primary w-full sm:max-w-2xl ${wide ? 'lg:max-w-6xl' : ''}
             ${pageScroll ? 'rounded-none sm:rounded-xl mx-auto min-h-full sm:min-h-0' : 'rounded-t-2xl sm:rounded-xl'}
             shadow-2xl border-t sm:border border-subtle
             flex flex-col
@@ -291,7 +324,7 @@ export function QuickActionModal({
           )}
 
           {/* Header */}
-          <div {...(showSuccess ? { inert: '' } : {})} className={`flex items-center justify-between px-4 py-2.5 sm:px-5 sm:py-3 flex-shrink-0 bg-gradient-to-r ${accentColor} rounded-t-2xl sm:rounded-t-xl`}>
+          <div {...(showSuccess ? { inert: '' } : {})} className={`${responsiveQuickAction && (pageScroll || mobilePageScroll) ? 'qam-sticky-header' : ''} flex items-center justify-between px-4 py-2.5 sm:px-5 sm:py-3 flex-shrink-0 bg-gradient-to-r ${accentColor} rounded-t-2xl sm:rounded-t-xl`}>
             <div className="flex items-center gap-3 min-w-0">
               <div className="qam-header-icon w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center flex-shrink-0">
                 {icon}

@@ -3,7 +3,7 @@ import { SecurityFieldVisibility, SecurityVisibilityGuide } from './SecurityFiel
 import React, { useState, useEffect, useId, useRef } from 'react';
 import { SECURITY_INITIAL_TERMS, staffSecurityOnboarding } from '../../lib/securityOnboarding';
 import { supabase } from '../../lib/supabase';
-import { X, Search, Plus, Wrench } from 'lucide-react';
+import { X, Search, Plus, ChevronDown } from 'lucide-react';
 import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 
 interface Template {
@@ -342,7 +342,7 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
 
   return (
     <div ref={overlayRef} className="security-onboarding-controls fixed inset-0 z-50 flex h-dvh items-center justify-center bg-[rgb(0_0_0_/_0.5)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] sm:pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1rem,env(safe-area-inset-right))] sm:pt-[max(1rem,env(safe-area-inset-top))] sm:pb-4 [.theme-workspace_&]:[color-scheme:inherit]">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex h-full max-h-full min-h-0 w-full max-w-[82rem] flex-col overflow-hidden bg-white shadow-2xl sm:h-auto sm:rounded-lg [@media(pointer:coarse)]:[&_:is(input:not([type=checkbox]),select,textarea)]:min-h-11 [@media(pointer:coarse)]:[&_:is(input:not([type=checkbox]),select,textarea)]:text-base">
+      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex h-full max-h-full min-h-0 w-full max-w-5xl flex-col overflow-hidden bg-white shadow-2xl sm:h-auto sm:rounded-lg [@media(pointer:coarse)]:[&_:is(input:not([type=checkbox]),select,textarea)]:min-h-11 [@media(pointer:coarse)]:[&_:is(input:not([type=checkbox]),select,textarea)]:text-base">
         <div className="shrink-0 px-4 sm:px-5 py-2 border-b border-gray-200 flex items-center justify-between">
           <h2 id={titleId} className="text-lg sm:text-xl font-bold text-gray-900">{onPaperCreated ? 'Enter Completed Paper Form' : 'Create Security Agreement'}</h2>
           <button
@@ -380,25 +380,30 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                 </div>
               )}
 
-              <div className="grid items-start gap-4 md:grid-cols-2 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)_minmax(0,1.2fr)]">
-                <div className="min-w-0 space-y-3 min-[1100px]:contents min-[1100px]:space-y-0">
-                  <div className="min-w-0 space-y-3">
+              <div className="grid items-start gap-4 md:grid-cols-2">
+                <div className="min-w-0 space-y-4">
+                  <section className="min-w-0 space-y-3 rounded-lg border border-subtle p-3 sm:p-4" aria-label="Customer and template">
+                    <h3 className="text-sm font-semibold text-primary">Customer and Template</h3>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                      <label htmlFor={`${titleId}-template`} className="block text-sm font-medium text-gray-700 mb-2">
                         Agreement Template <span className="text-red-500">*</span> <SecurityFieldVisibility /></label>
-                      <select
-                        value={selectedTemplate}
-                        onChange={(e) => setSelectedTemplate(e.target.value)}
-                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        required
-                      >
-                        <option value="">Select a template...</option>
-                        {templates.map((template) => (
-                          <option key={template.id} value={template.id}>
-                            {template.name}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="relative">
+                        <select
+                          id={`${titleId}-template`}
+                          value={selectedTemplate}
+                          onChange={(e) => setSelectedTemplate(e.target.value)}
+                          className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          required
+                        >
+                          <option value="">Select a template...</option>
+                          {templates.map((template) => (
+                            <option key={template.id} value={template.id}>
+                              {template.name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-secondary" />
+                      </div>
                       {selectedTemplate && (
                         <p className="mt-2 text-sm text-gray-600">
                           {templates.find(t => t.id === selectedTemplate)?.description}
@@ -407,13 +412,14 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                      <label htmlFor={`${titleId}-customer`} className="block text-sm font-medium text-gray-700 mb-2">
                         Customer <span className="text-red-500">*</span> <SecurityFieldVisibility /></label>
 
                       <div className="relative">
                         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
                         <input
                           type="text"
+                          id={`${titleId}-customer`}
                           value={searchTerm}
                           onChange={(e) => {
                             setSearchTerm(e.target.value);
@@ -744,20 +750,24 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                      <label htmlFor={`${titleId}-sales-order`} className="block text-sm font-medium text-gray-700 mb-2">
                         Sales Order (Optional) <SecurityFieldVisibility internal /></label>
-                      <select
-                        value={selectedSalesOrder}
-                        onChange={(e) => setSelectedSalesOrder(e.target.value)}
-                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      >
-                        <option value="">None - No linked sales order</option>
-                        {filteredSalesOrders.map((order) => (
-                          <option key={order.id} value={order.id}>
-                            {order.order_number}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="relative">
+                        <select
+                          id={`${titleId}-sales-order`}
+                          value={selectedSalesOrder}
+                          onChange={(e) => setSelectedSalesOrder(e.target.value)}
+                          className="w-full min-w-0 appearance-none rounded-lg border border-gray-300 py-2 pl-3 pr-8 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <option value="">None - No linked sales order</option>
+                          {filteredSalesOrders.map((order) => (
+                            <option key={order.id} value={order.id}>
+                              {order.order_number}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-secondary" />
+                      </div>
                       {selectedContact && filteredSalesOrders.length === 0 && (
                         <p className="mt-2 text-sm text-gray-500">
                           No sales orders found for this customer
@@ -765,14 +775,14 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                       )}
                     </div>
 
-                  </div>
+                  </section>
                   <div className="min-w-0 space-y-3">
                     {/* Account Classification */}
                     <div className="space-y-3 rounded-lg border border-subtle bg-surface p-3">
-                      <h3 className="text-sm font-semibold text-gray-800">Account Classification</h3>
+                      <h3 className="text-sm font-semibold text-gray-800">Account Classification <SecurityFieldVisibility internal /></h3>
 
                       <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">Account Type <SecurityFieldVisibility internal /></label>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">Account Type</label>
                         <div className="flex gap-3">
                           {(['residential', 'commercial'] as const).map(type => (
                             <button
@@ -793,7 +803,7 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                       </div>
 
                       <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">Monitoring <SecurityFieldVisibility internal /></label>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">Monitoring</label>
                         <label className="flex cursor-pointer items-center gap-2 [@media(pointer:coarse)]:min-h-11">
                           <input
                             type="checkbox"
@@ -805,7 +815,7 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                         </label>
                         {isMonitoring && (
                           <div className="mt-2">
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Monitoring Account Number <span className="text-gray-400 font-normal">(Optional)</span> <SecurityFieldVisibility internal /></label>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Monitoring Account Number <span className="text-gray-400 font-normal">(Optional)</span></label>
                             <input
                               type="text"
                               value={monitoringAccountNumber}
@@ -818,7 +828,7 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                       </div>
 
                       <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">Account Services <SecurityFieldVisibility internal /></label>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">Account Services</label>
                         <div className="grid grid-cols-2 gap-2">
                           {[
                             { value: 'dial_up', label: 'Dial-Up' },
@@ -849,110 +859,117 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
 
                     </div>
 
-                    {/* Installation Details */}
-                    <div className="space-y-3 rounded-lg border border-subtle bg-surface p-3">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <Wrench className="w-4 h-4 text-amber-600" />
-                        <h3 className="text-xs sm:text-sm font-semibold text-gray-800">Installation Details</h3>
-                        <span className="text-xs text-amber-600">Optional</span>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-1">Installation Date <SecurityFieldVisibility internal /></label>
-                        <input
-                          type="date"
-                          value={installationDate}
-                          onChange={(e) => setInstallationDate(e.target.value)}
-                          className="w-full min-w-0 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                      </div>
-
-                      {accountServices.filter(s => ['dial_up', 'telguard', 'alarmnet', 'alarm_com'].includes(s)).length > 0 && (
-                        <div className="space-y-2">
-                          <label className="block text-xs sm:text-sm font-medium text-gray-700">Service Account Numbers <SecurityFieldVisibility internal /></label>
-                          {accountServices.includes('dial_up') && (
-                            <div>
-                              <label className="block text-xs text-gray-500 mb-0.5">Monitoring Account Number</label>
-                              <input
-                                type="text"
-                                value={serviceAccountNumbers.dial_up || ''}
-                                onChange={(e) => setServiceAccountNumbers(prev => ({ ...prev, dial_up: e.target.value }))}
-                                placeholder="e.g. 12345"
-                                className="w-full min-w-0 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                              />
-                            </div>
-                          )}
-                          {accountServices.includes('telguard') && (
-                            <div>
-                              <label className="block text-xs text-gray-500 mb-0.5">Telguard Account Number</label>
-                              <input
-                                type="text"
-                                value={serviceAccountNumbers.telguard || ''}
-                                onChange={(e) => setServiceAccountNumbers(prev => ({ ...prev, telguard: e.target.value }))}
-                                placeholder="e.g. TG67890"
-                                className="w-full min-w-0 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                              />
-                            </div>
-                          )}
-                          {accountServices.includes('alarmnet') && (
-                            <div>
-                              <label className="block text-xs text-gray-500 mb-0.5">Alarmnet Account Number</label>
-                              <input
-                                type="text"
-                                value={serviceAccountNumbers.alarmnet || ''}
-                                onChange={(e) => setServiceAccountNumbers(prev => ({ ...prev, alarmnet: e.target.value }))}
-                                placeholder="e.g. AN111"
-                                className="w-full min-w-0 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                              />
-                            </div>
-                          )}
-                          {accountServices.includes('alarm_com') && (
-                            <div>
-                              <label className="block text-xs text-gray-500 mb-0.5">Alarm.com Account Number</label>
-                              <input
-                                type="text"
-                                value={serviceAccountNumbers.alarm_com || ''}
-                                onChange={(e) => setServiceAccountNumbers(prev => ({ ...prev, alarm_com: e.target.value }))}
-                                placeholder="e.g. AC222"
-                                className="w-full min-w-0 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                              />
-                            </div>
-                          )}
+                    <details
+                      className="group rounded-lg border border-subtle bg-surface"
+                      onInvalidCapture={(event) => { event.currentTarget.open = true; }}
+                    >
+                      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm font-semibold text-primary [&::-webkit-details-marker]:hidden">
+                        Staff Details <span className="text-xs font-normal text-secondary">(Optional)</span>
+                        <SecurityFieldVisibility internal />
+                        <ChevronDown aria-hidden="true" className="ml-auto h-4 w-4 shrink-0 group-open:rotate-180" />
+                      </summary>
+                      <div className="space-y-3 border-t border-subtle px-3 py-3">
+                        <div>
+                          <label htmlFor={`${titleId}-installation-date`} className="block text-xs sm:text-sm font-medium text-gray-700 mb-1">Installation Date</label>
+                          <input
+                            type="date"
+                            id={`${titleId}-installation-date`}
+                            value={installationDate}
+                            onChange={(e) => setInstallationDate(e.target.value)}
+                            className="block w-full min-w-0 max-w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
                         </div>
-                      )}
-                    </div>
 
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Notes (Optional) <SecurityFieldVisibility internal /></label>
-                      <textarea
-                        value={notes}
-                        onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Add any notes about this agreement..."
-                        rows={2}
-                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                    </div>
+                        {accountServices.filter(s => ['dial_up', 'telguard', 'alarmnet', 'alarm_com'].includes(s)).length > 0 && (
+                          <div className="space-y-2">
+                            <label className="block text-xs sm:text-sm font-medium text-gray-700">Service Account Numbers</label>
+                            {accountServices.includes('dial_up') && (
+                              <div>
+                                <label className="block text-xs text-gray-500 mb-0.5">Monitoring Account Number</label>
+                                <input
+                                  type="text"
+                                  value={serviceAccountNumbers.dial_up || ''}
+                                  onChange={(e) => setServiceAccountNumbers(prev => ({ ...prev, dial_up: e.target.value }))}
+                                  placeholder="e.g. 12345"
+                                  className="w-full min-w-0 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                              </div>
+                            )}
+                            {accountServices.includes('telguard') && (
+                              <div>
+                                <label className="block text-xs text-gray-500 mb-0.5">Telguard Account Number</label>
+                                <input
+                                  type="text"
+                                  value={serviceAccountNumbers.telguard || ''}
+                                  onChange={(e) => setServiceAccountNumbers(prev => ({ ...prev, telguard: e.target.value }))}
+                                  placeholder="e.g. TG67890"
+                                  className="w-full min-w-0 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                              </div>
+                            )}
+                            {accountServices.includes('alarmnet') && (
+                              <div>
+                                <label className="block text-xs text-gray-500 mb-0.5">Alarmnet Account Number</label>
+                                <input
+                                  type="text"
+                                  value={serviceAccountNumbers.alarmnet || ''}
+                                  onChange={(e) => setServiceAccountNumbers(prev => ({ ...prev, alarmnet: e.target.value }))}
+                                  placeholder="e.g. AN111"
+                                  className="w-full min-w-0 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                              </div>
+                            )}
+                            {accountServices.includes('alarm_com') && (
+                              <div>
+                                <label className="block text-xs text-gray-500 mb-0.5">Alarm.com Account Number</label>
+                                <input
+                                  type="text"
+                                  value={serviceAccountNumbers.alarm_com || ''}
+                                  onChange={(e) => setServiceAccountNumbers(prev => ({ ...prev, alarm_com: e.target.value }))}
+                                  placeholder="e.g. AC222"
+                                  className="w-full min-w-0 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
 
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Email Override (Optional) <SecurityFieldVisibility internal /></label>
-                      <input
-                        type="email"
-                        value={emailOverride}
-                        onChange={(e) => setEmailOverride(e.target.value)}
-                        placeholder="Send invitation to a different email address..."
-                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      />
-                      <p className="mt-1 text-xs text-gray-500">Delivery address only; this override is not displayed on the customer form. Leave blank to use the customer's email on file.</p>
-                    </div>
+                        <div>
+                          <label htmlFor={`${titleId}-notes`} className="block text-sm font-medium text-gray-700 mb-2">
+                            Notes</label>
+                          <textarea
+                            id={`${titleId}-notes`}
+                            value={notes}
+                            onChange={(e) => setNotes(e.target.value)}
+                            placeholder="Add any notes about this agreement..."
+                            rows={2}
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label htmlFor={`${titleId}-invitation-email`} className="block text-sm font-medium text-gray-700 mb-2">
+                            Invitation Email Override</label>
+                          <input
+                            type="email"
+                            id={`${titleId}-invitation-email`}
+                            value={emailOverride}
+                            onChange={(e) => setEmailOverride(e.target.value)}
+                            placeholder="Send invitation to a different email address..."
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                          <p className="mt-1 text-xs text-gray-500">Leave blank to send the invitation to the customer's email on file.</p>
+                        </div>
+                      </div>
+                    </details>
                   </div>
                 </div>
-                <div className="min-w-0 space-y-3">
+                <section className="min-w-0 space-y-3 rounded-lg border border-subtle p-3 sm:p-4" aria-label="Terms and services">
+                  <h3 className="text-sm font-semibold text-primary">Terms and Services</h3>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
                       Agreement Term <span className="text-red-500">*</span> <SecurityFieldVisibility /></label>
-                    <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(3rem,1fr))] gap-1.5 sm:gap-2">
                       {SECURITY_INITIAL_TERMS.map((months) => (
                         <button
                           key={months}
@@ -982,7 +999,7 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                     <label className="block text-sm font-medium text-gray-700 mb-2">
                       Monitoring Services
                     </label>
-                    <p className="text-xs text-gray-600 mb-2">Service names: Customer-visible. Individual prices and catalog descriptions: Internal only.</p>
+                    <p className="text-xs text-gray-600 mb-2">Customers see the selected service names and monthly total. Item prices and descriptions are staff-only.</p>
                     <div className="overflow-hidden rounded-lg border border-subtle">
                       {monitoringServices.length === 0 ? (
                         <div className="p-4 text-center text-gray-500">
@@ -1018,16 +1035,16 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                                       setSelectedServices(selectedServices.filter(id => id !== service.id));
                                     }
                                   }}
-                                  className="mt-1"
+                                  className="mt-0.5 h-4 w-4 shrink-0"
                                 />
                                 <div className="min-w-0 flex-1 break-words">
                                   <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                                     <div className="text-sm font-medium text-gray-900">{service.name}</div>
                                     <div className="shrink-0 text-xs font-semibold text-blue-600">
-                                      ${service.monthly_price.toFixed(2)}/mo <SecurityFieldVisibility internal />
+                                      ${service.monthly_price.toFixed(2)}/mo
                                     </div>
                                   </div>
-                                  {service.description && (
+                                  {service.description && service.description.trim() !== service.name.trim() && (
                                     <div className="mt-0.5 text-xs text-gray-600">{service.description}</div>
                                   )}
                                 </div>
@@ -1040,7 +1057,7 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                    <label htmlFor={`${titleId}-price-override`} className="block text-sm font-medium text-gray-700 mb-2">
                       Price Override (Optional) <SecurityFieldVisibility /></label>
                     <div className="relative">
                       <span className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-500">$</span>
@@ -1048,6 +1065,7 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                         type="number"
                         step="0.01"
                         min="0"
+                        id={`${titleId}-price-override`}
                         value={priceOverride}
                         onChange={(e) => setPriceOverride(e.target.value)}
                         placeholder="Leave blank to use calculated price"
@@ -1060,7 +1078,7 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                       </p>
                     )}
                   </div>
-                </div>
+                </section>
               </div>
             </div>
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-subtle bg-white px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-5">

@@ -29,6 +29,6 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public.validate_feedback_timeline_draft() FROM PUBLIC, anon, authenticated;
-CREATE TRIGGER validate_feedback_timeline_draft
+CREATE OR REPLACE TRIGGER validate_feedback_timeline_draft
 BEFORE INSERT OR UPDATE ON public.feedback_timeline_drafts
 FOR EACH ROW EXECUTE FUNCTION public.validate_feedback_timeline_draft();

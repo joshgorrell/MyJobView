@@ -8,6 +8,7 @@ interface TrialStatusBannerProps {
   subscriptionPlanName?: string | null;
   showDetails?: boolean;
   compact?: boolean;
+  showPunchlist?: boolean;
 }
 
 export function TrialStatusBanner({
@@ -16,7 +17,8 @@ export function TrialStatusBanner({
   expirationDate,
   subscriptionPlanName: _subscriptionPlanName,
   showDetails = true,
-  compact = false
+  compact = false,
+  showPunchlist = true
 }: TrialStatusBannerProps) {
   const programName=program==='vip_trial'?'VIP Trial':'Test & Tune';
   const [showBenefits, setShowBenefits] = useState(false);
@@ -190,7 +192,7 @@ export function TrialStatusBanner({
               {isExpiringSoon ? 'Keep Your VIP Access' : 'View Membership Plans'}
             </a>
 
-            {!isExpiringSoon && (
+            {showPunchlist && !isExpiringSoon && (
               <a
                 href="/portal/punchlist"
                 className={`inline-flex items-center gap-2 px-4 py-2 font-medium rounded-lg transition-colors ${colors.text} hover:bg-white/50`}

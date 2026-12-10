@@ -1,3 +1,5 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
+import { InvoiceRefundControl, useInvoiceRefunds } from './InvoiceRefundControl';
 import { notify, requestText } from '../../lib/feedback';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import {CreateInvoiceFromWorkOrderModal} from './CreateInvoiceFromWorkOrderModal';
@@ -9,13 +11,13 @@ import { useAuth } from '../../contexts/AuthContext';
 import {
   X, Printer, Download, Mail, DollarSign, CheckCircle,
   Clock, AlertCircle, Send, CreditCard, Loader2,
-  Pencil, Check, ChevronDown, ChevronUp, Info, ShieldCheck,
+  Pencil, Check, ChevronDown,
   Ban, Trash2, BarChart2, ArrowLeftRight, Receipt, Eye
 } from 'lucide-react';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import ConfirmModal from '../ui/ConfirmModal';
 import {
-  getTaxApplicability, getProjectTypeDisplayName, getEnvironmentDisplayName,
+  getProjectTypeDisplayName, getEnvironmentDisplayName,
   checkTaxFinalizationGuard,
   verifyAndSubmitInvoice,
   type TaxEnvironment, type TaxProjectType
@@ -35,6 +37,7 @@ interface InvoiceLineItem {
 }
 
 interface Payment {
+  provider_environment?: string | null;
   id: string;
   amount: number;
   payment_date: string;
@@ -56,6 +59,10 @@ interface InvoiceDetail {
   subtotal: number;
   tax_amount: number;
   tax_rate: number;
+  jobsite_address?: string | null;
+  jobsite_city?: string | null;
+  jobsite_state?: string | null;
+  jobsite_zip?: string | null;
   total: number;
   amount_paid: number;
   amount_due: number;
@@ -160,6 +167,13 @@ function InvoiceTaxVerification({ invoiceId, snapshotId, billedTax }: {
   billedTax: number;
 }) {
   const [evidence, setEvidence] = useState<{
+    jurisdiction_name: string | null;
+    tax_source: string | null;
+    material_amount: number | null;
+    material_taxable_amount: number | null;
+    labor_amount: number | null;
+    labor_taxable_amount: number | null;
+    exemption_reference: string | null;
     state: string | null;
     taxable_subtotal: number | null;
     sales_tax: number | null;
@@ -174,7 +188,7 @@ function InvoiceTaxVerification({ invoiceId, snapshotId, billedTax }: {
     let active = true;
     async function loadVerification() {
       const { data, error } = await supabase.from('tax_snapshots')
-        .select('state, taxable_subtotal, sales_tax, taxjar_verified_at, tax_calculation_status')
+        .select('state, jurisdiction_name, tax_source, material_amount, material_taxable_amount, labor_amount, labor_taxable_amount, exemption_reference, taxable_subtotal, sales_tax, taxjar_verified_at, tax_calculation_status')
         .eq('id', snapshotId!)
         .eq('transaction_type', 'invoice')
         .eq('transaction_id', invoiceId)
@@ -200,6 +214,13 @@ function InvoiceTaxVerification({ invoiceId, snapshotId, billedTax }: {
         <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-2 gap-y-1">
           <dt>Status</dt><dd>{evidence.tax_calculation_status?.replace(/_/g, ' ') || 'Unknown'}</dd>
           <dt>State</dt><dd>{evidence.state || 'Unknown'}</dd>
+          {evidence.tax_source && <><dt>Rate source</dt><dd>{evidence.tax_source.replace(/_/g, ' ')}</dd></>}
+          {evidence.jurisdiction_name && <><dt>Jurisdiction</dt><dd>{evidence.jurisdiction_name}</dd></>}
+          {evidence.material_taxable_amount != null && <><dt>Taxable materials</dt><dd>{money.format(evidence.material_taxable_amount)}</dd></>}
+          {evidence.material_amount != null && evidence.material_taxable_amount != null && <><dt>Non-taxable materials</dt><dd>{money.format(evidence.material_amount - evidence.material_taxable_amount)}</dd></>}
+          {evidence.labor_taxable_amount != null && <><dt>Taxable labor</dt><dd>{money.format(evidence.labor_taxable_amount)}</dd></>}
+          {evidence.labor_amount != null && evidence.labor_taxable_amount != null && <><dt>Non-taxable labor</dt><dd>{money.format(evidence.labor_amount - evidence.labor_taxable_amount)}</dd></>}
+          {evidence.exemption_reference && <><dt>Exemption</dt><dd>Recorded</dd></>}
           <dt>Taxable subtotal</dt><dd>{evidence.taxable_subtotal == null ? 'Unavailable' : money.format(evidence.taxable_subtotal)}</dd>
           <dt>Tax in saved record</dt><dd>{evidence.sales_tax == null ? 'Unavailable' : money.format(evidence.sales_tax)}</dd>
           <dt>Invoice tax</dt><dd>{money.format(billedTax)}</dd>
@@ -256,6 +277,9 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
   const descriptionInputRef = useRef<HTMLInputElement>(null);
 
   const canManageBilling = ['admin','manager','service_manager','finance'].includes(profile?.role || '');
+  const canRefund = import.meta.env.VITE_MJV_PAY_PORTAL_SANDBOX === 'true'
+    && !customerView && !readonly && ['admin','finance'].includes(profile?.role || '');
+  const invoiceRefunds = useInvoiceRefunds(invoiceId, canRefund);
   const canDeletePaidInvoices = profile?.role === 'admin' || profile?.can_delete_invoices === true;
 
   async function reverseCOBillingForInvoice(inv: InvoiceDetail) {
@@ -396,6 +420,7 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
         subtotal, tax_amount, tax_rate, total, amount_paid, amount_due,
         notes, payment_terms, contact_id, sales_order_id, source_type,
         billing_name, billing_address_line1, billing_address_line2, billing_city, billing_state, billing_zip,
+        jobsite_address, jobsite_city, jobsite_state, jobsite_zip,
         tax_environment, tax_project_type, tax_override, tax_override_reason, tax_jurisdiction_id,
         tax_calculation_status, tax_snapshot_id, portal_visible, customer_visible_on_submit, qbo_invoice_id, qbo_void_pending, security_billing_cycle_id, edit_unlocked_at,
         bill_to_contact_id,
@@ -411,7 +436,7 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
           id, description, quantity, unit_price, amount, is_taxable, item_type, notes, notes_visible_on_invoice, products(is_discontinued)
         ),
         payments (
-          id, amount, payment_date, payment_method
+          id, amount, payment_date, payment_method, provider_environment
         ),
         tax_jurisdictions:tax_jurisdiction_id (
           jurisdiction_name, combined_rate, city, county, state
@@ -819,11 +844,12 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
                 if (links?.[0]) {
                   setEditWorkOrderId(links[0].work_order_id);
                 } else {
-                  await verifyAndSubmitInvoice(invoice.id);
+                  await verifyAndSubmitInvoice(invoice.id, invoice.sales_order_id ? invoice.tax_amount : undefined);
                   await loadInvoice();
                 }
               } catch (error) {
                 notify(error instanceof Error ? error.message : 'Invoice submission failed.', { theme: 'emerald', tone: 'error' });
+                if (invoice.sales_order_id) await loadInvoice();
               } finally {
                 setSubmittingDraft(false);
               }
@@ -1204,53 +1230,14 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
                     <span>Subtotal</span>
                     <span>${fmt(invoice.subtotal)}</span>
                   </div>
-                  {invoice.tax_amount > 0 ? (
-                    <div className="flex justify-between text-sm text-gray-600">
-                      <span className="flex items-center gap-1">
-                        {invoice.tax_rate > 0
-                          ? `Sales Tax (${(invoice.tax_rate <= 1 ? invoice.tax_rate * 100 : invoice.tax_rate).toFixed(2)}%)`
-                          : 'Sales Tax'}
-                        {(invoice.tax_environment || invoice.tax_project_type) && (
-                          <button
-                            onClick={() => setShowTaxDetails(v => !v)}
-                            className="text-blue-500 hover:text-blue-700 transition-colors"
-                            title="View tax breakdown"
-                          >
-                            <Info className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </span>
-                      <span>${fmt(invoice.tax_amount)}</span>
-                    </div>
-                  ) : (invoice.tax_environment || invoice.tax_project_type) ? (
-                    <div className="flex justify-between text-sm text-gray-500">
-                      <span className="flex items-center gap-1">
-                        Sales Tax
-                        <button
-                          onClick={() => setShowTaxDetails(v => !v)}
-                          className="text-blue-500 hover:text-blue-700 transition-colors"
-                          title="View tax rules"
-                        >
-                          <Info className="w-3.5 h-3.5" />
-                        </button>
-                      </span>
-                      <span className="text-gray-400 italic text-xs self-center">Not applicable</span>
-                    </div>
-                  ) : null}
-
-                  {/* Tax Details Toggle Button */}
-                  {(invoice.tax_environment || invoice.tax_project_type || (!customerView && canManageBilling)) && (
-                    <div>
-                      <button
-                        onClick={() => setShowTaxDetails(v => !v)}
-                        className="flex items-center gap-1.5 text-xs text-blue-600 hover:text-blue-800 font-medium transition-colors"
-                      >
-                        {showTaxDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                        {showTaxDetails ? 'Hide tax details' : 'View tax details'}
-                      </button>
-                    </div>
-                  )}
-
+                  <div className="flex items-center justify-between gap-2 text-sm text-gray-600">
+                    <SalesTaxLabel
+                      rate={invoice.tax_rate == null || invoice.tax_rate <= 1 ? invoice.tax_rate : invoice.tax_rate / 100}
+                      onDetails={() => setShowTaxDetails(value => !value)}
+                      detailsExpanded={showTaxDetails}
+                    />
+                    <span>${fmt(invoice.tax_amount)}</span>
+                  </div>
                   <div className="flex justify-between text-base font-bold text-gray-900 pt-2 border-t-2 border-gray-200">
                     <span>Total</span>
                     <span className="text-blue-600">${fmt(invoice.total)}</span>
@@ -1271,7 +1258,7 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
               </div>
 
               {/* Tax Breakdown Panel */}
-              {showTaxDetails && (invoice.tax_environment || invoice.tax_project_type) && (
+              {showTaxDetails && (
                 <TaxBreakdownPanel invoice={invoice} fmt={fmt} />
               )}
               {showTaxDetails && !customerView && canManageBilling && (
@@ -1298,13 +1285,23 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-green-100">
-                      {invoice.payments.map(p => (
-                        <tr key={p.id}>
-                          <td className="px-4 py-2.5 text-green-800">{new Date(p.payment_date).toLocaleDateString()}</td>
-                          <td className="px-4 py-2.5 text-green-700 capitalize">{p.payment_method}</td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-green-800">${fmt(p.amount)}</td>
-                        </tr>
-                      ))}
+                      {invoice.payments.map(p => {
+                        const refund = invoiceRefunds.payments.find(row => row.payment_id === p.id);
+                        return (
+                          <tr key={p.id}>
+                            <td className="px-4 py-2.5 text-green-800">{new Date(p.payment_date).toLocaleDateString()}</td>
+                            <td className="px-4 py-2.5 text-green-700 capitalize">{p.payment_method}{p.provider_environment === 'sandbox' && <span className="ml-2 text-xs">Sandbox</span>}</td>
+                            <td className="px-4 py-2.5 text-right font-semibold text-green-800">
+                              ${fmt(p.amount)}
+                              {refund && <InvoiceRefundControl invoiceId={invoice.id} payment={refund} onSettled={() => {
+                                invoiceRefunds.refresh();
+                                void loadInvoice();
+                                onPaymentRecorded?.();
+                              }} />}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1489,150 +1486,30 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
 }
 
 function TaxBreakdownPanel({ invoice, fmt }: { invoice: InvoiceDetail; fmt: (n: number) => string }) {
-  const env = invoice.tax_environment ?? 'residential';
-  const projType = invoice.tax_project_type ?? 'general_installation_repair';
-  const { partsTaxable, laborTaxable, explanation } = getTaxApplicability(env, projType);
-  const taxRate = invoice.tax_rate <= 1 ? invoice.tax_rate : invoice.tax_rate / 100;
-  const taxRatePct = (taxRate * 100).toFixed(2);
-  const isExempt = invoice.contacts?.is_tax_exempt;
-
   const jurisdiction = invoice.tax_jurisdictions;
+  const location = [invoice.jobsite_address, invoice.jobsite_city, invoice.jobsite_state, invoice.jobsite_zip].filter(Boolean).join(', ');
   const jurisdictionLabel = jurisdiction
     ? [jurisdiction.jurisdiction_name, jurisdiction.city, jurisdiction.county, jurisdiction.state].filter(Boolean).join(', ')
     : null;
-
-  const materialItems = invoice.invoice_line_items.filter(i => (i.item_type ?? 'material') !== 'labor' && i.is_taxable !== false);
-  const laborItems = invoice.invoice_line_items.filter(i => i.item_type === 'labor' && i.is_taxable !== false);
-  const nonTaxableItems = invoice.invoice_line_items.filter(i => i.is_taxable === false);
-  const materialTotal = materialItems.reduce((s, i) => s + i.amount, 0);
-  const laborTotal = laborItems.reduce((s, i) => s + i.amount, 0);
-  const taxableMaterials = partsTaxable ? materialTotal : 0;
-  const taxableLabor = laborTaxable ? laborTotal : 0;
-  const taxableBase = taxableMaterials + taxableLabor;
+  const details: [string, string | false | null | undefined][] = [
+    ['Transaction location', location],
+    ['Jurisdiction', jurisdictionLabel],
+    ['Environment', invoice.tax_environment && getEnvironmentDisplayName(invoice.tax_environment)],
+    ['Project type', invoice.tax_project_type && getProjectTypeDisplayName(invoice.tax_project_type)],
+    ['Override', invoice.tax_override && (invoice.tax_override_reason || 'Applied')],
+    ['Verification', invoice.tax_calculation_status?.replace(/_/g, ' ')],
+    ['Saved sales tax', `$${fmt(invoice.tax_amount)}`],
+  ];
 
   return (
-    <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 overflow-hidden">
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-blue-100 bg-blue-50">
-        <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
-        <span className="text-xs font-bold text-blue-800 uppercase tracking-wider">Sales Tax Breakdown</span>
-      </div>
-
-      <div className="p-4 space-y-4">
-
-        {/* Tax Rules Context */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Environment</p>
-            <p className="font-medium text-gray-800">{getEnvironmentDisplayName(env)}</p>
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Project Type</p>
-            <p className="font-medium text-gray-800">{getProjectTypeDisplayName(projType)}</p>
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Tax Rate</p>
-            <p className="font-medium text-gray-800">
-              {taxRate > 0 ? `${taxRatePct}%` : 'No tax'}
-              {jurisdictionLabel && (
-                <span className="text-gray-500 font-normal ml-1">— {jurisdictionLabel}</span>
-              )}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Customer Status</p>
-            <p className="font-medium text-gray-800">
-              {isExempt ? (
-                <span className="inline-flex items-center gap-1 text-green-700">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Tax Exempt
-                </span>
-              ) : 'Taxable'}
-            </p>
-          </div>
+    <dl className="mt-4 space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-gray-800" aria-label="Saved sales tax breakdown">
+      {details.map(([label, value]) => value && (
+        <div key={label} className="flex justify-between gap-3">
+          <dt className="shrink-0 font-medium">{label}</dt>
+          <dd className="text-right">{value}</dd>
         </div>
-
-        {/* Tax Rules Explanation */}
-        <div className="bg-white border border-blue-100 rounded-lg px-3 py-2.5">
-          <p className="text-xs text-gray-600 leading-relaxed">
-            <span className="font-semibold text-gray-700">Rule: </span>{explanation}
-          </p>
-          {invoice.tax_override && invoice.tax_override_reason && (
-            <p className="text-xs text-amber-700 mt-1.5 leading-relaxed">
-              <span className="font-semibold">Override: </span>{invoice.tax_override_reason}
-            </p>
-          )}
-        </div>
-
-        {/* Per-type breakdown */}
-        {!isExempt && (
-          <div className="space-y-1.5 text-sm">
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Taxable Amounts</p>
-
-            <div className="flex justify-between items-center py-1.5 border-b border-blue-100">
-              <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${partsTaxable ? 'bg-green-500' : 'bg-gray-300'}`} />
-                <span className="text-gray-700">Materials / Parts</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${partsTaxable ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
-                  {partsTaxable ? 'Taxable' : 'Not taxable'}
-                </span>
-                <span className="text-gray-800 font-medium w-20 text-right">${fmt(materialTotal)}</span>
-              </div>
-            </div>
-
-            <div className="flex justify-between items-center py-1.5 border-b border-blue-100">
-              <div className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${laborTaxable ? 'bg-green-500' : 'bg-gray-300'}`} />
-                <span className="text-gray-700">Labor</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${laborTaxable ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
-                  {laborTaxable ? 'Taxable' : 'Not taxable'}
-                </span>
-                <span className="text-gray-800 font-medium w-20 text-right">${fmt(laborTotal)}</span>
-              </div>
-            </div>
-
-            {nonTaxableItems.length > 0 && (
-              <div className="flex justify-between items-center py-1.5 border-b border-blue-100">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-gray-300" />
-                  <span className="text-gray-700">Overridden (non-taxable)</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">
-                    Not taxable
-                  </span>
-                  <span className="text-gray-800 font-medium w-20 text-right">
-                    ${fmt(nonTaxableItems.reduce((s, i) => s + i.amount, 0))}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {taxRate > 0 && (
-              <div className="flex justify-between items-center pt-2">
-                <span className="text-gray-600 text-xs">
-                  Taxable base × {taxRatePct}%
-                </span>
-                <div className="flex items-center gap-3">
-                  <span className="text-gray-400 text-xs">${fmt(taxableBase)} × {taxRatePct}%</span>
-                  <span className="font-bold text-gray-900 w-20 text-right">${fmt(invoice.tax_amount)}</span>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {isExempt && (
-          <div className="flex items-center gap-2 text-sm text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2.5">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>This customer has a tax exemption certificate on file. No sales tax is applied.</span>
-          </div>
-        )}
-      </div>
-    </div>
+      ))}
+    </dl>
   );
 }
 
@@ -1906,7 +1783,7 @@ function buildPrintHTML(invoice: InvoiceDetail, settings: CompanySettings | null
           ${invoice.payments.map(p => `
             <tr>
               <td style="padding:6px 8px;font-size:12px;color:#166534;">${new Date(p.payment_date).toLocaleDateString()}</td>
-              <td style="padding:6px 8px;font-size:12px;color:#166534;text-transform:capitalize;">${p.payment_method}</td>
+              <td style="padding:6px 8px;font-size:12px;color:#166534;text-transform:capitalize;">${p.payment_method}{p.provider_environment === 'sandbox' && <span className="ml-2 text-xs">Sandbox</span>}</td>
               <td style="padding:6px 8px;text-align:right;font-size:12px;font-weight:600;color:#166534;">$${fmt(p.amount)}</td>
             </tr>
           `).join('')}

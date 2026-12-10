@@ -772,7 +772,7 @@ export default function OnboardingWizard({ contract, token, onComplete }: Onboar
 
             <div className="bg-blue-50 border border-blue-100 rounded-xl p-4">
               <p className="text-sm text-blue-800 leading-relaxed">
-                Payments cover the upcoming service period, not the previous month or year. Our team will confirm your payment setup and billing start date before activation.
+                Your first invoice covers service through the end of the month. Recurring billing starts the following month.
               </p>
             </div>
           </div>

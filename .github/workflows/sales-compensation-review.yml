@@ -4,10 +4,13 @@ on:
     paths:
       - 'src/components/Admin/**'
       - 'src/components/Commissions/**'
+      - 'src/components/Sales/SalesOrderCommissionsTab.tsx'
       - 'src/components/Projects/ProjectLaborAllowance.tsx'
       - 'src/lib/compensation*.ts'
       - 'supabase/migrations/*compensation_program*'
       - 'tests/commissions/**'
+      - 'supabase/migrations/*proposal*design*'
+      - 'src/components/Proposals/ProposalDesignerAssignment.tsx'
       - 'supabase/migrations/*sales_compensation*'
       - 'tests/user-setup/**'
       - '.github/workflows/sales-compensation-review.yml'
@@ -28,10 +31,21 @@ jobs:
         run: |
           node tests/commissions/current-program-settings.mjs
           node tests/commissions/program-policy.mjs
+          node --experimental-strip-types tests/commissions/order-forecast.mjs
           node tests/commissions/payment-fee-contract.mjs
           node tests/commissions/reconciliation-protection.mjs
           node tests/commissions/program-engine.mjs
           node tests/commissions/fixed-project-incentives.mjs
+      - name: Designer ancestry database regression
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -f tests/commissions/designer-ancestry.sql
+          sudo -u postgres createdb designer_trigger_ci
+          sudo -u postgres psql -d designer_trigger_ci -v ON_ERROR_STOP=1 -f tests/commissions/designer-trigger.sql
+          sudo -u postgres createdb invoice_basis_ci
+          sudo -u postgres psql -d invoice_basis_ci -v ON_ERROR_STOP=1 -f tests/commissions/invoice-basis-reconciliation.sql
+          sudo -u postgres createdb invoice_attribution_ci
+          sudo -u postgres psql -d invoice_attribution_ci -v ON_ERROR_STOP=1 -f tests/commissions/invoice-attribution.sql
       - name: TypeScript
         run: npm run typecheck
       - name: Frontend build

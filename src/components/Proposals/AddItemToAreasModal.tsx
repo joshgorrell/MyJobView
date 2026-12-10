@@ -1,3 +1,4 @@
+import AdditionalLaborPhases, { additionalLaborPerUnit, snapshotAdditionalLabor, validAdditionalLaborPhases, type AdditionalLaborPhase } from '../Products/AdditionalLaborPhases';
 import { notify } from '../../lib/feedback';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import { useState, useEffect, useRef } from 'react';
@@ -21,6 +22,7 @@ interface AddItemToAreasModalProps {
   rooms: ProposalRoom[];
   activeAreaId?: string;
   defaultAreaIds?: string[];
+  initialCatalogItem?: { productId: string; quantity: number };
   onClose: () => void;
   onItemsAdded: () => void;
   onRoomsUpdate?: (rooms: ProposalRoom[]) => void;
@@ -77,6 +79,7 @@ export default function AddItemToAreasModal({
   rooms: initialRooms,
   activeAreaId,
   defaultAreaIds,
+  initialCatalogItem,
   onClose,
   onItemsAdded,
   onRoomsUpdate,
@@ -146,7 +149,7 @@ export default function AddItemToAreasModal({
   });
 
   useEffect(() => {
-    loadAll();
+    void loadAll(initialCatalogItem);
   }, []);
 
   useEffect(() => {
@@ -171,12 +174,14 @@ export default function AddItemToAreasModal({
     }
   }
 
-  async function loadAll() {
-    const [prodsRes, phasesRes, classesRes, itemsRes] = await Promise.all([
+  async function loadAll(prefill?: AddItemToAreasModalProps['initialCatalogItem']) {
+    const [prodsRes, phasesRes, classesRes, itemsRes, prefillRes] = await Promise.all([
       supabase.from('products').select('*, catalog_category:product_categories!products_category_id_fkey(name), catalog_subcategory:product_subcategories!products_subcategory_id_fkey(name), default_vendor:vendors!products_default_vendor_id_fkey(vendor_name)').eq('is_active', true).order('sku'),
       supabase.from('labor_phases').select('id, name, default_price').eq('is_active', true).order('sort_order'),
       supabase.from('proposal_classes').select('id, name, color').eq('is_active', true).order('name'),
       supabase.from('proposal_line_items').select('room_id, product_id').eq('proposal_id', proposalId).is('parent_item_id', null),
+      prefill && profile?.organization_id ? supabase.from('products').select('*').eq('organization_id', profile.organization_id)
+        .eq('id', prefill.productId).eq('is_active', true).maybeSingle() : null,
     ]);
     const loadedProducts = (prodsRes.data || []).map(p => ({ ...p, ...catalogTaxonomy(p) })) as (Product & CatalogTaxonomy)[];
     if (prodsRes.data) setProducts(loadedProducts);
@@ -190,6 +195,13 @@ export default function AddItemToAreasModal({
         byRoom[key].push({ product_id: it.product_id });
       }
       setRoomLineItems(byRoom);
+    }
+    if (prefill) {
+      if (prefillRes?.data && !prefillRes.error && !phasesRes.error) {
+        handleProductSelect(prefillRes.data as Product, prefill.quantity, phasesRes.data || []);
+      } else {
+        notify('This catalog suggestion could not be loaded. Select a current catalog product.', { theme: 'violet', tone: 'error' });
+      }
     }
     setLoading(false);
     return loadedProducts;
@@ -243,17 +255,20 @@ export default function AddItemToAreasModal({
 
   const filteredPackages = selectedCategory || selectedSubcategory || selectedVendor ? [] : packages.filter(pkg => matchesPackageSearch(pkg, searchQuery));
 
-  function handleProductSelect(product: Product) {
+  const [additionalLabor, setAdditionalLabor] = useState<AdditionalLaborPhase[]>([]);
+
+  function handleProductSelect(product: Product, quantity = 1, availablePhases = laborPhases) {
     setSelectedPackage(null);
     setSelectedProduct(product);
+    setAdditionalLabor(product.additional_labor_phases || []);
     const basePrice = product.unit_price || (product as any).our_price || 0;
     const phase = product.labor_phase_id
-      ? laborPhases.find(p => p.id === product.labor_phase_id)
+      ? availablePhases.find(p => p.id === product.labor_phase_id)
       : null;
 
     setForm({
       description: product.description || '',
-      quantity: 1,
+      quantity,
       unit: product.unit || 'ea',
       unit_price: basePrice,
       cost: product.cost || 0,
@@ -412,6 +427,10 @@ export default function AddItemToAreasModal({
     itemSaveLock.current = true;
     setSaving(true);
     try {
+      if (!validAdditionalLaborPhases(additionalLabor, form.labor_phase_id)) {
+        throw new Error('Select distinct labor phases and enter positive hours for each additional phase.');
+      }
+      const phaseLines = snapshotAdditionalLabor(additionalLabor, laborPhases, form.quantity);
       const effPrice = form.is_customer_supplied ? 0 : form.unit_price;
       const effCost = form.is_customer_supplied ? 0 : form.cost;
       const effLaborHrs = form.labor_hours;
@@ -451,6 +470,29 @@ export default function AddItemToAreasModal({
           sort_order: 9999,
         };
         rows.push(mainItem);
+        // Standard labor lines carry the phase and rate through the existing
+        // proposal approval and project workflow.
+        rows.push(...phaseLines.map((phase, index) => ({
+          proposal_id: proposalId,
+          room_id: roomId,
+          description: `${form.description || selectedProduct.name || selectedProduct.sku} — ${phase.name}`,
+          quantity: form.quantity,
+          unit: form.unit,
+          unit_price: 0,
+          cost: 0,
+          line_total: 0,
+          class_id: form.class_id || null,
+          labor_phase_id: phase.phase_id,
+          labor_hours: phase.hours,
+          labor_rate: phase.rate,
+          labor_total: phase.total,
+          item_type: 'labor',
+          is_taxable: form.is_taxable,
+          is_hidden: form.is_hidden,
+          is_custom: true,
+          sort_order: 9999 + index + 1,
+        })));
+
         if (pendingAccessories.length > 0) {
           const accItems = pendingAccessories.map((a, i) => ({
             proposal_id: proposalId,
@@ -500,7 +542,7 @@ export default function AddItemToAreasModal({
 
   // Live financials
   const lineTotal = form.is_customer_supplied ? 0 : form.quantity * form.unit_price;
-  const laborTotalCalc = (form.labor_hours || 0) * form.quantity * (form.labor_rate || 0);
+  const laborTotalCalc = ((form.labor_hours || 0) * (form.labor_rate || 0) + additionalLaborPerUnit(additionalLabor, laborPhases)) * form.quantity;
   const totalRevenue = lineTotal + laborTotalCalc;
   const accessoriesTotal = pendingAccessories.reduce((s, a) => s + a.quantity * a.unit_price, 0);
 
@@ -745,7 +787,7 @@ export default function AddItemToAreasModal({
                 <h3 className="font-semibold text-gray-900">{selectedPackage.package_name}</h3>
                 <p className="text-xs text-gray-500">Saved package pricing and labor will be copied as configured, once per selected area.</p>
                 <ProposalClassPicker classes={classes} value={packageClass} onChange={setPackageClass} onCreateClass={profile?.role === 'admin' ? handleCreateClass : undefined} />
-                {selectedPackage.items?.map(item => <div key={item.id} className="border-t border-gray-200 py-2 text-sm text-gray-900"><div className="font-medium break-words">{item.product?.manufacturer_model_number || item.product?.sku || item.product?.name}</div><div>{item.quantity} × {formatCurrency(Number(item.package_unit_price ?? item.product?.our_price ?? 0))}</div>{item.include_labor && <div className="text-xs text-gray-500">Labor: {item.package_labor_hours ?? item.product?.default_labor_hours ?? 0}h per unit × {formatCurrency(Number(item.package_labor_rate ?? item.product?.labor_phases?.default_price ?? 0))}/hr</div>}</div>)}
+                {selectedPackage.items?.map(item => <div key={item.id} className="border-t border-gray-200 py-2 text-sm text-gray-900"><div className="font-medium break-words">{item.product?.manufacturer_model_number || item.product?.sku || item.product?.name}</div><div>{item.quantity} × {formatCurrency(Number(item.package_unit_price ?? item.product?.our_price ?? 0))}</div>{item.include_labor && <div className="text-xs text-gray-500">Labor: {item.package_labor_hours ?? item.product?.default_labor_hours ?? 0}h {item.package_labor_per_line ? 'for this line' : 'per unit'} × {formatCurrency(Number(item.package_labor_rate ?? item.product?.labor_phases?.default_price ?? 0))}/hr</div>}</div>)}
               </section>}
 
               {/* Product Detail Panel — same component as Edit Item Details */}
@@ -762,6 +804,12 @@ export default function AddItemToAreasModal({
               )}
 
               {/* Customer Supplied Banner */}
+              {selectedProduct && additionalLabor.length > 0 && (
+                <section className="rounded-lg border border-gray-200 bg-white p-3" aria-label="Additional labor phases">
+                  <h3 className="mb-2 text-sm font-semibold">Additional labor phases</h3>
+                  <AdditionalLaborPhases rows={additionalLabor} phases={laborPhases} primaryPhase={form.labor_phase_id} onChange={setAdditionalLabor} />
+                </section>
+              )}
               {selectedProduct && form.is_customer_supplied && (
                 <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
                   <Package className="w-4 h-4 text-amber-500 flex-shrink-0" />

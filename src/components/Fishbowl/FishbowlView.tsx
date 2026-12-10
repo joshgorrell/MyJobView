@@ -199,13 +199,13 @@ export function FishbowlView({ onLeadClick }: FishbowlViewProps) {
       <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg p-3 sm:p-4 border border-blue-200">
         <div className="flex items-center gap-2 text-blue-800">
           <Fish className="w-4 h-4 sm:w-5 sm:h-5" />
-          <h2 className="text-sm sm:text-base font-semibold">Fishbowl</h2>
+          <h2 className="text-sm sm:text-base font-semibold">Unassigned Leads</h2>
           <span className="ml-auto bg-blue-600 text-white text-xs font-bold px-2 py-1 rounded-full">
             {leads.length}
           </span>
         </div>
         <p className="text-xs sm:text-sm text-blue-700 mt-2">
-          Unclaimed leads available for all sales reps. Click a lead to view details and claim it.
+          Open a lead to review and claim it.
         </p>
         {avgClaimTime !== null && (
           <div className="flex items-center gap-2 mt-3 pt-3 border-t border-blue-200">

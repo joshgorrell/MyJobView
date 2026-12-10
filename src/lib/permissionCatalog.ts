@@ -50,6 +50,7 @@ export function permissionLabel(key: string, fallback: string): string {
         reviews: "Feedback",
         messages: "Flow: Customer Messages",
         settings: "Dealer Admin",
+        service_requests: "Service Queue",
       } as Record<string, string>
     )[key] || fallback
   );
@@ -84,6 +85,10 @@ export function uniquePermissionModules<T extends PermissionModule>(
     if (!result.has(module.module_key)) result.set(module.module_key, module);
   }
   return [...result.values()];
+}
+
+export function combineRolePageGrants(rows: { module_id: string; has_access: boolean }[]) {
+  return new Map(rows.filter(row => row.has_access).map(row => [row.module_id, true] as const));
 }
 
 export const permissionOverridesMap = (

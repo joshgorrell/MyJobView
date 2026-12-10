@@ -26,6 +26,49 @@ insert into time_entries(work_order_id,total_hours,clock_out,status) values('${a
 await db.exec(await readFile('supabase/migrations/20261006150553_work_order_invoice_closeout.sql','utf8'));
 await db.exec(`create table company_settings(organization_id uuid,portal_invoices_enabled boolean);insert into company_settings values('${org}',true);create table quickbooks_settings(id uuid);create table profiles(id uuid primary key);insert into profiles values('${org}');
 alter table invoices add column invoice_number text,add column tax_snapshot_id uuid,add column tax_jurisdiction_id uuid,add column jobsite_address text,add column jobsite_city text,add column jobsite_state text,add column jobsite_zip text,add column security_billing_cycle_id uuid;`);
+await db.exec(`
+alter table invoices add column office_id uuid, add column proposal_id uuid;
+alter table invoice_line_items add column tax_classification_id uuid;
+create table tax_classifications(id uuid, code text);
+create function public.resolve_tax_origin_address(uuid,uuid) returns jsonb
+language sql as $$ select '{"review_required":false}'::jsonb $$;
+create function public.resolve_tax_rule(text,uuid,text,text,text) returns jsonb
+language sql as $$ select jsonb_build_object('taxability_status', case when $5='material' then 'taxable' else 'non_taxable' end) $$;
+create function public.resolve_tax_destination(text,uuid,uuid) returns jsonb
+language sql as $$ select '{"collection_status":"collecting"}'::jsonb $$;
+create function public.resolve_tax_exemption(uuid,text,text,text) returns table(exemption_reference text,is_exempt boolean)
+language sql as $$ select null::text,false $$;`);
+await db.exec(await readFile('supabase/migrations/20261112130000_fix_change_order_tax_context_schema.sql','utf8'));
+await db.exec(await readFile('supabase/migrations/20261207180000_preserve_invoice_tax_destination.sql','utf8'));
+await db.exec(await readFile('supabase/migrations/20261207200500_use_decimal_rates_in_document_tax_context.sql','utf8'));
+await db.exec(`
+  create table proposals (
+    id uuid primary key, organization_id uuid, office_id uuid, contact_id uuid,
+    tax_environment text, tax_project_type text, tax_rate numeric,
+    jobsite_address text, jobsite_city text, jobsite_state text, jobsite_zip text,
+    parts_total numeric, labor_total numeric, project_design_amount numeric,
+    project_management_amount numeric, credit_card_fee_amount numeric
+  );
+  create table change_orders (
+    id uuid primary key, organization_id uuid, proposal_id uuid,
+    tax_environment text, tax_project_type text, tax_rate numeric
+  );
+  create table change_order_line_items (
+    change_order_id uuid, tax_classification_id uuid, item_type text, change_amount numeric
+  );
+  insert into proposals values (
+    '${a}', '${org}', null, '${customer}', 'commercial', 'general_installation_repair',
+    0.0935, '1 Main St', 'Topeka', 'KS', '66603', 200, 100, 0, 0, 0
+  );
+  insert into change_orders values ('${b}', '${org}', '${a}', 'commercial', 'general_installation_repair', 0.0935);
+  insert into change_order_line_items values ('${b}', null, 'material', 100), ('${b}', null, 'labor', 100);
+`);
+for (const [type, id, expected] of [['proposal', a, 18.7], ['change_order', b, 9.35]]) {
+  const { rows: [row] } = await db.query('select public.calculate_tax_context($1,$2) result', [type,id]);
+  assert.equal(row.result.tax_rate, 0.0935);
+  assert.equal(row.result.taxable_subtotal, type === 'proposal' ? 200 : 100);
+  assert.equal(row.result.tax_amount, expected);
+}
 const deliverySql=await readFile('supabase/migrations/20261006152705_invoice_portal_delivery.sql','utf8');
 assert.doesNotMatch(deliverySql,/cron\.schedule\s*\(\s*['"]invoice-portal-delivery-every-minute/,'Legacy migration must not activate customer email delivery');
 const deliveryScheduleCleanup=await readFile('supabase/migrations/20261202170000_disable_invoice_portal_delivery_schedule.sql','utf8');
@@ -60,7 +103,20 @@ const header={invoice_date:'2026-10-06',due_date:'2026-10-06',tax_amount:10,tax_
 const lines=[{description:'Service labor',quantity:4.25,unit_price:100,item_type:'labor'},{description:'Part',quantity:2,unit_price:100,cost:20,item_type:'material',source_part_id:part,product_id:product,notes:'internal',notes_visible_on_invoice:false}];
 const save=async(request,opts={})=>(await db.query('select save_work_order_invoice($1,$2,$3,$4,$5,$6,$7) id',[request,[a],{...header,...opts.header},opts.lines||lines,opts.publish??false,opts.portal??true,opts.invoice??null])).rows[0].id;
 const request='60000000-0000-0000-0000-000000000001';
-const invoice=await save(request);
+const taxLocation = { tax_environment: 'residential', jobsite_address: '1 Main St', jobsite_city: 'Topeka', jobsite_state: 'KS', jobsite_zip: '66603' };
+const invoice=await save(request, { header: taxLocation });
+assert.deepEqual((await db.query('select jobsite_zip,billing_zip from invoices where id=$1',[invoice])).rows[0],
+  {jobsite_zip:'66603',billing_zip:null});
+const calculated = (await db.query("select calculate_tax_context('invoice',$1) result",[invoice])).rows[0].result;
+assert.deepEqual(calculated.destination_result,
+  {street:'1 Main St',city:'Topeka',state:'KS',zip:'66603',collection_status:'collecting'});
+assert.equal(calculated.taxable_subtotal, 200);
+assert.equal(calculated.tax_amount, 20);
+await save(request, { invoice, header: { ...taxLocation, jobsite_zip: '66604' }, lines: [lines[0], {...lines[1], is_taxable: false}] });
+const nontaxable = (await db.query("select calculate_tax_context('invoice',$1) result",[invoice])).rows[0].result;
+assert.equal(nontaxable.taxable_subtotal, 0);
+assert.equal(nontaxable.tax_amount, 0);
+assert.equal((await db.query('select jobsite_zip from invoices where id=$1',[invoice])).rows[0].jobsite_zip,'66604');
 assert.equal((await db.query('select count(*) n from invoice_portal_deliveries')).rows[0].n,0,'Drafts queue no customer notification');
 await db.exec("set test.actor='70000000-0000-0000-0000-000000000001'");assert.equal((await db.query('select count(*) n from invoices')).rows[0].n,0,'Portal customer cannot see the open draft');await assert.rejects(db.query('select submit_invoice($1)',[invoice]),/Billing permission/);await db.exec("set test.actor=''");
 assert.equal(await save(request),invoice,'Same retry returns original invoice');

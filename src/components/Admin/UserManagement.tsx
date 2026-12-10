@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
-import { Users, Plus, AlertCircle, CreditCard as Edit2, UserX, UserCheck, Shield, User, Trash2, Mail, UserCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertCircle, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { Profile } from '../../lib/types';
-import { formatDistanceToNow, formatRoleName } from '../../lib/utils';
-import { AddUserForm } from './AddUserForm';
-import type { CreatedUserData } from './AddUserForm';
-import { EditUserForm } from './EditUserForm';
+import type { Profile } from '../../lib/types';
+import { formatRoleName } from '../../lib/utils';
+import { AddUserForm, type CreatedUserData } from './AddUserForm';
+import { InviteUserForm } from './InviteUserForm';
+import { EditUserForm, type UserSection } from './EditUserForm';
 import { UserCreatedConfirmation } from './UserCreatedConfirmation';
 import { useToast } from '../Shared/Toast';
+import './UserManagement.css';
 
 interface AccountEmailStatus {
   user_id: string;
@@ -18,100 +19,201 @@ interface AccountEmailStatus {
   activated_at: string | null;
 }
 
-interface EmployeeInfo {
-  user_id: string;
-  id: string;
-  employment_status: string;
-  hire_date: string;
+interface DirectoryMetadata {
+  accounts: Map<string, AccountEmailStatus> | null;
+  payroll: Map<string, boolean> | null;
+  offices: Map<string, string> | null;
+  memberships: Map<string, string[]> | null;
+  roles: Map<string, string>;
+}
+
+const setupActions = {
+  classification: { title: 'Review classification', section: 'pay' },
+  payroll: { title: 'Review payroll setup', section: 'pay' },
+  welcome: { title: 'Send or retry welcome email', section: 'review' },
+  activation: { title: 'Review pending activation', section: 'review' },
+} satisfies Record<string, { title: string; section: UserSection }>;
+
+type SetupAction = keyof typeof setupActions;
+
+const control = 'mjv-user-control rounded-lg border border-subtle bg-canvas px-3 py-2 text-sm text-primary';
+const primary = 'mjv-user-control inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700';
+const initialFilters = { search: '', role: '', office: '', signIn: '', setup: '' };
+
+function readRecord() {
+  const query = new URLSearchParams(window.location.search);
+  const id = query.get('managedUser');
+  const section = query.get('userSection');
+  const sections: UserSection[] = ['review', 'profile', 'access', 'pay', 'notifications'];
+  return id ? { id, section: sections.find(value => value === section) || 'review' as const } : null;
 }
 
 export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => void }) {
   const toast = useToast();
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [roleFilter, setRoleFilter] = useState('all');
+  const [filters, setFilters] = useState(initialFilters);
   const [showFilters, setShowFilters] = useState(false);
-  const [accountStatuses, setAccountStatuses] = useState<Map<string, AccountEmailStatus>>(new Map());
-  const [accountStatusError, setAccountStatusError] = useState(false);
   const [sendingAccountEmail, setSendingAccountEmail] = useState<string | null>(null);
   const [users, setUsers] = useState<Profile[]>([]);
+  const [metadata, setMetadata] = useState<DirectoryMetadata>();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
-  const [editingUser, setEditingUser] = useState<Profile | null>(null);
-
+  const [record, setRecord] = useState(readRecord);
+  const [directUser, setDirectUser] = useState<{ id: string; profile: Profile | null; error: boolean }>();
+  const [recordRetry, setRecordRetry] = useState(0);
+  const [fullSetup, setFullSetup] = useState(false);
   const [createdUserData, setCreatedUserData] = useState<CreatedUserData | null>(null);
-  const [employeeMap, setEmployeeMap] = useState<Map<string, EmployeeInfo>>(new Map());
-  const [configReviewMap, setConfigReviewMap] = useState<Map<string, boolean>>(new Map());
+  const [pendingUserSetup, setPendingUserSetup] = useState<CreatedUserData['pending']>();
+  const request = useRef(0);
+  const directoryRef = useRef<HTMLDivElement>(null);
+  const scrollTarget = useRef<HTMLElement | Window>(window);
+  const savedScroll = useRef(0);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const focusFrame = useRef(0);
 
   useEffect(() => {
-    loadUsers();
-
-    const channel = supabase
-      .channel('profiles_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
-        loadUsers();
-      })
+    void loadUsers();
+    const onPopState = () => setRecord(readRecord());
+    window.addEventListener('popstate', onPopState);
+    const channel = supabase.channel('profiles_changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => void loadUsers())
       .subscribe();
-
     return () => {
-      supabase.removeChannel(channel);
+      request.current++;
+      cancelAnimationFrame(focusFrame.current);
+      window.removeEventListener('popstate', onPopState);
+      void supabase.removeChannel(channel);
     };
   }, []);
 
-  async function loadUsers() {
+  const recordId = record?.id;
+  const listedUser = users.find(user => user.id === recordId);
+  useEffect(() => {
+    if (!recordId || listedUser) return;
+    let active = true;
+    async function loadRecord(id: string) {
+      try {
+        const { data, error } = await supabase.from('profiles').select('*').eq('id', id).maybeSingle();
+        if (active) setDirectUser({ id, profile: error ? null : data, error: !!error });
+      } catch {
+        if (active) setDirectUser({ id, profile: null, error: true });
+      }
+    }
+    void loadRecord(recordId);
+    return () => { active = false; };
+  }, [recordId, listedUser, recordRetry]);
+
+  async function loadUsers(retry = false) {
+    const current = ++request.current;
+    if (retry) setLoading(true);
     try {
-      console.log('Loading users with all fields...');
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .order('full_name', { ascending: true });
-
-      if (error) {
-        console.error('Error loading users:', error);
-        throw error;
-      }
-
-      console.log('Users loaded:', data?.length || 0);
+      const { data, error } = await supabase.from('profiles').select('*').order('full_name');
+      if (current !== request.current) return;
+      if (error) throw error;
       setUsers(data || []);
+      setLoadError(false);
       setLoading(false);
-      // Independent settings metadata must not serialize initial user rendering.
-      const [statusResult, employeeResult] = await Promise.all([
+      const [accounts, employees, offices, memberships, roles, configs] = await Promise.all([
         supabase.from('user_account_email_status').select('*'),
-        supabase.from('employees').select('user_id, id, employment_status, hire_date'),
+        supabase.from('employees').select('id, user_id'),
+        supabase.from('company_offices').select('id, office_name'),
+        supabase.from('user_offices').select('user_id, office_id'),
+        supabase.from('roles').select('id, display_name'),
+        supabase.from('employee_payroll_configs').select('employee_id, reviewed_at').is('effective_to', null),
       ]);
-      setAccountStatusError(!!statusResult.error);
-      setAccountStatuses(new Map((statusResult.data || []).map(item => [item.user_id, item])));
-      const employees = employeeResult.data || [];
-      setEmployeeMap(new Map(employees.map(item => [item.user_id, item])));
-      const employeeIds = employees.map(item => item.id);
-      if (employeeIds.length) {
-        const { data: configData } = await supabase.from('employee_payroll_configs')
-          .select('employee_id, effective_to, reviewed_at')
-          .in('employee_id', employeeIds).is('effective_to', null);
-        setConfigReviewMap(new Map((configData || []).map(item => [item.employee_id, !!item.reviewed_at])));
+      if (current !== request.current) return;
+      const reviewed = new Set((configs.data || []).filter(item => item.reviewed_at).map(item => item.employee_id));
+      const officeIds = new Map<string, string[]>();
+      for (const membership of memberships.data || []) {
+        officeIds.set(membership.user_id, [...(officeIds.get(membership.user_id) || []), membership.office_id]);
       }
-
-    } catch (error) {
-      console.error('Error loading users:', error);
-    } finally {
+      const payroll = new Map((data || []).map(user => [user.id, false]));
+      for (const employee of employees.data || []) payroll.set(employee.user_id, reviewed.has(employee.id));
+      setMetadata({
+        accounts: accounts.error ? null : new Map((accounts.data || []).map(item => [item.user_id, item])),
+        payroll: employees.error || configs.error ? null : payroll,
+        offices: offices.error ? null : new Map((offices.data || []).map(item => [item.id, item.office_name])),
+        memberships: memberships.error ? null : officeIds,
+        roles: new Map((roles.data || []).map(item => [item.id, item.display_name])),
+      });
+    } catch {
+      if (current !== request.current) return;
+      setLoadError(true);
       setLoading(false);
     }
   }
 
-  const visibleUsers = users.filter(user => {
-    const query = searchTerm.trim().toLowerCase();
-    if (query && ![user.full_name, user.email, user.username].some(value => String(value || '').toLowerCase().includes(query))) return false;
-    if (roleFilter !== 'all' && user.role !== roleFilter) return false;
-    if (statusFilter === 'active') return !!user.is_active;
-    if (statusFilter === 'inactive') return !user.is_active;
-    if (statusFilter === 'classification') return !(user as any).employment_classification || (user as any).employment_classification === 'unreviewed';
-    if (statusFilter === 'payroll') {
-      const employee = employeeMap.get(user.id);
-      return (user as any).employment_classification === 'employee' && !!employee && !configReviewMap.get(employee.id);
+  function changeRecord(next: ReturnType<typeof readRecord>) {
+    const url = new URL(window.location.href);
+    if (next) {
+      url.searchParams.set('managedUser', next.id);
+      url.searchParams.set('userSection', next.section);
+    } else {
+      url.searchParams.delete('managedUser');
+      url.searchParams.delete('userSection');
     }
-    return true;
-  });
+    window.history.replaceState(window.history.state, '', url);
+    setRecord(next);
+  }
 
+  function openRecord(id: string, section: UserSection) {
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let parent = directoryRef.current?.parentElement;
+    while (parent && !/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) parent = parent.parentElement;
+    scrollTarget.current = parent || window;
+    savedScroll.current = parent ? parent.scrollTop : window.scrollY;
+    changeRecord({ id, section });
+  }
+
+  function closeRecord() {
+    changeRecord(null);
+    setDirectUser(undefined);
+    setPendingUserSetup(undefined);
+    focusFrame.current = requestAnimationFrame(() => {
+      scrollTarget.current.scrollTo({ top: savedScroll.current });
+      returnFocus.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function rolesFor(user: Profile) {
+    return [
+      { id: user.role_id || user.role, name: (user.role_id && metadata?.roles.get(user.role_id)) || formatRoleName(user.role) },
+      ...(user.additional_role_ids || []).map(id => ({ id, name: metadata?.roles.get(id) || 'Role information unavailable' })),
+    ];
+  }
+
+  function officesFor(user: Profile) {
+    return [...new Set([...(metadata?.memberships?.get(user.id) || []), user.primary_office_id].filter((id): id is string => !!id))];
+  }
+
+  function setupFor(user: Profile): SetupAction[] {
+    const classification = user.employment_classification;
+    const account = metadata?.accounts?.get(user.id);
+    const actions: SetupAction[] = [];
+    if (!classification || classification === 'unreviewed') actions.push('classification');
+    if (classification === 'employee' && metadata?.payroll?.get(user.id) === false) actions.push('payroll');
+    if (user.is_active && metadata?.accounts && !account?.activated_at) {
+      if (account?.welcome_error || !account?.welcome_sent_at) actions.push('welcome');
+      else actions.push('activation');
+    }
+    return actions;
+  }
+
+  function setupUnavailable(user: Profile) {
+    return !metadata?.accounts || (user.employment_classification === 'employee' && !metadata?.payroll);
+  }
+
+  const visibleUsers = users.filter(user => {
+    const query = filters.search.trim().toLowerCase();
+    return (!query || [user.full_name, user.email, user.username].some(value => value?.toLowerCase().includes(query))) &&
+      (!filters.role || rolesFor(user).some(role => role.id === filters.role)) &&
+      (!filters.office || officesFor(user).includes(filters.office)) &&
+      (!filters.signIn || (filters.signIn === 'active') === user.is_active) &&
+      (!filters.setup || (filters.setup === 'attention' ? setupFor(user).length > 0 :
+        filters.setup === 'unavailable' ? setupUnavailable(user) : setupFor(user).includes(filters.setup as SetupAction)));
+  });
+  const attentionCount = users.filter(user => setupFor(user).length).length;
+  const setFilter = (key: keyof typeof initialFilters, value: string) => setFilters(previous => ({ ...previous, [key]: value }));
   async function toggleUserStatus(userId: string, currentStatus: boolean) {
     try {
       const { error } = await supabase
@@ -120,7 +222,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
         .eq('id', userId);
 
       if (error) throw error;
-      loadUsers();
+      void loadUsers();
     } catch (error) {
       console.error('Error updating user status:', error);
       toast.error('Failed to update user status');
@@ -153,7 +255,7 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
 
   async function deleteUser(userId: string, userName: string) {
     toast.confirm(
-      `This will permanently delete ${userName}'s account, remove all their data, and cannot be undone.`,
+      `This permanently deletes ${userName}'s sign-in account and cannot be undone.`,
       async () => {
         try {
           const { data: { session } } = await supabase.auth.getSession();
@@ -178,7 +280,8 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
           }
 
           toast.success('User deleted successfully');
-          loadUsers();
+          closeRecord();
+          void loadUsers();
         } catch (error: any) {
           console.error('Error deleting user:', error);
           toast.error(error.message || 'Failed to delete user');
@@ -188,273 +291,195 @@ export function UserManagement({ onNavigate }: { onNavigate?: (tab: string) => v
     );
   }
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-muted">Loading users...</div>
-      </div>
-    );
+
+  const directResult = directUser?.id === recordId ? directUser : undefined;
+  const editingUser = listedUser || directResult?.profile;
+  const account = editingUser && metadata?.accounts?.get(editingUser.id);
+  function handleUserCreated(userData: CreatedUserData) {
+    setShowAddForm(false);
+    setCreatedUserData(userData);
+    void loadUsers();
   }
 
+  const openCreatedUser = () => {
+    if (!createdUserData) return;
+    const id = createdUserData.userId;
+    setCreatedUserData(null);
+    setPendingUserSetup(createdUserData.pending);
+    openRecord(id, createdUserData.pending?.section || 'review');
+  };
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg p-4 border border-blue-200">
-        <div className="flex items-center gap-2 text-blue-800">
-          <Users className="w-5 h-5" />
-          <h2 className="text-lg font-semibold">User Management</h2>
-          <span className="ml-2 bg-blue-600 text-primary text-xs font-bold px-2 py-1 rounded-full">
-            {users.length}
-          </span>
-        </div>
-        <button
-          onClick={() => setShowAddForm(true)}
-          className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-primary rounded-lg hover:from-blue-700 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
-        >
-          <Plus className="w-4 h-4" />
-          Add New User
-        </button>
-      </div>
-
-      <label className="block rounded-lg border border-subtle bg-canvas p-3 text-sm text-primary">
-        <span className="sr-only">Search users</span>
-        <input type="search" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} placeholder="Search users by name, email or username" className="w-full bg-transparent outline-none" />
-      </label>
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="button" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)} className="rounded-lg border border-subtle bg-canvas px-3 py-2 text-sm text-primary">Filters {statusFilter !== 'all' || roleFilter !== 'all' ? '•' : ''}</button>
-        <span className="text-xs text-muted">{visibleUsers.length} of {users.length} users</span>
-      </div>
-      {showFilters && <div className="grid gap-3 rounded-lg border border-subtle bg-canvas p-3 sm:grid-cols-2">
-        <label className="text-sm text-primary">Status<select value={statusFilter} onChange={event => setStatusFilter(event.target.value)} className="mt-1 block w-full rounded-lg border border-subtle bg-surface p-2 text-primary"><option value="all">All</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="classification">Needs classification</option><option value="payroll">Payroll review required</option></select></label>
-        <label className="text-sm text-primary">Role<select value={roleFilter} onChange={event => setRoleFilter(event.target.value)} className="mt-1 block w-full rounded-lg border border-subtle bg-surface p-2 text-primary"><option value="all">All roles</option>{[...new Set(users.map(user => String(user.role)))].sort().map(role => <option key={role} value={role}>{role.replace(/_/g, ' ')}</option>)}</select></label>
-        <button type="button" onClick={() => {setStatusFilter('all');setRoleFilter('all');setSearchTerm('');}} className="text-left text-sm text-blue-600 underline">Clear filters</button>
-      </div>}
-      {/* Setup issues are summarized rather than duplicating the user directory. */}
-      {(() => {
-        const classificationCount = users.filter(u =>
-          (u as any).employment_classification === 'unreviewed' || !(u as any).employment_classification
-        ).length;
-        const payrollCount = users.filter(u => {
-          const emp = employeeMap.get(u.id);
-          return (u as any).employment_classification === 'employee' && !!emp && !configReviewMap.get(emp.id);
-        }).length;
-        if (!classificationCount && !payrollCount) return null;
-        return (
-          <div className="flex flex-wrap gap-2" role="status" aria-label="User setup attention needed">
-            {classificationCount > 0 && (
-              <span className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                {classificationCount} {classificationCount === 1 ? 'user needs' : 'users need'} classification
-              </span>
-            )}
-            {payrollCount > 0 && (
-              <span className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-900">
-                {payrollCount} payroll {payrollCount === 1 ? 'configuration needs' : 'configurations need'} review
-              </span>
-            )}
+    <>
+      <div ref={directoryRef} hidden={!!record} className="mjv-user-directory space-y-2 text-primary">
+        <header className="flex flex-wrap items-center gap-2 rounded-xl border border-subtle bg-canvas p-2.5">
+          <div className="flex shrink-0 items-center gap-2 px-1">
+            <h2 className="text-base font-semibold">Users</h2>
+            {!loading && !loadError && <p role="status" aria-label={`${visibleUsers.length} of ${users.length} users`} className="text-sm tabular-nums text-muted">
+              {visibleUsers.length === users.length ? users.length : `${visibleUsers.length} of ${users.length}`}
+            </p>}
           </div>
-        );
-      })()}
+          {!loading && !loadError && (
+            <label className={control + ' flex min-w-0 flex-[1_1_12rem] items-center gap-2'}>
+              <Search className="size-4 shrink-0 text-muted" aria-hidden />
+              <span className="sr-only">Search users</span>
+              <input className="w-full min-w-0 bg-transparent" value={filters.search} type="search" placeholder="Search name, email, or username" onChange={event => setFilter('search', event.target.value)} />
+            </label>
+          )}
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {!loading && !loadError && <>
+              <button type="button" className={control + ' inline-flex items-center gap-2'} aria-expanded={showFilters} aria-controls="user-directory-filters" onClick={() => setShowFilters(value => !value)}>
+                <SlidersHorizontal className="size-4" aria-hidden /> Filters
+              </button>
+              {attentionCount > 0 && <button type="button" className={control + ' inline-flex items-center gap-2'} aria-pressed={filters.setup === 'attention'} onClick={() => {
+                setFilters(previous => previous.setup === 'attention' ? initialFilters : { ...initialFilters, setup: 'attention' });
+                setShowFilters(true);
+              }}>
+                <AlertCircle className="size-4 text-amber-600" aria-hidden /> Needs attention ({attentionCount})
+              </button>}
+            </>}
+            <button type="button" className={primary} onClick={() => { setFullSetup(false); setShowAddForm(true); }}><Plus className="size-4" aria-hidden /> Add User</button>
+          </div>
+        </header>
 
-      <div className="bg-canvas rounded-lg shadow-sm border border-subtle overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-surface border-b border-subtle">
-              <tr>
-                <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase">User</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase">Role</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase">Status</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase">Created</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-muted uppercase">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200">
-              {visibleUsers.map((user) => (
-                <tr key={user.id} className="hover:bg-surface">
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-3">
-                      <div className={`p-1.5 rounded-lg flex-shrink-0 ${
-                        user.is_active ? 'bg-blue-100' : 'bg-surface'
-                      }`}>
-                        {user.role === 'admin' ? (
-                          <Shield className={`w-4 h-4 ${user.is_active ? 'text-blue-600' : 'text-muted'}`} />
-                        ) : (
-                          <User className={`w-4 h-4 ${user.is_active ? 'text-blue-600' : 'text-muted'}`} />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className={`font-medium text-sm ${
-                          user.is_active ? 'text-primary' : 'text-muted'
-                        }`}>
-                          {user.full_name}
-                        </div>
-                        <div className={`text-xs truncate ${
-                          user.is_active ? 'text-muted' : 'text-muted'
-                        }`}>
-                          {user.email}
-                        </div>
-                        <div className="text-xs text-muted mt-1">
-                          {accountStatusError ? 'Welcome status unavailable' : accountStatuses.get(user.id)?.activated_at ? 'Account Activated' : accountStatuses.get(user.id)?.welcome_sent_at ? `Welcome sent ${new Date(accountStatuses.get(user.id)!.welcome_sent_at!).toLocaleString()}` : 'Welcome: Never Sent'}
-                        </div>
-                        {(accountStatuses.get(user.id)?.welcome_error || accountStatuses.get(user.id)?.reset_error) && (
-                          <div className="text-xs text-red-600 mt-1">{accountStatuses.get(user.id)?.welcome_error || accountStatuses.get(user.id)?.reset_error}</div>
-                        )}
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${
-                      user.role === 'admin' ? 'bg-blue-100 text-blue-700' :
-                      user.role === 'finance' ? 'bg-purple-100 text-purple-700' :
-                      user.role === 'manager' ? 'bg-orange-100 text-orange-700' :
-                      String(user.role) === 'service_manager' ? 'bg-teal-100 text-teal-700' :
-                      String(user.role) === 'office_manager' ? 'bg-indigo-100 text-indigo-700' :
-                      String(user.role) === 'project_manager' ? 'bg-cyan-100 text-cyan-700' :
-                      user.role === 'sales' ? 'bg-green-100 text-green-700' :
-                      user.role === 'tech' ? 'bg-yellow-100 text-yellow-700' :
-                      'bg-surface text-secondary'
-                    }`}>
-                      {formatRoleName(user.role)}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${
-                        user.is_active ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-                      }`}>
-                        {user.is_active ? 'Active' : 'Inactive'}
-                      </span>
-                      {((user as any).employment_classification === 'unreviewed' || !(user as any).employment_classification) && <button type="button" onClick={() => setEditingUser(user)} className="text-xs text-amber-700 underline">Needs classification</button>}
-                      {(user as any).employment_classification === 'employee' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700">
-                          <UserCircle className="w-3 h-3" />
-                          Employee
-                        </span>
-                      )}
-                      {(user as any).employment_classification === 'non_employee' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-surface text-secondary">
-                          Non-Employee
-                        </span>
-                      )}
-                      {(() => {
-                        const emp = employeeMap.get(user.id);
-                        if ((user as any).employment_classification === 'employee' && emp && !configReviewMap.get(emp.id)) {
-                          return (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-700">
-                              <AlertCircle className="w-3 h-3" />
-                              Unreviewed
-                            </span>
-                          );
-                        }
-                        return null;
-                      })()}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="text-xs text-muted">
-                      {formatDistanceToNow(user.created_at)}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        onClick={() => setEditingUser(user)}
-                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition-colors"
-                        title="Edit user"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => sendAccountEmail(user, 'welcome')}
-                        disabled={!!sendingAccountEmail || !user.is_active}
-                        className="px-2 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded disabled:opacity-50"
-                        title="Send a secure password setup link"
-                      >
-                        {sendingAccountEmail === user.id ? 'Sending…' : accountStatuses.get(user.id)?.welcome_sent_at ? 'Resend Welcome' : 'Send Welcome'}
-                      </button>
-                      <button
-                        disabled={!!sendingAccountEmail || !user.is_active}
-                        onClick={() => sendAccountEmail(user, 'reset')}
-                        className="p-1.5 text-purple-600 hover:bg-purple-50 rounded transition-colors"
-                        title="Reset password"
-                      >
-                        <Mail className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => toggleUserStatus(user.id, user.is_active)}
-                        className={`p-1.5 rounded transition-colors ${
-                          user.is_active
-                            ? 'text-red-600 hover:bg-red-50'
-                            : 'text-green-600 hover:bg-green-50'
-                        }`}
-                        title={user.is_active ? 'Suspend' : 'Activate'}
-                      >
-                        {user.is_active ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
-                      </button>
-                      <button
-                        onClick={() => deleteUser(user.id, user.full_name)}
-                        className="p-1.5 text-red-600 hover:bg-red-50 rounded transition-colors"
-                        title="Delete"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {loading ? <p role="status" className="p-6 text-muted">Loading users…</p> :
+          loadError ? <div role="alert" className="rounded-xl border border-subtle bg-canvas p-6">
+            <p>Users could not be loaded.</p>
+            <button type="button" className={control + ' mt-3'} onClick={() => void loadUsers(true)}>Retry</button>
+          </div> : <>
+            {showFilters && <div id="user-directory-filters" className="mjv-user-filters rounded-xl border border-subtle bg-canvas p-4">
+              <label className="text-sm">Role
+                <select aria-label="Role" className={control} value={filters.role} onChange={event => setFilter('role', event.target.value)}>
+                  <option value="">All roles</option>
+                  {[...new Map(users.flatMap(user => rolesFor(user).map(role => [role.id, role.name] as const))).entries()]
+                    .sort((a, b) => a[1].localeCompare(b[1]))
+                    .map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Office
+                <select aria-label="Office" className={control} value={filters.office} onChange={event => setFilter('office', event.target.value)}>
+                  <option value="">All offices</option>
+                  {[...(metadata?.offices || [])].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Sign-in status
+                <select aria-label="Sign-in status" className={control} value={filters.signIn} onChange={event => setFilter('signIn', event.target.value)}>
+                  <option value="">Any status</option><option value="active">Enabled</option><option value="inactive">Suspended</option>
+                </select>
+              </label>
+              <label className="text-sm">Setup status
+                <select aria-label="Setup status" className={control} value={filters.setup} onChange={event => setFilter('setup', event.target.value)}>
+                  <option value="">Any status</option><option value="attention">Needs attention</option>
+                  {Object.entries(setupActions).map(([value, action]) => <option key={value} value={value}>{action.title}</option>)}
+                  <option value="unavailable">Information unavailable</option>
+                </select>
+              </label>
+              <button type="button" className={control + ' justify-self-start self-end'} onClick={() => setFilters(initialFilters)}>Clear filters</button>
+            </div>}
+
+            {visibleUsers.length ? <div className="rounded-xl border border-subtle bg-canvas">
+              <table className="mjv-user-table w-full text-left text-sm [&_th:first-child]:rounded-tl-xl [&_th:last-child]:rounded-tr-xl">
+                <thead className="border-b border-subtle bg-surface text-xs text-muted">
+                  <tr><th scope="col">User</th><th scope="col">Roles and office</th><th scope="col">Sign-in status</th><th scope="col">Next setup action</th><th scope="col">Actions</th></tr>
+                </thead>
+                <tbody>
+                  {visibleUsers.map(user => {
+                    const officeNames = officesFor(user).map(id => metadata?.offices?.get(id)).filter(Boolean);
+                    const next = setupFor(user)[0];
+                    return <tr key={user.id} className="border-t border-subtle">
+                      <td>
+                        <button className="text-left font-semibold hover:underline" type="button" onClick={() => openRecord(user.id, 'review')}>{user.full_name}</button>
+                        <div className="text-xs text-muted">{user.email}</div>
+                      </td>
+                      <td><span>{rolesFor(user).map(role => role.name).join(', ')}</span><div className="text-xs text-muted">{!metadata?.offices || !metadata?.memberships ? 'Office information unavailable' : officeNames.join(', ') || 'No office assigned'}</div></td>
+                      <td><span className="inline-flex items-center gap-2"><span className={`size-2 rounded-full ${user.is_active ? 'bg-emerald-500' : 'bg-slate-400'}`} aria-hidden />{user.is_active ? 'Sign-in enabled' : 'Sign-in suspended'}</span></td>
+                      <td>{next ? <button type="button" className="text-left underline underline-offset-2" onClick={() => openRecord(user.id, setupActions[next].section)}>{setupActions[next].title}</button> :
+                        <span className="text-muted">{setupUnavailable(user) ? 'Setup information unavailable' : 'No action needed'}</span>}</td>
+                      <td>
+                        <details className="relative">
+                          <summary className={control + ' cursor-pointer'} aria-label={`Actions for ${user.full_name}`}>Actions</summary>
+                          <div className="mjv-user-actions z-10 min-w-40 rounded-lg border border-subtle bg-canvas p-1 shadow-lg">
+                            <button type="button" onClick={() => openRecord(user.id, 'profile')}>Edit profile</button>
+                            <button type="button" onClick={() => openRecord(user.id, 'access')}>Manage access</button>
+                          </div>
+                        </details>
+                      </td>
+                    </tr>;
+                  })}
+                </tbody>
+              </table>
+            </div> : <div className="rounded-xl border border-subtle bg-canvas p-8 text-center">
+              <h3 className="font-semibold">{users.length ? 'No matching users' : 'No users yet'}</h3>
+              {users.length > 0 && <button className={control + ' mt-3'} type="button" onClick={() => setFilters(initialFilters)}>Clear search and filters</button>}
+            </div>}
+          </>}
       </div>
 
-      {users.length === 0 && (
-        <div className="text-center py-12 text-muted">
-          <Users className="w-12 h-12 mx-auto mb-3 text-muted" />
-          <p>No users found</p>
-        </div>
-      )}
+      {record && !editingUser && <div className="rounded-xl border border-subtle bg-canvas p-5">
+        <p role="status">{!directResult ? 'Loading user…' : directResult.error ? 'The user could not be loaded.' : 'This user is unavailable.'}</p>
+        {directResult?.error && <button type="button" className={control + ' mt-3'} onClick={() => { setDirectUser(undefined); setRecordRetry(value => value + 1); }}>Retry</button>}
+        <button type="button" className={control + ' mt-3'} onClick={closeRecord}>Back to users</button>
+      </div>}
 
-      {showAddForm && (
-        <AddUserForm
-          onClose={() => setShowAddForm(false)}
-          onSuccess={(userData) => {
-            setShowAddForm(false);
-            loadUsers();
-            setCreatedUserData(userData);
-          }}
-        />
-      )}
+      {editingUser && record && <EditUserForm
+        key={editingUser.id}
+        user={editingUser}
+        section={record.section}
+        initialPageChanges={pendingUserSetup?.pageChanges}
+        onSectionChange={section => changeRecord({ id: editingUser.id, section })}
+        onClose={closeRecord}
+        onSuccess={() => { toast.success('User changes saved'); void loadUsers(); }}
+        onNavigate={onNavigate}
+        accountActions={<details className="relative">
+          <summary className={control + ' cursor-pointer'}>Account actions</summary>
+          <div className="mjv-user-account-actions z-20 min-w-52 rounded-lg border border-subtle bg-canvas p-1 shadow-lg">
+            <button type="button" disabled={!!sendingAccountEmail || !editingUser.is_active} onClick={() => void sendAccountEmail(editingUser, 'welcome')}>{account?.welcome_sent_at ? 'Resend welcome email' : 'Send welcome email'}</button>
+            <button type="button" disabled={!!sendingAccountEmail || !editingUser.is_active} onClick={() => void sendAccountEmail(editingUser, 'reset')}>Send password reset</button>
+            <button type="button" onClick={() => {
+              if (editingUser.is_active) {
+                toast.confirm(`${editingUser.full_name} will lose sign-in access until it is restored.`, () => toggleUserStatus(editingUser.id, true), `Suspend sign-in for ${editingUser.full_name}?`);
+              } else void toggleUserStatus(editingUser.id, false);
+            }}>{editingUser.is_active ? 'Suspend sign-in' : 'Restore sign-in'}</button>
+            <button type="button" onClick={() => void deleteUser(editingUser.id, editingUser.full_name)}>Delete user</button>
+          </div>
+        </details>}
+        overview={<div className="grid gap-4 sm:grid-cols-2">
+          <section className="rounded-xl border border-subtle bg-surface p-4">
+            <h3 className="font-semibold">Account status</h3>
+            <dl className="mt-3 space-y-3 text-sm">
+              <div><dt className="text-muted">Sign-in</dt><dd>{editingUser.is_active ? 'Enabled' : 'Suspended'}</dd></div>
+              <div><dt className="text-muted">Welcome email</dt><dd>{!metadata?.accounts ? 'Unavailable' : account?.welcome_sent_at ? new Date(account.welcome_sent_at).toLocaleString() : 'No send recorded'}</dd></div>
+              {account?.welcome_error && <div><dt className="text-muted">Welcome email error</dt><dd>{account.welcome_error}</dd></div>}
+              <div><dt className="text-muted">Activation</dt><dd>{!metadata?.accounts ? 'Unavailable' : account?.activated_at ? new Date(account.activated_at).toLocaleString() : 'No activation recorded'}</dd></div>
+            </dl>
+          </section>
+          <section className="rounded-xl border border-subtle bg-surface p-4">
+            <h3 className="font-semibold">Setup</h3>
+            <p className="mt-3 text-sm">
+              <span className="text-muted">Employment classification </span>
+              {editingUser.employment_classification === 'employee' ? 'Employee' :
+                editingUser.employment_classification === 'non_employee' ? 'Non-employee' :
+                editingUser.employment_classification === 'unreviewed' ? 'Unreviewed' : 'Unavailable'}
+            </p>
+            <ul className="mt-3 space-y-2 text-sm">
+              {setupFor(editingUser).filter(action => setupActions[action].section !== 'review').map(action => <li key={action}>
+                <button type="button" className="underline" onClick={() => changeRecord({ id: editingUser.id, section: setupActions[action].section })}>{setupActions[action].title}</button>
+              </li>)}
+              {setupFor(editingUser).includes('welcome') && <li><button type="button" className="underline" disabled={!!sendingAccountEmail} onClick={() => void sendAccountEmail(editingUser, 'welcome')}>Send welcome email</button></li>}
+              {setupFor(editingUser).includes('activation') && <li>Awaiting activation</li>}
+              {setupUnavailable(editingUser) && <li className="text-muted">Some setup information is unavailable.</li>}
+              {!setupFor(editingUser).length && !setupUnavailable(editingUser) && <li className="text-muted">No setup actions needed.</li>}
+            </ul>
+          </section>
+        </div>}
+      />}
 
-      {createdUserData && (
-        <UserCreatedConfirmation
-          userData={createdUserData}
-          onEditDepartment={() => {
-            const user = users.find(u => u.id === createdUserData.userId);
-            if (user) {
-              setEditingUser(user);
-            }
-          }}
-          onEditModules={() => {
-            const user = users.find(u => u.id === createdUserData.userId);
-            if (user) {
-              setEditingUser(user);
-            }
-          }}
-          onClose={() => setCreatedUserData(null)}
-        />
-      )}
-
-      {editingUser && (
-        <EditUserForm
-          user={editingUser}
-          onClose={() => setEditingUser(null)}
-          onSuccess={() => {
-            setEditingUser(null);
-            loadUsers();
-          }}
-          onNavigate={onNavigate}
-        />
-      )}
-
-
-    </div>
+      {showAddForm && (fullSetup ? <AddUserForm onClose={() => setShowAddForm(false)} onSuccess={handleUserCreated} /> :
+        <InviteUserForm onClose={() => setShowAddForm(false)} onFullSetup={() => setFullSetup(true)} onSuccess={handleUserCreated} />)}
+      {createdUserData && <UserCreatedConfirmation userData={createdUserData} onOpenUser={openCreatedUser} onClose={() => {
+        setCreatedUserData(null);
+        void loadUsers();
+      }} />}
+    </>
   );
 }

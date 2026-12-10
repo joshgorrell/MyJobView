@@ -1,5 +1,9 @@
+import { isProposalExpired } from '../../supabase/functions/_shared/proposalValidity';
+
 interface ProposalState {
   status?: string;
+  expires_at?: string | null;
+  valid_until?: string | null;
   is_locked?: boolean;
   is_portal_visible?: boolean;
   is_active_revision?: boolean;
@@ -8,17 +12,18 @@ interface ProposalState {
 // Publishing, approval status, and the editing lock are separate states.
 export function proposalPresentation(proposal?: ProposalState | null) {
   const status = proposal?.status || 'designing';
+  const expired = !!proposal && ['sent', 'portal', 'viewed', 'expired'].includes(status) && isProposalExpired(proposal);
   const published = !!(proposal?.is_portal_visible && proposal?.is_active_revision);
   let portalLabel = 'Not on customer portal';
   if (published) {
-    if (status === 'expired') portalLabel = 'Expired — customer approval closed';
+    if (expired) portalLabel = 'Expired — customer approval closed';
     else if (status === 'declined') portalLabel = 'Declined — customer approval closed';
     else if (status === 'approved') portalLabel = 'Approved — on customer portal';
     else if (status === 'approved_pending_action') portalLabel = 'Accepted — billing action pending';
     else if (!proposal?.is_locked) portalLabel = 'Editing — changes not published';
     else portalLabel = 'On customer portal';
   }
-  return { status, locked: !!proposal?.is_locked, expired: status === 'expired', portalLabel };
+  return { status, locked: !!proposal?.is_locked, expired, portalLabel };
 }
 
 export function proposalStatusLabel(status: string): string {

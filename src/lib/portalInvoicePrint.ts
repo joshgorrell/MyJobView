@@ -132,7 +132,7 @@ export function buildPortalInvoicePrintHTML(
           </div>
           <div style="text-align:right;">
             <p style="font-size:11px;color:#6b7280;margin-bottom:2px;">Invoice #${invoice.invoice_number}</p>
-            ${invoice.due_date ? `<p style="font-size:11px;color:#6b7280;margin-bottom:6px;">Due: ${new Date(invoice.due_date).toLocaleDateString()}</p>` : ''}
+            ${invoice.due_date ? `<p style="font-size:11px;color:#6b7280;margin-bottom:6px;">Due: ${new Date(invoice.due_date).toLocaleDateString('en-US', { timeZone: 'UTC' })}</p>` : ''}
             <p style="font-size:16px;font-weight:800;color:#111827;">Amount Due: $${fmt(invoice.amount_due)}</p>
           </div>
         </div>
@@ -197,7 +197,7 @@ export function buildPortalInvoicePrintHTML(
           ${invoice.due_date ? `
           <tr>
             <td style="padding:2px 12px 2px 0;text-align:right;font-weight:600;">Due Date:</td>
-            <td style="padding:2px 0;color:#111827;">${new Date(invoice.due_date).toLocaleDateString()}</td>
+            <td style="padding:2px 0;color:#111827;">${new Date(invoice.due_date).toLocaleDateString('en-US', { timeZone: 'UTC' })}</td>
           </tr>` : ''}
           <tr>
             <td style="padding:8px 12px 2px 0;text-align:right;font-weight:700;font-size:13px;color:#111827;">Amount Due:</td>

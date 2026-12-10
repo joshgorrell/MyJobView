@@ -1,3 +1,4 @@
+import { isPhoneDevice } from './lib/phoneDevice';
 import { notify } from './lib/feedback';
 import { recordPageVisit } from './lib/pageVisitTracking';
 import { EmployeeWelcomeOnboarding } from './components/Auth/EmployeeWelcomeOnboarding';
@@ -27,7 +28,7 @@ import { AIAssistant } from './components/AIAssistant/AIAssistant';
 import type { ProposalPrefill, LeadPrefill, ServiceRequestPrefill, SecurityContractPrefill } from './components/AIAssistant/AIAssistant';
 import type { SalesRecord } from './lib/salesDashboardRecords';
 import type { SalesRepAIContext } from './components/SalesDashboard/SalesDashboardPage';
-import { LogOut, FileText, TrendingUp } from 'lucide-react';
+import { LogOut, FileText, TrendingUp, X } from 'lucide-react';
 import { offlineStorage } from './lib/offlineStorage';
 import { syncManager } from './lib/syncManager';
 import { useNotificationCount } from './hooks/useNotificationCount';
@@ -104,6 +105,7 @@ const SalesServiceRequestsView = lazy(() => import('./components/Sales/SalesServ
 const IndividualDashboard = lazy(() => import('./components/Dashboard/IndividualDashboard').then(m => ({ default: m.IndividualDashboard })));
 
 const ProjectsView = lazy(() => import('./components/Projects/ProjectsView'));
+const CreditMemosView = lazy(() => import('./components/Invoices/CreditMemosView').then(m => ({ default: m.CreditMemosView })));
 const InvoicesView = lazy(() => import('./components/Invoices/InvoicesView').then(m => ({ default: m.InvoicesView })));
 const CommissionsPage = lazy(() => import('./components/Commissions/CommissionsPage').then(m => ({ default: m.CommissionsPage })));
 const PunchlistAdminDashboard = lazy(() => import('./components/Production/PunchlistAdminDashboard').then(m => ({ default: m.PunchlistAdminDashboard })));
@@ -191,6 +193,40 @@ function PortalModuleGuard({ moduleKey, children }: { moduleKey: string; childre
   return <>{children}</>;
 }
 
+function PortalSupportRoute() {
+  const { profile } = useAuth();
+  const organizationId = profile?.organization_id;
+  const [settings, setSettings] = useState<{ organizationId: string; projects: boolean; service: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!organizationId) return;
+    let active = true;
+    void (async () => {
+      const { data, error } = await supabase.from('company_settings')
+        .select('portal_tasks_enabled, portal_vip_service_requests_enabled')
+        .eq('organization_id', organizationId)
+        .maybeSingle();
+      if (!active) return;
+      const projects = !error && data?.portal_tasks_enabled === true;
+      setSettings({
+        organizationId, projects,
+        service: !error && (data?.portal_vip_service_requests_enabled ?? projects),
+      });
+    })();
+    return () => { active = false; };
+  }, [organizationId]);
+
+  const serviceRequested = new URLSearchParams(window.location.search).get('tab') === 'service-requests';
+  const current = settings?.organizationId === organizationId ? settings : null;
+  const allowed = current && (serviceRequested ? current.service : current.projects);
+  useEffect(() => {
+    if (current && !allowed) window.location.replace('/portal');
+  }, [current, allowed]);
+
+  if (!current || !allowed) return <LoadingFallback />;
+  return <PortalPunchlist showProjects={current.projects} showServiceRequests={current.service} />;
+}
+
 function AppContent() {
   const { user, profile, loading, isPasswordRecovery, isPortalUser, signOut } = useAuth();
   const [assistGuestCode, setAssistGuestCode] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('code'));
@@ -217,7 +253,7 @@ function AppContent() {
     if (record.kind === 'proposal') { setOpenProposalId(record.id); setActiveTab('proposals'); }
     else if (record.kind === 'lead') { setSelectedLeadId(record.id); }
     else if (record.kind === 'order') { setOpenSalesOrderId(record.id); setActiveTab('sales_orders'); }
-    else if (record.kind === 'contact') { const url = new URL(window.location.href); url.searchParams.set('contactId', record.id); window.history.replaceState({}, '', url); setActiveTab('contacts'); }
+    else if (record.kind === 'contact') openContactRecord(record.id);
   };
   const navigateSalesDashboard = (tab: string, recordId?: string) => {
     if (recordId && tab === 'work_orders') setSelectedWorkOrderId(recordId);
@@ -255,6 +291,25 @@ function AppContent() {
     }
     setActiveTabState(page);
   }, [profile, isPortalUser]);
+  function openContactRecord(id: string) {
+    setActiveTab('contacts');
+    const url = new URL(window.location.href);
+    url.searchParams.set('contactId', id);
+    window.history.replaceState({}, '', url);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }
+
+  // Standalone popouts use their own layout.
+  const isStandalone = new URLSearchParams(window.location.search).get('standalone') === 'true';
+  const phoneNavigation = !isStandalone && isPhoneDevice(navigator.userAgent);
+  const profileReturnTab = useRef<string>('feed');
+  const closePhoneProfile = () => setActiveTab(profileReturnTab.current);
+  const togglePhoneProfile = () => {
+    if (activeTab === 'preferences') { closePhoneProfile(); return; }
+    profileReturnTab.current = activeTab;
+    setActiveTab('preferences');
+  };
+  const [phoneMenuOpen, setPhoneMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     const saved = localStorage.getItem('departmentSidebarOpen');
     return saved !== null ? saved === 'true' : false;
@@ -319,6 +374,10 @@ function AppContent() {
   }, [activeTab, user?.id, profile?.id, isPortalUser]);
 
   const toggleSidebar = () => {
+    if (phoneNavigation) {
+      setPhoneMenuOpen(open => !open);
+      return;
+    }
     if (sidebarPinned) return;
     setSidebarOpen(!sidebarOpen);
   };
@@ -335,9 +394,6 @@ function AppContent() {
   useEffect(() => {
     localStorage.setItem('departmentSidebarOpen', sidebarOpen.toString());
   }, [sidebarOpen]);
-
-  // Check if we're in standalone/popout mode (no header/nav)
-  const isStandalone = new URLSearchParams(window.location.search).get('standalone') === 'true';
 
   useEffect(()=>{if(!profile?.id)return;const sync=()=>{syncVisitEvents(profile.id).catch(console.error);};sync();window.addEventListener('online',sync);return()=>window.removeEventListener('online',sync);},[profile?.id]);
 
@@ -640,9 +696,7 @@ function AppContent() {
   if (currentPath === '/punchlist' || currentPath === '/portal/punchlist') {
     return (
       <Suspense fallback={<LoadingFallback />}>
-        <PortalModuleGuard moduleKey="portal_tasks_enabled">
-          <PortalPunchlist />
-        </PortalModuleGuard>
+        <PortalSupportRoute />
       </Suspense>
     );
   }
@@ -816,7 +870,7 @@ function AppContent() {
     );
   }
 
-  if (currentPath === '/proposals-fullscreen') {
+  if (currentPath.replace(/\/$/, '') === '/proposals-fullscreen') {
     if (!user || !profile) {
       return <LoginForm />;
     }
@@ -880,7 +934,7 @@ function AppContent() {
   }
 
   return (
-    <div className="theme-workspace workspace-shell min-h-screen bg-workspace flex flex-col overflow-hidden">
+    <div className={`theme-workspace workspace-shell bg-workspace flex flex-col overflow-hidden ${phoneNavigation ? 'h-[100dvh]' : 'min-h-screen'}`}>
       <OfflineIndicator />
       <EmployeeWelcomeOnboarding />
       {!isStandalone && (
@@ -915,6 +969,8 @@ function AppContent() {
               setActiveTab('proposals');
             }}
             activeTab={activeTab}
+            phone={phoneNavigation}
+            phoneNavigationOpen={phoneMenuOpen}
             onTabChange={setActiveTab}
             isAdmin={profile.role === 'admin'}
             onMenuToggle={toggleSidebar}
@@ -932,18 +988,19 @@ function AppContent() {
         <DepartmentSidebar
           activeModule={activeTab}
           onModuleChange={setActiveTab}
-          isOpen={sidebarOpen}
+          phone={phoneNavigation}
+          isOpen={phoneNavigation ? phoneMenuOpen : sidebarOpen}
           onToggle={toggleSidebar}
-          isPinned={sidebarPinned}
-          onPinToggle={toggleSidebarPin}
+          isPinned={!phoneNavigation && sidebarPinned}
+          onPinToggle={phoneNavigation ? undefined : toggleSidebarPin}
           bookmarksVisible={bookmarksVisible}
           onBookmarksToggle={toggleBookmarks}
         />
       )}
 
-      <div className={`flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden transition-all duration-300 ${!isStandalone && sidebarPinned ? 'sm:pl-64' : ''}`}>
+      <div className={`flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden transition-all duration-300 ${phoneNavigation ? 'phone-workspace-content' : ''} ${!isStandalone && !phoneNavigation && sidebarPinned ? 'sm:pl-64' : ''}`}>
         {!isStandalone && bookmarksVisible && starredModules.length > 0 && (
-          <div className="hidden sm:block border-b border-subtle bg-canvas px-3 sm:px-4 lg:px-5 py-1.5">
+          <div className="hidden sm:block border-b border-subtle bg-canvas px-3 sm:px-4 lg:px-5 py-0.5 [@media(pointer:coarse)]:py-1.5">
             <QuickAccessNavigation activeModule={activeTab} onModuleChange={setActiveTab} />
           </div>
         )}
@@ -1015,6 +1072,7 @@ function AppContent() {
             ...(checkModuleAccess('payroll') ? [{ key: 'payroll', label: 'Payroll', content: <FinanceTimeWorkspace /> }] : []),
           ]} />}
           {activeTab === 'finance_dashboard' && checkModuleAccess('finance_dashboard') && <FinanceDashboard key={activeTab} />}
+          {activeTab === 'credit_memos' && checkModuleAccess('credit_memos') && profile.organization_id && <CreditMemosView key={profile.organization_id} organizationId={profile.organization_id} />}
           {activeTab === 'invoices' && checkModuleAccess('invoices') && (
             <InvoicesView
               key={activeTab}
@@ -1090,11 +1148,11 @@ function AppContent() {
               }} canViewLeads={checkModuleAccess('leads')} canViewProposals={checkModuleAccess('proposals')} canViewSalesOrders={checkModuleAccess('sales_orders')} /> }] : []),
               ...(checkModuleAccess('sales_dashboard') ? [{
                 key: 'sales_dashboard', label: 'Performance',
-                content: <SalesDashboard onProposalClick={(proposalId) => { setOpenProposalId(proposalId); setActiveTab('proposals'); }} onOpenRecord={openSalesDashboardRecord} onRepContextChange={setSalesRepAIContext} onNavigateToTab={navigateSalesDashboard} />
+                content: <SalesDashboard onProposalClick={(proposalId) => { setOpenProposalId(proposalId); setActiveTab('proposals'); }} onOpenRecord={openSalesDashboardRecord} onRepContextChange={setSalesRepAIContext} onNavigateToTab={navigateSalesDashboard} onOpenUnassignedLeads={checkModuleAccess('leads') || checkModuleAccess('fishbowl') ? () => setActiveTab('fishbowl') : undefined} />
               }] : []),
             ]} />
           )}
-          {((activeTab === 'leads' && checkModuleAccess('leads')) || (activeTab === 'fishbowl' && checkModuleAccess('fishbowl'))) && (
+          {((activeTab === 'leads' && checkModuleAccess('leads')) || (activeTab === 'fishbowl' && (checkModuleAccess('fishbowl') || checkModuleAccess('leads')))) && (
             <section className="min-w-0 space-y-3">
               {checkModuleAccess('pipeline_board') && (
                 <button type="button" className="text-sm text-blue-600 hover:underline" onClick={() => setActiveTab('pipeline_board')}>
@@ -1162,6 +1220,10 @@ function AppContent() {
 
           {activeTab === 'preferences' && (
             <div key={activeTab} className="max-w-4xl mx-auto">
+              {phoneNavigation && <div className="sticky top-0 z-20 flex items-center justify-between gap-3 bg-canvas text-primary px-4 py-2">
+                <h1 className="text-lg font-semibold">My Profile</h1>
+                <button type="button" onClick={closePhoneProfile} aria-label="Close My Profile" className="flex h-11 w-11 items-center justify-center rounded-lg hover:bg-elevated"><X className="h-5 w-5" /></button>
+              </div>}
               <div className="bg-canvas text-primary rounded-xl shadow-sm border border-subtle p-4 sm:p-6">
                 <UserPreferences directoryEnabled={directoryEnabled} onOpenDirectory={() => setActiveTab('company_directory')} />
               </div>
@@ -1215,7 +1277,7 @@ function AppContent() {
         </main>
       </div>
 
-      {!isStandalone && (
+      {!isStandalone && !phoneNavigation && (
         <footer className="bg-canvas/50 border-t border-subtle mt-0 sm:mt-12 py-0 sm:py-6">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row items-center justify-end gap-3 sm:gap-4">
@@ -1235,7 +1297,11 @@ function AppContent() {
       )}
 
       {!isStandalone && (
-        <PlatformFooter onTellUs={() => setShowTellUsModal(true)} />
+        <PlatformFooter
+          onTellUs={() => setShowTellUsModal(true)}
+          onOpenPreferences={phoneNavigation ? togglePhoneProfile : undefined}
+          onSignOut={phoneNavigation ? signOut : undefined}
+        />
       )}
 
       {showJobMediaUpload && (
@@ -1259,9 +1325,12 @@ function AppContent() {
         <Suspense fallback={null}>
           <ContactForm
             onClose={() => setShowContactForm(false)}
-            onSuccess={() => {
+            onUseExisting={checkModuleAccess('contacts') ? openContactRecord : undefined}
+            onSuccess={(id) => {
               setShowContactForm(false);
-              setActiveTab('contacts');
+              if (!checkModuleAccess('contacts')) return;
+              if (id && navigator.onLine) openContactRecord(id);
+              else setActiveTab('contacts');
             }}
           />
         </Suspense>

@@ -1,3 +1,4 @@
+import { isProposalExpired, proposalValidityDate } from '../../../supabase/functions/_shared/proposalValidity';
 import { proposalLineAmounts } from '../../../supabase/functions/_shared/proposalLineAmounts';
 import { ProposalPromise } from './ProposalPromise';
 import { notify, requestConfirmation } from '../../lib/feedback';
@@ -109,6 +110,8 @@ interface Proposal {
   status: string;
   total: number;
   subtotal: number;
+  customer_notes?: string | null;
+  acceptance_methods?: string[] | null;
   tax_amount: number;
   deposit_amount_due: number;
   deposit_percent: number;
@@ -149,10 +152,14 @@ interface LineItem {
   is_hidden: boolean;
   parent_item_id: string | null;
   product_id: string | null;
-  products: { image_url: string | null; item_color?: string | null; sku?: string | null; manufacturer_model_number?: string | null } | null;
+  products: { image_url: string | null; item_color?: string | null; sku?: string | null; manufacturer_model_number?: string | null; manufacturer?: string | null } | null;
 }
 
 interface ReportTemplate {
+  show_line_item_description?: boolean;
+  show_deposit_amount?: boolean;
+  show_notes?: boolean;
+  show_contract_terms?: boolean;
   show_quantity: boolean;
   show_unit_price: boolean;
   show_installed_price?: boolean;
@@ -203,6 +210,8 @@ interface PortalProposalDetailProps {
   previewMode?: boolean;
   /** Override the template used for display (internal preview use) */
   templateOverrideId?: string | null;
+  displayOverrides?: Record<string, boolean>;
+  includePromiseOverride?: boolean;
   /** When true, suppress expiration checks and validity dates (Sales Order context) */
   hideExpiration?: boolean;
   /** Override the display number shown in the header (e.g. Sales Order number instead of proposal number) */
@@ -211,7 +220,7 @@ interface PortalProposalDetailProps {
   hideCostsOverride?: boolean;
 }
 
-export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMode = false, templateOverrideId, hideExpiration = false, overrideDisplayNumber, hideCostsOverride = false }: PortalProposalDetailProps) {
+export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMode = false, templateOverrideId, displayOverrides, includePromiseOverride, hideExpiration = false, overrideDisplayNumber, hideCostsOverride = false }: PortalProposalDetailProps) {
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [rooms, setRooms] = useState<ProposalRoom[]>([]);
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
@@ -230,7 +239,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   const [customerName, setCustomerName] = useState<string>('');
   const [animate, setAnimate] = useState(false);
   const [templateLoadError, setTemplateLoadError] = useState('');
-  const [template, setTemplate] = useState<ReportTemplate | null>(null);
+  const [contract, setContract] = useState<{name: string; content: string} | null>(null);
+  const [savedTemplate, setTemplate] = useState<ReportTemplate | null>(null);
+  const template = previewMode && displayOverrides ? { ...savedTemplate, ...displayOverrides } as ReportTemplate : savedTemplate;
   const [recordings, setRecordings] = useState<ProposalRecording[]>([]);
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
   const [promiseCompanyName, setPromiseCompanyName] = useState('');
@@ -249,7 +260,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   useEffect(() => {
     loadProposalDetails();
     setTimeout(() => setAnimate(true), 100);
-  }, [proposalId]);
+  }, [proposalId, templateOverrideId]);
 
   useEffect(() => {
     loadUnreadCounts();
@@ -356,7 +367,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           .order('sort_order'),
         supabase
           .from('proposal_line_items')
-          .select('*, products(image_url,item_color,sku,manufacturer_model_number)')
+          .select('*, products(image_url,item_color,sku,manufacturer_model_number,manufacturer)')
           .eq('proposal_id', proposalId)
           .order('sort_order'),
       ]);
@@ -399,32 +410,28 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
             setTemplateLoadError('The proposal display settings could not be loaded. Please retry.');
             return;
           }
+          setContract(resolved?.contract ?? null);
           const templateData = resolved?.template;
-          if (!templateError && templateData) {
-            setTemplate(templateData);
-          } else {
-            console.log('No template found, using default display (show all)');
-            // Default to showing everything
-            setTemplate({
-              show_quantity: true,
-              show_unit_price: true,
-              show_installed_price: true,
-              show_item_color: false,
-              show_line_item_total: true,
-              show_manufacturer: true,
-              show_sku: true,
-              show_model_number: true,
-              show_labor_hours: true,
-              show_labor_rate: true,
-              show_labor_total: true,
-              show_area_descriptions: true,
-              show_area_subtotals: true,
-              show_tax_breakdown: true,
-              show_accepted_payment_methods: true,
-              show_payment_instructions: true,
-              show_product_images: true,
-            });
-          }
+          setTemplate({
+            show_quantity: true,
+            show_unit_price: true,
+            show_installed_price: true,
+            show_item_color: false,
+            show_line_item_total: true,
+            show_manufacturer: true,
+            show_sku: true,
+            show_model_number: true,
+            show_labor_hours: true,
+            show_labor_rate: true,
+            show_labor_total: true,
+            show_area_descriptions: true,
+            show_area_subtotals: true,
+            show_tax_breakdown: true,
+            show_accepted_payment_methods: true,
+            show_payment_instructions: true,
+            show_product_images: true,
+            ...templateData,
+          });
         }
 
         if (proposalRes.data.contacts) {
@@ -522,7 +529,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   }
 
   function handleApprove() {
-    if (previewMode) return;
+    if (previewMode || !proposal || isProposalExpired(proposal) || !proposal.expires_at) return;
     setShowApprovalModal(true);
   }
 
@@ -531,8 +538,12 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
     loadProposalDetails(); // Reload to show updated status
   }
 
+  function isApprovalDeposit(invoice: PortalInvoice) {
+    return invoice.id === proposal?.deposit_invoice_id || invoice.invoice_type === 'deposit';
+  }
+
   async function handleInvoicePayment(invoice: PortalInvoice) {
-    if (previewMode) return;
+    if (previewMode || (proposal && isApprovalDeposit(invoice) && isProposalExpired(proposal))) return;
     if (!invoice.qbo_invoice_id) {
       setPaymentUnavailableInvoice(invoice);
       return;
@@ -692,118 +703,30 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
     );
   }
 
-  const isProposalExpired = !hideExpiration && proposal.expires_at && new Date(proposal.expires_at) < new Date();
-
-  if (isProposalExpired) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <header className="bg-[#0f2347] text-white shadow-lg sticky top-0 z-40">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex items-center h-16 sm:h-20 gap-3">
-              <button onClick={onBack} className="flex items-center gap-1.5 px-3 py-2 text-blue-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors min-h-[44px]">
-                <ArrowLeft className="w-4 h-4" />
-                <span className="hidden sm:inline text-sm font-medium">{backLabel ?? 'Proposals'}</span>
-              </button>
-              <img src="/el_logo_color_(2).png" alt="Electronic Life" className="h-8 sm:h-10 object-contain" />
-            </div>
-          </div>
-        </header>
-        <div className="max-w-xl mx-auto px-4 py-20 text-center">
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 sm:p-10">
-            {reactivationSent ? (
-              <>
-                <div className="w-16 h-16 bg-green-50 rounded-full flex items-center justify-center mx-auto mb-5">
-                  <CheckCircle className="w-8 h-8 text-green-500" />
-                </div>
-                <h2 className="text-xl sm:text-2xl font-bold text-gray-900 mb-3">Request Sent</h2>
-                <p className="text-gray-500 mb-2">
-                  Your request to reactivate proposal <span className="font-semibold text-gray-700">{proposal.proposal_number}</span> has been sent to your sales representative.
-                </p>
-                <p className="text-gray-500 mb-8 text-sm">
-                  They will review the proposal and get back to you shortly. You'll receive a notification once it's been reactivated.
-                </p>
-                <button
-                  onClick={onBack}
-                  className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-colors"
-                >
-                  Back to {backLabel ?? 'Proposals'}
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-5">
-                  <XCircle className="w-8 h-8 text-red-500" />
-                </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-100 text-red-700 rounded-full text-xs font-semibold mb-4">
-                  <Clock className="w-3 h-3" />
-                  Expired
-                </span>
-                <h2 className="text-xl sm:text-2xl font-bold text-gray-900 mb-3">This Proposal Has Expired</h2>
-                <p className="text-gray-500 mb-2">
-                  Proposal <span className="font-semibold text-gray-700">{proposal.proposal_number}</span> expired on{' '}
-                  <span className="font-semibold text-gray-700">{new Date(proposal.expires_at!).toLocaleDateString()}</span>.
-                </p>
-                <p className="text-gray-500 mb-8 text-sm">
-                  Pricing and availability may have changed. You can request to have this proposal reviewed and reactivated by your sales representative.
-                </p>
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-                  <button
-                    onClick={onBack}
-                    className="px-6 py-3 text-gray-700 hover:bg-gray-100 rounded-xl font-semibold transition-colors w-full sm:w-auto"
-                  >
-                    Back to {backLabel ?? 'Proposals'}
-                  </button>
-                  <button
-                    onClick={() => setShowReactivationModal(true)}
-                    disabled={previewMode}
-                    title={previewMode ? "Customer actions are disabled in preview" : undefined}
-                    className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-colors w-full sm:w-auto flex items-center justify-center gap-2"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    Request Reactivation
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-        {!previewMode && showReactivationModal && proposal && (
-          <ProposalReactivationRequest
-            proposalId={proposal.id}
-            proposalNumber={proposal.proposal_number}
-            onClose={() => setShowReactivationModal(false)}
-            onSuccess={() => {
-              setShowReactivationModal(false);
-              setReactivationSent(true);
-            }}
-          />
-        )}
-      </div>
-    );
-  }
-
-  const canTakeAction = proposal.status === 'sent' || proposal.status === 'viewed' || proposal.status === 'portal';
+  const expired = !hideExpiration && isProposalExpired(proposal);
+  const validityDate = proposalValidityDate(proposal);
+  const canTakeAction = !expired && (previewMode || !!proposal.expires_at) &&
+    (['sent', 'viewed', 'portal'].includes(proposal.status) ||
+      (previewMode && ['designing', 'ready_to_submit'].includes(proposal.status)));
 
   return (
-    <div ref={engagementRoot} className={previewMode ? 'bg-gray-50' : 'min-h-screen bg-gray-50'}>
-      {/* Header — only shown in standalone mode */}
-      {!previewMode && (
+    <div ref={engagementRoot} className="min-h-screen bg-gray-50">
       <header className="bg-[#0f2347] text-white shadow-lg sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16 sm:h-20 gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <button
+              {!previewMode && <button
                 onClick={onBack}
                 className="flex items-center gap-1.5 px-3 py-2 text-blue-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors min-h-[44px] flex-shrink-0"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span className="hidden sm:inline text-sm font-medium">{backLabel ?? 'Proposals'}</span>
-              </button>
-              <img
-                src="/el_logo_color_(2).png"
-                alt="Electronic Life"
+              </button>}
+              {orgLogoUrl && <img
+                src={orgLogoUrl}
+                alt={promiseCompanyName || 'Company logo'}
                 className="h-8 sm:h-10 object-contain flex-shrink-0"
-              />
+              />}
               <div className="hidden sm:block border-l border-white/20 pl-4 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="text-white font-semibold text-sm leading-tight truncate">{proposal.title}</p>
@@ -835,14 +758,32 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           </div>
         </div>
       </header>
-      )}
 
       <main className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 ${animate ? 'opacity-100' : 'opacity-0'} transition-opacity duration-500`}>
         {!previewMode && !hideExpiration && <p className="mb-4 text-xs text-gray-500">Proposal visits, approximate active viewing time, and selected interactions are shared with your provider to help with follow-up.</p>}
-        {proposal.include_promise_page !== false && <ProposalPromise companyName={promiseCompanyName} logoUrl={orgLogoUrl} />}
+        {(previewMode ? includePromiseOverride ?? proposal.include_promise_page : proposal.include_promise_page) !== false && <ProposalPromise companyName={promiseCompanyName} logoUrl={orgLogoUrl} />}
+        {expired && <section className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-red-900">
+          <h2 className="text-lg font-bold">Proposal Expired</h2>
+          {validityDate && <p>Expired on {validityDate}</p>}
+          {reactivationSent ? <p role="status">Reactivation request sent.</p> : (
+            <button type="button" disabled={previewMode} onClick={() => setShowReactivationModal(true)}
+              className="mt-3 inline-flex items-center gap-2 rounded-lg border border-red-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">
+              <RotateCcw className="h-4 w-4" /> Request Reactivation
+            </button>
+          )}
+        </section>}
+        {!previewMode && expired && showReactivationModal && (
+          <ProposalReactivationRequest proposalId={proposal.id} proposalNumber={proposal.proposal_number}
+            onClose={() => setShowReactivationModal(false)}
+            onSuccess={() => { setShowReactivationModal(false); setReactivationSent(true); }} />
+        )}
         <div className="grid grid-cols-1 xl:grid-cols-3 items-start gap-6 xl:gap-8">
           {/* Main Content */}
           <div className="xl:col-span-2 min-w-0 space-y-6">
+            {template?.show_notes !== false && proposal.customer_notes && <section className="rounded-xl border border-gray-200 bg-white p-4">
+              <h2 className="font-semibold text-gray-900">Proposal Notes</h2>
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm text-gray-700">{proposal.customer_notes}</p>
+            </section>}
             {/* Revision Notice */}
             {proposal.revision_notes && proposal.renewal_count > 0 && (
               <div className="bg-gradient-to-r from-blue-50 to-cyan-50 border-l-4 border-blue-500 rounded-xl p-4 sm:p-6 shadow-md">
@@ -863,7 +804,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                     <div className="flex items-center gap-2 text-xs text-blue-700 bg-blue-100 px-3 py-2 rounded-lg">
                       <Clock className="w-3.5 h-3.5" />
                       <span className="font-medium">
-                        This proposal has been updated and you have a new 30-day review window
+                        This proposal has been updated
                       </span>
                     </div>
                   </div>
@@ -974,7 +915,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                   {item.products?.image_url ? (
                                     <img
                                       src={item.products.image_url}
-                                      alt={item.description}
+                                      alt=""
                                       className="w-12 h-12 object-cover rounded-lg border border-gray-200 shadow-sm"
                                       onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
                                     />
@@ -985,7 +926,8 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                               )}
                               <td className="py-4">
                                 <div className="min-w-0 space-y-1 break-words">
-                                  <p className="text-sm font-semibold text-gray-900">{item.description}</p>
+                                  <p className="text-sm font-semibold text-gray-900">{template?.show_line_item_description === false ? 'Item' : item.description}</p>
+                                  {template?.show_manufacturer && item.products?.manufacturer && <p className="mt-1 text-xs text-gray-500">{item.products.manufacturer}</p>}
                                   {template?.show_model_number && item.products?.manufacturer_model_number && <p className="mt-1 text-xs text-gray-500">Model: {item.products.manufacturer_model_number}</p>}
                                   {template?.show_sku && item.products?.sku && <p className="mt-1 text-xs text-gray-500">SKU: {item.products.sku}</p>}
                                 </div>
@@ -1068,6 +1010,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                             {template?.show_unit_price && !hideCostsOverride && (
                               <th className="text-right py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Price</th>
                             )}
+                            {template?.show_installed_price !== false && !hideCostsOverride && (
+                              <th className="text-right py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Installed</th>
+                            )}
                             {template?.show_line_item_total && !hideCostsOverride && (
                               <th className="text-right py-3 text-xs font-bold text-gray-600 uppercase tracking-wider">Total</th>
                             )}
@@ -1081,7 +1026,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                   {item.products?.image_url ? (
                                     <img
                                       src={item.products.image_url}
-                                      alt={item.description}
+                                      alt=""
                                       className="w-12 h-12 object-cover rounded-lg border border-gray-200 shadow-sm"
                                       onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
                                     />
@@ -1091,9 +1036,11 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                 </td>
                               )}
                               <td className="py-4">
-                                <div className="flex items-center gap-2">
-                                  <p className="text-sm font-semibold text-gray-900">{item.description}</p>
-                                </div>
+                                <p className="text-sm font-semibold text-gray-900">{template?.show_line_item_description === false ? 'Item' : item.description}</p>
+                                {template?.show_manufacturer && item.products?.manufacturer && <p className="mt-1 text-xs text-gray-500">{item.products.manufacturer}</p>}
+                                {template?.show_model_number && item.products?.manufacturer_model_number && <p className="mt-1 text-xs text-gray-500">Model: {item.products.manufacturer_model_number}</p>}
+                                {template?.show_sku && item.products?.sku && <p className="mt-1 text-xs text-gray-500">SKU: {item.products.sku}</p>}
+                                {template?.show_item_color && item.products?.item_color && <p className="mt-1 text-xs text-gray-500">Color: {item.products.item_color}</p>}
                               </td>
                               {template?.show_quantity && (
                                 <td className="text-center py-4 text-sm text-gray-700 font-medium">{item.quantity}</td>
@@ -1103,6 +1050,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                   {formatCurrency(item.unit_price)}
                                 </td>
                               )}
+                              {template?.show_installed_price !== false && !hideCostsOverride && (
+                                <td className="text-right py-4 text-sm font-bold text-gray-900">{formatCurrency(proposalLineAmounts(item).installed)}</td>
+                              )}
                               {template?.show_line_item_total && !hideCostsOverride && (
                                 <td className="text-right py-4 text-sm font-bold text-gray-900">
                                   {formatCurrency(item.line_total)}
@@ -1111,7 +1061,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                             </tr>
                           ))}
                         </tbody>
-                        {template?.show_area_subtotals && hasRooms && (
+                        {template?.show_area_subtotals && !hideCostsOverride && hasRooms && (
                           <tfoot className="bg-gray-50">
                             <tr>
                               <td colSpan={
@@ -1119,6 +1069,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                 1 +
                                 (template?.show_quantity ? 1 : 0) +
                                 (template?.show_unit_price && !hideCostsOverride ? 1 : 0) +
+                                (template?.show_installed_price !== false && !hideCostsOverride ? 1 : 0) +
                                 (template?.show_line_item_total && !hideCostsOverride ? 1 : 0) - 1
                               } className="pt-4 pb-4 pr-4 text-right font-bold text-gray-900 text-sm uppercase tracking-wide">
                                 Subtotal:
@@ -1177,21 +1128,31 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
               </div>
               )}
 
-              {!hideExpiration && proposal.valid_until && (
+              {template?.show_tax_breakdown && !hideCostsOverride && <p className="mb-4 text-sm text-gray-700">Sales tax {formatCurrency(proposal.tax_amount || 0)}</p>}
+
+              {!hideExpiration && !expired && validityDate && (
                 <div className="mb-6 flex items-center gap-2 text-xs text-gray-500 bg-gray-50 px-3 py-2 rounded-lg">
                   <Clock className="w-3.5 h-3.5" />
-                  <span>Valid until: {new Date(proposal.valid_until).toLocaleDateString()}</span>
+                  <span>Valid until: {validityDate}</span>
                 </div>
               )}
 
               {repContact && <section aria-label="Your representative" className="mb-6 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
                 <p className="font-semibold text-gray-900 break-words">Your representative: {repContact.name}</p>
-                <div className="mt-3 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
                   {(repContact.office_phone || (repContact.phone_kind === 'office' ? repContact.phone : null)) && <a className="min-w-0 whitespace-nowrap text-blue-700 underline" href={`tel:${(repContact.office_phone || repContact.phone || '').replace(/[^+0-9]/g, '')}`}>Call the Office</a>}
-                  {(repContact.rep_phone || (repContact.phone_kind === 'rep' ? repContact.phone : null)) && <a className="min-w-0 whitespace-nowrap text-blue-700 underline" href={`tel:${(repContact.rep_phone || repContact.phone || '').replace(/[^+0-9]/g, '')}`}>Call your Rep</a>}
-                  {repContact.email && <a className="min-w-0 whitespace-nowrap text-blue-700 underline" href={`mailto:${repContact.email}`}>Email your Rep</a>}
+                  {(repContact.rep_phone || (repContact.phone_kind === 'rep' ? repContact.phone : null)) && <a className="min-w-0 whitespace-nowrap text-blue-700 underline" href={`tel:${(repContact.rep_phone || repContact.phone || '').replace(/[^+0-9]/g, '')}`}>Call my Rep</a>}
+                  {repContact.email && <a className="min-w-0 whitespace-nowrap text-blue-700 underline" href={`mailto:${repContact.email}`}>Email my Rep</a>}
                 </div>
               </section>}
+
+              {template?.show_accepted_payment_methods !== false && proposal.acceptance_methods?.includes('purchase_order') && (
+                <p className="mb-4 text-sm text-gray-700">Purchase orders accepted{proposal.acceptance_methods.includes('payment') ? ' alongside payment' : ''}.</p>
+              )}
+              {contract?.content && template?.show_contract_terms !== false && <details className="mb-4 rounded-lg border border-gray-200 p-3 text-sm text-gray-700">
+                <summary className="cursor-pointer font-semibold">{contract.name || 'Terms & Conditions'}</summary>
+                <p className="mt-2 whitespace-pre-wrap break-words">{contract.content}</p>
+              </details>}
 
               {/* Action Buttons */}
               <div data-engagement-section="actions" className="space-y-3">
@@ -1371,12 +1332,12 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
               </div>
             )}
 
-            {proposal.deposit_amount_due > 0 && (() => {
+            {!expired && proposal.deposit_amount_due > 0 && (template?.show_deposit_amount !== false || ['approved', 'accepted', 'approved_pending_action'].includes(proposal.status)) && (() => {
               const depositInvoice = relatedInvoices.find(inv => inv.id === proposal.deposit_invoice_id) ||
                 relatedInvoices.find(inv => inv.invoice_type === 'deposit' as any) ||
                 relatedInvoices.find(inv => inv.invoice_number?.toLowerCase().includes('deposit'));
               const isDepositPaid = proposal.deposit_paid || depositInvoice?.status === 'paid';
-              const isDepositInvoiceReady = depositInvoice && depositInvoice.status === 'submitted' && depositInvoice.qbo_invoice_id;
+              const isDepositInvoiceReady = ['approved', 'accepted', 'approved_pending_action'].includes(proposal.status) && depositInvoice && depositInvoice.status === 'submitted' && depositInvoice.qbo_invoice_id;
               const isAwaitingInvoice = !depositInvoice && (proposal.status === 'approved' || proposal.status === 'approved_pending_action') && !isDepositPaid;
 
               return (
@@ -1503,7 +1464,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                         </div>
 
                         <div className="flex gap-2">
-                          {!isPaid && (
+                          {!isPaid && !(expired && isApprovalDeposit(inv)) && (
                             <button
                               data-engagement-action="payment_clicked"
                               onClick={() => handleInvoicePayment(inv)}
@@ -1517,7 +1478,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                           )}
                           <button
                             onClick={() => handleInvoicePrint(inv)}
-                            disabled={printingInvoiceId === inv.id}
+                            disabled={previewMode || printingInvoiceId === inv.id}
                             className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 hover:bg-gray-100 text-xs font-semibold rounded-lg transition-colors disabled:opacity-50"
                           >
                             <Printer className="w-3.5 h-3.5" />

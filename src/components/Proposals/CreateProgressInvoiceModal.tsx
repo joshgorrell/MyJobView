@@ -1,3 +1,6 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
+import { confirmCustomerInformation } from '../../lib/customerZip';
+import { getDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { X, Plus, Trash2, AlertCircle, DollarSign, Calendar, Package, Info } from 'lucide-react';
@@ -120,7 +123,9 @@ export default function CreateProgressInvoiceModal({
   const [selectedChangeOrders, setSelectedChangeOrders] = useState<Record<string, number>>({});
   const [coAmountInputs, setCoAmountInputs] = useState<Record<string, string>>({});
 
-  const [taxRate, setTaxRate] = useState(0);
+  const [resolvedTax, setResolvedTax] = useState<{ rate: number; fallback: boolean } | null>(null);
+  const taxRate = (resolvedTax?.rate ?? 0) * 100;
+  const [showTaxDetails, setShowTaxDetails] = useState(false);
   const [taxAmount, setTaxAmount] = useState(0);
 
   const [taxInclusiveMode, _setTaxInclusiveMode] = useState(false);
@@ -142,13 +147,17 @@ export default function CreateProgressInvoiceModal({
       const ids = await getTaxClassificationIds();
       setClassificationIds(ids);
 
-      const { data: contact } = await supabase
-        .from('contacts')
+      const { data: approvedProposal, error: taxError } = await supabase
+        .from('proposals')
         .select('tax_rate')
-        .eq('id', contactId)
+        .eq('id', proposalId)
         .single();
-      // tax_rate is stored as a decimal (e.g. 0.0935); display and compute as percentage here
-      setTaxRate((contact?.tax_rate ?? 0) * 100);
+      if (taxError) throw taxError;
+      const approvedRate = approvedProposal?.tax_rate;
+      const fallback = approvedRate == null && profile?.organization_id
+        ? await getDealerTaxFallback(profile.organization_id) : null;
+      const rate = approvedRate ?? fallback?.rate;
+      setResolvedTax(rate == null ? null : { rate, fallback: !!fallback });
 
       const { data: changeOrders } = await supabase
         .from('change_orders')
@@ -366,6 +375,8 @@ export default function CreateProgressInvoiceModal({
   async function doSubmit() {
     setSubmitting(true);
     try {
+      if (!await confirmCustomerInformation(contactId, resolvedTax ?? {})) return;
+      if (resolvedTax == null) throw new Error(missingDealerTaxRate);
       const changeOrderLines = allocateChangeOrderLines();
       const lineItemsToInsert = lineItems
         .filter(item => item.description.trim() && item.quantity * item.unit_price > 0)
@@ -428,6 +439,24 @@ export default function CreateProgressInvoiceModal({
   const subtotal = lineItems.reduce((sum, item) => sum + item.quantity * item.unit_price, 0) +
     Object.values(selectedChangeOrders).reduce((sum, a) => sum + a, 0);
   const total = subtotal + taxAmount;
+  const taxSummary = (
+    <>
+      <div className="flex items-center justify-between gap-2 text-sm text-gray-600">
+        <SalesTaxLabel rate={resolvedTax?.rate} onDetails={() => setShowTaxDetails(open => !open)} detailsExpanded={showTaxDetails} />
+        <span className="font-medium">{resolvedTax ? fmt(taxAmount) : 'Rate unavailable'}</span>
+      </div>
+      {showTaxDetails && (
+        <dl className="space-y-1 rounded-lg border p-3 text-xs text-gray-700" aria-label="Sales tax breakdown">
+          <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{resolvedTax?.fallback ? 'Primary dealer location fallback' : resolvedTax ? 'Approved proposal' : 'Unavailable'}</dd></div>
+          <div className="flex justify-between gap-2">
+            <dt>Taxable invoice lines</dt>
+            <dd>{fmt(lineItems.filter(item => item.is_taxable).reduce((sum, item) => sum + item.quantity * item.unit_price, 0))}</dd>
+          </div>
+        </dl>
+      )}
+    </>
+  );
+
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -773,12 +802,7 @@ export default function CreateProgressInvoiceModal({
                         <span>Subtotal</span>
                         <span>{fmt(subtotal)}</span>
                       </div>
-                      {taxRate > 0 && (
-                        <div className="flex justify-between text-sm text-gray-600">
-                          <span>Tax ({taxRate}%)</span>
-                          <span>{fmt(taxAmount)}</span>
-                        </div>
-                      )}
+                      {taxSummary}
                       <div className="flex justify-between text-base font-bold text-gray-900 pt-2 border-t-2 border-gray-300">
                         <span>Total</span>
                         <span className="text-blue-600 text-lg">{fmt(total)}</span>
@@ -885,12 +909,7 @@ export default function CreateProgressInvoiceModal({
                       <span>Subtotal</span>
                       <span className="font-medium">{fmt(subtotal)}</span>
                     </div>
-                    {taxRate > 0 && (
-                      <div className="flex justify-between text-sm text-gray-600">
-                        <span>Tax ({taxRate}%)</span>
-                        <span className="font-medium">{fmt(taxAmount)}</span>
-                      </div>
-                    )}
+                    {taxSummary}
                     <div className="flex justify-between border-t-2 border-gray-300 pt-2">
                       <span className="font-bold text-gray-900 text-base">Total</span>
                       <span className="font-bold text-2xl text-blue-600">{fmt(total)}</span>

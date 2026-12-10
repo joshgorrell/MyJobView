@@ -294,3 +294,178 @@ assert.equal(await recurringReceipt(),await sql("select id from payments where s
 assert.equal(await recurringReceipt(id(97)),'none');
 assert.equal(await recurringReceipt(org,'off'),'none');
 await assert.rejects(recurringReceipt(org,'on','authenticated'),/permission denied/);
+
+ // Exercise the shared ledger using actual Connect-bound checkout attempts (no merchant vault).
+for(const migration of ['20261204032500_mjv_pay_connect_sandbox','20261204131000_mjv_pay_connect_provisioning','20261205220000_mjv_pay_connect_activation','20261205221500_mjv_pay_checkout_attempts'])
+ await sql(readFileSync(new URL('../../../supabase/migrations/'+migration+'.sql',import.meta.url),'utf8'));
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${id(83)}','${org}','${contact}',100,100,'sent');
+insert into invoice_checkout_attempts(id,organization_id,invoice_id,merchant_account_id,vault_secret_id,amount_cents,method,session_id,state,connect_direct) values ('${id(84)}','${org}','${id(83)}','acct_connect',null,10000,'card','cs_test_connect83','open',true);`);
+const connectSettle=()=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_invoice_settlement('${org}','${id(84)}','pi_connect83','{}');`);
+const connectPayments=await Promise.all([connectSettle(),connectSettle()]);
+assert.equal(connectPayments[0],connectPayments[1]);
+assert.equal(await sql("select count(*) from payments where stripe_payment_intent_id='pi_connect83'"),'1');
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(83)}'`)),0);
+const connectRefund=(merchant='acct_connect')=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role service_role; select reconcile_sandbox_stripe_refund('${org}','${merchant}','pi_connect83','re_connect83',2500);`);
+await assert.rejects(connectRefund('acct_other'),/no rows/);
+const connectRefunds=await Promise.all([connectRefund(),connectRefund()]);
+assert.equal(connectRefunds[0],connectRefunds[1]);
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(83)}'`)),25);
+assert.equal(await sql("select count(*) from stripe_payment_refund_evidence where refund_id='re_connect83'"),'1');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261206185500_mjv_pay_qbo_binding.sql',import.meta.url),'utf8'));
+const bindAccounting=(qbo='123',cents=10000,tenant=org,role='service_role')=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='on'; set role ${role}; select bind_sandbox_mjv_pay_qbo_payment('${tenant}','${connectPayments[0]}','acct_connect','pi_connect83','${qbo}','${id(83)}',${cents});`);
+await assert.rejects(bindAccounting('123',9999),/Accounting principal mismatch/);
+await assert.rejects(bindAccounting('123',10000,id(97)),/Invoice unavailable/);
+await assert.rejects(bindAccounting('123',10000,org,'authenticated'),/permission denied/);
+const bindings=await Promise.all([bindAccounting(),bindAccounting()]);
+assert.equal(bindings[0],bindings[1]);
+await assert.rejects(bindAccounting('456'),/Accounting identity already bound/);
+assert.equal(await sql("select qbo_payment_id from payments where stripe_payment_intent_id='pi_connect83'"),'123');
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(83)}'`)),25);
+assert.equal(await sql("select count(*) from payments where stripe_payment_intent_id='pi_connect83'"),'1');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261206190000_mjv_pay_qbo_export_reservation.sql',import.meta.url),'utf8'));
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status) values ('${id(85)}','${org}','${contact}',50,50,'sent');
+insert into invoice_checkout_attempts(id,organization_id,invoice_id,merchant_account_id,vault_secret_id,amount_cents,method,session_id,state,connect_direct) values ('${id(86)}','${org}','${id(85)}','acct_connect',null,5000,'card','cs_test_connect85','open',true);`);
+const exportReceipt=await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select record_sandbox_invoice_settlement('${org}','${id(86)}','pi_connect85','{}');`);
+const reserveExport=(receipt=exportReceipt,tenant=org,role='service_role',isolated='on')=>sql(`set statement_timeout='15s'; set mjv.isolated_payment_test_database='${isolated}'; set role ${role}; select reserve_sandbox_mjv_pay_qbo_export('${tenant}','${receipt}');`);
+await assert.rejects(reserveExport(exportReceipt,id(97)),/no rows/);
+await assert.rejects(reserveExport(exportReceipt,org,'authenticated'),/permission denied/);
+await assert.rejects(reserveExport(exportReceipt,org,'service_role','off'),/Sandbox ledger disabled/);
+await assert.rejects(reserveExport(connectPayments[0]),/Receipt requires accounting review/);
+const exportReservations=await Promise.all([reserveExport(),reserveExport()]);
+assert.deepEqual(exportReservations.sort(),['','mjv-'+exportReceipt]);
+assert.equal(await reserveExport(),'');
+assert.equal(await sql('select count(*) from mjv_pay_qbo_exports'),'1');
+assert.equal(Number(await sql(`select amount_due from invoices where id='${id(85)}'`)),0);
+
+const finishExport=(qbo='456',tenant=org,role='service_role')=>sql(`set mjv.isolated_payment_test_database='on'; set role ${role}; select finish_sandbox_mjv_pay_qbo_export('${tenant}','${exportReceipt}',${qbo===null?'null':"'"+qbo+"'"});`);
+await assert.rejects(finishExport('456',id(97)),/no rows/);
+await assert.rejects(finishExport('456',org,'authenticated'),/permission denied/);
+assert.equal(await finishExport(null),'f');
+assert.equal(await sql("select state from mjv_pay_qbo_exports"),'review_required');
+assert.deepEqual(await Promise.all([finishExport(),finishExport()]),['t','t']);
+assert.equal(await finishExport('789'),'f');
+assert.equal(await sql("select state from mjv_pay_qbo_exports"),'confirmed');
+assert.equal(await sql("select qbo_payment_id from payments where stripe_payment_intent_id='pi_connect85'"),'456');
+
+await sql(readFileSync(new URL('../../../supabase/migrations/20261206191000_mjv_pay_qbo_export_batch.sql',import.meta.url),'utf8'));
+const exportStatus=(tenant=org,role='service_role')=>sql(`set mjv.isolated_payment_test_database='on'; set role ${role}; select read_sandbox_mjv_pay_qbo_export_status('${tenant}');`);
+assert.deepEqual(JSON.parse(await exportStatus()),{confirmed:1,review_required:0,reserved:0});
+assert.deepEqual(JSON.parse(await exportStatus(id(97))),{confirmed:0,review_required:0,reserved:0});
+await assert.rejects(exportStatus(org,'authenticated'),/permission denied/);
+assert.equal(await sql(`set mjv.isolated_payment_test_database='on'; set role service_role; select count(*) from list_sandbox_mjv_pay_qbo_export_candidates('${id(97)}');`),'0');
+
+await sql(`alter table organizations add column payment_processor text;
+alter table invoices add column portal_visible boolean not null default true, add column security_billing_cycle_id uuid,
+ add column qbo_payment_url text, add column qbo_invoice_id text;
+create table company_settings(organization_id uuid, cc_convenience_fee_enabled boolean, portal_invoices_enabled boolean);
+insert into company_settings values ('${org}',false,true);
+insert into mjv_pay_connect_accounts
+ (organization_id,stripe_account_id,environment,details_submitted,charges_enabled,payouts_enabled,card_active,ach_active,requirements_due,restricted,activated_at)
+ values ('${org}','acct_connect','sandbox',true,true,true,true,true,false,false,now());`);
+await sql(`alter table invoices add column invoice_type text;
+create table profiles(id uuid primary key, organization_id uuid, role text, is_active boolean);
+create schema auth;
+create function auth.uid() returns uuid language sql as 'select null::uuid';`);
+for (const name of [
+ '20261205223000_mjv_pay_portal_checkout_quote.sql',
+ '20261205224500_mjv_pay_recurring.sql',
+ '20261206224000_mjv_pay_qbo_invoice_coexistence.sql',
+ '20261206226000_mjv_pay_expired_checkout.sql',
+ '20261206227000_mjv_pay_confirmed_checkout_status.sql',
+ '20261206225000_mjv_pay_invoice_refunds.sql',
+ '20261206231000_mjv_pay_partial_checkout.sql',
+ '20261207190000_mjv_pay_shared_invoice_sandbox.sql',
+]) await sql(readFileSync(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+
+await sql(`create schema private;
+create table commission_records (
+  invoice_id uuid, organization_id uuid, basis_type text, basis_amount numeric,
+  commission_rate numeric, total_potential_commission numeric, amount_collected numeric,
+  amount_earned numeric, amount_paid numeric, status text, approval_status text,
+  compensation_program_revision integer, updated_at timestamptz
+);
+create table employee_action_reward_settings(organization_id uuid, enabled boolean, invoice_points_per_dollar numeric);
+create table private.employee_payment_reward_accounts(organization_id uuid, user_id uuid, posted_points integer, revision integer);
+create function public.commissionable_invoice_amount(i public.invoices) returns numeric
+language sql as 'select i.total';`);
+for (const name of [
+ '20261202130000_protect_paid_commission_reconciliation.sql',
+ '20261207190100_mjv_pay_sandbox_compensation.sql',
+]) await sql(readFileSync(new URL('../../../supabase/migrations/'+name,import.meta.url),'utf8'));
+await sql(`create trigger fixture_commission after update of amount_paid on invoices
+  for each row execute function private.security_invoice_commission_update();`);
+
+const portalInvoice=id(87), hostedInvoice=id(88);
+await sql(`insert into invoices(id,organization_id,contact_id,total,amount_due,status,qbo_payment_url) values
+ ('${portalInvoice}','${org}','${contact}',100,100,'sent',null),
+ ('${hostedInvoice}','${org}','${contact}',100,100,'sent','https://hosted.example.test');`);
+await sql(`insert into profiles values ('${contact}','${org}','finance',true);
+insert into commission_records(invoice_id,organization_id,basis_type,basis_amount,commission_rate,total_potential_commission,
+ amount_collected,amount_earned,amount_paid,status,approval_status,compensation_program_revision)
+ values ('${portalInvoice}','${org}','gross',100,6,6,0,0,0,'pending','pending_approval',1);`);
+const commissionCollected = () => sql(`select amount_collected::int,amount_earned::int,status from commission_records where invoice_id='${portalInvoice}';`);
+const portalSql=(query,role='service_role')=>sql(`set statement_timeout='15s'; set role ${role}; ${query}`);
+const reservePortal=(amount,balance,method='card',inv=portalInvoice,owner=contact)=>portalSql(
+ `select id from reserve_mjv_pay_invoice_checkout('${org}','${inv}','${owner}','${method}',${amount},${balance});`);
+const quotePortal=(owner=contact,role='service_role')=>portalSql(
+ `select amount_cents,reserved_cents from read_mjv_pay_portal_amounts('${org}','${portalInvoice}','${owner}');`,role);
+assert.equal(await quotePortal(),'10000|');
+assert.equal(await quotePortal(id(97)),'');
+await assert.rejects(quotePortal(contact,'authenticated'),/permission denied/);
+await assert.rejects(reservePortal(3000,10000,'card',hostedInvoice),/Checkout quote changed/);
+await assert.rejects(reservePortal(3000,10000,'card',portalInvoice,id(97)),/Invoice unavailable/);
+await assert.rejects(reservePortal(10001,10000),/Checkout quote changed/);
+await assert.rejects(reservePortal(9999,10000),/Checkout quote changed/);
+const firstAttempts=await Promise.all([reservePortal(3000,10000),reservePortal(3000,10000)]);
+assert.equal(firstAttempts[0],firstAttempts[1]);
+const firstAttempt=firstAttempts[0];
+assert.equal(await quotePortal(),'10000|3000');
+await assert.rejects(reservePortal(4000,10000),/Checkout quote changed/);
+await assert.rejects(reservePortal(3000,10000,'ach'),/Checkout quote changed/);
+const bindPortal=(attempt,session)=>portalSql(`select bind_sandbox_checkout_session('${attempt}','${org}','${session}','https://checkout.stripe.com/test');`);
+const settlePortal=(attempt,intent)=>portalSql(`select record_sandbox_invoice_settlement('${org}','${attempt}','${intent}','{}');`);
+await bindPortal(firstAttempt,'cs_test_partial87');
+await sql(`update invoices set amount_due=99 where id='${portalInvoice}';`);
+await assert.rejects(settlePortal(firstAttempt,'pi_partial87'),/Invoice balance changed/);
+await sql(`update invoices set amount_due=100 where id='${portalInvoice}';`);
+const firstPayment=await settlePortal(firstAttempt,'pi_partial87');
+assert.equal(await quotePortal(),'7000|');
+assert.equal(await commissionCollected(),'0|0|pending');
+await assert.rejects(reservePortal(3000,10000),/Checkout quote changed/);
+const remainderAttempt=await reservePortal(7000,7000,'ach');
+assert.notEqual(remainderAttempt,firstAttempt);
+await bindPortal(remainderAttempt,'cs_test_remainder87');
+assert.equal(await portalSql(`select read_confirmed_mjv_pay_invoice_session('${org}','${portalInvoice}','${contact}','${firstAttempt}');`),'t');
+await settlePortal(remainderAttempt,'pi_remainder87');
+assert.equal(await settlePortal(firstAttempt,'pi_partial87'),firstPayment);
+assert.deepEqual((await sql(`select amount_paid,amount_due,status from invoices where id='${portalInvoice}';`)).split('|').map((part,i)=>i<2?Number(part):part),[100,0,'paid']);
+assert.equal(await sql(`select count(*) from payments where invoice_id='${portalInvoice}' and convenience_fee_amount=0;`),'2');
+assert.equal(await quotePortal(),'');
+assert.equal(await commissionCollected(),'0|0|pending');
+assert.equal(await sql(`select sum(amount_due)::int from invoices where contact_id='${contact}' and id='${portalInvoice}';`), '0');
+assert.equal(await sql(`select available_cents from read_mjv_pay_invoice_refund_capacity('${org}','${portalInvoice}') where payment_id='${firstPayment}';`), '3000');
+await assert.rejects(sql(`set role service_role; select reserve_mjv_pay_invoice_refund('${id(99)}','${portalInvoice}','${firstPayment}','${contact}','${id(96)}',3000);`), /Invoice refund unavailable/);
+console.log('MJV Pay partial checkout, competing quotes, bound receipts and hosted route isolation passed');
+
+const liveChannel = inv => portalSql(`select reserve_invoice_qbo_payment_channel('${org}','${inv}',false,true,false);`);
+await assert.rejects(liveChannel(portalInvoice), /Sandbox invoice payment route unavailable/);
+assert.equal(await liveChannel(hostedInvoice), 'quickbooks');
+const refund = () => portalSql(`select reconcile_sandbox_stripe_refund('${org}','acct_connect','pi_partial87','re_partial87',3000);`);
+const achReturnPortal = () => portalSql(`select reconcile_sandbox_stripe_ach_return('${org}','acct_connect','pi_remainder87','dp_remainder87','ch_remainder87',7000);`);
+assert.equal(await refund(), firstPayment);
+assert.equal(await refund(), firstPayment);
+assert.equal(await sql(`select amount_due::int from invoices where id='${portalInvoice}';`), '30');
+assert.equal((await Promise.all([achReturnPortal(), achReturnPortal()]))[0], await achReturnPortal());
+assert.equal(await sql(`select amount_due::int,status from invoices where id='${portalInvoice}';`), '100|submitted');
+assert.equal(await sql(`select count(*) from payments where invoice_id='${portalInvoice}' and provider_environment='sandbox';`), '2');
+
+await sql(`update mjv_pay_connect_accounts set activated_at=null where organization_id='${org}';`);
+assert.equal(await quotePortal(), '');
+await assert.rejects(sql(`update payments set provider_environment='production' where id='${firstPayment}';`), /immutable/);
+await sql(`insert into payments(organization_id,company_id,invoice_id,amount,payment_method)
+ values ('${org}','${org}','${portalInvoice}',40,'cash');`);
+assert.equal(await sql(`select amount_due::int,status from invoices where id='${portalInvoice}';`), '60|partial');
+assert.equal(await commissionCollected(), '40|2|accruing');
+console.log('Shared sandbox reversals, immutable receipts, live accounting isolation and cash-only commission passed');

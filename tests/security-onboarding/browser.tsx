@@ -20,7 +20,13 @@ function ReviewFixture() {
 }
 function ActivationFixture() {
   const [start,setStart]=useState('');const [first,setFirst]=useState('');const [editing,setEditing]=useState(false);
-  return <div className="security-onboarding-controls bg-white p-4"><SecurityActivationDates startDate={start} firstPaymentDate={first} onEditing={setEditing} onChange={(s,f)=>{setStart(s);setFirst(f);}}/><button disabled={editing || !start || !first}>Complete and Activate</button></div>;
+  const stepThree = new URLSearchParams(location.search).has('step-three');
+  return <div className="security-onboarding-controls bg-white p-4">
+    <SecurityActivationDates startDate={start} firstPaymentDate={first} calendarFirst={stepThree}
+      monitoringSetup={stepThree ? { contractId:'review-contract', organizationId:'org-1', canManageProviders:true, legacyNumber:'', defaultServices:[] } : undefined}
+      onEditing={setEditing} onChange={async (s,f,accounts)=>{setStart(s);setFirst(f);if(accounts) document.title=JSON.stringify(accounts);return true;}}/>
+    <button disabled={editing || !start || !first}>Complete and Activate</button>
+  </div>;
 }
 const review = new URLSearchParams(window.location.search).has('review');
 const staff = new URLSearchParams(window.location.search).has('staff');

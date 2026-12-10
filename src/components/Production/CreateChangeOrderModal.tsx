@@ -1,3 +1,6 @@
+import type { AskMJVAddition } from '../AIAssistant/AskMJV';
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
+import { useDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax';
 import { notify } from '../../lib/feedback';
 import { accessoryPricing } from '../../lib/accessoryPricing';
 import React, { useState, useEffect } from 'react';
@@ -34,6 +37,7 @@ interface LineItem {
   labor_phase_id?: string;
   labor_phase_name?: string;
   install_location?: string;
+  room_name?: string;
   tech_notes?: string;
   sort_order: number;
   parent_index?: number | null;
@@ -60,9 +64,8 @@ interface Product {
   name: string;
   description: string;
   sku?: string | null;
-  retail_price: number;
-  unit_price?: number;
-  our_price?: number;
+  unit_price?: number | null;
+  our_price?: number | null;
   item_type?: string;
 }
 
@@ -83,19 +86,22 @@ interface CreateChangeOrderModalProps {
   isOpen: boolean;
   onClose: () => void;
   salesOrderId?: string;
+  initialAdditions?: AskMJVAddition[];
   onSuccess: (newId?: string) => void;
 }
 
-export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialSalesOrderId, onSuccess }: CreateChangeOrderModalProps) {
+export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialSalesOrderId, initialAdditions, onSuccess }: CreateChangeOrderModalProps) {
   const { profile } = useAuth();
   const hasPreselectedOrder = !!initialSalesOrderId;
 
   // When launched from a sales order, we show a single-step "Create Draft" form
   // When launched standalone, we use 5 steps: Select Order (1) → Items (2) → Modifiers (3) → Details (4) → Review (5)
-  const totalSteps = hasPreselectedOrder ? 1 : 5;
+  const totalSteps = initialAdditions ? 3 : hasPreselectedOrder ? 1 : 5;
 
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [loadingAdditions, setLoadingAdditions] = useState(!!initialAdditions);
+  const [additionError, setAdditionError] = useState('');
   const [salesOrders, setSalesOrders] = useState<SalesOrder[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [browseProductIndex, setBrowseProductIndex] = useState<number | null>(null);
@@ -122,7 +128,10 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
   // Tax configuration
   const [taxEnvironment, setTaxEnvironment] = useState('residential');
   const [taxProjectType, setTaxProjectType] = useState('general_installation_repair');
-  const [taxRate, setTaxRate] = useState(0.0935);
+  const [storedTaxRate, setTaxRate] = useState<number | null>(null);
+  const dealerFallback = useDealerTaxFallback(profile?.organization_id, storedTaxRate == null && isOpen);
+  const taxRate = storedTaxRate ?? dealerFallback?.rate ?? null;
+  const [showTaxDetails, setShowTaxDetails] = useState(false);
   const [isTaxExempt, setIsTaxExempt] = useState(false);
 
   // Modifiers
@@ -218,7 +227,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     try {
       const { data, error } = await supabase
         .from('products')
-        .select('id, name, description, sku, retail_price, item_type')
+        .select('id, name, description, sku, our_price, unit_price, item_type')
         .order('name');
 
       if (error) throw error;
@@ -282,7 +291,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
       if (data.proposal) {
         setTaxEnvironment(data.proposal.tax_environment || 'residential');
         setTaxProjectType(data.proposal.tax_project_type || 'general_installation_repair');
-        setTaxRate(Number(data.proposal.tax_rate) || Number(data.proposal.contact?.tax_rate) || 0.0935);
+        setTaxRate(data.proposal.tax_rate ?? data.proposal.contact?.tax_rate ?? null);
         setIsTaxExempt(data.proposal.contact?.is_tax_exempt || false);
 
         const settings = data.proposal.proposal_settings?.[0] || {};
@@ -353,7 +362,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
       lineItems: [{ partsAmount: parts, laborAmount: labor }],
       environment: taxEnvironment as TaxEnvironment,
       projectType: taxProjectType as TaxProjectType,
-      taxRate,
+      taxRate: taxRate ?? 0,
       isTaxExempt,
       netModifierPct: baseSubtotal > 0
         ? ((runningTotal - baseSubtotal) / baseSubtotal) * 100
@@ -368,6 +377,41 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     setTotalChange(change);
     setNewContractTotal(originalContractAmount + change);
   }
+
+  useEffect(() => {
+    if (!isOpen || !initialAdditions || !profile?.organization_id) return;
+    const organizationId = profile.organization_id;
+    let active = true;
+    async function loadAdditions(items: AskMJVAddition[]) {
+      try {
+        const ids = [...new Set(items.map(item => item.productId))];
+        const { data, error } = await supabase.from('products')
+          .select('id, name, description, sku, our_price, unit_price, item_type, is_taxable')
+          .eq('organization_id', organizationId).eq('is_active', true).in('id', ids);
+        if (error || data?.length !== ids.length) throw new Error('A selected catalog product is unavailable.');
+        const catalog = new Map(data.map(product => [product.id, product]));
+        const lines = await Promise.all(items.map(async (item, index) => {
+          const product = catalog.get(item.productId)!;
+          return loadCatalogLine({
+            action_type: 'add', product_name: product.name, item_type: 'material',
+            new_quantity: item.quantity, new_unit_price: 0, new_total: 0, change_amount: 0,
+            is_taxable: product.is_taxable ?? true, sort_order: index,
+            install_location: item.room, room_name: item.room,
+          }, { ...product, description: product.description || '' });
+        }));
+        if (active) {
+          setLineItems(lines);
+          setTitle('Add equipment');
+        }
+      } catch {
+        if (active) setAdditionError('The catalog items could not load. Close this form and review the request again.');
+      } finally {
+        if (active) setLoadingAdditions(false);
+      }
+    }
+    void loadAdditions(initialAdditions);
+    return () => { active = false; };
+  }, [isOpen, initialAdditions, profile?.organization_id]);
 
   function addLineItem() {
     const newItem: LineItem = {
@@ -401,6 +445,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     updated[index] = { ...updated[index], [field]: value };
 
     const item = updated[index];
+    if (initialAdditions && field === 'install_location') item.room_name = value;
 
     if (field === 'new_quantity' || field === 'new_unit_price') {
       item.new_total = item.new_quantity * item.new_unit_price;
@@ -427,18 +472,14 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     setLineItems(updated);
   }
 
-  async function selectProduct(index: number, productId: string, selected?: Product) {
-    const product = selected || products.find(p => p.id === productId);
-    if (!product) return;
-
-    const updated = [...lineItems];
-    const qty = updated[index].new_quantity || 1;
-    const unitPrice = Number(product.retail_price ?? product.our_price ?? product.unit_price ?? 0);
+  async function loadCatalogLine(line: LineItem, product: Product) {
+    const qty = line.new_quantity || 1;
+    const unitPrice = Number(product.our_price ?? product.unit_price ?? 0);
     const newTotal = qty * unitPrice;
 
-    updated[index] = {
-      ...updated[index],
-      product_id: productId,
+    const item: LineItem = {
+      ...line,
+      product_id: product.id,
       product_name: product.name,
       sku: product.sku || null,
       product_description: product.description,
@@ -457,7 +498,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
       const { data: productDetail } = await supabase
         .from('products')
         .select('labor_phase_id, default_labor_hours, labor_phase:labor_phases(id, name, default_price)')
-        .eq('id', productId)
+        .eq('id', product.id)
         .maybeSingle();
 
       if (productDetail?.labor_phase_id && productDetail.default_labor_hours) {
@@ -465,25 +506,34 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
         const laborHours = Number(productDetail.default_labor_hours) || 0;
         const laborRate = phase?.default_price ? Number(phase.default_price) : 0;
         const laborTotal = laborHours * laborRate;
-        updated[index].labor_hours = laborHours;
-        updated[index].labor_rate = laborRate;
-        updated[index].labor_total = laborTotal;
-        updated[index].labor_phase_id = productDetail.labor_phase_id;
-        updated[index].labor_phase_name = phase?.name || undefined;
-        if (updated[index].item_type === 'material' && laborTotal > 0) {
-          updated[index].item_type = 'both';
+        item.labor_hours = laborHours;
+        item.labor_rate = laborRate;
+        item.labor_total = laborTotal;
+        item.labor_phase_id = productDetail.labor_phase_id;
+        item.labor_phase_name = phase?.name || undefined;
+        if (item.item_type === 'material' && laborTotal > 0) {
+          item.item_type = 'both';
         }
       }
     } catch (err) {
       console.error('Error loading product labor phase:', err);
     }
 
-    const laborTotal = updated[index].labor_total || 0;
-    if (updated[index].action_type === 'add') {
-      updated[index].change_amount = newTotal + laborTotal;
+    const laborTotal = item.labor_total || 0;
+    if (item.action_type === 'add') {
+      item.change_amount = newTotal + laborTotal;
     } else {
-      updated[index].change_amount = -(newTotal + laborTotal);
+      item.change_amount = -(newTotal + laborTotal);
     }
+
+    return item;
+  }
+
+  async function selectProduct(index: number, productId: string, selected?: Product) {
+    const product = selected || products.find(item => item.id === productId);
+    if (!product) return;
+    const updated = [...lineItems];
+    updated[index] = await loadCatalogLine(updated[index], product);
 
     try {
       const { data: accessories } = await supabase
@@ -493,7 +543,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
           is_default_selected,
           sort_order,
           accessory:products!product_accessories_accessory_product_id_fkey(
-            id, name, description, retail_price, our_price, item_type, default_labor_hours, labor_phase_id, labor_phases(name,default_price)
+            id, name, description, our_price, unit_price, item_type, default_labor_hours, labor_phase_id, labor_phases(name,default_price)
           )
         `)
         .eq('parent_product_id', productId)
@@ -618,7 +668,8 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
       const projectId = soData.project_id || null;
 
       // Recalculate totals inline to avoid stale state
-      const effectiveTaxRate = Number(taxRate) || 0.0935;
+      const effectiveTaxRate = taxRate ?? (isTaxExempt ? 0 : null);
+      if (effectiveTaxRate == null) throw new Error(missingDealerTaxRate);
       let calcParts = 0;
       let calcLabor = 0;
       lineItems.forEach(item => {
@@ -965,7 +1016,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     }
   };
 
-  if (hasPreselectedOrder) {
+  if (hasPreselectedOrder && !initialAdditions) {
     return (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
         <div className="bg-white rounded-xl shadow-xl max-w-lg w-full overflow-hidden flex flex-col">
@@ -1045,6 +1096,8 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          {loadingAdditions && <p role="status" className="mb-3 text-sm">Loading current catalog pricing…</p>}
+          {additionError && <p role="alert" className="mb-3 text-sm text-red-700">{additionError}</p>}
           {/* Step: Select Sales Order (standalone mode only) */}
           {contentStep === 1 && (
             <div className="space-y-4">
@@ -1098,7 +1151,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                       </div>
                       <div>
                         <span className="text-gray-600">Tax Rate:</span>
-                        <span className="ml-2 font-medium">{(taxRate * 100).toFixed(2)}%</span>
+                        <span className="ml-2 font-medium">{taxRate == null ? 'Rate unavailable' : `${(taxRate * 100).toFixed(2)}%`}</span>
                       </div>
                       <div>
                         <span className="text-gray-600">Tax Exempt:</span>
@@ -1279,7 +1332,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                                   <option value="">Select product...</option>
                                   {products.map(p => (
                                     <option key={p.id} value={p.id}>
-                                      {p.sku ? `${p.sku} · ` : ''}{p.name} - ${p.retail_price.toFixed(2)}
+                                      {p.sku ? `${p.sku} · ` : ''}{p.name} - ${Number(p.our_price ?? p.unit_price ?? 0).toFixed(2)}
                                     </option>
                                   ))}
                                 </select>
@@ -1762,11 +1815,17 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                     <span>{subtotalAfterModifiers >= 0 ? '+' : '−'}${Math.abs(subtotalAfterModifiers).toFixed(2)}</span>
                   </div>
                 )}
-                {(partsTax > 0 || laborTax > 0) && (
-                  <div className="flex justify-between text-sm text-gray-300">
-                    <span>Tax ({(taxRate * 100).toFixed(2)}%)</span>
-                    <span>+${taxAmount.toFixed(2)}</span>
-                  </div>
+                <div className="flex items-center justify-between gap-2 text-sm text-gray-300">
+                  <SalesTaxLabel rate={isTaxExempt ? 0 : taxRate} onDetails={() => setShowTaxDetails(open => !open)} detailsExpanded={showTaxDetails} />
+                  <span>{taxRate == null && !isTaxExempt ? 'Rate unavailable' : formatCurrency(taxAmount)}</span>
+                </div>
+                {showTaxDetails && (
+                  <dl className="space-y-1 rounded-lg border border-gray-700 p-3 text-xs text-gray-300" aria-label="Sales tax breakdown">
+                    <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{isTaxExempt ? 'Exemption' : storedTaxRate != null ? 'Sales Order tax settings' : dealerFallback ? 'Primary dealer location fallback' : 'Unavailable'}</dd></div>
+                    <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{getTaxEnvironmentLabel()} · {getTaxProjectTypeLabel()}</dd></div>
+                    <div className="flex justify-between"><dt>Materials tax</dt><dd>{formatCurrency(partsTax)}</dd></div>
+                    <div className="flex justify-between"><dt>Labor tax</dt><dd>{formatCurrency(laborTax)}</dd></div>
+                  </dl>
                 )}
                 <div className="border-t border-gray-700 pt-2 flex justify-between">
                   <span className="font-semibold">Change Amount</span>
@@ -1810,7 +1869,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
             {step < totalSteps ? (
               <button
                 onClick={() => setStep(step + 1)}
-                disabled={isNextDisabled()}
+                disabled={isNextDisabled() || loadingAdditions || !!additionError}
                 className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] sm:min-h-0"
               >
                 Next
@@ -1825,14 +1884,14 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                   <Save className="w-4 h-4" />
                   Save Draft
                 </button>
-                <button
+                {!initialAdditions && <button
                   onClick={() => handleSave(true)}
                   disabled={loading}
                   className="flex items-center gap-2 px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 min-h-[44px] sm:min-h-0"
                 >
                   <Send className="w-4 h-4" />
                   Submit for Approval
-                </button>
+                </button>}
               </>
             )}
           </div>
@@ -1852,7 +1911,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
           onRemovePrimaryOnly={() => removeItemAndReindex(removeDialogIndex, 'primary_only')}
         />
       )}
-      {browseProductIndex !== null && <ProductSelector showCreateActions={false} priceField="retail_price"
+      {browseProductIndex !== null && <ProductSelector showCreateActions={false} priceField="our_price"
         onClose={() => setBrowseProductIndex(null)}
         onSelect={(product: CatalogProduct | null) => {
           const index = browseProductIndex;

@@ -106,16 +106,25 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const contactId = params.get('contactId');
     const savedTypeFilter = params.get('type') || localStorage.getItem('contactTypeFilter') || 'all';
-
-    if (contactId) {
-      loadContactById(contactId);
-    }
+    const loadLocationContact = () => {
+      const contactId = new URL(window.location.href).searchParams.get('contactId');
+      if (contactId) void loadContactById(contactId);
+      else {
+        contactRequestId.current += 1;
+        setSelectedContact(null);
+      }
+    };
+    loadLocationContact();
+    window.addEventListener('popstate', loadLocationContact);
 
     if (savedTypeFilter === 'customer' || savedTypeFilter === 'prospect' || savedTypeFilter === 'lead') {
       setTypeFilter(savedTypeFilter);
     }
+    return () => {
+      window.removeEventListener('popstate', loadLocationContact);
+      contactRequestId.current += 1;
+    };
   }, []);
 
   useEffect(() => {
@@ -246,10 +255,14 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   }
 
   function selectContact(contact: ContactRow) {
+    openContact(contact.id);
+  }
+
+  function openContact(contactId: string) {
     const url = new URL(window.location.href);
-    url.searchParams.set('contactId', contact.id);
+    url.searchParams.set('contactId', contactId);
     window.history.pushState({}, '', url);
-    void loadContactById(contact.id);
+    void loadContactById(contactId);
   }
 
   function clearSelectedContact() {
@@ -921,9 +934,11 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
       {showContactForm && (
         <ContactForm
           onClose={() => setShowContactForm(false)}
-          onSuccess={() => {
+          onUseExisting={openContact}
+          onSuccess={(contactId) => {
             setShowContactForm(false);
-            loadContacts(displayLimit, searchQuery);
+            if (contactId && navigator.onLine) openContact(contactId);
+            else loadContacts(displayLimit, searchQuery);
           }}
         />
       )}

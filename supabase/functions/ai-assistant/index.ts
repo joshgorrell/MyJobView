@@ -3,6 +3,8 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
 import { allowedModules, actionAllowed, allowedActionTypes, unsupportedPersonnelQuestion, personnelUnavailable, salesTargetAllowed, salesSummary } from "./permissions.ts";
 
+import { answerRecordQuestion, type RecordQuestion } from "./record-scope.ts";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
@@ -15,7 +17,8 @@ interface ChatMessage {
 }
 
 interface RequestBody {
-  mode?: 'chat' | 'cleanup_sales_lead' | 'cleanup_work_order_notes';
+  record?: RecordQuestion;
+  mode?: 'chat' | 'record_question' | 'cleanup_sales_lead' | 'cleanup_work_order_notes';
   text?: string;
   messages?: ChatMessage[];
   context?: {
@@ -180,6 +183,10 @@ Deno.serve(async (req: Request) => {
     // Browser-supplied assistant history can contain stale privileged responses.
     // Rebuild model context from current authorized data and user turns only.
     const recentMessages = body.messages.filter(message => message.role === "user").slice(-10);
+    if (body.mode === "record_question") {
+      if (!body.record || !recentMessages.length) return new Response(JSON.stringify({ error: "Enter a question about this record." }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      return await answerRecordQuestion(supabase, organizationId, body.record, recentMessages.map(message => message.content), openaiKey, can, corsHeaders);
+    }
     if (!recentMessages.length) return new Response(JSON.stringify({ error: "A user message is required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     if (unsupportedPersonnelQuestion(recentMessages[recentMessages.length - 1].content)) {
       return new Response(JSON.stringify({ message: personnelUnavailable, action: null }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });

@@ -109,8 +109,9 @@ export function RequestInternalTimeModal({
 
   return (
     <QuickActionModal
-      title="Request Shop / Training Time"
-      subtitle={step === 'success' ? 'Request submitted' : 'Choose Shop Time or Training, then add the details'}
+      title={sessionType === "training" ? "Request Training Time" : sessionType === "shop_time" ? "Request Shop Time" : "Request Shop / Training Time"}
+      responsiveQuickAction
+      scrollBody={step !== "details"}
       icon={sessionType === 'training' ? <BookOpen className="w-5 h-5" /> : <Wrench className="w-5 h-5" />}
       accentColor={headerGradient}
       onClose={onClose}
@@ -207,19 +208,20 @@ export function RequestInternalTimeModal({
 
         {/* Step: Details */}
         {step === 'details' && (
-          <div ref={stepRef} tabIndex={-1} className="p-5 space-y-4 outline-none">
+          <div ref={stepRef} tabIndex={-1} className="flex flex-col min-h-0 flex-1 outline-none">
+            <div className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3">
             <div>
               <label className="block text-sm font-semibold text-secondary mb-2">
                 <Clock className="w-4 h-4 inline mr-1" />
                 How much time?
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-4 gap-1">
                 {DURATION_OPTIONS.map(opt => (
                   <button
                     key={opt.value}
                     type="button"
                     onClick={() => setSelectedDuration(opt.value)}
-                    className={`py-2 rounded-lg text-sm font-medium border transition-all ${
+                    className={`px-1 py-2 rounded-lg text-xs sm:text-sm font-medium border transition-all ${
                       selectedDuration === opt.value
                         ? 'border-blue-500 bg-blue-50 text-blue-800'
                         : 'border-subtle text-secondary hover:border-blue-300 hover:bg-blue-50/40'
@@ -238,11 +240,11 @@ export function RequestInternalTimeModal({
               <textarea
                 value={reason}
                 onChange={e => setReason(e.target.value)}
-                rows={3}
+                rows={2}
                 placeholder={
                   sessionType === 'shop_time'
-                    ? 'What will you be doing? (e.g. cleaning the van, organizing parts room)'
-                    : 'What are you training on? (e.g. reviewing new product install guide)'
+                    ? 'What will you be doing?'
+                    : 'What are you training on?'
                 }
                 className="w-full bg-surface text-primary px-3 py-2 border border-subtle rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
               />
@@ -257,24 +259,26 @@ export function RequestInternalTimeModal({
                 value={notes}
                 onChange={e => setNotes(e.target.value)}
                 rows={2}
-                placeholder="Anything else your manager should know?"
+                placeholder="Enter notes…"
                 className="w-full bg-surface text-primary px-3 py-2 border border-subtle rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
               />
             </div>
 
-            <div className="flex gap-3 pt-2 border-t border-subtle">
+            <p className="text-xs text-secondary">Manager approval required.</p>
+            </div>
+            <div className="flex shrink-0 gap-2 p-3 border-t border-subtle bg-canvas">
               <button
                 type="button"
-                onClick={() => setStep('type')}
+                onClick={() => initialSessionType ? onClose() : setStep('type')}
                 className="flex-1 px-4 py-2 border border-subtle rounded-lg text-sm text-secondary hover:bg-gray-50 transition-colors"
               >
-                Back
+                {initialSessionType ? "Cancel" : "Back"}
               </button>
               <button
                 type="button"
                 onClick={handleSubmit}
                 disabled={!canAdvance() || submitting}
-                className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 text-white rounded-lg text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+                className={`flex-[2] flex items-center justify-center gap-2 px-4 py-2 text-white rounded-lg text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
                   sessionType === 'training'
                     ? 'bg-teal-600 hover:bg-teal-700'
                     : 'bg-amber-500 hover:bg-amber-600'

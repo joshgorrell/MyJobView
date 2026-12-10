@@ -26,14 +26,17 @@ Deno.serve(async(req:Request)=>{
       processed++;
       try {
         if(cycle.state==='preparing'){await rpc('prepare',cycle);continue;}
-        const {data:contract}=await admin.from('security_contracts').select('contact_id,email_override,security_payment_method_id,contract_number,mailed_paper_statements,mail_invoice_fee').eq('id',cycle.contract_id).single();
+        const {data:contract}=await admin.from('security_contracts').select('contact_id,email_override,security_payment_method_id,contract_number,mailed_paper_statements,mail_invoice_fee').eq('id',cycle.contract_id).eq('organization_id',cycle.organization_id).single();
         const {data:invoice}=await admin.from('invoices').select('*,invoice_line_items(*)').eq('id',cycle.invoice_id).eq('organization_id',cycle.organization_id).single();
         const {data:contact}=await admin.from('contacts').select('qbo_customer_id,email,full_name').eq('id',contract?.contact_id).eq('organization_id',cycle.organization_id).single();
         const {data:settings}=await admin.from('company_settings').select('company_name,company_email,from_email,from_name').eq('organization_id',cycle.organization_id).single();
         const {data:org}=await admin.from('organizations').select('subdomain').eq('id',cycle.organization_id).single();
         const connection=await getConnection(admin,cycle.organization_id);
-        if(!contract || !invoice || !contact?.qbo_customer_id || (!connection?.payments_enabled && cycle.billing_mode!=='mail') || !connection.security_monitoring_item_id)
-          throw new Error('Configure QuickBooks Payments, the monitoring sales item, and the customer mapping before billing');
+        if(!contract || !invoice || !contact?.qbo_customer_id || !connection?.security_monitoring_item_id)
+          throw new Error('Configure QuickBooks Accounting, the monitoring sales item, and the customer mapping before billing');
+        // A settled receipt only needs Accounting, even if Payments access was disabled after capture.
+        if(cycle.state!=='paid' && cycle.billing_mode!=='mail' && !connection.payments_enabled)
+          throw new Error('QuickBooks Payments is unavailable for this automatic payment');
         const accessToken=await getValidAccessToken(admin,connection);if(!accessToken) throw new Error('QuickBooks credentials are unavailable');
         // Stable Accounting API requestid prevents duplicate invoices on a retry.
         if(!invoice.qbo_invoice_id) {
@@ -59,7 +62,7 @@ Deno.serve(async(req:Request)=>{
           const response=await qboRequest(admin,connection,'POST',`invoice?requestid=sec-${cycle.id}`,{
             AllowOnlineCreditCardPayment:false,AllowOnlineACHPayment:false,CustomerRef:{value:contact.qbo_customer_id},DocNumber:invoice.invoice_number,TxnDate:invoice.invoice_date,DueDate:invoice.due_date,
             Line:itemized.map((line:Record<string,unknown>,index:number)=>({LineNum:index+1,Amount:Number(line.amount),Description:String(line.description),DetailType:'SalesItemLineDetail',
-              SalesItemLineDetail:{ItemRef:{value:line.qbo_item_id},Qty:Number(line.quantity),UnitPrice:Number(line.unit_price),TaxCodeRef:{value:Number(invoice.tax_amount)>0?'TAX':'NON'}}})),
+              SalesItemLineDetail:{ItemRef:{value:line.qbo_item_id},Qty:Number(line.quantity),UnitPrice:Number(line.unit_price),TaxCodeRef:{value:line.is_taxable===true && Number(invoice.tax_amount)>0?'TAX':'NON'}}})),
             TxnTaxDetail:{TotalTax:Number(invoice.tax_amount)},PrivateNote:`MyJobView security billing ${cycle.id}`,
           });
           const qb=response.data?.Invoice;if(!response.ok || !qb?.Id) throw new Error('QuickBooks invoice sync requires review');

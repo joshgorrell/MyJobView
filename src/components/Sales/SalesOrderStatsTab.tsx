@@ -79,7 +79,7 @@ export function SalesOrderStatsTab({ order, changeOrders }: SalesOrderStatsTabPr
         .filter(co => co.status === 'approved')
         .map(co => co.id);
 
-      const [lineItemsResult, orgResult, invoicesResult, workOrdersResult, laborPhasesResult] = await Promise.all([
+      const [lineItemsResult, orgResult, invoicesResult, workOrdersResult, laborPhasesResult, replacementsResult, splitsResult] = await Promise.all([
         supabase
           .from('proposal_line_items')
           .select('id, quantity, unit_price, cost, line_total, labor_hours, labor_rate, labor_total, item_type, description, labor_phase_id')
@@ -101,7 +101,9 @@ export function SalesOrderStatsTab({ order, changeOrders }: SalesOrderStatsTabPr
           : Promise.resolve({ data: [], error: null }),
         supabase
           .from('labor_phases')
-          .select('id, name, default_cost, default_price')
+          .select('id, name, default_cost, default_price'),
+        supabase.rpc('get_sales_order_po_replacements', { p_sales_order_id: order.id }),
+        supabase.rpc('get_sales_order_po_split_equipment', { p_sales_order_id: order.id })
       ]);
 
       let coLineItems: ChangeOrderLineItem[] = [];
@@ -113,8 +115,16 @@ export function SalesOrderStatsTab({ order, changeOrders }: SalesOrderStatsTabPr
         coLineItems = coItems || [];
       }
 
+      if (replacementsResult.error) throw replacementsResult.error;
+      const replacementRows: Array<{ line_id: string; unit_cost: number }> = replacementsResult.data ?? [];
+      if (splitsResult.error) throw splitsResult.error;
+      const splitRows: Array<{ line_id: string; unit_cost: number }> = splitsResult.data ?? [];
+      const replacementCosts = new Map([...replacementRows, ...splitRows].map((replacement) => [replacement.line_id, replacement.unit_cost]));
       setStats({
-        lineItems: lineItemsResult.data || [],
+        lineItems: (lineItemsResult.data || []).map((line) => ({
+          ...line,
+          cost: replacementCosts.get(line.id) ?? line.cost,
+        })),
         coLineItems,
         laborPhases: laborPhasesResult.data || [],
         invoices: invoicesResult.data || [],

@@ -45,7 +45,8 @@ interface PackageItem {
   include_labor: boolean;
   use_custom_labor: boolean;
   labor_phase_id?: string;
-  labor_hours?: number;
+  labor_hours?: number | string;
+  package_labor_per_line: boolean;
   package_unit_price?: number;
   package_labor_rate?: number;
   product?: Product;
@@ -53,6 +54,11 @@ interface PackageItem {
 
 export default function PackageForm({ packageId, readOnly: _readOnly = false, onClose, onSave }: PackageFormProps) {
   const [loading, setLoading] = useState(false);
+  const [loadedPackageId, setLoadedPackageId] = useState<string | null>(null);
+  const [failedPackageId, setFailedPackageId] = useState<string | null>(null);
+  const packageLoadRequest = useRef(0);
+  const packageReady = !packageId || loadedPackageId === packageId;
+  const packageLoadFailed = Boolean(packageId && failedPackageId === packageId);
   const [saving, setSaving] = useState(false);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [products, setProducts] = useState<Product[]>([]);
@@ -85,8 +91,9 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
     loadProducts();
     loadLaborPhases();
     if (packageId) {
-      loadPackage();
+      void loadPackage();
     }
+    return () => { packageLoadRequest.current += 1; };
   }, [packageId]);
 
   async function loadProducts() {
@@ -152,9 +159,12 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
 
   async function loadPackage() {
     if (!packageId) return;
+    const request = ++packageLoadRequest.current;
+    setLoading(true);
+    setFailedPackageId(null);
+    setLoadedPackageId(null);
 
     try {
-      setLoading(true);
 
       const { data: pkgData, error: pkgError } = await supabase
         .from('product_packages')
@@ -164,22 +174,13 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
 
       if (pkgError) throw pkgError;
 
-      setFormData({
-        package_name: pkgData.package_name || '',
-        package_sku: pkgData.package_sku || '',
-        description: pkgData.description || '',
-        package_price: pkgData.package_price?.toString() || '',
-        thumbnail_url: pkgData.thumbnail_url || '',
-        is_active: pkgData.is_active ?? true
-      });
-
       const { data: itemsData, error: itemsError } = await supabase
         .from('product_package_items')
         .select(`
           product_id,
           quantity,
           include_labor,
-          package_unit_price, package_labor_phase_id, package_labor_hours, package_labor_rate,
+          package_unit_price, package_labor_phase_id, package_labor_hours, package_labor_rate, package_labor_per_line,
           product:products (
             id,
             manufacturer_model_number,
@@ -210,6 +211,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
           quantity: item.quantity,
           include_labor: item.include_labor || false,
           use_custom_labor: item.package_labor_hours != null,
+          package_labor_per_line: item.package_labor_per_line ?? false,
           package_unit_price: Number(item.package_unit_price ?? product?.our_price ?? 0),
           package_labor_rate: Number(item.package_labor_rate ?? product?.labor_phases?.default_price ?? 0),
           labor_phase_id: item.package_labor_hours != null ? item.package_labor_phase_id ?? undefined : product?.labor_phase_id,
@@ -221,14 +223,25 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         };
       }) || [];
 
+      if (request !== packageLoadRequest.current) return;
+      setFormData({
+        package_name: pkgData.package_name || '',
+        package_sku: pkgData.package_sku || '',
+        description: pkgData.description || '',
+        package_price: pkgData.package_price?.toString() || '',
+        thumbnail_url: pkgData.thumbnail_url || '',
+        is_active: pkgData.is_active ?? true
+      });
       setLegacyPriceNeedsReview(Boolean(itemsData?.some(item => item.package_unit_price == null)));
       setAcceptLegacyPriceChange(false);
       setPackageItems(itemsWithLaborCost);
+      setLoadedPackageId(packageId);
     } catch (error) {
+      if (request !== packageLoadRequest.current) return;
       console.error('Error loading package:', error);
-      notify('Failed to load package', { theme: 'amber', tone: 'error' });
+      setFailedPackageId(packageId);
     } finally {
-      setLoading(false);
+      if (request === packageLoadRequest.current) setLoading(false);
     }
   }
 
@@ -304,6 +317,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
       quantity: 1,
       include_labor: false,
       use_custom_labor: false,
+      package_labor_per_line: false,
       labor_phase_id: product.labor_phase_id,
       labor_hours: product.default_labor_hours || 0,
       package_unit_price: Number(product.our_price ?? 0),
@@ -335,8 +349,9 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
   }
 
   function updateLaborHours(productId: string, value: string) {
-    const hours = parseFloat(value) || 0;
-    setPackageItems(packageItems.map(item =>
+    if (!/^\d*(?:\.\d{0,2})?$/.test(value)) return;
+    const hours = value.startsWith('.') ? '0' + value : value;
+    setPackageItems(prev => prev.map(item =>
       item.product_id === productId ? { ...item, labor_hours: hours } : item
     ));
   }
@@ -354,6 +369,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         return {
           ...item,
           use_custom_labor: newUseCustom,
+          package_labor_per_line: newUseCustom && item.package_labor_per_line,
           labor_phase_id: newUseCustom ? (item.labor_phase_id || laborPhases[0]?.id || '') : (item.product?.labor_phase_id || ''),
           labor_hours: newUseCustom ? item.labor_hours : (item.product?.default_labor_hours || 0),
           package_labor_rate: newUseCustom ? (item.labor_phase_id ? item.package_labor_rate : laborPhases[0]?.hourly_rate ?? 0) : Number(item.product?.labor_phases?.default_price ?? 0)
@@ -392,6 +408,8 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
       e.preventDefault();
     }
 
+    if (!packageReady || loading || saving) return;
+
     if (!formData.package_name.trim()) {
       notify('Package name is required', { theme: 'amber', tone: 'warning' });
       return;
@@ -429,51 +447,26 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         is_active: formData.is_active
       };
 
-      let pkgId = packageId;
-      if (!pkgId && !companySettings?.id) throw new Error('Company not loaded');
+      if (!packageId && !companySettings?.id) throw new Error('Company not loaded');
 
-      if (packageId) {
-        const { error } = await supabase
-          .from('product_packages')
-          .update(packageData)
-          .eq('id', packageId);
-
-        if (error) throw error;
-
-        const { error: deleteError } = await supabase
-          .from('product_package_items')
-          .delete()
-          .eq('package_id', packageId);
-
-        if (deleteError) throw deleteError;
-      } else {
-        const { data, error } = await supabase
-          .from('product_packages')
-          .insert({ ...packageData, company_id: companySettings?.id })
-          .select()
-          .single();
-
-        if (error) throw error;
-        pkgId = data.id;
-      }
-
-      const items = packageItems.map((item, index) => ({
-        package_id: pkgId,
+      const items = packageItems.map(item => ({
         product_id: item.product_id,
         quantity: item.quantity,
         include_labor: item.include_labor,
         package_unit_price: item.package_unit_price ?? item.product?.our_price ?? 0,
         package_labor_phase_id: item.labor_phase_id || null,
-        package_labor_hours: item.labor_hours ?? 0,
+        package_labor_hours: Number(item.labor_hours || 0),
+        package_labor_per_line: item.package_labor_per_line,
         package_labor_rate: item.package_labor_rate ?? 0,
-        sort_order: index
       }));
 
-      const { error: itemsError } = await supabase
-        .from('product_package_items')
-        .insert(items);
-
-      if (itemsError) throw itemsError;
+      const { data: pkgId, error } = await supabase.rpc('save_product_package', {
+        p_package_id: packageId ?? null,
+        p_company_id: companySettings?.id ?? null,
+        p_package: packageData,
+        p_items: items,
+      });
+      if (error) throw error;
 
       // Upload image if a new one was selected
       if (newImage && pkgId) {
@@ -541,7 +534,14 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4 sm:space-y-6">
-          {loading ? (
+          {packageLoadFailed ? (
+            <div className="space-y-3 py-8 text-center">
+              <p role="alert" className="text-red-300">Could not load the package. Retry before editing.</p>
+              <button type="button" onClick={() => void loadPackage()} className="rounded-lg bg-blue-600 px-4 py-2 text-white">
+                Retry package load
+              </button>
+            </div>
+          ) : loading || !packageReady ? (
             <div className="flex items-center justify-center py-12">
               <div className="text-gray-400">Loading...</div>
             </div>
@@ -773,6 +773,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
                               <input
                                 type="number"
                                 min="1"
+                                aria-label="Package quantity"
                                 value={item.quantity || ''}
                                 onChange={(e) => updateQuantity(item.product_id, e.target.value)}
                                 onBlur={(e) => {
@@ -836,19 +837,31 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
                                           ))}
                                         </select>
                                       </div>
-                                      <div className="flex items-center gap-2">
-                                        <label className="text-xs text-gray-400 w-20">Labor Hours:</label>
-                                        <input
-                                          type="number"
-                                          min="0"
-                                          step="0.25"
-                                          value={item.labor_hours || 0}
-                                          onChange={(e) => updateLaborHours(item.product_id, e.target.value)}
-                                          className="w-20 px-2 py-1 bg-gray-900 border border-gray-700 rounded text-white text-xs"
-                                        />
-                                        <span className="text-xs text-blue-400">
-                                          per unit
-                                        </span>
+                                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                        <label className="flex items-center gap-2 text-xs text-gray-400">
+                                          <span className="w-20">Labor Hours:</span>
+                                          <input
+                                            type="text"
+                                            inputMode="decimal"
+                                            value={item.labor_hours ?? ''}
+                                            onChange={(e) => updateLaborHours(item.product_id, e.target.value)}
+                                            className="w-20 px-2 py-1 bg-gray-900 border border-gray-700 rounded text-white text-xs"
+                                          />
+                                        </label>
+                                        <select
+                                          aria-label="Apply labor"
+                                          value={item.package_labor_per_line ? 'line' : 'unit'}
+                                          onChange={e => {
+                                            const perLine = e.target.value === 'line';
+                                            setPackageItems(prev => prev.map(row => row.product_id === item.product_id
+                                              ? { ...row, package_labor_per_line: perLine }
+                                              : row));
+                                          }}
+                                          className="px-2 py-1 bg-gray-900 border border-gray-700 rounded text-white text-xs"
+                                        >
+                                          <option value="unit">Per unit</option>
+                                          <option value="line">For this line</option>
+                                        </select>
                                       </div>
                                       <label className="flex items-center gap-2 text-xs text-gray-400">Labor rate / hr
                                         <input type="number" min="0" step="0.01" value={item.package_labor_rate ?? 0} onChange={e => setPackageItems(prev => prev.map(row => row.product_id === item.product_id ? { ...row, package_labor_rate: Number(e.target.value) } : row))} className="w-24 px-2 py-1 bg-gray-900 border border-gray-700 rounded text-white" />
@@ -923,7 +936,7 @@ export default function PackageForm({ packageId, readOnly: _readOnly = false, on
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={saving || loading}
+            disabled={saving || loading || !packageReady}
             className="px-4 sm:px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium flex items-center gap-2 disabled:bg-gray-600 disabled:cursor-not-allowed text-sm sm:text-base touch-manipulation"
           >
             <Save size={14} className="sm:w-4 sm:h-4" />

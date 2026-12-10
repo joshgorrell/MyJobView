@@ -225,6 +225,29 @@ try {
   await save(admin,false,true,1200,4);
   assert.deepEqual(await makeStandalone(id(36),'retail'),[]);
   console.log('PASS: fiscal boundary, approved service qualification, net retail and service accrual, and historical rate integrity');
+  await apply('20261204170000_sales_compensation_order_linked_invoices.sql');
+  await db.query("UPDATE public.compensation_current_program_settings SET sales_commissions_enabled=true WHERE organization_id=$1",[dealer]);
+  const postOrderInvoice = async (invoiceId, orderId, projectId=null) => {
+    await db.query(`INSERT INTO public.invoices(id,organization_id,project_id,sales_order_id,total,amount_paid,subtotal,fee,status)
+      VALUES($1,$2,$3,$4,660,330,625,25,'draft')`,[invoiceId,dealer,projectId,orderId]);
+    assert.equal((await db.query('SELECT count(*)::int n FROM public.commission_records WHERE invoice_id=$1',[invoiceId])).rows[0].n,0);
+    await db.query("UPDATE public.invoices SET status='submitted' WHERE id=$1",[invoiceId]);
+    return (await db.query('SELECT * FROM public.commission_records WHERE invoice_id=$1',[invoiceId])).rows;
+  };
+  const [changeOrderAward]=await postOrderInvoice(id(51),order);
+  assert.equal(changeOrderAward.project_id,project);
+  assert.equal(changeOrderAward.employee_id,employee);
+  assert.equal(Number(changeOrderAward.commission_rate),8);
+  assert.equal(Number(changeOrderAward.amount_earned),24);
+  await db.query("UPDATE public.invoices SET status='sent' WHERE id=$1",[id(51)]);
+  assert.equal((await db.query('SELECT count(*)::int n FROM public.commission_records WHERE invoice_id=$1',[id(51)])).rows[0].n,1);
+  assert.deepEqual(await postOrderInvoice(id(52),order,oldProject),[]);
+  await db.query('INSERT INTO public.projects VALUES($1,$2,$3,$4,$5)',[id(53),dealer,order,pm,employee]);
+  assert.deepEqual(await postOrderInvoice(id(54),order),[]);
+  await db.query('INSERT INTO public.sales_orders(id,organization_id,sales_rep_id) VALUES($1,$2,$3)',[id(55),foreign,foreignRep]);
+  await db.query('INSERT INTO public.projects VALUES($1,$2,$3,$4,$5)',[id(56),foreign,id(55),null,foreignRep]);
+  assert.deepEqual(await postOrderInvoice(id(57),id(55)),[]);
+  console.log('PASS: order-linked progress invoice posting, retry, conflicting attribution, ambiguity and tenant isolation');
   console.log('PASS: current settings, tenant-specific rates, payment and history integrity, PM overrides, bonus deduplication, and employee earnings');
 } finally {
   await db.close();

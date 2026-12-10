@@ -5,9 +5,13 @@ on:
     paths:
       - 'src/components/Layout/**'
       - 'src/components/Admin/IntegrationsSettings.tsx'
+      - 'src/components/Admin/MjvPaySettings.tsx'
       - 'src/components/Admin/ProposalTemplateSettings.tsx'
       - 'src/components/Finance/BonusApprovalDashboard.tsx'
       - 'src/components/Portal/PortalVIPServices.tsx'
+      - 'src/components/Portal/PortalInvoices.tsx'
+      - 'src/components/Portal/MjvPayCheckout.tsx'
+      - 'src/components/Portal/MjvPayRecurring.tsx'
       - 'src/components/Service/ServiceBillingQueue.tsx'
       - 'src/components/Shared/WorkspaceTabs.tsx'
       - 'src/components/Technician/TechDashboard.tsx'
@@ -40,3 +44,4 @@ jobs:
       - run: node tests/navigation/responsive-browser.mjs
       - run: node tests/navigation/integrations-responsive-browser.mjs
       - run: node tests/reviews/feedback-layout-browser.mjs
+      - run: node tests/navigation/mjv-pay-portal-browser.mjs

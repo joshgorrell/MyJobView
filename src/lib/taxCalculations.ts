@@ -322,13 +322,17 @@ export async function calculateTaxJarTax(
   return data as TaxJarTaxResult;
 }
 
-export async function verifyInvoiceTax(invoiceId: string): Promise<void> {
+export async function verifyInvoiceTax(invoiceId: string, expectedTaxAmount?: number): Promise<void> {
   const result = await calculateTaxJarTax('invoice', invoiceId);
   const verified = result.tax_calculation_status === 'ready' && !!result.taxjar_verified_at;
   const noTax = ['exempt', 'not_collecting'].includes(result.tax_calculation_status)
     && result.tax_amount === 0;
   if (!verified && !noTax) {
     throw new Error(result.taxjar_error || 'Sales tax could not be verified. Review the invoice location and tax settings, then retry.');
+  }
+
+  if (expectedTaxAmount != null && Math.round(result.tax_amount * 100) !== Math.round(expectedTaxAmount * 100)) {
+    throw new Error('Tax verification changed the sales tax. Review the verified total before submitting.');
   }
 
   const { data: invoice, error: readError } = await supabase
@@ -339,8 +343,8 @@ export async function verifyInvoiceTax(invoiceId: string): Promise<void> {
   }
 }
 
-export async function verifyAndSubmitInvoice(invoiceId: string): Promise<void> {
-  await verifyInvoiceTax(invoiceId);
+export async function verifyAndSubmitInvoice(invoiceId: string, expectedTaxAmount?: number): Promise<void> {
+  await verifyInvoiceTax(invoiceId, expectedTaxAmount);
   const { data, error } = await supabase.rpc('submit_invoice', { p_invoice_id: invoiceId });
   if (error || !data?.success) {
     throw new Error(error?.message || data?.errors?.join(', ') || 'Invoice submission failed.');
@@ -365,63 +369,36 @@ export function checkTaxFinalizationGuard(taxCalculationStatus: string | null | 
  */
 export async function getApplicableTaxRate(
   contactId: string,
-  zipCode?: string
-): Promise<number> {
-  try {
-    // First check if contact is tax exempt with valid certificate
-    const { data: contact } = await supabase
-      .from('contacts')
-      .select('is_tax_exempt')
-      .eq('id', contactId)
-      .maybeSingle();
-
-    if (contact?.is_tax_exempt) {
-      // Verify valid certificate exists
-      const { data: certificate } = await supabase
-        .from('tax_exemption_certificates')
-        .select('*')
-        .eq('contact_id', contactId)
-        .eq('is_active', true)
-        .maybeSingle();
-
-      if (certificate) {
-        // Check expiration
-        if (!certificate.expiration_date || new Date(certificate.expiration_date) > new Date()) {
-          return 0; // Tax exempt
-        }
-      }
-    }
-
-    // Look up tax rate by zip code
-    if (zipCode) {
-      const { data: jurisdiction } = await supabase
-        .from('tax_jurisdictions')
-        .select('combined_rate')
-        .eq('zip_code', zipCode)
-        .eq('is_active', true)
-        .order('effective_date', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (jurisdiction) {
-        return jurisdiction.combined_rate;
-      }
-    }
-
-    // Fall back to default company rate
-    const { data: defaultJurisdiction } = await supabase
-      .from('tax_jurisdictions')
-      .select('combined_rate')
-      .eq('is_default', true)
-      .eq('is_active', true)
-      .limit(1)
-      .maybeSingle();
-
-    return defaultJurisdiction?.combined_rate || 0;
-  } catch (error) {
-    console.error('Error getting applicable tax rate:', error);
-    return 0;
+  organizationId: string,
+  zipCode?: string,
+): Promise<number | null> {
+  const { data: contact, error } = await supabase.from('contacts')
+    .select('is_tax_exempt, tax_rate, zip_code')
+    .eq('id', contactId)
+    .eq('organization_id', organizationId)
+    .single();
+  if (error) throw error;
+  if (contact.is_tax_exempt) {
+    const { data: certificates, error: certificateError } = await supabase.from('tax_exemption_certificates')
+      .select('expiration_date')
+      .eq('contact_id', contactId)
+      .eq('is_active', true);
+    if (certificateError) throw certificateError;
+    const today = new Date().toISOString().slice(0, 10);
+    if (certificates?.some(certificate => !certificate.expiration_date || certificate.expiration_date >= today)) return 0;
   }
+  if (contact.tax_rate != null && (!zipCode || zipCode === contact.zip_code)) return contact.tax_rate;
+  if (!zipCode) return null;
+  const { data: jurisdiction, error: jurisdictionError } = await supabase.from('tax_jurisdictions')
+    .select('combined_rate')
+    .eq('organization_id', organizationId)
+    .eq('zip_code', zipCode)
+    .eq('is_active', true)
+    .order('effective_date', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (jurisdictionError) throw jurisdictionError;
+  return jurisdiction?.combined_rate ?? (await lookupTaxRateByZip(zipCode).catch(() => null))?.combined_rate ?? null;
 }
 
 /**
@@ -500,13 +477,16 @@ export async function getTaxJurisdictionByZip(zipCode: string): Promise<TaxJuris
 /**
  * Get default tax jurisdiction
  */
-export async function getDefaultTaxJurisdiction(): Promise<TaxJurisdiction | null> {
+export async function getDefaultTaxJurisdiction(organizationId: string): Promise<TaxJurisdiction | null> {
   try {
     const { data } = await supabase
       .from('tax_jurisdictions')
       .select('*')
+      .eq('organization_id', organizationId)
       .eq('is_default', true)
       .eq('is_active', true)
+      .order('effective_date', { ascending: false })
+      .order('id')
       .limit(1)
       .maybeSingle();
 

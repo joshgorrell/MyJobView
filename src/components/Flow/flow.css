@@ -419,3 +419,11 @@
 @container (max-width:700px) {
   .flow .flow-heading:has(.flow-search--open) > .flow-toolbar { flex-basis:100%; order:3; }
 }
+
+.flow .flow-viewed-controls{display:flex;flex-wrap:wrap;gap:4px;padding:4px 12px 8px;align-items:center}
+.flow .flow-viewed-controls button{border:1px solid var(--flow-line);border-radius:6px;padding:5px 10px;min-height:32px;font-size:12px}
+.flow .flow-viewed-controls button[aria-pressed=true]{border-color:var(--flow-accent);color:var(--flow-accent);font-weight:600}
+
+/* Keep history controls usable at phone widths without overlaying activity. */
+.flow .flow-viewed-controls button{white-space:nowrap;flex:0 0 auto}
+@container(max-width:700px){.flow .flow-viewed-controls{padding:4px 8px 6px;gap:4px}.flow .flow-viewed-controls button{flex:1 1 0;min-width:0;min-height:40px;padding:5px 4px}.flow .flow-heading .flow-toolbar>.flow-search--open input{min-width:0;width:100%}}

@@ -1,15 +1,16 @@
+import { AskMJV, revealAskMJVTarget, type AskMJVAddition } from '../AIAssistant/AskMJV';
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { proposalPresentation, proposalStatusLabel } from '../../lib/proposalPresentation';
 import { ProposalActivityDialog } from './ProposalActivityDialog';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import LaborRemovalChoice, { itemHasLabor } from './LaborRemovalChoice';
 import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { createWorkspacePortal as createPortal } from '../ui/workspacePortal';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { ProposalRoom, ProposalLineItem, Product } from '../../lib/types';
 import { useAuth } from '../../contexts/AuthContext';
-import { Send, ArrowLeft, Plus, Settings, CreditCard as Edit2, Trash2, Package, ChevronDown, ChevronRight, GitBranch, Target, X, Maximize2, Eye, EyeOff, FileText, PanelLeftClose, PanelLeft, Check, GripVertical, Wrench, ChevronUp, User, Download, Filter, Copy, RefreshCw, Save, RotateCcw, Clock, MoreVertical, Bell, Layers, AlertTriangle, AlertCircle, Activity, Indent, Outdent, MessageSquare } from 'lucide-react';
+import { Send, ArrowLeft, Plus, Settings, CreditCard as Edit2, Trash2, Package, ChevronDown, ChevronRight, GitBranch, Target, X, Maximize2, Eye, EyeOff, FileText, PanelLeftClose, PanelLeft, Check, GripVertical, Wrench, ChevronUp, User, Download, Filter, Copy, RefreshCw, Save, Clock, Layers, AlertTriangle, AlertCircle, Activity, Indent, Outdent, MessageSquare } from 'lucide-react';
 import {
   recordCOAction,
   recordCOModifierChange,
@@ -26,7 +27,6 @@ const AreaScopeEditor = lazy(() => import('./AreaScopeEditor'));
 const ProposalTaxReport = lazy(() => import('./ProposalTaxReport'));
 const LaborPhaseReport = lazy(() => import('./LaborPhaseReport'));
 const ProductDetailModal = lazy(() => import('./ProductDetailModal'));
-const EditCustomerModal = lazy(() => import('./EditCustomerModal'));
 const ContactQuickViewModal = lazy(() => import('../Shared/ContactQuickViewModal').then(m => ({ default: m.ContactQuickViewModal })));
 const ManualApprovalModal = lazy(() => import('./ManualApprovalModal').then(m => ({ default: m.ManualApprovalModal })));
 const ProposalNotificationHistory = lazy(() => import('./ProposalNotificationHistory'));
@@ -45,7 +45,6 @@ const ProposalTasksPanel = lazy(() => import('./ProposalTasksPanel'));
 const UnlockProposalModal = lazy(() => import('./UnlockProposalModal').then(m => ({ default: m.UnlockProposalModal })));
 const PromoteRevisionModal = lazy(() => import('./PromoteRevisionModal').then(m => ({ default: m.PromoteRevisionModal })));
 const PortalVersionHistoryModal = lazy(() => import('./PortalVersionHistoryModal').then(m => ({ default: m.PortalVersionHistoryModal })));
-const PortalProposalDetail = lazy(() => import('../Portal/PortalProposalDetail').then(m => ({ default: m.PortalProposalDetail })));
 const EmailProposalModal = lazy(() => import('./EmailProposalModal').then(m => ({ default: m.EmailProposalModal })));
 import { checkProposalReadiness, type ValidationSection } from '../../lib/proposalValidation';
 import { getTaxApplicability, computeTaxTotals, calculateTaxJarTax, type TaxEnvironment, type TaxProjectType } from '../../lib/taxCalculations';
@@ -506,13 +505,13 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     const priceTotal = parseFloat(String(item.price_total || 0));
     const laborTotal = parseFloat(String(item.labor_total || 0));
 
-    if (!item.is_taxable || taxRate === 0) {
+    if (item.is_taxable === false || taxRate === 0 || proposal?.tax_calculation_status === 'exempt' || proposal?.tax_calculation_status === 'not_collecting') {
       return { partsTax: 0, laborTax: 0 };
     }
 
     const env = (proposal?.tax_environment || 'residential') as TaxEnvironment;
     const projType = (proposal?.tax_project_type || 'general_installation_repair') as TaxProjectType;
-    const { partsTaxable, laborTaxable } = getTaxApplicability(env, projType);
+    const { partsTaxable, laborTaxable } = getTaxApplicability(env, projType, proposal?.jobsite_state ?? undefined);
 
     return {
       partsTax: partsTaxable ? priceTotal * taxRate : 0,
@@ -531,6 +530,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [laborHoursExpanded, setLaborHoursExpanded] = useState(false);
   const [addedLaborChoice,setAddedLaborChoice]=useState<((scope:'parts_only'|'parts_and_labor')=>void)|null>(null);
   const [showModifiersModal, setShowModifiersModal] = useState(false);
+  const [askAddition, setAskAddition] = useState<AskMJVAddition | null>(null);
   const [showAddItemToAreasModal, setShowAddItemToAreasModal] = useState(false);
   const [_showQuickAddProduct, _setShowQuickAddProduct] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true); // Start collapsed for max screen space
@@ -551,6 +551,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     manufacturers: []
   });
   const [newAreaName, setNewAreaName] = useState('');
+  const editingField = useRef<string | null>(null);
+  const askTarget = useRef<string | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editingValues, setEditingValues] = useState<{[key: string]: any}>({});
   const [_addingItemToRoom, _setAddingItemToRoom] = useState<string | null>(null);
@@ -586,6 +588,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [editingLaborItem, setEditingLaborItem] = useState<{
     id: string;
     description: string;
+    modelNumber?: string | null;
     productId?: string | null;
   } | null>(null);
   const [bulkUpdateProjectInfo, setBulkUpdateProjectInfo] = useState<{
@@ -601,10 +604,9 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [showPdfModal, setShowPdfModal] = useState(false);
   const [pdfTemplates, setPdfTemplates] = useState<any[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
-  const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [showReportPreview, setShowReportPreview] = useState(false);
   const [showSaveTemplateModal, setShowSaveTemplateModal] = useState(false);
   const [editingReportTemplateId, setEditingReportTemplateId] = useState<string | null>(null);
-  const [showEditCustomerModal, setShowEditCustomerModal] = useState(false);
   const [showCustomerQuickView, setShowCustomerQuickView] = useState(false);
   const [showManualApprovalModal, setShowManualApprovalModal] = useState(false);
   const [showNotificationHistory, setShowNotificationHistory] = useState(false);
@@ -641,10 +643,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   const [sending, setSending] = useState(false);
   const [_recalling, _setRecalling] = useState(false);
   const [_showPortalDropdown, _setShowPortalDropdown] = useState(false);
-  const [previewHideCosts, setPreviewHideCosts] = useState(false);
-  const [showPortalPreview, setShowPortalPreview] = useState(false);
-  const [draftPreviewTemplateId, setDraftPreviewTemplateId] = useState<string | null>(null);
-  const [showMoreOptionsMenu, setShowMoreOptionsMenu] = useState(false);
+  const [previewMode, setPreviewMode] = useState<'portal' | 'print' | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showUnlockWarningModal, setShowUnlockWarningModal] = useState(false);
   const [showPortalVersionHistory, setShowPortalVersionHistory] = useState(false);
@@ -991,7 +990,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   async function fetchActivityData() {
     try {
       setShowActivityModal(true);
-      setShowMoreOptionsMenu(false);
 
       // Mark activity as viewed to clear the "New" indicator
       try {
@@ -1170,117 +1168,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
   }
 
-  async function handleGeneratePdf() {
-    if (!selectedTemplateId) {
-      notify('Please select a template', { theme: 'violet', tone: 'warning' });
-      return;
-    }
-
-    console.log('=== GENERATING PDF REPORT ===');
-    console.log('Proposal ID:', proposalId);
-    console.log('Template ID:', selectedTemplateId);
-    console.log('Display Options:', pdfDisplayOptions);
-
-    setGeneratingPdf(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        throw new Error('Not authenticated - please log in again');
-      }
-
-      console.log('Calling PDF generation edge function...');
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-proposal-pdf`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            proposalId,
-            templateId: selectedTemplateId,
-            displayOptions: { ...pdfDisplayOptions, includePromisePage },
-            coverPageImage: coverPageImage || undefined
-          })
-        }
-      );
-
-      console.log('Response status:', response.status);
-      console.log('Response OK:', response.ok);
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error('PDF generation failed. Response:', errorText);
-        let errorMessage = 'Failed to generate PDF report';
-        let errorDetails = '';
-        try {
-          const errorJson = JSON.parse(errorText);
-          errorMessage = errorJson.error || errorMessage;
-          errorDetails = errorJson.details || '';
-          console.error('Error details:', errorJson);
-        } catch (e) {
-          errorMessage = errorText || errorMessage;
-        }
-        const fullError = errorDetails ? `${errorMessage}\n\nDetails: ${errorDetails}` : errorMessage;
-        throw new Error(fullError);
-      }
-
-      const html = await response.text();
-      console.log('PDF HTML generated successfully, length:', html.length);
-      console.log('HTML preview:', html.substring(0, 200));
-
-      if (!html || html.length < 100) {
-        throw new Error('Generated HTML is empty or too short. The edge function may have returned an error.');
-      }
-
-      // Open in new window for printing/saving
-      console.log('Opening new window...');
-      const windowName = `proposal_pdf_${proposalId}_${Date.now()}`;
-      const printWindow = window.open('', windowName);
-
-      console.log('Window opened, reference:', printWindow);
-
-      if (!printWindow) {
-        throw new Error('Could not open new window. Please check your popup blocker settings.');
-      }
-
-      try {
-        console.log('Writing HTML to window...');
-        printWindow.document.write(html);
-        printWindow.document.close();
-        console.log('PDF report opened successfully');
-      } catch (writeError: any) {
-        printWindow.close();
-        throw new Error(`Failed to write content to window: ${writeError.message}`);
-      }
-
-      setShowPdfModal(false);
-    } catch (error: any) {
-      console.error('=== PDF GENERATION ERROR ===');
-      console.error('Error:', error);
-      console.error('Error message:', error.message);
-      console.error('Error stack:', error.stack);
-
-      // Show detailed error in a more readable format
-      const errorDiv = document.createElement('div');
-      errorDiv.style.cssText = 'position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; padding: 24px; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); z-index: 10000; max-width: 90%; max-height: 80%; overflow: auto;';
-      errorDiv.innerHTML = `
-        <div style="font-family: system-ui, -apple-system, sans-serif;">
-          <h3 style="color: #dc2626; margin: 0 0 12px 0;">PDF Generation Failed</h3>
-          <div style="background: #fef2f2; border: 1px solid #fecaca; padding: 12px; border-radius: 4px; margin-bottom: 12px;">
-            <pre style="white-space: pre-wrap; word-wrap: break-word; margin: 0; font-size: 13px; color: #991b1b;">${error.message}</pre>
-          </div>
-          <button onclick="this.parentElement.parentElement.remove()" style="background: #3b82f6; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; width: 100%;">Close</button>
-        </div>
-      `;
-      document.body.appendChild(errorDiv);
-    } finally {
-      setGeneratingPdf(false);
-    }
-  }
-
   async function loadQaMessages() {
     try {
       const { data: thread } = await supabase
@@ -1448,20 +1335,27 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   }
 
   async function handleUpdateStatus(newStatus: string) {
-    if (updatingStatus) return;
+    if (updatingStatus || !proposal) return;
 
     try {
       setUpdatingStatus(true);
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('proposals')
         .update({ status: newStatus })
-        .eq('id', proposalId);
+        .eq('id', proposalId)
+        .eq('status', proposal.status)
+        .select('id')
+        .maybeSingle();
 
       if (error) throw error;
+      if (!data) {
+        await loadData();
+        throw new Error('Proposal status changed. Review the latest status and try again.');
+      }
       await loadData();
     } catch (error) {
       console.error('Error updating proposal status:', error);
-      notify('Failed to update proposal status', { theme: 'violet', tone: 'error' });
+      notify(error instanceof Error ? error.message : 'Failed to update proposal status', { theme: 'violet', tone: 'error' });
     } finally {
       setUpdatingStatus(false);
     }
@@ -1495,30 +1389,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       }
     } catch (error) {
       console.error('Error loading column preferences:', error);
-    }
-  }
-
-  async function saveColumnPreferences(columns: Set<string>) {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      const { error } = await supabase
-        .from('user_column_preferences')
-        .upsert({
-          user_id: user.id,
-          view_name: 'proposal_builder_compact',
-          column_settings: { visibleColumns: Array.from(columns), columnOrder },
-          updated_at: new Date().toISOString()
-        }, {
-          onConflict: 'user_id,view_name'
-        });
-
-      if (error) {
-        console.error('Error saving column preferences:', error);
-      }
-    } catch (error) {
-      console.error('Error saving column preferences:', error);
     }
   }
 
@@ -2593,6 +2463,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   }
 
   function startEditingItem(itemId: string, field: string, currentValue: any) {
+    editingField.current = field;
     setEditingItemId(itemId);
     setEditingValues({
       ...editingValues,
@@ -2651,6 +2522,36 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     setEditingValues({});
   }
 
+  function getAskDraft() {
+    if (!editingItemId || !editingField.current) return;
+    const field = editingField.current;
+    const value = editingValues[`${editingItemId}_${field}`];
+    if (value === undefined) return;
+    if (field === 'description') return { id: editingItemId, description: String(value) };
+    if (field === 'labor_phase_id') return { id: editingItemId, labor_phase_id: value || null };
+    if (field === 'quantity' || field === 'labor_hours') {
+      return { id: editingItemId, [field]: parseFloat(String(value)) || 0 };
+    }
+  }
+
+  function locateAskLine(id: string) {
+    const room = rooms.find(candidate => candidate.line_items.some(item => item.id === id));
+    askTarget.current = id;
+    setFilters({ areas: [], phases: [], manufacturers: [] });
+    setLiveAreaIds(new Set());
+    setCollapsedParents(new Set());
+    if (room) setExpandedRooms(previous => new Set([...previous, room.id]));
+  }
+
+  useEffect(() => {
+    if (!askTarget.current) return;
+    const row = document.getElementById(`ask-proposal-${proposalId}-${askTarget.current}`);
+    if (row) {
+      askTarget.current = null;
+      revealAskMJVTarget(row);
+    }
+  });
+
   function handlePopOut() {
     window.open(`/proposals-fullscreen?id=${proposalId}`, '_blank', 'width=1400,height=900');
   }
@@ -2659,6 +2560,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     // Always calculate materials and labor breakdown from line items
     let totalLabor = 0;
     let totalMaterials = 0;
+    let taxableMaterials = 0;
+    let taxableLabor = 0;
     let calculatedSubtotal = 0;
     let totalLaborHours = 0;
     const laborHoursByPhase: { [key: string]: { name: string; hours: number } } = {};
@@ -2684,6 +2587,12 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
         // Add nested children totals
         const nestedChildren = room.line_items.filter(nested => nested.parent_item_id === item.id);
+        for (const line of [item, ...nestedChildren]) {
+          if (line.is_taxable === false) continue;
+          const labor = parseFloat(String(line.labor_total || 0));
+          taxableLabor += labor;
+          taxableMaterials += line.unit_price * line.quantity - labor;
+        }
         const nestedMaterialTotal = nestedChildren.reduce((sum, nested) =>
           sum + (nested.unit_price * nested.quantity), 0);
         const nestedLaborTotal = nestedChildren.reduce((sum, nested) =>
@@ -2788,18 +2697,19 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     const adjustedSubtotal = modifiedMaterials + modifiedLabor;
 
     // Calculate tax based on proposal tax settings and sales tax matrix
-    const taxRateDecimal = (proposal?.tax_rate || 0) / 100;
+    const taxRateDecimal = proposal?.tax_rate ?? 0;
 
     let taxAmount = 0;
     if (proposal?.tax_override) {
       taxAmount = proposal?.tax_amount || 0;
     } else {
       const taxResult = computeTaxTotals({
-        lineItems: [{ partsAmount: totalMaterials, laborAmount: totalLabor }],
+        lineItems: [{ partsAmount: taxableMaterials, laborAmount: taxableLabor }],
         environment: (proposal?.tax_environment || 'residential') as TaxEnvironment,
         projectType: (proposal?.tax_project_type || 'general_installation_repair') as TaxProjectType,
         taxRate: taxRateDecimal,
-        isTaxExempt: false,
+        isTaxExempt: proposal?.tax_calculation_status === 'exempt' || proposal?.tax_calculation_status === 'not_collecting',
+        state: proposal?.jobsite_state ?? undefined,
         netModifierPct: netModifierPercent,
       });
       taxAmount = taxResult.taxAmount;
@@ -2835,7 +2745,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       custom2Percent,
       custom2Amount,
       adjustedSubtotal,
-      taxRate: taxRateDecimal * 100,
+      taxRate: taxRateDecimal,
       taxAmount,
       total,
       depositPercent,
@@ -2961,6 +2871,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
 
 
   // Get all line items with filtering
+  const renderedColumns = columnOrder.filter(id => visibleColumns.has(id));
+
   // In non-CO mode, hide items marked is_hidden (they don't belong to this view)
   // In CO mode, include hidden items so removed items show with strikethrough
   let displayItems = [
@@ -2992,6 +2904,12 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   )));
 
   const activeFilterCount = filters.areas.length + filters.phases.length + filters.manufacturers.length;
+
+  const hasCustomerActivity = !!proposal && ['sent', 'portal', 'approved', 'approved_pending_action', 'declined', 'expired'].includes(proposal.status);
+  const canApprove = !isCoMode && !!proposal?.contacts && !presentation.expired
+    && ['designing', 'ready_to_submit', 'sent', 'portal', 'viewed'].includes(proposal.status);
+  const canMarkReady = proposal?.status === 'designing' && !presentation.locked;
+  const canReturnToDesign = !!proposal && ['ready_to_submit', 'sent', 'portal', 'viewed', 'expired', 'declined'].includes(proposal.status);
 
   return (
     <div className={containerClass} style={containerStyle}>
@@ -3027,6 +2945,13 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                   <span className="text-muted">#{proposal?.proposal_number}</span>
                 </div>
               </div>
+              {!isCoMode && <AskMJV key={proposalId} kind="proposal" id={proposalId} getDraft={getAskDraft}
+                onReference={reference => locateAskLine(reference.id)}
+                onReviewAdditions={!presentation.locked ? ([item]) => {
+                  if (!item || !rooms.some(room => room.id === item.roomId)) return;
+                  setAskAddition(item);
+                  setShowAddItemToAreasModal(true);
+                } : undefined} />}
           </div>
 
           {/* Right: Badges + All Actions */}
@@ -3119,7 +3044,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               </>
             )}
 
-            {/* One primary submission/delivery workflow. Secondary actions live in the modal or More menu. */}
+            {/* One primary submission/delivery workflow. Delivery options live in the modal. */}
             {proposal && (
               <button
                 type="button"
@@ -3137,13 +3062,30 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 <span>{presentation.expired ? 'Resubmit' : ['sent', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status) ? 'Share / Delivery' : 'Submit'}</span>
               </button>
             )}
+            {canApprove && (
+              <button type="button" onClick={() => setShowManualApprovalModal(true)}
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-subtle px-2 text-sm font-medium text-primary hover:bg-elevated sm:px-3">
+                <Check className="h-4 w-4" aria-hidden="true" />
+                Approve
+              </button>
+            )}
             {shareLinkMessage && <span role="status" className="max-w-[180px] truncate text-xs text-secondary">{shareLinkMessage}</span>}
 
-            {/* Status is informational; status transitions live in More options. */}
             {proposal && (
-              <span className={`inline-flex shrink-0 items-center px-2 text-xs font-medium ${presentation.expired ? "text-amber-400" : "text-secondary"}`} title="Current proposal status">
-                {presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}
-              </span>
+              <label className="inline-flex shrink-0 items-center gap-1 px-2 text-xs font-medium text-secondary">
+                <span className="sr-only">Proposal status</span>
+                {canMarkReady || canReturnToDesign ? (
+                  <select value={proposal.status} disabled={updatingStatus}
+                    className="max-w-40 rounded-md border border-subtle bg-surface px-2 py-1.5 text-primary"
+                    onChange={event => {
+                      void handleUpdateStatus(event.target.value);
+                    }}>
+                    <option value={proposal.status}>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</option>
+                    {canMarkReady && <option value="ready_to_submit">Ready to Send</option>}
+                    {canReturnToDesign && <option value="designing">Return to Designing</option>}
+                  </select>
+                ) : <span>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</span>}
+              </label>
             )}
 
             {/* Editing actions are unavailable on locked proposals. */}
@@ -3158,20 +3100,15 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <span className="hidden sm:inline">Add</span>
             </button>}
 
-            {proposal && <button type="button" onClick={() => { setDraftPreviewTemplateId(null); setPreviewHideCosts(false); setShowPortalPreview(true); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
+            {proposal && <button type="button" onClick={() => { setPreviewMode('portal'); }} className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
               <Eye className="w-4 h-4" /><span className="hidden sm:inline">Preview</span>
             </button>}
-            {proposal && !presentation.locked && <button type="button" onClick={() => { void loadPdfTemplates(); setShowPdfModal(true); }} className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors" title="Report Template & PDF" aria-label="Report Template & PDF">
-              <FileText className="w-4 h-4" />
-            </button>}
-
-            <button type="button" onClick={() => { setActiveSettingsTab("visibility"); setShowSettings(true); }} className="hidden sm:flex h-10 shrink-0 items-center gap-1.5 px-2 text-muted hover:text-primary hover:bg-elevated rounded-lg" aria-label="Customize columns" title="Customize columns"><Layers className="w-4 h-4" /><span className="hidden sm:inline text-sm">Columns</span></button>
             {/* Toolbar icon buttons: Filter, Settings, Pop Out */}
             <button
               type="button"
               onClick={() => setShowFilterModal(true)}
-              className="hidden sm:flex relative h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-              title="Filter Items"
+              className="flex relative h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              title="Filter Items" aria-label="Filter Items"
             >
               <Filter className="w-4 h-4" />
               {activeFilterCount > 0 && (
@@ -3183,8 +3120,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-              title="Settings"
+              className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              title="Proposal Settings" aria-label="Proposal Settings"
             >
               <Settings className="w-4 h-4" />
             </button>
@@ -3192,8 +3129,8 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => handlePopOut()}
-                className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-                title="Pop Out"
+                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                title="Open in New Window" aria-label="Open in New Window"
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
@@ -3202,147 +3139,23 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
               <button
                 type="button"
                 onClick={() => window.close()}
-                className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-                title="Close Window"
+                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+                title="Close Window" aria-label="Close Window"
               >
                 <X className="w-4 h-4" />
               </button>
             )}
 
-            {/* More Options Menu -- administrative actions only */}
-            <div className="relative">
-              <button
-                onClick={() => setShowMoreOptionsMenu(!showMoreOptionsMenu)}
-                className="flex h-10 w-10 shrink-0 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-                title="More Options"
-              >
-                <MoreVertical className="w-4 h-4" />
+            {hasCustomerActivity && (
+              <button type="button" onClick={() => {
+                setQaContext({ roomId: null, lineItemId: null, label: null });
+                setShowQA(true);
+              }} className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-elevated hover:text-primary"
+                title="Discussion" aria-label={totalUnreadCount ? `Discussion (${totalUnreadCount} unread)` : 'Discussion'}>
+                <MessageSquare className="h-4 w-4" />
+                {totalUnreadCount > 0 && <span className="absolute right-0 top-0 rounded-full bg-red-600 px-1.5 text-xs text-white">{totalUnreadCount}</span>}
               </button>
-
-              {showMoreOptionsMenu && (
-                <>
-                  <div className="fixed inset-0 z-10" onClick={() => setShowMoreOptionsMenu(false)} />
-                  <div className="absolute top-full right-0 mt-1 bg-canvas text-primary rounded-lg shadow-xl border border-subtle py-1 z-20 min-w-[200px] max-h-[60dvh] overflow-y-auto">
-                    {!isCoMode && <button type="button" className="block w-full text-left px-3 py-2 text-sm hover:bg-elevated" onClick={()=>{setShowMoreOptionsMenu(false);setShowCableTracker(true);}}>Cable Tracker</button>}
-                    {presentation.locked && <button type="button" onClick={() => { setShowUnlockWarningModal(true); setShowMoreOptionsMenu(false); }} className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm">Create revision / Unlock</button>}
-                    {(proposal?.current_portal_version ?? 0) > 0 && (
-                      <button
-                        onClick={() => { setShowPortalVersionHistory(true); setShowMoreOptionsMenu(false); }}
-                        className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                        Portal Version History
-                      </button>
-                    )}
-                    {proposal?.contact_id && (
-                      <button type="button" onClick={() => { setShowEditCustomerModal(true); setShowMoreOptionsMenu(false); }} className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm">
-                        <Edit2 className="w-4 h-4" />Change Customer
-                      </button>
-                    )}
-                    {proposal?.status !== 'designing' && proposal?.status !== 'approved' && (
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); void handleUpdateStatus('designing'); }} className="w-full px-3 py-2 text-left text-primary hover:bg-elevated flex items-center gap-2 text-sm">
-                        <Edit2 className="w-4 h-4" />Return to designing
-                      </button>
-                    )}
-                    <div className="sm:hidden">
-                      {proposal && !presentation.locked && <button type="button" onClick={() => { setShowMoreOptionsMenu(false); void loadPdfTemplates(); setShowPdfModal(true); }} className="w-full px-3 py-2 text-left text-sm">Report Template &amp; PDF</button>}
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setActiveSettingsTab("visibility"); setShowSettings(true); }} className="w-full px-3 py-2 text-left text-sm">Customize columns</button>
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowFilterModal(true); }} className="w-full px-3 py-2 text-left text-sm">Filter Items {activeFilterCount > 0 ? '(' + activeFilterCount + ')' : ''}</button>
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); setShowSettings(true); }} className="w-full px-3 py-2 text-left text-sm">Settings</button>
-                      <button type="button" onClick={() => { setShowMoreOptionsMenu(false); if (isStandalone) window.close(); else handlePopOut(); }} className="w-full px-3 py-2 text-left text-sm">{isStandalone ? 'Close Window' : 'Pop Out'}</button>
-                    </div>
-                    <div className="border-t border-subtle my-1" />
-
-                    <div className="px-3 py-1.5 text-xs font-semibold text-muted uppercase tracking-wide">View</div>
-                    <button
-                      onClick={() => {
-                        const newColumns = new Set(visibleColumns);
-                        if (newColumns.has('cost')) {
-                          newColumns.delete('cost');
-                        } else {
-                          newColumns.add('cost');
-                        }
-                        setVisibleColumns(newColumns);
-                        saveColumnPreferences(newColumns);
-                        setShowMoreOptionsMenu(false);
-                      }}
-                      className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                    >
-                      {visibleColumns.has('cost') ? (
-                        <>
-                          <EyeOff className="w-4 h-4" />
-                          <span>Hide Cost Column</span>
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="w-4 h-4" />
-                          <span>Show Cost Column</span>
-                        </>
-                      )}
-                    </button>
-
-                    <div className="border-t border-subtle my-1" />
-
-                    <div className="px-3 py-1.5 text-xs font-semibold text-muted uppercase tracking-wide">Workflow</div>
-                    <button
-                      onClick={() => {
-                        setShowRevisionManager(true);
-                        setShowMoreOptionsMenu(false);
-                      }}
-                      className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                    >
-                      <GitBranch className="w-4 h-4" />
-                      <span>Revisions</span>
-                      {(proposal?.revision_count && proposal.revision_count > 1) && (
-                        <span className="ml-auto px-1.5 py-0.5 bg-blue-600 text-white text-xs rounded-full font-medium">
-                          {proposal.revision_count}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        setShowNotificationHistory(true);
-                        setShowMoreOptionsMenu(false);
-                      }}
-                      className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                    >
-                      <Bell className="w-4 h-4" />
-                      <span>Notifications</span>
-                    </button>
-
-                    {proposal && (proposal.status === 'sent' || proposal.status === 'portal' || proposal.status === 'approved' || proposal.status === 'approved_pending_action' || proposal.status === 'declined' || proposal.status === 'expired') && (
-                      <button
-                        onClick={fetchActivityData}
-                        className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                      >
-                        <Activity className="w-4 h-4" />
-                        <span>Activity Log</span>
-                      </button>
-                    )}
-
-                    {proposal && (proposal.status === 'sent' || proposal.status === 'portal' || proposal.status === 'approved' || proposal.status === 'approved_pending_action' || proposal.status === 'declined' || proposal.status === 'expired') && (
-                      <button
-                        onClick={() => {
-                          setQaContext({ roomId: null, lineItemId: null, label: null });
-                          setShowQA(true);
-                          setShowMoreOptionsMenu(false);
-                        }}
-                        className="w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 flex items-center gap-2 text-sm"
-                      >
-                        <MessageSquare className="w-4 h-4" />
-                        <span>Discussion</span>
-                        {totalUnreadCount > 0 && (
-                          <span className="ml-auto px-1.5 py-0.5 bg-red-500 text-white text-xs rounded-full font-medium">
-                            {totalUnreadCount}
-                          </span>
-                        )}
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
+            )}
           </div>
         </div>
 
@@ -3859,24 +3672,27 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                 </div>
                 <div className="max-w-full min-w-0" role="region" aria-label="Proposal line items" style={{ containerType: 'inline-size' }}>
                 <style>{`
-                  .proposal-mobile-details { display: none; }
+                  .proposal-mobile-details, .proposal-room-column { display: none; }
                   .proposal-adaptive-grid { table-layout: fixed; overflow-wrap: anywhere; }
                   .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: normal; min-width: 0; }
                   .proposal-adaptive-grid input, .proposal-adaptive-grid select { min-width: 0; max-width: 100%; }
                   @container (min-width: 960px) {
-                    .proposal-adaptive-grid th[data-column="description"] { width: 25%; }
+                    .proposal-adaptive-grid .proposal-room-column { display: table-cell; }
+                    .proposal-adaptive-grid .proposal-room-total-inline[data-aligned="true"] { display: none; }
+                    .proposal-adaptive-grid .proposal-room-heading h3 { white-space: normal; }
+                    .proposal-adaptive-grid th[data-column="description"] { width: 24%; }
                     .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
+                    .proposal-adaptive-grid th[data-column="qty"],
+                    .proposal-adaptive-grid th[data-column="laborHrs"] { width: 3.5rem; }
                     .proposal-adaptive-grid th, .proposal-adaptive-grid td { white-space: nowrap; padding-left: .4rem; padding-right: .4rem; overflow: hidden; text-overflow: ellipsis; }
                     .proposal-adaptive-grid .proposal-description-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
                   }
                   /* Keep desktop rows intact when the 256px Areas panel reduces available width. */
                   @container (960px <= width < 1200px) {
                     .proposal-adaptive-grid th[data-column="description"] { width: 20%; }
-                    .proposal-adaptive-grid th[data-column="sku"] { width: 13%; }
                     .proposal-adaptive-grid th, .proposal-adaptive-grid td { padding-left: .2rem; padding-right: .2rem; }
                     .proposal-adaptive-grid thead th { white-space: normal; }
                     .proposal-adaptive-grid thead th:first-child { width: 3.75rem; }
-                    .proposal-adaptive-grid thead th:last-child { width: 4.75rem; }
                   }
                   @container (width < 960px) {
                     .proposal-adaptive-grid, .proposal-adaptive-grid tbody, .proposal-adaptive-grid thead { display: block; width: 100%; }
@@ -3884,6 +3700,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                     .proposal-adaptive-grid thead th:not(:first-child) { display: none; }
                     .proposal-adaptive-grid tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); height: auto; }
                     .proposal-adaptive-grid tbody tr td { display: block; max-width: none; overflow: visible; min-width: 0; padding: 0.5rem; text-align: left; }
+                    .proposal-adaptive-grid tbody tr td.proposal-room-column { display: none; }
                     .proposal-adaptive-grid tbody tr td[colspan], .proposal-adaptive-grid tbody tr td[data-column="description"] { grid-column: 1 / -1; }
                     .proposal-adaptive-grid tbody tr td[data-label]::before { content: attr(data-label); display: block; font-size: 10px; opacity: .75; margin-bottom: .25rem; }
                     .proposal-adaptive-grid tbody tr td:last-child { grid-column: 1 / -1; }
@@ -3918,14 +3735,14 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                           />
                         </div>
                       </th>
-                      {columnOrder.filter(id => visibleColumns.has(id)).map(id => <React.Fragment key={id}>{({manufacturer: <th className="text-left py-2 px-3 whitespace-nowrap">Manufacturer</th>,
+                      {renderedColumns.map(id => <React.Fragment key={id}>{({manufacturer: <th className="text-left py-2 px-3 whitespace-nowrap">Manufacturer</th>,
 sku: <th data-column="sku" className="text-left py-2 px-2 whitespace-nowrap">Model</th>,
 description: <th data-column="description" className="text-left py-2 px-2">Description</th>,
-qty: <th className="text-right py-2 px-3 whitespace-nowrap">Qty</th>,
+qty: <th data-column="qty" className="text-right py-2 px-3 whitespace-nowrap">Qty</th>,
 cost: <th className="text-right py-2 px-3 whitespace-nowrap">Cost</th>,
 price: <th className="text-right py-2 px-3 whitespace-nowrap">Price</th>,
 laborPhase: <th className="text-left py-2 px-3 whitespace-nowrap">Labor Phase</th>,
-laborHrs: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Hrs</th>,
+laborHrs: <th data-column="laborHrs" className="text-right py-2 px-3 whitespace-nowrap">Hours</th>,
 laborRate: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Rate</th>,
 laborTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Labor Total</th>,
 partsTax: <th className="text-right py-2 px-3 whitespace-nowrap">Parts Tax</th>,
@@ -3977,6 +3794,20 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                       .map(room => {
                         // Calculate top-level items for this room in table view
                         const topLevelItems = room.line_items.filter(item => !item.parent_item_id);
+                        const roomPricing = room.line_items.reduce((totals, item) => {
+                          if (!item.is_hidden) {
+                            totals.parts += Number(item.unit_price || 0) * item.quantity;
+                            totals.labor += Number(item.labor_total || 0);
+                          }
+                          return totals;
+                        }, { parts: 0, labor: 0 });
+                        const roomTotals = new Map([
+                          ['price', { label: 'Parts', value: roomPricing.parts }],
+                          ['laborTotal', { label: 'Labor', value: roomPricing.labor }],
+                          ['lineTotal', { label: 'Room Total', value: roomPricing.parts + roomPricing.labor }],
+                        ]);
+                        const firstRoomTotal = renderedColumns.findIndex(column => roomTotals.has(column));
+                        const roomTotalColumns = firstRoomTotal < 0 ? [] : renderedColumns.slice(firstRoomTotal);
                         const groupClasses = groupByClass && displayItems.some(item => !item.parent_item_id && item.class_id);
                         const classKey = (item: typeof room.line_items[number]) => {
                           // Accessories follow their parent class, retaining their existing order.
@@ -3990,8 +3821,11 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                         {/* Area Header Row — hidden for flat unassigned items (no rooms case) */}
                         {room.name !== '' && (
                         <tr className={`bg-surface/50 border-t-2 border-subtle cursor-pointer hover:bg-surface/70 transition-colors ${room.id === '__unassigned__' ? 'border-amber-700/40' : ''}`}>
-                          <td colSpan={visibleColumns.size + 2} className="py-3 px-3">
-                            <div className="flex items-center justify-between">
+                          <td
+                            colSpan={firstRoomTotal < 0 ? renderedColumns.length + 2 : firstRoomTotal + 1}
+                            className="proposal-room-heading py-3 px-3"
+                          >
+                            <div className="flex items-center justify-between gap-x-4 gap-y-2">
                               <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                                 <button
                                   onClick={() => toggleRoomExpanded(room.id)}
@@ -4015,7 +3849,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                 </h3>
 
                                 {room.id !== '__unassigned__' && room.description && room.show_scope && (
-                                  <span className="hidden sm:inline text-xs text-muted italic">
+                                  <span title={room.description} className="hidden min-w-0 truncate text-xs text-muted italic sm:inline">
                                     {room.description}
                                   </span>
                                 )}
@@ -4044,14 +3878,41 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                   <span className="hidden sm:inline text-xs text-amber-600 italic">No area assigned</span>
                                 )}
                               </div>
-                              <span className="shrink-0 text-right text-xs text-muted">
-                                {topLevelItems.length} items
-                                {room.line_items.length > topLevelItems.length && (
-                                  <span className="text-gray-600"> ({room.line_items.length - topLevelItems.length} nested)</span>
-                                )}
-                              </span>
+                              <dl className="ml-auto flex shrink-0 gap-2 text-right text-xs tabular-nums sm:gap-4">
+                                {Array.from(roomTotals, ([column, total]) => (
+                                  <div key={column} className="proposal-room-total-inline" data-aligned={renderedColumns.includes(column)}>
+                                    <dt className="whitespace-nowrap text-muted">{total.label}</dt>
+                                    <dd className={column === 'lineTotal' ? 'font-semibold text-primary' : undefined}>
+                                      {formatCurrency(total.value)}
+                                    </dd>
+                                  </div>
+                                ))}
+                              </dl>
                             </div>
                           </td>
+                          {roomTotalColumns.map(column => {
+                            const total = roomTotals.get(column);
+                            return (
+                              <td key={column} className="proposal-room-column py-3 px-3 text-right text-xs tabular-nums">
+                                {total && (
+                                  <dl>
+                                    <dt className="sr-only">{total.label}</dt>
+                                    <dd className={column === 'lineTotal' ? 'font-semibold text-primary' : undefined}>
+                                      {formatCurrency(total.value)}
+                                    </dd>
+                                  </dl>
+                                )}
+                              </td>
+                            );
+                          })}
+                          {firstRoomTotal >= 0 && (
+                            <td className="proposal-room-column py-3 px-3 text-right text-xs text-muted">
+                              {topLevelItems.length} items
+                              {room.line_items.length > topLevelItems.length && (
+                                <span className="block">({room.line_items.length - topLevelItems.length} nested)</span>
+                              )}
+                            </td>
+                          )}
                         </tr>
                         )}
                         {/* Items for this area */}
@@ -4089,9 +3950,10 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
 
                               return (
                             <React.Fragment key={item.id}>
-                            {showClassHeader && <tr><td colSpan={visibleColumns.size + 2} className="px-3 py-2 text-xs font-semibold text-muted bg-elevated/40">{classLabel(classKey(item))}</td></tr>}
+                            {showClassHeader && <tr><td colSpan={renderedColumns.length + 2} className="px-3 py-2 text-xs font-semibold text-muted bg-elevated/40">{classLabel(classKey(item))}</td></tr>}
                             <tr
                               key={item.id}
+                              id={`ask-proposal-${proposalId}-${item.id}`}
                               data-mobile-item="true"
                               data-mobile-expanded={expandedMobileItems.has(item.id)}
                               className={`border-t border-subtle hover:bg-surface/50 transition-colors relative ${isNested ? 'h-9 bg-elevated/40' : 'h-10'} ${
@@ -4162,7 +4024,7 @@ lineTotal: <th className="text-right py-2 px-3 whitespace-nowrap">Line Total</th
                                 </div>
                               </td>
 
-                              {columnOrder.filter(id => visibleColumns.has(id)).map(id => <React.Fragment key={id}>{({manufacturer: (
+                              {renderedColumns.map(id => <React.Fragment key={id}>{({manufacturer: (
 <td data-column="manufacturer" data-label="Manufacturer" className="py-2 px-3 text-muted whitespace-nowrap overflow-hidden text-ellipsis max-w-[150px]" title={item.products?.manufacturers?.name || '-'} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
                                   {item.products?.manufacturers?.name || '-'}
 </td>),
@@ -4221,7 +4083,6 @@ qty: (
 <td data-column="qty" data-label="Qty"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-secondary'}`}
                                   onClick={() => startEditingItem(item.id, 'quantity', item.quantity)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_quantity`] !== undefined ? (
                                     <input
@@ -4245,7 +4106,6 @@ cost: (
 <td data-column="cost" data-label="Cost"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-muted'}`}
                                   onClick={() => startEditingItem(item.id, 'cost', item.cost || 0)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_cost`] !== undefined ? (
                                     <input
@@ -4269,7 +4129,6 @@ price: (
 <td data-column="price" data-label="Price"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${materialStrike || 'text-secondary'}`}
                                   onClick={() => startEditingItem(item.id, 'unit_price', item.unit_price || 0)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_unit_price`] !== undefined ? (
                                     <input
@@ -4292,7 +4151,6 @@ price: (
 laborPhase: (
 <td data-column="laborPhase" data-label="Labor Phase"
                                   className={`py-2 px-3 whitespace-nowrap ${laborStrike || 'text-muted'}`}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {isFullRemoval ? (
                                     <span className={laborStrike}>
@@ -4329,10 +4187,9 @@ laborPhase: (
                                   )}
 </td>),
 laborHrs: (
-<td data-column="laborHrs" data-label="Labor Hrs"
+<td data-column="laborHrs" data-label="Hours"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${laborStrike || 'text-muted'}`}
                                   onClick={() => !isFullRemoval && startEditingItem(item.id, 'labor_hours', item.labor_hours || 0)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_labor_hours`] !== undefined && !isFullRemoval ? (
                                     <input
@@ -4356,7 +4213,6 @@ laborRate: (
 <td data-column="laborRate" data-label="Labor Rate"
                                   className={`py-2 px-3 text-right whitespace-nowrap cursor-pointer hover:bg-elevated ${laborStrike || 'text-muted'}`}
                                   onClick={() => !isFullRemoval && startEditingItem(item.id, 'labor_rate', item.labor_rate || 0)}
-                                  style={isNested ? { paddingLeft: '1.5rem' } : undefined}
                                 >
                                   {editingItemId === item.id && editingValues[`${item.id}_labor_rate`] !== undefined && !isFullRemoval ? (
                                     <input
@@ -4377,19 +4233,19 @@ laborRate: (
                                   )}
 </td>),
 laborTotal: (
-<td data-column="laborTotal" data-label="Labor Total" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-secondary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="laborTotal" data-label="Labor Total" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-secondary'}`}>
                                   ${parseFloat(String(item.labor_total || 0)).toFixed(2)}
 </td>),
 partsTax: (
-<td data-column="partsTax" data-label="Parts Tax" className={`py-2 px-3 text-right whitespace-nowrap ${materialStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="partsTax" data-label="Parts Tax" className={`py-2 px-3 text-right whitespace-nowrap ${materialStrike || 'text-green-400'}`}>
                                   ${calculateItemTax(item, proposal).partsTax.toFixed(2)}
 </td>),
 laborTax: (
-<td data-column="laborTax" data-label="Labor Tax" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-green-400'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="laborTax" data-label="Labor Tax" className={`py-2 px-3 text-right whitespace-nowrap ${laborStrike || 'text-green-400'}`}>
                                   ${calculateItemTax(item, proposal).laborTax.toFixed(2)}
 </td>),
 lineTotal: (
-<td data-column="lineTotal" data-label="Line Total" className={`py-2 px-3 text-right font-medium whitespace-nowrap ${isCoRemoved ? 'line-through text-red-400' : 'text-primary'}`} style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+<td data-column="lineTotal" data-label="Line Total" className={`py-2 px-3 text-right font-medium whitespace-nowrap ${isCoRemoved ? 'line-through text-red-400' : 'text-primary'}`}>
                                   {isCoRemoved ? (() => {
                                     const materialTotal = parseFloat(String(item.unit_price || 0)) * item.quantity;
                                     const laborTotal = parseFloat(String(item.labor_total || 0));
@@ -4408,7 +4264,7 @@ lineTotal: (
                                     return formatCurrency(displayTotal);
                                   })()}
 </td>)} as Record<string, React.ReactNode>)[id]}</React.Fragment>)}
-                              <td className="py-2 px-3 text-right" style={isNested ? { paddingLeft: '1.5rem' } : undefined}>
+                              <td className="py-2 px-3 text-right">
                                 <button type="button" className="proposal-mobile-details text-cyan-400 text-xs py-2" aria-expanded={expandedMobileItems.has(item.id)} onClick={() => setExpandedMobileItems(previous => { const next = new Set(previous); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; })}>{expandedMobileItems.has(item.id) ? "Hide details" : "Edit / details"}</button>
                                 <div className="proposal-item-actions flex items-center justify-end gap-1">
                                   {isCoRemoved ? (
@@ -4426,6 +4282,7 @@ lineTotal: (
                                         onClick={() => setEditingLaborItem({
                                           id: item.id,
                                           description: item.description || '',
+                                          modelNumber: item.products?.manufacturer_model_number || item.products?.sku,
                                           productId: item.product_id || null
                                         })}
                                         className={`p-1 rounded transition-colors ${item.task_completed ? 'text-orange-400 hover:text-orange-300' : 'text-muted hover:text-orange-400'}`}
@@ -4638,7 +4495,14 @@ lineTotal: (
               })()}
 
               <div className="flex justify-between pt-2 border-t border-subtle">
-                <span className="text-muted">{previewEnabled ? 'Tax:' : `Tax (${pricing.taxRate}%):`}</span>
+                <SalesTaxLabel
+                  rate={previewEnabled ? undefined : proposal?.tax_rate}
+                  onDetails={() => setShowTaxReport(true)}
+                  onEdit={presentation.locked ? undefined : () => {
+                    setActiveSettingsTab('tax');
+                    setShowSettings(true);
+                  }}
+                />
                 <span className="text-primary font-medium">{displayedTax}</span>
               </div>
               <div className="flex justify-between pt-2 border-t border-subtle">
@@ -4879,9 +4743,11 @@ lineTotal: (
         <Suspense fallback={null}><AddItemToAreasModal
           proposalId={proposalId}
           rooms={rooms}
-          defaultAreaIds={Array.from(liveAreaIds).filter(id => id !== '__unassigned__')}
-          onClose={() => setShowAddItemToAreasModal(false)}
+          defaultAreaIds={askAddition ? [askAddition.roomId] : Array.from(liveAreaIds).filter(id => id !== '__unassigned__')}
+          initialCatalogItem={askAddition ?? undefined}
+          onClose={() => { setAskAddition(null); setShowAddItemToAreasModal(false); }}
           onItemsAdded={async () => {
+            setAskAddition(null);
             setShowAddItemToAreasModal(false);
             if (isCoMode && changeOrderId) {
               const existingIds = new Set([
@@ -5065,6 +4931,20 @@ lineTotal: (
           <Suspense fallback={null}><ProposalSettings
             proposalId={proposalId}
             initialTab={activeSettingsTab}
+            historyActions={[
+              { label: 'Revisions', onOpen: () => setShowRevisionManager(true) },
+              ...(presentation.locked ? [{ label: 'Create Revision', onOpen: () => setShowUnlockWarningModal(true) }] : []),
+              ...((proposal?.current_portal_version ?? 0) > 0
+                ? [{ label: 'Portal Version History', onOpen: () => setShowPortalVersionHistory(true) }]
+                : []),
+              { label: 'Notification History', onOpen: () => setShowNotificationHistory(true) },
+              ...(hasCustomerActivity ? [{ label: 'Activity Log', onOpen: fetchActivityData }] : []),
+            ]}
+            onOpenCableTracker={isCoMode ? undefined : () => setShowCableTracker(true)}
+            onOpenReportTemplate={proposal && !presentation.locked ? () => {
+              void loadPdfTemplates();
+              setShowPdfModal(true);
+            } : undefined}
             onBack={() => {
               setShowSettings(false);
               setActiveSettingsTab('details');
@@ -5131,8 +5011,8 @@ lineTotal: (
         <Suspense fallback={null}><TwoPhaseLaborEditor
           lineItemId={editingLaborItem.id}
           itemDescription={editingLaborItem.description}
+          itemModelNumber={editingLaborItem.modelNumber}
           productId={editingLaborItem.productId}
-          proposalId={proposalId}
           onClose={() => setEditingLaborItem(null)}
           onSave={() => {
             setEditingLaborItem(null);
@@ -5731,7 +5611,6 @@ lineTotal: (
 
                 {/* Primary Actions */}
                 <div className="flex flex-wrap items-center gap-2">
-                  {!presentation.locked && selectedTemplateId && <button type="button" onClick={() => { setDraftPreviewTemplateId(selectedTemplateId); setPreviewHideCosts(false); setShowPortalPreview(true); }} className="px-3 py-2 rounded-lg border border-strong text-primary text-sm">Preview Saved Template</button>}
                   <button
                     onClick={() => setShowPdfModal(false)}
                     className="flex-1 sm:flex-initial flex items-center justify-center px-4 py-2 bg-elevated text-primary rounded-lg hover:bg-strong/25 transition-colors text-sm font-medium"
@@ -5739,12 +5618,12 @@ lineTotal: (
                     Cancel
                   </button>
                   <button
-                    onClick={handleGeneratePdf}
-                    disabled={!selectedTemplateId || generatingPdf || pdfTemplates.length === 0}
+                    onClick={() => setShowReportPreview(true)}
+                    disabled={!selectedTemplateId || pdfTemplates.length === 0}
                     className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium"
                   >
                     <Download className="w-4 h-4" />
-                    {generatingPdf ? 'Generating...' : 'Generate Report'}
+                    Preview Report
                   </button>
                 </div>
               </div>
@@ -6330,18 +6209,6 @@ lineTotal: (
         </Suspense>
       )}
 
-      {showEditCustomerModal && proposal && (
-        <Suspense fallback={null}><EditCustomerModal
-          proposalId={proposal.id}
-          contactId={proposal.contact_id}
-          onClose={() => setShowEditCustomerModal(false)}
-          onSave={async () => {
-            setShowEditCustomerModal(false);
-            await loadData();
-          }}
-        /></Suspense>
-      )}
-
       {showManualApprovalModal && proposal && proposal.contacts && (
         proposal.status === 'approved_pending_action' ? (
           <Suspense fallback={null}><ApprovalActionModal
@@ -6356,9 +6223,9 @@ lineTotal: (
         ) : (
           <Suspense fallback={null}><ManualApprovalModal
             proposalId={proposal.id}
+            expectedStatus={proposal.status}
             proposalNumber={proposal.proposal_number}
             contactEmail={proposal.contacts?.email || ''}
-            depositAmount={proposal.deposit_amount_due || 0}
             onClose={() => setShowManualApprovalModal(false)}
             onSuccess={(salesOrderId) => {
               setShowManualApprovalModal(false);
@@ -6400,15 +6267,11 @@ lineTotal: (
           customerName={proposal.contacts?.company_name || proposal.contacts?.full_name || proposal.contacts?.contact_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ')}
           proposalTitle={proposal.title || proposal.proposal_name || ''}
           organizationId={proposal.organization_id}
+          presentationLocked={presentation.locked}
           initialPortalVisibility={['sent', 'portal', 'approved', 'accepted', 'approved_pending_action'].includes(proposal.status) ? Boolean(proposal.is_portal_visible) : true}
           onEmailProposal={() => {
             setShowSubmissionModal(false);
             setShowEmailProposalModal(true);
-          }}
-          onPrintProposal={() => {
-            void loadPdfTemplates();
-            setShowSubmissionModal(false);
-            setShowPdfModal(true);
           }}
           onCopyLink={handleCopyProposalLink}
           copyingLink={copyingShareLink}
@@ -6428,12 +6291,9 @@ lineTotal: (
         <Suspense fallback={null}><ReactivateProposalModal
           proposalId={proposal.id}
           proposalNumber={proposal.proposal_number}
-          lastModified={proposal.updated_at || proposal.created_at}
-          totalAmount={pricing.total}
           onClose={() => setShowReactivateModal(false)}
           proposalTitle={proposal.title || proposal.proposal_name || ''}
           customerName={proposal.contacts?.company_name || proposal.contacts?.name || [proposal.contacts?.first_name, proposal.contacts?.last_name].filter(Boolean).join(' ') || ''}
-          onDownloadPdf={() => { setShowReactivateModal(false); void loadPdfTemplates(); setShowPdfModal(true); }}
           onSuccess={async () => { await loadData(); }}
         /></Suspense>
       )}
@@ -6507,60 +6367,28 @@ lineTotal: (
 
       {showActivityModal && proposal && <ProposalActivityDialog proposalId={proposalId} onClose={() => setShowActivityModal(false)} />}
 
-      {/* Portal Preview — full-screen overlay rendered to document.body */}
-      {showPortalPreview && createPortal(
-        <div className="fixed inset-0 z-[9999] flex flex-col bg-gray-950">
-          <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 bg-canvas border-b border-subtle shrink-0 flex-wrap">
-            <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <Eye className={`w-4 h-4 ${proposal?.is_portal_visible ? 'text-green-400' : 'text-blue-400'}`} />
-              <span className="text-sm font-semibold text-primary">{draftPreviewTemplateId ? "Draft template preview" : "Customer Preview"}</span>
-              {draftPreviewTemplateId && <span className="text-xs text-muted">Saved template only — unsaved report options not applied</span>}
-              <span className="text-xs text-muted">Read only — customer actions disabled</span>
-            </div>
-            <span className={`text-xs font-medium px-2.5 py-1 rounded-md border ${presentation.expired ? 'text-orange-400 border-orange-500/30 bg-orange-500/10' : 'text-secondary border-subtle bg-elevated'}`}>
-              {presentation.portalLabel}
-            </span>
-            <div className="flex-1" />
-            <button
-              onClick={() => setPreviewHideCosts(!previewHideCosts)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border transition-all ${
-                previewHideCosts
-                  ? 'bg-blue-600 text-white border-blue-500 hover:bg-blue-700'
-                  : 'text-secondary hover:text-primary hover:bg-elevated border-strong hover:border-gray-500'
-              }`}
-              title={previewHideCosts ? 'Show prices in preview' : 'Hide prices in preview'}
-            >
-              {previewHideCosts ? (
-                <>
-                  <Eye className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Show Prices</span>
-                </>
-              ) : (
-                <>
-                  <EyeOff className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Hide Prices</span>
-                </>
-              )}
-            </button>
-            <button
-              onClick={() => setShowPortalPreview(false)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-muted hover:text-primary hover:bg-elevated border border-strong hover:border-gray-500 rounded-lg transition-all"
-            >
-              <X className="w-3.5 h-3.5" />
-              Close Preview
-            </button>
-          </div>
-          <div data-theme-fixed data-theme="light" className="flex-1 overflow-y-auto bg-gray-50">
-            <Suspense fallback={null}><PortalProposalDetail
-              proposalId={proposalId}
-              onBack={() => setShowPortalPreview(false)}
-              previewMode={true}
-              templateOverrideId={draftPreviewTemplateId && !presentation.locked ? draftPreviewTemplateId : proposal?.report_template_id ?? null}
-              hideCostsOverride={previewHideCosts}
-            /></Suspense>
-          </div>
-        </div>,
-        document.body
+      {showReportPreview && selectedTemplateId && proposal && (
+        <Suspense fallback={null}>
+          <PreSendValidationModal previewOnly proposalId={proposalId} proposalNumber={proposal.proposal_number}
+            proposalTitle={proposal.title} reportDraft={{
+              templateId: selectedTemplateId,
+              templateName: pdfTemplates.find(template => template.id === selectedTemplateId)?.name,
+              displayOptions: pdfDisplayOptions,
+              includePromisePage,
+              coverPageImage: coverPageImage || undefined,
+            }}
+            onClose={() => setShowReportPreview(false)} onSend={async () => {}} onNavigateToSettings={() => {}} />
+        </Suspense>
+      )}
+
+      {previewMode && proposal && (
+        <Suspense fallback={null}>
+          <PreSendValidationModal previewOnly proposalId={proposalId} proposalNumber={proposal.proposal_number}
+            proposalTitle={proposal.title} statusLabel={presentation.expired ? 'Proposal Expired' : proposalStatusLabel(proposal.status)}
+            initialPreviewMode={previewMode} presentationLocked={presentation.locked || ['sent', 'viewed', 'portal', 'approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status)}
+            onClose={() => setPreviewMode(null)} onPresentationSaved={() => { void loadData(false); }}
+            onSend={async () => {}} onNavigateToSettings={() => {}} />
+        </Suspense>
       )}
       {showQA && (
         <Suspense fallback={null}><ProposalQA

@@ -9,3 +9,11 @@ Deno.test("layout proposals only append an allowed static class",()=>{
  if(p?.after!=='className="flex gap-2 flex-wrap"')throw Error("Layout correction rejected");
  for(const after of ["hidden","pointer-events-none","flex-wrap onclick","{evil()}","gap-2"])if(validateReviewPlan({kind:"layout",path,before,after},evidence))throw Error("Unsafe layout accepted");
 });
+
+Deno.test("non-submit button correction is exact and bounded",()=>{
+ const before='<button className="flex gap-2">', evidence="Revision "+"a".repeat(40)+"\n"+path+"\n<form>"+before+"Cancel</button></form>";
+ const plan=validateReviewPlan({kind:"button-type",path,before,after:"button"},evidence);
+ if(plan?.after!=='<button type="button" className="flex gap-2">')throw Error("Expected explicit button type");
+ for(const bad of [{before,after:"submit"},{before:'<button type="submit">',after:"button"},{before:'<button onClick={run}>',after:"button"}])if(validateReviewPlan({kind:"button-type",path,...bad},evidence))throw Error("Unsafe button change");
+ if(validateReviewPlan({kind:"button-type",path,before,after:"button"},evidence+before))throw Error("Ambiguous button");
+});

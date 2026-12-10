@@ -12,3 +12,12 @@ test('both workers scheduled with private dispatch',()=>{
  assert.match(sql,/revoke all on function public.tell_us_dispatch_worker\(text\) from public,anon,authenticated/);
  assert.match(sql,/vault\.decrypted_secrets/);
 });
+
+test('canonical scheduler retires legacy jobs and requires explicit opt-in',()=>{
+ const final=readFileSync('supabase/migrations/20261203210000_tell_us_scheduler.sql','utf8');
+ assert.match(final,/cron\.unschedule\(jobid\)/);
+ assert.match(final,/jobname in \('tell-us-investigation-worker','tell-us-notification-worker'\)/);
+ assert.match(final,/revoke execute on function public\.tell_us_dispatch_worker\(text\) from service_role/);
+ assert.match(final,/enabled is distinct from 'true'/);
+ assert.ok(final.indexOf('cron.unschedule')<final.indexOf("cron.schedule('tell-us-background-worker'"));
+});

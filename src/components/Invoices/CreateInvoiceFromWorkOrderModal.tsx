@@ -1,10 +1,13 @@
-import { requireCustomerZip } from '../../lib/customerZip';
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
+import { useAuth } from '../../contexts/AuthContext';
+import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
+import { confirmCustomerInformation, missingCustomerAddress } from '../../lib/customerZip';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { X, Plus, Trash2, Save, Clock, Wrench, Package, AlertCircle, Search, CheckCircle, DollarSign, FileText, ChevronUp, ChevronDown, StickyNote, Eye, EyeOff, MapPin } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { computeInvoiceTax, verifyInvoiceTax, type TaxEnvironment, type TaxProjectType, type ItemType } from '../../lib/taxCalculations';
+import { computeInvoiceTax, lookupTaxRateByZip, verifyInvoiceTax, type TaxEnvironment, type TaxProjectType, type ItemType } from '../../lib/taxCalculations';
 import { AddPartsModal } from '../Production/AddPartsModal';
 import { TaxRulesBadge } from '../Shared/TaxRulesBadge';
 
@@ -26,6 +29,10 @@ interface WorkOrder {
   type: string;
   contact_id: string;
   project_id: string | null;
+  service_location_address?: string | null;
+  service_location_city?: string | null;
+  service_location_state?: string | null;
+  service_location_zip?: string | null;
   is_billable: boolean;
   billable_type: string | null;
   actual_completion_date: string | null;
@@ -101,6 +108,7 @@ interface PartsUsed {
   unit_price: number;
   total_price: number;
   product_id: string | null;
+  product?: { is_taxable?: boolean | null } | null;
   part_sku: string | null;
   is_warranty?: boolean;
   warranty_item?: boolean;
@@ -122,6 +130,7 @@ interface LineItem {
   sku?: string | null;
   cost?: number;
   source_part_id?: string | null;
+  is_taxable?: boolean | null;
 }
 
 interface BillingAddress {
@@ -200,9 +209,16 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [showTaxDetails, setShowTaxDetails] = useState(false);
   const [taxEnvironment, setTaxEnvironment] = useState<'residential' | 'commercial'>('residential');
   const [taxProjectType, setTaxProjectType] = useState('general_installation_repair');
-  const [taxRate, setTaxRate] = useState(0.0935);
+  const { profile } = useAuth();
+  const [storedTaxRate, setTaxRate] = useState<number | null>(null);
+  const [taxAddress, setTaxAddress] = useState<{ street: string; city: string; state: string; zip: string } | null>(null);
+  const dealerFallback = useDealerTaxFallback(profile?.organization_id, storedTaxRate == null || !taxAddress);
+  const taxRate = storedTaxRate ?? dealerFallback?.rate ?? null;
+  const usingDealerFallback = storedTaxRate == null && !!dealerFallback;
+  const taxDestination = usingDealerFallback || !taxAddress ? dealerFallback?.address ?? taxAddress : taxAddress;
   const [isTaxExempt, setIsTaxExempt] = useState(false);
   const [dueDateAutoSet, setDueDateAutoSet] = useState(false);
   const [billing, setBilling] = useState<BillingAddress>(EMPTY_BILLING);
@@ -248,6 +264,10 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
           type,
           contact_id,
           project_id,
+          service_location_address,
+          service_location_city,
+          service_location_state,
+          service_location_zip,
           is_billable,
           billable_type,
           actual_completion_date,
@@ -382,7 +402,7 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
 
       const [timeRes, partsRes, notesRes, settingsRes, ordersRes, linksRes] = await Promise.all([
         supabase.from('time_entries').select('id, technician_id, work_order_id, total_hours, clock_out, status, notes, profiles:technician_id(first_name,last_name)').in('work_order_id', finalWorkOrderIds),
-        supabase.from('service_parts_used').select('*').in('work_order_id', finalWorkOrderIds),
+        supabase.from('service_parts_used').select('*, product:products(is_taxable)').in('work_order_id', finalWorkOrderIds),
         supabase.from('job_completions').select('work_order_id,tech_notes').in('work_order_id', finalWorkOrderIds),
         supabase.from('company_settings').select('default_labor_rate,portal_invoices_enabled').maybeSingle(),
         supabase.from('work_orders').select('id,work_order_number,status,contact_id,is_billable').in('id', finalWorkOrderIds),
@@ -404,7 +424,7 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
       const actualHours = labor.reduce((sum,t) => sum + t.calculated_hours,0);
       const items: LineItem[] = [];
       if (actualHours > 0) items.push({id:crypto.randomUUID(),description:'Service labor',quantity:Math.ceil((actualHours - 1e-9)*4)/4,unit_price:rate,amount:Math.round(Math.ceil((actualHours - 1e-9)*4)/4*rate*100)/100,item_type:'labor',source:'labor'});
-      parts.filter(p => !p.is_warranty && !p.warranty_item).forEach(part => items.push({id:part.id,description:part.part_name,quantity:Number(part.quantity),unit_price:Number(part.unit_price),amount:Math.round(Number(part.quantity)*Number(part.unit_price)*100)/100,item_type:'material',source:'parts',source_part_id:part.id,product_id:part.product_id,sku:part.part_sku,cost:Number(part.unit_cost),notes:part.notes || '',notes_visible_on_invoice:false}));
+      parts.filter(p => !p.is_warranty && !p.warranty_item).forEach(part => items.push({id:part.id,description:part.part_name,quantity:Number(part.quantity),unit_price:Number(part.unit_price),amount:Math.round(Number(part.quantity)*Number(part.unit_price)*100)/100,item_type:'material',source:'parts',source_part_id:part.id,product_id:part.product_id,is_taxable:part.product?.is_taxable,sku:part.part_sku,cost:Number(part.unit_cost),notes:part.notes || '',notes_visible_on_invoice:false}));
       const linkedInvoiceIds = [...new Set((linksRes.data || []).map(l => l.invoice_id))];
       if (linkedInvoiceIds.length > 1) throw new Error('This job is linked to multiple invoices; review its billing history.');
       if (linkedInvoiceIds.length === 1) {
@@ -413,7 +433,10 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
         if(draft.status !== 'draft') throw new Error('This job is already invoiced. Open its existing invoice.');
         setDraftInvoiceId(draft.id);
         setPortalVisible(draft.customer_visible_on_submit ?? true);
-        setTaxRate(Number(draft.tax_rate || 0));setTaxEnvironment(draft.tax_environment);setTaxProjectType(draft.tax_project_type);
+        setTaxAddress(draft.jobsite_address && draft.jobsite_zip ? {
+          street: draft.jobsite_address, city: draft.jobsite_city, state: draft.jobsite_state, zip: draft.jobsite_zip,
+        } : null);
+        setTaxRate(draft.tax_rate == null ? null : Number(draft.tax_rate));setTaxEnvironment(draft.tax_environment);setTaxProjectType(draft.tax_project_type);
         setInvoiceDate(draft.invoice_date);setDueDate(draft.due_date || '');setNotes(draft.notes || '');
         setBilling({billing_name:draft.billing_name || '',billing_address_line1:draft.billing_address_line1 || '',billing_address_line2:draft.billing_address_line2 || '',billing_city:draft.billing_city || '',billing_state:draft.billing_state || '',billing_zip:draft.billing_zip || ''});
         const importedParts=[...items.filter(li=>li.source_part_id)];
@@ -423,7 +446,17 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
       const firstWO = workOrders.find(wo => selectedWorkOrderIds.includes(wo.id));
       setIsTaxExempt(firstWO?.contacts?.is_tax_exempt || false);
       if (firstWO?.contacts && !linkedInvoiceIds.length) {
-        setTaxRate(firstWO.contacts.tax_rate ?? 0.0935);
+        const customer = firstWO.contacts;
+        const service = { street_address: firstWO.service_location_address, city: firstWO.service_location_city,
+          state: firstWO.service_location_state, zip_code: firstWO.service_location_zip };
+        const hasServiceLocation = !missingCustomerAddress(service).length;
+        const location = hasServiceLocation ? service : customer;
+        const address = missingCustomerAddress(location).length ? null : {
+          street: location.street_address!, city: location.city!, state: location.state!.toUpperCase(), zip: location.zip_code!,
+        };
+        setTaxAddress(address);
+        const established = hasServiceLocation ? null : customer.tax_rate;
+        setTaxRate(established ?? (address ? (await lookupTaxRateByZip(address.zip, address).catch(() => null))?.combined_rate : null) ?? null);
         setIsTaxExempt(firstWO.contacts.is_tax_exempt || false);
         const computed = computeDueDate(invoiceDate, firstWO.contacts.default_payment_terms);
         if (computed) {
@@ -571,18 +604,23 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
     if (publish && (openClocks || reviewOrders.some(w=>w.status!=='completed'))) { notify('Clock out all technicians before billing.', { theme: 'emerald', tone: 'info' }); return; }
     setSubmitting(true);
     try {
-      const customerZip = await requireCustomerZip(selectedWorkOrder.contact_id);
-      if (!customerZip) return;
+      const effectiveRate = isTaxExempt ? 0 : taxRate;
+
+      if (!await confirmCustomerInformation(selectedWorkOrder.contact_id, {
+        rate: effectiveRate, fallback: !isTaxExempt && storedTaxRate == null && !!dealerFallback,
+      })) return;
+      if (effectiveRate == null) throw new Error(missingDealerTaxRate);
       const taxResult = computeInvoiceTax({
         lineItems: lineItems.map(item => ({
           amount: item.amount,
           itemType: item.item_type ?? 'material',
-          isTaxable: true,
+          isTaxable: item.is_taxable ?? true,
         })),
         environment: taxEnvironment as TaxEnvironment,
         projectType: taxProjectType as TaxProjectType,
-        taxRate,
+        taxRate: effectiveRate,
         isTaxExempt,
+        state: taxDestination?.state ?? selectedWorkOrder.contacts?.state ?? undefined,
       });
 
       const tax = taxResult.taxAmount;
@@ -590,13 +628,14 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
       const selectedWO = workOrders.find(wo => selectedWorkOrderIds.includes(wo.id));
       const {data: invoiceId, error} = await supabase.rpc('save_work_order_invoice', {
         p_request_id:retryKey.current,p_work_order_ids:selectedWorkOrderIds,p_invoice_id:draftInvoiceId,p_publish:false,p_portal:portalVisible,
-        p_header:{invoice_date:invoiceDate,due_date:dueDate || invoiceDate,notes:notes || null,tax_environment:taxEnvironment,tax_project_type:taxProjectType,tax_rate:taxRate,tax_amount:tax,payment_terms:normalizePaymentTerms(selectedWO?.contacts?.default_payment_terms) || 'due_on_receipt',...billing,billing_zip:billing.billing_zip || customerZip},
-        p_lines:lineItems.map(item => ({description:item.description,quantity:item.quantity,unit_price:item.unit_price,item_type:item.item_type || 'material',is_taxable:true,source_part_id:item.source_part_id || null,product_id:item.product_id || null,sku:item.sku || null,cost:item.cost ?? null,notes:item.notes || null,notes_visible_on_invoice:item.notes_visible_on_invoice || false})),
+        p_header:{invoice_date:invoiceDate,due_date:dueDate || invoiceDate,notes:notes || null,tax_environment:taxEnvironment,tax_project_type:taxProjectType,tax_rate:effectiveRate,tax_amount:tax,payment_terms:normalizePaymentTerms(selectedWO?.contacts?.default_payment_terms) || 'due_on_receipt',...billing,billing_zip:billing.billing_zip || null,
+          jobsite_address:taxDestination?.street,jobsite_city:taxDestination?.city,jobsite_state:taxDestination?.state,jobsite_zip:taxDestination?.zip},
+        p_lines:lineItems.map(item => ({description:item.description,quantity:item.quantity,unit_price:item.unit_price,item_type:item.item_type || 'material',is_taxable:item.is_taxable ?? true,source_part_id:item.source_part_id || null,product_id:item.product_id || null,sku:item.sku || null,cost:item.cost ?? null,notes:item.notes || null,notes_visible_on_invoice:item.notes_visible_on_invoice || false})),
       });
       if (error) throw new Error(error.message);
       if (publish) {
         try {
-          await verifyInvoiceTax(invoiceId);
+          await verifyInvoiceTax(invoiceId, tax);
           const { error: publishError } = await supabase.rpc('save_work_order_invoice', {
             p_request_id: retryKey.current,
             p_work_order_ids: selectedWorkOrderIds,
@@ -867,6 +906,7 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
                   Environment *
                 </label>
                 <select
+                  id="work-order-invoice-tax-environment"
                   value={taxEnvironment}
                   onChange={(e) => setTaxEnvironment(e.target.value as 'residential' | 'commercial')}
                   required
@@ -1163,11 +1203,12 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
                         lineItems: lineItems.map(item => ({
                           amount: item.amount,
                           itemType: item.item_type ?? 'material',
-                          isTaxable: true,
+                          isTaxable: item.is_taxable ?? true,
                         })),
                         environment: taxEnvironment as TaxEnvironment,
                         projectType: taxProjectType as TaxProjectType,
-                        taxRate,
+                        taxRate: taxRate ?? 0,
+                        state: taxDestination?.state,
                         isTaxExempt,
                       });
                       return (
@@ -1177,9 +1218,21 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
                             <span className="font-medium text-gray-900">{formatCurrency(taxResult.subtotal)}</span>
                           </div>
                           <div className="flex justify-between text-sm">
-                            <span className="text-gray-600">Tax ({(taxRate * 100).toFixed(2)}%):</span>
-                            <span className="font-medium text-gray-900">{formatCurrency(taxResult.taxAmount)}</span>
+                            <SalesTaxLabel
+                              rate={isTaxExempt ? 0 : taxRate}
+                              onDetails={() => setShowTaxDetails(open => !open)}
+                              detailsExpanded={showTaxDetails}
+                              onEdit={() => document.getElementById('work-order-invoice-tax-environment')?.focus()}
+                            />
+                            <span className="font-medium text-gray-900">{!isTaxExempt && taxRate == null ? 'Rate unavailable' : formatCurrency(taxResult.taxAmount)}</span>
                           </div>
+                          {showTaxDetails && (
+                            <dl className="space-y-1 rounded-lg border p-3 text-xs text-gray-700" aria-label="Sales tax breakdown">
+                              <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{isTaxExempt ? 'Exemption' : usingDealerFallback ? 'Primary dealer location fallback' : 'Established customer or jobsite rate'}</dd></div>
+                              <div><dt className="inline font-medium">Location </dt><dd className="inline">{[taxDestination?.street, taxDestination?.city, taxDestination?.state, taxDestination?.zip].filter(Boolean).join(', ') || 'Unavailable'}</dd></div>
+                              <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnvironment} · {taxProjectType.replace(/_/g, ' ')}</dd></div>
+                            </dl>
+                          )}
                           <div className="flex justify-between pt-2 border-t border-gray-200">
                             <span className="font-semibold text-gray-900">Total:</span>
                             <span className="text-xl font-bold text-gray-900">{formatCurrency(taxResult.total)}</span>

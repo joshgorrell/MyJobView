@@ -109,3 +109,142 @@ console.log('Pending payment downstream error propagation checks passed');
 
 assert.match(webhook, /if \(String\(payment.Id\) !== paymentId\) \{\s*await markEventProcessed\([^\n]+,'? ?'failed'/);
 assert.match(webhook, /if \(invoice.Id == null \|\| String\(invoice.Id\) !== invoiceId\) \{\s*await markEventProcessed\([^\n]+,'? ?'failed'/);
+
+const singlePaymentSync=syncSource.slice(syncSource.indexOf('async function syncPayment('),syncSource.indexOf('async function syncPaymentData('));
+assert.match(singlePaymentSync,/payment\/\$\{encodeURIComponent\(paymentId\)\}/);
+assert.match(singlePaymentSync,/if \(String\(result.data.Payment.Id\) !== paymentId\) \{\s*return \{ success: false,/);
+
+import { readQboPaymentQuery } from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.deepEqual(readQboPaymentQuery({ QueryResponse: {} }), []);
+assert.deepEqual(readQboPaymentQuery({ QueryResponse: { Payment: [{ Id: '123' }] } }), [{ Id: '123' }]);
+for (const response of [{}, { Fault: {} }, { QueryResponse: [] }, { QueryResponse: null },
+  { QueryResponse: { Payment: {} } }, { QueryResponse: { Payment: [null] } }]) {
+  assert.equal(readQboPaymentQuery(response), null);
+}
+
+const invalidPaymentQuery = syncSource.slice(syncSource.indexOf('if (payments === null)'), syncSource.indexOf('let synced = 0'));
+assert.match(invalidPaymentQuery, /payment_sync_status: 'error', sync_health: 'degraded'/);
+assert.doesNotMatch(invalidPaymentQuery, /last_(?:payment_)?sync/);
+assert.match(syncSource, /success: failed === 0, total: payments.length, synced, failed/);
+
+import {requireUnambiguousQboImport} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.doesNotThrow(()=>requireUnambiguousQboImport([],'123'));
+assert.doesNotThrow(()=>requireUnambiguousQboImport([{qbo_payment_id:'123'}],'123'));
+for(const rows of [[{qbo_payment_id:null}],[{qbo_payment_id:'456'}],[{qbo_payment_id:'123'},{qbo_payment_id:null}]])
+ assert.throws(()=>requireUnambiguousQboImport(rows,'123'),/explicit QuickBooks reconciliation/);
+for(const source of [webhook,syncSource])assert.match(source,/requireUnambiguousQboImport\(stripeRows\?\?\[\],/);
+
+import {bindReferencedMjvPayReceipt} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const filters={};let bindings=0;
+const query={select:()=>query,eq:(k,v)=>{filters[k]=v;return query;},maybeSingle:async()=>({data:{id:'receipt',provider_merchant_account_id:'acct_test'}})};
+const bindingInput={payment:{...payment(30,[line(30,'1')]),Id:'123',PaymentRefNum:'pi_test'},invoiceId:'invoice',amount:30,organizationId:'dealer',realm:'900',sandbox:true,db:{from:()=>query,rpc:async(name,args)=>{bindings++;assert.equal(name,'confirm_sandbox_mjv_pay_qbo_import');assert.equal(args.p_realm,'900');assert.equal(args.p_cents,3000);assert.equal(args.p_intent,'pi_test');return {data:'receipt'};}}};
+assert.equal(await bindReferencedMjvPayReceipt(bindingInput),true);
+assert.deepEqual(filters,{organization_id:'dealer',invoice_id:'invoice',payment_processor:'stripe',provider_environment:'sandbox',stripe_payment_intent_id:'pi_test'});
+assert.equal(await bindReferencedMjvPayReceipt({...bindingInput,sandbox:false}),false);
+assert.equal(await bindReferencedMjvPayReceipt({...bindingInput,payment:{...bindingInput.payment,PaymentRefNum:'check123'}}),false);
+assert.equal(bindings,1);
+
+const referenceWebhook=webhook.slice(webhook.indexOf('// Explicit accounting references'),webhook.indexOf('const existingPaymentId ='));
+assert.match(referenceWebhook,/classified.allocations.length!==1/);
+assert.match(referenceWebhook,/\.eq\('organization_id',connection.organization_id\)\.eq\('contact_id',contact.id\)/);
+assert.match(referenceWebhook,/bindReferencedMjvPayReceipt/);
+assert.match(referenceWebhook,/Referenced Stripe receipt unavailable/);
+assert.match(referenceWebhook,/Existing Stripe receipt linked/);
+assert.doesNotMatch(referenceWebhook,/pending_payments|\.insert\(/);
+assert.match(syncSource,/Referenced Stripe receipt unavailable/);
+assert.equal(await bindReferencedMjvPayReceipt({...bindingInput,db:{from:()=>{const missing={select:()=>missing,eq:()=>missing,maybeSingle:async()=>({data:null})};return missing;},rpc:async()=>{throw Error('Must not bind missing receipt');}}}),false);
+
+import {assertMjvPayQboInvoiceCapacity,buildMjvPayQboExport} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const exportInput={paymentId:'00000000-0000-4000-8000-000000000001',intent:'pi_test',environment:'sandbox',processor:'stripe',amount:'103.00',fee:'3.00',date:'2026-12-06',customerId:'12',invoiceId:'34',reversed:false};
+const exported=buildMjvPayQboExport(exportInput);
+const remoteInvoice={Id:exportInput.invoiceId,CustomerRef:{value:exportInput.customerId},Balance:exported.body.TotalAmt};
+assert.doesNotThrow(()=>assertMjvPayQboInvoiceCapacity(remoteInvoice,exportInput));
+assert.doesNotThrow(()=>assertMjvPayQboInvoiceCapacity({...remoteInvoice,Balance:exported.body.TotalAmt+20},exportInput));
+for(const Balance of [undefined,null,0,-1,exported.body.TotalAmt-0.01,'100.001']){
+ assert.throws(()=>assertMjvPayQboInvoiceCapacity({...remoteInvoice,Balance},exportInput),/balance requires accounting review/);
+}
+assert.throws(()=>assertMjvPayQboInvoiceCapacity({...remoteInvoice,Id:'wrong'},exportInput),/mapping mismatch/);
+assert.throws(()=>assertMjvPayQboInvoiceCapacity({...remoteInvoice,CustomerRef:{value:'wrong'}},exportInput),/mapping mismatch/);
+assert.deepEqual(exported,{requestId:'mjv-'+exportInput.paymentId,body:{CustomerRef:{value:'12'},TxnDate:'2026-12-06',PaymentRefNum:'pi_test',TotalAmt:100,Line:[{Amount:100,LinkedTxn:[{TxnId:'34',TxnType:'Invoice'}]}]}});
+assert.deepEqual(buildMjvPayQboExport(exportInput),exported);
+for(const change of [{environment:'production'},{processor:'quickbooks'},{reversed:true},{existingQboId:'123'},{fee:104},{amount:'1.001'},{customerId:''},{invoiceId:'bad'},{intent:'ch_test'},{date:'2026-02-30'}])assert.throws(()=>buildMjvPayQboExport({...exportInput,...change}),/accounting review/);
+
+import {executeMjvPayQboExport} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+let exportCalls=0;let finishedId;
+const executionInput={organizationId:'dealer',receipt:exportInput,sandbox:true,db:{rpc:async(name,args)=>{if(name.startsWith('reserve'))return {data:exported.requestId};finishedId=args.p_qbo_id;return {data:!!finishedId};}},request:async(path,body)=>{exportCalls++;assert.equal(path,'payment?requestid='+exported.requestId);return {ok:true,data:{Payment:{...body,Id:'123',UnappliedAmt:0}}};}};
+assert.equal(await executeMjvPayQboExport(executionInput),'confirmed');
+assert.equal(finishedId,'123');
+assert.equal(await executeMjvPayQboExport({...executionInput,request:async()=>{throw Error('timeout');}}),'review_required');
+assert.equal(finishedId,null);
+assert.equal(await executeMjvPayQboExport({...executionInput,request:async()=>({ok:true,data:{Payment:{...exported.body,Id:'123',UnappliedAmt:0,CustomerRef:{value:'wrong'}}}})}),'review_required');
+assert.equal(await executeMjvPayQboExport({...executionInput,db:{rpc:async()=>({data:null})}}),'already_reserved');
+assert.equal(exportCalls,1);
+await assert.rejects(executeMjvPayQboExport({...executionInput,sandbox:false}),/Sandbox export disabled/);
+
+const exportRoute=syncSource.slice(syncSource.indexOf("if(['export_mjv_pay','export_mjv_pay_batch','mjv_pay_export_status',"),syncSource.indexOf('const runId = await createSyncRun'));
+assert.match(exportRoute,/profile.role!=='admin'/);
+assert.match(exportRoute,/profile.is_active!==true/);
+assert.match(exportRoute,/MJV_PAY_SANDBOX_QBO_EXPORT_ENABLED/);
+assert.match(exportRoute,/MJV_PAY_CONNECT_SANDBOX_PROJECT_URL/);
+const exportWorkflow=readFileSync(new URL('../../supabase/functions/_shared/mjv-pay-qbo-export.ts',import.meta.url),'utf8');
+assert.match(exportWorkflow,/\.eq\('id',paymentId\)\.eq\('organization_id',organizationId\)/);
+assert.match(exportWorkflow,/account.stripe_account_id!==p.provider_merchant_account_id/);
+assert.match(exportWorkflow,/assertMjvPayQboInvoiceCapacity\(remote.data\?\.Invoice,receipt\);\s*const status=await executeMjvPayQboExport/);
+assert.match(exportWorkflow,/qboRequest\(supabase,connection,'POST',path,body\)/);
+
+assert.match(exportRoute,/list_sandbox_mjv_pay_qbo_export_candidates/);
+assert.match(exportRoute,/read_sandbox_mjv_pay_qbo_export_status/);
+assert.match(exportRoute,/Date.now\(\)-started>15000/);
+
+assert.match(exportWorkflow,/MJV_PAY_SANDBOX_QBO_SCHEDULER_ENABLED/);
+assert.match(exportWorkflow,/connection.environment!=='sandbox'/);
+assert.match(exportWorkflow,/list_sandbox_mjv_pay_qbo_scheduled_candidates/);
+
+const recovery=exportWorkflow.slice(exportWorkflow.indexOf('export async function recoverMjvPayQboExport'));
+assert.match(recovery,/Provider payment identity mismatch/);
+assert.match(recovery,/Provider allocation mismatch/);
+assert.match(recovery,/finish_sandbox_mjv_pay_qbo_export/);
+assert.doesNotMatch(recovery,/'POST'/);
+assert.match(exportRoute,/mjv_pay_export_recover/);
+
+assert.equal(compareBalance({TotalAmt:100,Balance:15},
+  {total:100,amount_paid:25,amount_due:15,credit_applied_amount:60}),'matched');
+assert.equal(compareBalance({TotalAmt:100,Balance:15},
+  {total:100,amount_paid:85,amount_due:15,credit_applied_amount:60}),'unsupported');
+
+import {findMjvPayAccountingPayment} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+const recoverablePayment={...exported.body,Id:'123',UnappliedAmt:0};
+const findPayment=async rows=>findMjvPayAccountingPayment({
+ receipt:exportInput,
+ request:async path=>{
+   assert.equal(decodeURIComponent(path),'query?query=SELECT * FROM Payment WHERE PaymentRefNum = \'pi_test\' MAXRESULTS 2');
+   return {ok:true,data:{QueryResponse:{Payment:rows}}};
+ },
+});
+assert.equal(await findPayment([recoverablePayment]),'123');
+for(const rows of [
+ [],
+ [recoverablePayment,{...recoverablePayment,Id:'456',TotalAmt:95}],
+ [{...recoverablePayment,TxnDate:'2026-12-07'}],
+ [{...recoverablePayment,PaymentRefNum:'pi_other'}],
+ [{...recoverablePayment,CustomerRef:{value:'13'}}],
+ [{...recoverablePayment,Line:[line(100,'other')]}],
+ [{...recoverablePayment,UnappliedAmt:5}],
+ [{...recoverablePayment,ProcessPayment:true}],
+]) assert.equal(await findPayment(rows),null);
+await assert.rejects(findMjvPayAccountingPayment({
+ receipt:{...exportInput,intent:"pi_bad'"},
+ request:async()=>{throw Error('Invalid reference must never hit the provider');},
+}),/Invalid receipt reference/);
+const pinnedCalls=[];
+await executeMjvPayQboExport({...executionInput,realm:'900',db:{rpc:async(name,args)=>{
+ pinnedCalls.push({name,args});
+ return {data:name.startsWith('reserve')?exported.requestId:true};
+}}});
+assert.deepEqual(pinnedCalls.map(call=>call.args.p_realm),['900','900']);
+
+import {matchMjvPayAccountingPayment} from '../../supabase/functions/_shared/qbo-invoice-payment-classification.ts';
+assert.equal(matchMjvPayAccountingPayment(recoverablePayment,exportInput),'123');
+assert.equal(matchMjvPayAccountingPayment({...recoverablePayment,TxnDate:'2026-12-07'},exportInput),null);
+assert.equal(matchMjvPayAccountingPayment({...recoverablePayment,TxnDate:undefined},exportInput),null);
+assert.match(exportRoute,/claim_sandbox_mjv_pay_qbo_export_check[\s\S]*?if \(claimed !== true\)[\s\S]*?continue;[\s\S]*?await exportMjvPayReceipt/);

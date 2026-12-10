@@ -4,7 +4,6 @@ import { useSecurityPortalEnabled } from '../../lib/useSecurityPortalEnabled';
 import { useState, useEffect } from 'react';
 import { FileText, Briefcase, Calendar, DollarSign, MessageSquare, LogOut, Shield, XCircle, ClipboardList, Star, ArrowLeft, ChevronRight, CheckSquare, Receipt, RefreshCw } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { ContractCancellationForm } from './ContractCancellationForm';
 import { TrialStatusBanner } from './TrialStatusBanner';
 import { TestAndTuneWelcomeModal } from './TestAndTuneWelcomeModal';
 import { PortalLimitedDashboard } from './PortalLimitedDashboard';
@@ -45,6 +44,7 @@ interface PortalModuleSettings {
   portal_messages_enabled: boolean;
   portal_vip_services_enabled: boolean;
   portal_tasks_enabled: boolean;
+  portal_vip_service_requests_enabled: boolean | null;
   portal_sales_orders_enabled: boolean;
 }
 
@@ -82,9 +82,8 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
     next_billing_date: string;
     trial_end_date: string | null;
   } | null>(null);
-  const [showCancellationForm, setShowCancellationForm] = useState(false);
   const [contactId, setContactId] = useState<string | null>(null);
-  const [hasActiveContract, setHasActiveContract] = useState(false);
+  const [cancellationContact, setCancellationContact] = useState<{ email: string | null } | null>(null);
   const [showWelcomeModal, setShowWelcomeModal] = useState(false);
   const [portalAccessLevel, setPortalAccessLevel] = useState<string | null>(null);
   const [billingPreference, setBillingPreference] = useState<'monthly' | 'annual'>('monthly');
@@ -101,6 +100,7 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
     portal_messages_enabled: false,
     portal_vip_services_enabled: false,
     portal_tasks_enabled: true,
+    portal_vip_service_requests_enabled: null,
     portal_sales_orders_enabled: false,
   });
 
@@ -182,18 +182,14 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
         setContactName(`${contact.first_name} ${contact.last_name}`.trim() || 'Customer');
       }
 
-      const { data: activeContracts } = await supabase
-        .from('security_contracts')
-        .select('id')
-        .eq('contact_id', contactId)
-        .eq('status', 'active')
-        .limit(1);
-
-      setHasActiveContract((activeContracts?.length || 0) > 0);
+      const { data: monitoringContact } = await supabase
+        .rpc('security_monitoring_cancellation_contact', { p_contact_id: contactId })
+        .maybeSingle<{ email: string | null }>();
+      setCancellationContact(monitoringContact);
 
       const { data: portalSettings } = await supabase
         .from('company_settings')
-        .select('portal_proposals_enabled, portal_projects_enabled, portal_appointments_enabled, portal_invoices_enabled, portal_messages_enabled, portal_vip_services_enabled, portal_tasks_enabled, portal_sales_orders_enabled')
+        .select('portal_proposals_enabled, portal_projects_enabled, portal_appointments_enabled, portal_invoices_enabled, portal_messages_enabled, portal_vip_services_enabled, portal_tasks_enabled, portal_sales_orders_enabled, portal_vip_service_requests_enabled')
         .limit(1)
         .maybeSingle();
 
@@ -408,7 +404,12 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
     </>
   );
 
-  if (currentView !== 'dashboard') {
+  const showPunchlist = moduleSettings.portal_tasks_enabled;
+  const showServiceRequests = moduleSettings.portal_vip_service_requests_enabled ?? showPunchlist;
+  const showSupportView = currentView === 'punchlist' ? showPunchlist
+    : currentView === 'service-requests' ? showServiceRequests : true;
+
+  if (currentView !== 'dashboard' && showSupportView) {
     return (
       <div className="min-h-screen bg-gray-50">
         <PortalHeader showBack />
@@ -419,8 +420,8 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
           {currentView === 'invoices' && <PortalInvoices isEmbedded />}
           {currentView === 'messages' && <PortalMessages />}
           {currentView === 'vip' && <PortalVIPServices isEmbedded />}
-          {currentView === 'punchlist' && <PortalPunchlist key="projects" isEmbedded />}
-          {currentView === 'service-requests' && <PortalPunchlist key="service" isEmbedded initialView="service" />}
+          {currentView === 'punchlist' && <PortalPunchlist key="projects" isEmbedded showProjects={showPunchlist} showServiceRequests={showServiceRequests} />}
+          {currentView === 'service-requests' && <PortalPunchlist key="service" isEmbedded initialView="service" showProjects={showPunchlist} showServiceRequests={showServiceRequests} />}
           {currentView === 'sales-orders' && <PortalSalesOrders isEmbedded />}
         </main>
       </div>
@@ -442,6 +443,7 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
               daysRemaining={trialAccess.daysRemaining}
               expirationDate={trialAccess.expirationDate}
               showDetails={true}
+              showPunchlist={showPunchlist}
               compact={false}
             />
           </div>
@@ -535,9 +537,9 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
             />
           )}
 
-          {moduleSettings.portal_tasks_enabled && <DashboardTile icon={<ClipboardList className="w-5 h-5"/>} title="Service Requests" count={stats.serviceRequests} description="Online requests for active paid or comped VIP plans" color="navy" onClick={()=>setCurrentView('service-requests')}/>}
+          {showServiceRequests && <DashboardTile icon={<ClipboardList className="w-5 h-5"/>} title="VIP Service Requests" count={stats.serviceRequests} description="Online requests for active paid or comped VIP plans" color="navy" onClick={()=>setCurrentView('service-requests')}/>}
 
-          {moduleSettings.portal_tasks_enabled && (
+          {showPunchlist && (
             <DashboardTile
               icon={<ClipboardList className="w-5 h-5" />}
               title="Project Punchlist"
@@ -625,23 +627,26 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
           ) : null}
         </div>
 
-        {hasActiveContract && (          <div className="mt-6 bg-white border border-gray-200 rounded-2xl p-5 sm:p-6 shadow-sm">
+        {cancellationContact && (
+          <div className="mt-6 bg-white border border-gray-200 rounded-2xl p-5 sm:p-6 shadow-sm">
             <div className="flex items-start gap-4">
               <div className="w-10 h-10 bg-red-50 rounded-xl flex items-center justify-center flex-shrink-0">
                 <XCircle className="w-5 h-5 text-red-500" />
               </div>
               <div className="flex-1 min-w-0">
-                <h3 className="text-base font-semibold text-gray-900 mb-1">Cancel Security Monitoring?</h3>
+                <h3 className="text-base font-semibold text-gray-900 mb-1">Security Monitoring Cancellation</h3>
                 <p className="text-gray-500 text-sm mb-4 leading-relaxed">
-                  If you need to cancel your security monitoring contract, you can submit a cancellation request here. Our team will review and follow up with next steps.
+                  Contact our team to request a cancellation form. Monitoring and billing continue until our team processes your completed form and confirms the effective date.
                 </p>
-                <button
-                  onClick={() => setShowCancellationForm(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-red-50 hover:bg-red-100 text-red-700 font-semibold rounded-xl transition-colors border border-red-200 text-sm"
-                >
-                  Request Cancellation
-                  <ChevronRight className="w-4 h-4" />
-                </button>
+                {cancellationContact.email && (
+                  <a
+                    href={`mailto:${encodeURIComponent(cancellationContact.email)}?subject=Security%20monitoring%20cancellation%20form`}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 bg-red-50 hover:bg-red-100 text-red-700 font-semibold rounded-xl transition-colors border border-red-200 text-sm"
+                  >
+                    Request a Cancellation Form
+                    <ChevronRight className="w-4 h-4" />
+                  </a>
+                )}
               </div>
             </div>
           </div>
@@ -774,17 +779,6 @@ export function PortalDashboard({ defaultModule = 'dashboard' }: PortalDashboard
           </div>
         </div>
       </main>
-
-      {showCancellationForm && contactId && (
-        <ContractCancellationForm
-          contactId={contactId}
-          onClose={() => setShowCancellationForm(false)}
-          onSuccess={() => {
-            setHasActiveContract(false);
-            loadDashboardData();
-          }}
-        />
-      )}
 
       {showWelcomeModal && trialAccess && (
         <TestAndTuneWelcomeModal

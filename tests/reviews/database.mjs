@@ -657,5 +657,392 @@ console.log(
  assert.equal(await candidate(145),'unavailable_template');
  await ledgerDb.exec(`UPDATE feedback_timeline_events SET cancelled_at=now(),cancellation_reason='test' WHERE source_id='${id(145)}' AND occurrence_key='candidate-test'`);
  assert.equal(await candidate(145),'cancelled_event');
+
+ // Existing drafts are preserved on migration. Subsequent writes require the
+ // active dedicated template from the draft's own dealer.
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205163500_feedback_draft_active_template.sql', import.meta.url),'utf8'));
+ const draftSteps = async (template) => ledgerDb.query(
+   'UPDATE feedback_timeline_drafts SET steps=$1::jsonb WHERE organization_id=$2 AND timeline_key=$3 RETURNING steps',
+   [JSON.stringify(template ? [{delay_days:0, template_key:template}] : []), id(1), 'service_completion'],
+ );
+ const serviceTemplate = 'feedback_service_completion';
+ const readServiceDraft = async () => (await ledgerDb.query(
+   "SELECT steps FROM feedback_timeline_drafts WHERE organization_id=$1 AND timeline_key='service_completion'", [id(1)],
+ )).rows[0].steps;
+ assert.equal((await readServiceDraft())[0].template_key, 'example');
+ await assert.rejects(draftSteps(serviceTemplate), /Choose an active template for this dealer/);
+ await assert.rejects(draftSteps('feedback_job_completion'), /Choose a dedicated template/);
+ assert.equal((await readServiceDraft())[0].template_key, 'example', 'Invalid writes preserve the previous draft');
+ await ledgerDb.query('UPDATE email_templates SET is_active=true WHERE organization_id=$1 AND template_type=$2', [id(1), serviceTemplate]);
+ assert.equal((await draftSteps(serviceTemplate)).rows[0].steps[0].template_key, serviceTemplate);
+ await ledgerDb.query('DELETE FROM email_templates WHERE organization_id=$1 AND template_type=$2', [id(1), serviceTemplate]);
+ await assert.rejects(draftSteps(serviceTemplate), /Choose an active template for this dealer/);
+ assert.deepEqual((await draftSteps(null)).rows[0].steps, [], 'An unavailable template does not prevent clearing the draft');
+
+ await ledgerDb.exec(defaults);
+ await draftSteps(serviceTemplate);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205165000_feedback_dry_run_suppression.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ INSERT INTO feedback_timeline_events(organization_id,timeline_key,source_id,occurrence_key,occurred_at,recorded_at)
+ VALUES
+ ('${id(1)}','service_completion','${id(144)}','dry-run','2026-12-01T10:00Z','2026-12-01T11:00Z'),
+ ('${id(1)}','service_completion','${id(145)}','dry-run','2026-12-01T12:00Z','2026-12-01T13:00Z'),
+ ('${id(1)}','service_completion','${id(146)}','dry-run','2026-12-01T14:00Z','2026-12-01T15:00Z');
+ UPDATE feedback_timeline_events SET cancelled_at='2026-12-01T16:00Z', cancellation_reason='test'
+ WHERE source_id='${id(146)}' AND occurrence_key='dry-run';
+ `);
+ const inspect = async (org=id(1), limit=100, floor='2026-12-01T00:00Z') => (await ledgerDb.query(
+   "SELECT * FROM public.inspect_feedback_timeline_candidates($1,'2026-12-02T00:00Z',$2,$3)", [org,floor,limit],
+ )).rows;
+ const previewLedgerCount = async () => (await ledgerDb.query('SELECT count(*)::integer AS count FROM feedback_timeline_deliveries')).rows[0].count;
+ const beforeInspection = await previewLedgerCount();
+ const dryCandidates = await inspect();
+ assert.deepEqual(dryCandidates.map(row=>row.suppression_reason), ['legacy_work_order_feedback_exists',null]);
+ assert.deepEqual(dryCandidates.map(row=>row.delivery_status), [null,null]);
+ assert.equal((await inspect(id(1),1)).length,1);
+ assert.equal((await inspect(id(2))).length,0);
+ assert.equal((await inspect(id(1),100,'2026-12-03T00:00Z')).length,0);
+ assert.equal(await previewLedgerCount(),beforeInspection,'Inspection never creates deliveries');
+
+ await ledgerDb.query(
+   "INSERT INTO feedback_timeline_deliveries(organization_id,event_id,step_number,template_key,due_at) VALUES($1,$2,1,$3,$4)",
+   [id(1),dryCandidates[1].event_id,serviceTemplate,dryCandidates[1].due_at],
+ );
+ assert.equal((await inspect())[1].suppression_reason,'delivery_already_recorded');
+ assert.equal((await inspect())[1].delivery_status,'planned');
+ await ledgerDb.query('UPDATE email_templates SET is_active=false WHERE organization_id=$1 AND template_type=$2', [id(1),serviceTemplate]);
+ assert.equal((await inspect())[0].suppression_reason,'unavailable_template');
+ assert.equal((await inspect())[1].suppression_reason,'delivery_already_recorded');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Inspection never mutates the delivery ledger');
+ const inspectionSignature='public.inspect_feedback_timeline_candidates(uuid,timestamptz,timestamptz,integer)';
+ for (const [role,allowed] of [['anon',false],['authenticated',false],['service_role',true]]) {
+   const privilege = await ledgerDb.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",[role,inspectionSignature]);
+   assert.equal(privilege.rows[0].allowed,allowed);
+ }
+ await ledgerDb.exec('SET ROLE authenticated');
+ await assert.rejects(inspect(), /permission denied for function/);
+ await ledgerDb.exec('RESET ROLE; GRANT SELECT ON email_templates TO service_role; SET ROLE service_role');
+ assert.deepEqual((await inspect()).map(row=>row.suppression_reason), ['unavailable_template','delivery_already_recorded']);
+ await ledgerDb.exec('RESET ROLE');
+
+ await ledgerDb.exec(`
+ ALTER TABLE profiles ADD COLUMN is_active boolean DEFAULT true;
+ UPDATE feedback_timeline_events
+ SET occurred_at=now()-interval '2 days', recorded_at=now()-interval '1 day'
+ WHERE occurrence_key='dry-run' AND cancelled_at IS NULL;
+ `);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205170500_feedback_admin_dry_run.sql', import.meta.url),'utf8'));
+ const summary = async org => (await ledgerDb.query(
+   'SELECT * FROM public.preview_feedback_timeline_summary($1)', [org],
+ )).rows;
+ await ledgerDb.exec(`SET test.uid='${id(10)}'; SET ROLE authenticated`);
+ await assert.rejects(summary(id(2)), /requires dealer administrator access/);
+ const adminSummary = await summary(id(1));
+ assert.ok(adminSummary.some(row=>row.timeline_key==='service_completion' && row.suppression_reason==='delivery_already_recorded' && row.step_count===1));
+ assert.ok(adminSummary.some(row=>row.suppression_reason==='unavailable_template' && row.step_count>0));
+ assert.ok(adminSummary.every(row=>Object.keys(row).length===3 && !('event_id' in row)));
+ await ledgerDb.exec(`RESET ROLE; SET test.uid='${id(11)}'; SET ROLE authenticated`);
+ await assert.rejects(summary(id(1)), /requires dealer administrator access/);
+ await ledgerDb.exec(`RESET ROLE; UPDATE profiles SET is_active=false WHERE id='${id(10)}'; SET test.uid='${id(10)}'; SET ROLE authenticated`);
+ await assert.rejects(summary(id(1)), /requires dealer administrator access/);
+ await ledgerDb.exec('RESET ROLE; SET ROLE anon');
+ await assert.rejects(summary(id(1)), /permission denied for function/);
+ await ledgerDb.exec('RESET ROLE');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'The administrator dry run does not schedule emails');
+
+ // The dry run uses the same recipient and explicit-consent rules as future delivery.
+ await ledgerDb.exec(`
+ CREATE TABLE contacts(id uuid PRIMARY KEY, organization_id uuid NOT NULL, email text);
+ ALTER TABLE proposals ADD COLUMN contact_id uuid;
+ ALTER TABLE projects ADD COLUMN contact_id uuid;
+ INSERT INTO contacts VALUES ('${id(80)}','${id(2)}','test@example.test');
+ `);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261130221000_feedback_recipient_preferences.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205172500_feedback_dry_run_recipient_checks.sql', import.meta.url),'utf8'));
+ await ledgerDb.query('UPDATE email_templates SET is_active=true WHERE organization_id=$1 AND template_type=$2', [id(1),serviceTemplate]);
+ const recipientEvent = (await ledgerDb.query(`
+   INSERT INTO feedback_timeline_events(organization_id,timeline_key,source_id,occurrence_key,occurred_at,recorded_at)
+   VALUES($1,'service_completion',$2,'recipient-dry-run','2026-12-01T15:00Z','2026-12-01T16:00Z') RETURNING id
+ `, [id(1),id(145)])).rows[0].id;
+ const recipientReason = async (org=id(1)) => (await ledgerDb.query(
+   'SELECT public.feedback_recipient_suppression($1,$2) AS reason', [org,recipientEvent],
+ )).rows[0].reason;
+ const dryRunReason = async () => (await inspect()).find(row=>row.event_id===recipientEvent)?.suppression_reason;
+ assert.equal(await recipientReason(id(2)),'event_ineligible');
+ assert.equal(await dryRunReason(),'missing_contact','Another dealer cannot supply the contact');
+ const noContactEvent = (await ledgerDb.query(`
+   INSERT INTO feedback_timeline_events(organization_id,timeline_key,source_id,occurrence_key,occurred_at,recorded_at)
+   VALUES($1,'service_completion',$2,'recipient-no-contact','2026-11-01T15:00Z','2026-11-01T16:00Z') RETURNING id
+ `, [id(1), id(141)])).rows[0].id;
+ assert.equal((await ledgerDb.query(
+   'SELECT public.feedback_recipient_suppression($1,$2) AS reason', [id(1),noContactEvent],
+ )).rows[0].reason,'missing_source_contact');
+ await ledgerDb.query('UPDATE contacts SET organization_id=$1,email=$2 WHERE id=$3', [id(1),'wrong-address',id(80)]);
+ assert.equal(await dryRunReason(),'invalid_recipient');
+ await ledgerDb.query('UPDATE contacts SET email=$1 WHERE id=$2', ['  test@example.test  ',id(80)]);
+ assert.equal(await dryRunReason(),'recipient_consent_unverified');
+ await ledgerDb.query(`
+   INSERT INTO feedback_recipient_preferences(organization_id,contact_id,opted_out) VALUES($1,$2,true)
+ `, [id(1),id(80)]);
+ assert.equal(await dryRunReason(),'recipient_opted_out');
+ await ledgerDb.query('UPDATE feedback_recipient_preferences SET opted_out=false WHERE organization_id=$1 AND contact_id=$2', [id(1),id(80)]);
+ assert.equal(await dryRunReason(),null,'Explicit consent and a valid address pass the recipient gate');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Recipient inspection remains read-only');
+
+ await ledgerDb.exec(`
+ CREATE TABLE punchlist_access_grants(
+   id uuid PRIMARY KEY, organization_id uuid, project_id uuid, contact_id uuid,
+   access_type text, status text, expiration_date date, created_at timestamptz
+ );
+ INSERT INTO projects(id,organization_id,substantial_completion_date,contact_id)
+ VALUES('${id(180)}','${id(1)}','2025-12-01','${id(80)}');
+ INSERT INTO feedback_timeline_drafts(organization_id,timeline_key,steps) VALUES
+ ('${id(1)}','one_year','[{"delay_days":0,"template_key":"feedback_one_year"}]'),
+ ('${id(1)}','test_tune','[{"delay_days":0,"template_key":"feedback_test_tune"}]');
+ INSERT INTO feedback_timeline_events(organization_id,timeline_key,source_id,occurrence_key,occurred_at,recorded_at) VALUES
+ ('${id(1)}','job_completion','${id(180)}','milestone-preview','2025-12-01T00:00Z','2025-12-01T00:00Z'),
+ ('${id(1)}','one_year','${id(180)}','milestone-preview','2026-12-01T00:00Z','2026-12-01T01:00Z'),
+ ('${id(1)}','test_tune','${id(180)}','milestone-preview','2026-12-01T00:00Z','2026-12-01T01:00Z');
+ INSERT INTO punchlist_access_grants VALUES
+ ('${id(181)}','${id(2)}','${id(180)}','${id(80)}','test_and_tune','expired','2026-12-01','2026-11-01'),
+ ('${id(182)}','${id(1)}','${id(180)}','${id(80)}','vip_trial','active','2026-12-01','2026-11-02');
+ `);
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205174500_feedback_current_project_milestones.sql', import.meta.url),'utf8'));
+ const projectReasons = async () => Object.fromEntries(
+   (await inspect()).filter(row=>['one_year','test_tune'].includes(row.timeline_key)).map(row=>[row.timeline_key,row.suppression_reason]),
+ );
+ assert.deepEqual(await projectReasons(),{one_year:null,test_tune:'test_tune_access_unavailable'});
+ const jobEvent = (await ledgerDb.query(
+   "SELECT id FROM feedback_timeline_events WHERE source_id=$1 AND timeline_key='job_completion' AND occurrence_key='milestone-preview'",[id(180)],
+ )).rows[0].id;
+ const jobReason = async () => (await ledgerDb.query(
+   "SELECT public.feedback_project_milestone_suppression($1,$2,'job_completion') AS reason",[id(1),jobEvent],
+ )).rows[0].reason;
+ assert.equal(await jobReason(),null);
+ await ledgerDb.exec(`
+   INSERT INTO punchlist_access_grants VALUES
+   ('${id(183)}','${id(1)}','${id(180)}','${id(80)}','test_and_tune','expired','2026-12-01','2026-11-03');
+ `);
+ assert.deepEqual(await projectReasons(),{one_year:null,test_tune:null});
+ await ledgerDb.query("UPDATE projects SET substantial_completion_date='2025-12-03' WHERE id=$1",[id(180)]);
+ await ledgerDb.query("UPDATE punchlist_access_grants SET expiration_date='2026-12-03' WHERE id=$1",[id(183)]);
+ assert.deepEqual(await projectReasons(),{one_year:'project_milestone_changed',test_tune:'project_milestone_changed'});
+ await ledgerDb.query("UPDATE punchlist_access_grants SET status='suspended' WHERE id=$1",[id(183)]);
+ assert.equal((await projectReasons()).test_tune,'test_tune_access_unavailable');
+ await ledgerDb.query('UPDATE projects SET substantial_completion_date=NULL WHERE id=$1',[id(180)]);
+ assert.equal((await projectReasons()).one_year,'project_milestone_unavailable');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Milestone inspection does not mutate deliveries');
+
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205181500_feedback_record_project_milestones.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ INSERT INTO projects(id,organization_id,substantial_completion_date,contact_id)
+ VALUES('${id(190)}','${id(1)}','2025-12-01','${id(80)}'),
+ ('${id(192)}','${id(1)}','2025-11-25','${id(80)}');
+ INSERT INTO punchlist_access_grants VALUES
+ ('${id(191)}','${id(1)}','${id(190)}','${id(80)}','test_and_tune','active','2026-12-01','2026-11-03'),
+ ('${id(193)}','${id(1)}','${id(192)}','${id(80)}','test_and_tune','active','9999-12-31','2026-11-03');
+ GRANT SELECT ON projects, punchlist_access_grants TO service_role;
+ `);
+ const recordMilestone = async (timeline='one_year',org=id(1),project=id(190),floor='2026-12-01',asOf='2026-12-05') => (await ledgerDb.query(
+   'SELECT public.record_feedback_project_milestone($1,$2,$3,$4::date,$5::date) AS event_id',
+   [org,project,timeline,floor,asOf],
+ )).rows[0].event_id;
+ await ledgerDb.exec('SET ROLE authenticated');
+ await assert.rejects(recordMilestone(), /permission denied for function/);
+ await ledgerDb.exec('RESET ROLE; SET ROLE service_role');
+ assert.equal(await recordMilestone('one_year',id(2)),null,'No cross-dealer source lookup');
+ assert.equal(await recordMilestone('job_completion'),null,'Existing completion adapter owns that timeline');
+ assert.equal(await recordMilestone('one_year',id(1),id(190),'2026-12-02'),null,'No events before the supplied floor');
+ assert.equal(await recordMilestone('test_tune',id(1),id(192),'9999-12-30','9999-12-31'),null,'A future as-of date cannot record events');
+ assert.equal(await recordMilestone('one_year',id(1),id(192),'2026-11-20'),null,'An old milestone cannot be backfilled');
+ assert.equal(await recordMilestone('one_year',id(1),id(180)),null,'An existing occurrence is not duplicated');
+ assert.equal(await recordMilestone('test_tune',id(1),id(180)),null,'Suspended access is ineligible');
+ const annualRecorded = await recordMilestone();
+ const tuneRecorded = await recordMilestone('test_tune');
+ assert.ok(annualRecorded && tuneRecorded && annualRecorded!==tuneRecorded);
+ assert.equal(await recordMilestone(),null,'Annual retry does not create another event');
+ assert.equal(await recordMilestone('test_tune'),null,'Test & Tune retry does not create another event');
+ const recordedMilestones = (await ledgerDb.query(
+   "SELECT timeline_key,(occurred_at AT TIME ZONE 'UTC')::date::text AS date FROM feedback_timeline_events WHERE organization_id=$1 AND source_id=$2 ORDER BY timeline_key",
+   [id(1),id(190)],
+ )).rows;
+ assert.deepEqual(recordedMilestones,[{timeline_key:'one_year',date:'2026-12-01'},{timeline_key:'test_tune',date:'2026-12-01'}]);
+ await ledgerDb.exec('RESET ROLE');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Recording milestone events never schedules deliveries');
+
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205183000_feedback_project_milestone_batches.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ INSERT INTO projects(id,organization_id,substantial_completion_date,contact_id) VALUES
+ ('${id(200)}','${id(1)}','2024-01-01','${id(80)}'),
+ ('${id(201)}','${id(2)}','2025-12-01',NULL),
+ ('${id(202)}','${id(1)}','2025-12-01','${id(80)}');
+ INSERT INTO punchlist_access_grants VALUES
+ ('${id(203)}','${id(1)}','${id(202)}','${id(80)}','test_and_tune','expired','2026-12-01','2026-11-03');
+ `);
+ const milestoneBatch = async (after=id(199),limit=1,floor='2026-12-01') => (await ledgerDb.query(
+   'SELECT * FROM public.record_feedback_project_milestone_batch($1,$2::date,$3::date,$4,$5)',
+   [id(1),floor,'2026-12-05',after,limit],
+ )).rows[0];
+ await ledgerDb.exec('SET ROLE authenticated');
+ await assert.rejects(milestoneBatch(), /permission denied for function/);
+ await ledgerDb.exec('RESET ROLE; SET ROLE service_role');
+ await assert.rejects(milestoneBatch(id(199),101), /valid milestone date window and a batch size/);
+ await assert.rejects(milestoneBatch(id(199),1,'2026-12-06'), /valid milestone date window and a batch size/);
+ const emptyBatch = await milestoneBatch();
+ assert.deepEqual(emptyBatch,{
+   projects_examined:1,test_tune_recorded:0,annual_check_in_recorded:0,next_after:id(200),
+ },'An ineligible page still advances the cursor');
+ assert.deepEqual(await milestoneBatch(emptyBatch.next_after),{
+   projects_examined:1,test_tune_recorded:1,annual_check_in_recorded:1,next_after:null,
+ },'The batch skips foreign projects and finishes after the last project');
+ assert.deepEqual(await milestoneBatch(emptyBatch.next_after),{
+   projects_examined:1,test_tune_recorded:0,annual_check_in_recorded:0,next_after:null,
+ },'Replaying a page does not record duplicate events');
+ assert.deepEqual(await milestoneBatch(id(202)),{
+   projects_examined:0,test_tune_recorded:0,annual_check_in_recorded:0,next_after:null,
+ });
+ const pageMilestones = (await ledgerDb.query(
+   "SELECT source_id,timeline_key FROM feedback_timeline_events WHERE source_id IN ($1,$2,$3) ORDER BY source_id,timeline_key",
+   [id(200),id(201),id(202)],
+ )).rows;
+ assert.deepEqual(pageMilestones,[{source_id:id(202),timeline_key:'one_year'},{source_id:id(202),timeline_key:'test_tune'}]);
+ await ledgerDb.exec('RESET ROLE');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Batch recording never creates deliveries');
+
+ await ledgerDb.exec(await readFile(new URL('../../supabase/migrations/20261205185000_feedback_admin_record_today.sql', import.meta.url),'utf8'));
+ await ledgerDb.exec(`
+ UPDATE profiles SET is_active=true WHERE id='${id(10)}';
+ INSERT INTO projects(id,organization_id,contact_id) VALUES
+ ('${id(210)}','${id(1)}','${id(80)}'),
+ ('${id(211)}','${id(1)}','${id(80)}'),
+ ('${id(212)}','${id(2)}','${id(80)}');
+ INSERT INTO punchlist_access_grants VALUES
+ ('${id(213)}','${id(1)}','${id(210)}','${id(80)}','test_and_tune','active',(now() AT TIME ZONE 'UTC')::date,now()),
+ ('${id(214)}','${id(1)}','${id(211)}','${id(80)}','test_and_tune','expired',(now() AT TIME ZONE 'UTC')::date-1,now()),
+ ('${id(215)}','${id(2)}','${id(212)}','${id(80)}','test_and_tune','active',(now() AT TIME ZONE 'UTC')::date,now());
+ `);
+ const todayUtc = (await ledgerDb.query("SELECT (now() AT TIME ZONE 'UTC')::date::text AS day")).rows[0].day;
+ const recordToday = async (org=id(1),day=todayUtc) => (await ledgerDb.query(
+   'SELECT run_date::text, projects_examined, test_tune_recorded, annual_check_in_recorded, next_after FROM public.record_today_feedback_project_milestones($1,$2,$3::date)',
+   [org,id(209),day],
+ )).rows[0];
+ await ledgerDb.exec(`SET test.uid='${id(11)}'; SET ROLE authenticated`);
+ await assert.rejects(recordToday(), /requires dealer administrator access/);
+ await ledgerDb.exec(`RESET ROLE; SET test.uid='${id(10)}'; SET ROLE authenticated`);
+ await assert.rejects(recordToday(id(2)), /requires dealer administrator access/);
+ await assert.rejects(recordToday(id(1),null), /Start a new milestone check/);
+ await assert.rejects(recordToday(id(1),'2000-01-01'), /Start a new milestone check/);
+ assert.deepEqual(await recordToday(),{
+   run_date:todayUtc,projects_examined:2,test_tune_recorded:1,annual_check_in_recorded:0,next_after:null,
+ });
+ assert.equal((await recordToday()).test_tune_recorded,0,'Retry does not add a duplicate');
+ await ledgerDb.exec('RESET ROLE');
+ const todayEvents = (await ledgerDb.query(
+   'SELECT source_id FROM feedback_timeline_events WHERE source_id IN ($1,$2,$3)',
+   [id(210),id(211),id(212)],
+ )).rows;
+ assert.deepEqual(todayEvents,[{source_id:id(210)}],'Manual recording does not backfill yesterday or cross dealers');
+ assert.equal(await previewLedgerCount(),beforeInspection+1,'Manual recording never creates deliveries');
+
+ // Reproduce the missing support flag and the production UUID decline actor.
+ await ledgerDb.exec(`
+   ALTER TABLE tasks DROP COLUMN is_support_request;
+   ALTER TABLE proposals ALTER COLUMN declined_by TYPE uuid USING declined_by::uuid;
+   ALTER TABLE contacts ADD COLUMN portal_user_id uuid;
+   UPDATE contacts SET portal_user_id='${id(220)}' WHERE id='${id(80)}';
+   INSERT INTO contacts(id,organization_id,email,portal_user_id)
+   VALUES('${id(221)}','${id(2)}','foreign@example.test','${id(222)}');
+   INSERT INTO proposals(id,organization_id,status,decline_reason,declined_by,contact_id) VALUES
+     ('${id(223)}','${id(1)}','declined','budget','${id(220)}','${id(80)}'),
+     ('${id(224)}','${id(1)}','declined','budget','${id(10)}','${id(80)}'),
+     ('${id(225)}','${id(1)}','declined','budget','${id(222)}','${id(221)}'),
+     ('${id(226)}','${id(1)}','declined','no_response','${id(220)}','${id(80)}');
+ `);
+ const liveCompatibility = await readFile(new URL('../../supabase/migrations/20261205194000_feedback_live_source_compatibility.sql', import.meta.url),'utf8');
+ await ledgerDb.exec(liveCompatibility);
+ const proposalReason = async proposal => (await ledgerDb.query(
+   "SELECT public.feedback_proposal_suppression($1,$2,'lost_opportunity',now()) AS reason",
+   [id(1),id(proposal)],
+ )).rows[0].reason;
+ assert.equal(await proposalReason(223),'customer_responded','The proposal contact’s verified portal user supplied a reason');
+ assert.equal(await proposalReason(224),null,'A staff decline does not count as a customer response');
+ assert.equal(await proposalReason(225),null,'Another dealer’s portal identity does not count');
+ assert.equal(await proposalReason(226),null,'No response is not customer feedback');
+ assert.equal((await ledgerDb.query('SELECT is_support_request FROM tasks WHERE id=$1',[id(146)])).rows[0].is_support_request,false);
+ await ledgerDb.query("UPDATE tasks SET is_support_request=true,status='completed',completed_at=now() WHERE id=$1",[id(146)]);
+ await ledgerDb.exec(liveCompatibility);
+ assert.equal(await resolutionGuard(146,'support_completion'),null,'The existing support path recognizes tasks marked by the form');
+ assert.equal((await ledgerDb.query('SELECT is_support_request FROM tasks WHERE id=$1',[id(146)])).rows[0].is_support_request,true,'Replay preserves request classification');
  await ledgerDb.close();
  console.log('Feedback event ledger isolation, duplicate and cancellation checks passed.');
+
+const repairedDraftDb = new PGlite();
+try {
+  await repairedDraftDb.exec(`
+    CREATE ROLE anon; CREATE ROLE authenticated;
+    CREATE SCHEMA auth;
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$
+      SELECT nullif(current_setting('test.uid', true), '')::uuid
+    $$;
+    GRANT USAGE ON SCHEMA auth TO authenticated;
+    CREATE TABLE public.profiles(id uuid PRIMARY KEY, organization_id uuid, role text);
+    GRANT SELECT ON public.profiles TO authenticated;
+    CREATE TABLE public.email_templates(organization_id uuid, template_type text, is_active boolean);
+    GRANT SELECT ON public.email_templates TO authenticated;
+    CREATE TABLE public.feedback_timeline_events(timeline_key text);
+    INSERT INTO public.profiles VALUES
+      ('${id(10)}','${id(1)}','admin'), ('${id(11)}','${id(1)}','sales'), ('${id(20)}','${id(2)}','admin');
+    INSERT INTO public.email_templates VALUES
+      ('${id(1)}','feedback_service_completion',true), ('${id(1)}','legacy_security',true),
+      ('${id(2)}','feedback_service_completion',true);
+  `);
+  const paths = [
+    '20261127180000_feedback_timeline_draft_settings.sql',
+    '20261128013000_feedback_timeline_validate_draft_steps.sql',
+    '20261128134500_feedback_draft_template_scope.sql',
+    '20261128144000_feedback_remove_security_onboarding.sql',
+    '20261128154000_feedback_template_contract.sql',
+  ];
+  const scripts = await Promise.all(paths.map(path=>readFile(new URL('../../supabase/migrations/'+path, import.meta.url),'utf8')));
+  for (const sql of scripts.slice(0,3)) await repairedDraftDb.exec(sql);
+  await repairedDraftDb.exec(`
+    INSERT INTO public.feedback_timeline_drafts(organization_id,timeline_key,steps) VALUES
+      ('${id(1)}','service_completion','[{"delay_days":2,"template_key":"feedback_service_completion"}]'),
+      ('${id(1)}','security_onboarding','[{"delay_days":1,"template_key":"legacy_security"}]'),
+      ('${id(2)}','service_completion','[{"delay_days":3,"template_key":"feedback_service_completion"}]');
+  `);
+  for (const sql of scripts.slice(3)) await repairedDraftDb.exec(sql);
+
+  // The production draft repair used a singular constraint name.
+  await repairedDraftDb.exec(`
+    ALTER TABLE public.feedback_timeline_drafts
+    RENAME CONSTRAINT feedback_drafts_no_security_onboarding TO feedback_draft_no_security_onboarding;
+  `);
+  const rows = () => repairedDraftDb.query(
+    'SELECT * FROM public.feedback_timeline_drafts ORDER BY organization_id,timeline_key',
+  );
+  const before = (await rows()).rows;
+  for (const sql of scripts) await repairedDraftDb.exec(sql);
+  assert.deepEqual((await rows()).rows,before,'Replay preserves existing and retired drafts');
+  const [constraint] = (await repairedDraftDb.query(`
+    SELECT count(*)::integer AS count FROM pg_constraint
+    WHERE conrelid='public.feedback_timeline_drafts'::regclass
+      AND conname IN ('feedback_draft_no_security_onboarding','feedback_drafts_no_security_onboarding')
+  `)).rows;
+  assert.equal(constraint.count,1,'Replay does not duplicate the existing security-onboarding restriction');
+
+  await repairedDraftDb.exec(`SET test.uid='${id(10)}'; SET ROLE authenticated`);
+  assert.deepEqual((await rows()).rows.map(row=>row.organization_id),[id(1),id(1)]);
+  await assert.rejects(repairedDraftDb.query(`
+    UPDATE public.feedback_timeline_drafts
+    SET steps='[{"delay_days":2,"template_key":"legacy_security"}]' WHERE timeline_key='service_completion'
+  `), /Choose a dedicated template/);
+  await assert.rejects(repairedDraftDb.query(`
+    UPDATE public.feedback_timeline_drafts SET steps='[]' WHERE timeline_key='security_onboarding'
+  `));
+  await repairedDraftDb.exec(`RESET ROLE; SET test.uid='${id(11)}'; SET ROLE authenticated`);
+  assert.deepEqual((await rows()).rows,[],'Staff cannot read dealer timeline drafts');
+  console.log('Feedback draft migration replay preserves data and validation.');
+} finally {
+  await repairedDraftDb.close();
+}

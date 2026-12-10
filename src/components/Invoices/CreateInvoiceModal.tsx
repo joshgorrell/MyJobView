@@ -1,5 +1,7 @@
+import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
+import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
 import { snapshotDocumentLine } from '../../lib/documentPriceSnapshot';
-import { requireCustomerZip, validCustomerZip } from '../../lib/customerZip';
+import { confirmCustomerInformation, validCustomerZip } from '../../lib/customerZip';
 import { notify } from '../../lib/feedback';
 import ProductStatusNotice from '../Products/ProductStatusNotice';
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -8,7 +10,8 @@ import { ContactSearchSelect } from '../Shared/ContactSearchSelect';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
-import InlineProductSearch from '../Proposals/InlineProductSearch';
+import InlineProductSearch, { type ProductPackage } from '../Proposals/InlineProductSearch';
+import { buildPackageLines } from '../Proposals/packageProposalRows';
 import InvoiceCatalogBrowser from './InvoiceCatalogBrowser';
 import { computeInvoiceTax, lookupTaxRateByZip, verifyAndSubmitInvoice, type TaxEnvironment, type TaxProjectType, type ItemType } from '../../lib/taxCalculations';
 import { TaxRulesBadge } from '../Shared/TaxRulesBadge';
@@ -160,6 +163,8 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   const [selectedContactId, setSelectedContactId] = useState(contactId || '');
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState(projectId || '');
+  const [invoiceDesignation, setInvoiceDesignation] = useState('');
+  const standaloneInvoice = !selectedProjectId && !salesOrderId;
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const [dueDate, setDueDate] = useState('');
   const [dueDateAutoSet, setDueDateAutoSet] = useState(false);
@@ -193,6 +198,9 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [contactSearching, setContactSearching] = useState(false);
+  const contactSearchRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => contactSearchRequest.current?.abort(), []);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showCatalogBrowser, setShowCatalogBrowser] = useState(false);
@@ -230,8 +238,11 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
   useEffect(() => {
     loadData();
-    loadOffices();
   }, []);
+
+  useEffect(() => {
+    if (_profile?.organization_id) void loadOffices();
+  }, [_profile?.organization_id]);
 
   useEffect(() => {
     setTransactionLocation('customer');
@@ -261,11 +272,13 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
       const { data, error } = await supabase
         .from('company_offices')
         .select('id, office_name, address_line1, address_line2, city, state, zip')
+        .eq('organization_id', _profile?.organization_id ?? '')
         .eq('is_active', true)
+        .order('is_headquarters', { ascending: false, nullsFirst: false })
         .order('display_order', { ascending: true });
       if (error) throw error;
       setOffices(data || []);
-      if (data && data.length === 1) {
+      if (data && data.length > 0) {
         setSelectedOfficeId(data[0].id);
       }
     } catch (error) {
@@ -321,39 +334,77 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   }
 
   async function searchContacts(query: string) {
-    if (!query.trim()) {
+    contactSearchRequest.current?.abort();
+    const term = query.trim().replace(/\s+/g, ' ');
+    if (!term) {
       setContacts([]);
+      setContactSearching(false);
       return;
     }
+
+    const controller = new AbortController();
+    contactSearchRequest.current = controller;
     setContactSearching(true);
+    const contains = (value: string) => JSON.stringify('%' + value.replace(/[\\%_]/g, '\\$&') + '%');
+    const pattern = contains(term);
+    const filters = ['first_name', 'last_name', 'full_name', 'company_name', 'email']
+      .map(column => column + '.ilike.' + pattern);
+    const nameParts = term.split(' ');
+    if (nameParts.length > 1) {
+      const last = nameParts.pop()!;
+      filters.push('and(first_name.ilike.' + contains(nameParts.join(' ')) + ',last_name.ilike.' + contains(last) + ')');
+    }
+
     try {
-      const terms = query.trim().split(/\s+/);
-      let q = supabase
+      const prefix = (value: string) => JSON.stringify(value.replace(/[\\%_]/g, '\\$&') + '%');
+      const exact = (value: string) => JSON.stringify(value.replace(/[\\%_]/g, '\\$&'));
+      const nameColumns = ['full_name', 'company_name', 'first_name', 'last_name'];
+      const exactFilters = nameColumns.map(column => column + '.ilike.' + exact(term));
+      const prefixFilters = nameColumns.map(column => column + '.ilike.' + prefix(term));
+      if (nameParts.length && term.includes(' ')) {
+        const parts = term.split(' ');
+        const last = parts.pop()!;
+        exactFilters.push('and(first_name.ilike.' + exact(parts.join(' ')) + ',last_name.ilike.' + exact(last) + ')');
+        prefixFilters.push('and(first_name.ilike.' + exact(parts.join(' ')) + ',last_name.ilike.' + prefix(last) + ')');
+      }
+      const fetchMatches = (matchFilters: string[]) => supabase
         .from('contacts')
         .select('id, first_name, last_name, full_name, company_name, email, tax_rate, is_tax_exempt, default_payment_terms, street_address, city, state, zip_code')
+        .or(matchFilters.join(','))
         .order('first_name')
-        .limit(50);
+        .order('id')
+        .limit(50)
+        .abortSignal(controller.signal);
 
-      if (terms.length >= 2) {
-        q = q.or(
-          `first_name.ilike.%${terms[0]}%,last_name.ilike.%${terms[1]}%,` +
-          `first_name.ilike.%${query.trim()}%,last_name.ilike.%${query.trim()}%,company_name.ilike.%${query.trim()}%`
-        );
-      } else {
-        q = q.or(`first_name.ilike.%${query.trim()}%,last_name.ilike.%${query.trim()}%,company_name.ilike.%${query.trim()}%,email.ilike.%${query.trim()}%`);
+      const results = await Promise.all([
+        fetchMatches(exactFilters),
+        fetchMatches(prefixFilters),
+        fetchMatches(filters),
+      ]);
+      if (controller.signal.aborted) return;
+      for (const result of results) {
+        if (result.error) throw result.error;
       }
-
-      const { data, error } = await q;
-      if (error) throw error;
-      setContacts(data || []);
+      const data = Array.from(new Map(results.flatMap(result => result.data || []).map(contact => [contact.id, contact])).values());
+      const normalizedTerm = term.toLowerCase();
+      const rank = (contact: Contact) => {
+        const names = [contact.company_name, contact.full_name, [contact.first_name, contact.last_name].filter(Boolean).join(' ')]
+          .map(name => name?.trim().replace(/\s+/g, ' ').toLowerCase() || '');
+        if (names.includes(normalizedTerm)) return 0;
+        return names.some(name => name.startsWith(normalizedTerm)) ? 1 : 2;
+      };
+      setContacts(data.sort((a, b) => rank(a) - rank(b)).slice(0, 50));
     } catch (error) {
-      console.error('Error searching contacts:', error);
+      if (!controller.signal.aborted) {
+        console.error('Error searching contacts:', error);
+        setContacts([]);
+      }
     } finally {
-      setContactSearching(false);
+      if (!controller.signal.aborted) setContactSearching(false);
     }
   }
 
-  async function loadContactDetails(cid: string) {
+  async function loadContactDetails(cid: string, preserveBilling = false) {
     try {
       const { data, error } = await supabase
         .from('contacts')
@@ -363,10 +414,10 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
       if (error) throw error;
       setSelectedContact(data);
-      if (billingSource === 'customer') {
-        applyContactToBilling(data);
+      if (!preserveBilling) {
+        if (billingSource === 'customer') applyContactToBilling(data);
+        applyPaymentTerms(data, invoiceDate);
       }
-      applyPaymentTerms(data, invoiceDate);
     } catch (error) {
       console.error('Error loading contact details:', error);
     }
@@ -489,20 +540,50 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
     setNewRowId(nextRow?.id || entryRow.id);
   }
 
-  function handlePackageSelect(packageData: any, rowId: string) {
-    const newItems: LineItem[] = (packageData.items || []).map((item: any) => snapshotDocumentLine({
-      id: crypto.randomUUID(),
-      product_id: item.product?.id,
-      sku: item.product?.sku,
-      model: item.product?.manufacturer_model_number || undefined,
-      description: item.product?.name || 'Unknown Product',
-      quantity: item.quantity,
-      unit_price: item.product?.our_price || 0,
-      cost: item.product?.cost,
-      amount: (item.product?.our_price || 0) * item.quantity,
-      is_taxable: item.product?.is_taxable !== false,
-      source_type: 'package' as const
-    }));
+  function handlePackageSelect(packageData: ProductPackage, rowId: string) {
+    let newItems: LineItem[];
+    try {
+      if (packageData.items?.some(item => item.include_labor && item.package_labor_per_line)) {
+        const products = new Map(packageData.items.map(item => [item.product_id, item.product]));
+        newItems = buildPackageLines(packageData).flatMap(row => {
+          const lines: LineItem[] = [];
+          if (row.product_id) {
+            const product = products.get(row.product_id);
+            lines.push(snapshotDocumentLine({
+              id: crypto.randomUUID(), product_id: row.product_id, description: product?.name || row.description,
+              sku: product?.sku, model: product?.manufacturer_model_number || undefined,
+              quantity: row.quantity, unit_price: row.unit_price, cost: row.cost, amount: row.line_total,
+              is_taxable: row.is_taxable, source_type: 'package',
+            }));
+          }
+          if (row.labor_hours > 0) {
+            lines.push({
+              id: crypto.randomUUID(), description: row.product_id ? `Labor — ${row.description}` : row.description,
+              quantity: row.quantity * row.labor_hours, unit_price: row.labor_rate, amount: row.labor_total,
+              is_taxable: true, item_type: 'labor', source_type: 'package',
+            });
+          }
+          return lines;
+        });
+      } else {
+        newItems = (packageData.items || []).map(item => snapshotDocumentLine({
+          id: crypto.randomUUID(),
+          product_id: item.product?.id,
+          sku: item.product?.sku,
+          model: item.product?.manufacturer_model_number || undefined,
+          description: item.product?.name || 'Unknown Product',
+          quantity: item.quantity,
+          unit_price: item.product?.our_price || 0,
+          cost: item.product?.cost,
+          amount: (item.product?.our_price || 0) * item.quantity,
+          is_taxable: item.product?.is_taxable !== false,
+          source_type: 'package' as const
+        }));
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not add package', { theme: 'amber', tone: 'warning' });
+      return;
+    }
     if (!newItems.length) return;
     const index = lineItems.findIndex(item => item.id === rowId);
     const row = lineItems[index];
@@ -528,9 +609,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   }
 
   function getEffectiveTaxRate() {
-    return locationRate?.key === locationKey && locationRate?.rate != null
-      ? locationRate.rate
-      : 0;
+    return effectiveRate ?? 0;
   }
 
   const isExemptProject = taxProjectType === 'exempt_project';
@@ -546,6 +625,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
       projectType: taxProjectType as TaxProjectType,
       taxRate: getEffectiveTaxRate(),
       isTaxExempt: selectedContact?.is_tax_exempt ?? false,
+      state: (usingDealerFallback ? dealerFallback?.address.state : jobsiteState) ?? undefined,
     });
     return result.taxAmount;
   }
@@ -577,8 +657,13 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
       return;
     }
 
-    if (action !== 'draft' && awaitingLocationRate) {
-      notify('Sales tax rate is unavailable for this location. You can save an open draft.', { theme: 'emerald', tone: 'warning' });
+    if (standaloneInvoice && !invoiceDesignation) {
+      notify('Select Retail or Service for the standalone invoice.', { theme: 'emerald', tone: 'warning' });
+      return;
+    }
+
+    if (awaitingLocationRate) {
+      notify('Sales tax lookup is in progress.', { theme: 'emerald', tone: 'warning' });
       return;
     }
 
@@ -599,9 +684,14 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
     setSubmitting(true);
     try {
-      const customerZip = transactionLocation === 'custom' && validCustomerZip(jobsiteZip)
-        ? jobsiteZip : await requireCustomerZip(selectedContactId);
-      if (!customerZip) return;
+      if (!await confirmCustomerInformation(selectedContactId, {
+        rate: effectiveRate, fallback: usingDealerFallback,
+      })) {
+        await loadContactDetails(selectedContactId, true);
+        return;
+      }
+      if (effectiveRate == null) throw new Error(missingDealerTaxRate);
+      const fallbackAddress = usingDealerFallback ? dealerFallback?.address : null;
       const subtotal = calculateSubtotal();
       const tax = calculateTax();
       const total = calculateTotal();
@@ -625,7 +715,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
         sort_order: index
       }));
 
-      const { data: invoiceId, error: createError } = await supabase.rpc('create_manual_invoice_atomic', {
+      const { data: invoiceId, error: createError } = await supabase.rpc('create_designated_manual_invoice', {
         p_invoice: {
           company_id: companySettings?.id,
           contact_id: selectedContactId,
@@ -647,15 +737,15 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
           billing_address_line2: billing.billing_address_line2 || null,
           billing_city: billing.billing_city || null,
           billing_state: billing.billing_state || null,
-          billing_zip: billing.billing_zip || (transactionLocation === 'custom' ? null : customerZip),
+          billing_zip: billing.billing_zip || null,
           bill_to_contact_id: billToContact?.id || null,
-          jobsite_address: jobsiteAddress,
-          jobsite_city: jobsiteCity,
-          jobsite_state: jobsiteState,
-          jobsite_zip: jobsiteZip || customerZip,
+          jobsite_address: fallbackAddress?.street ?? jobsiteAddress,
+          jobsite_city: fallbackAddress?.city ?? jobsiteCity,
+          jobsite_state: fallbackAddress?.state ?? jobsiteState,
+          jobsite_zip: fallbackAddress?.zip ?? jobsiteZip,
         },
         p_line_items: lineItemsData,
-        p_submit: false,
+        p_designation: standaloneInvoice ? invoiceDesignation : null,
       });
       if (createError) {
         console.error('Invoice save failed:', createError);
@@ -668,7 +758,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
       if (action !== 'draft') {
         try {
-          await verifyAndSubmitInvoice(invoiceId);
+          await verifyAndSubmitInvoice(invoiceId, tax);
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Tax verification or submission failed.';
           notify(`Invoice saved as a draft. ${message}`, { theme: 'emerald', tone: 'error' });
@@ -800,8 +890,18 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   const locationKey = JSON.stringify([jobsiteAddress, jobsiteCity, jobsiteState, jobsiteZip]);
   const hasCompleteLocation = !!jobsiteAddress?.trim() && !!jobsiteCity?.trim()
     && /^[A-Za-z]{2}$/.test(jobsiteState?.trim() ?? '') && validCustomerZip(jobsiteZip);
-  const hasLocationRate = locationRate?.key === locationKey && locationRate?.rate != null;
-  const awaitingLocationRate = !!selectedContact && !isExemptProject && !hasLocationRate;
+  const dealerFallback = useDealerTaxFallback(_profile?.organization_id, transactionLocation === 'customer' && !!selectedContact);
+  const addressRate = locationRate?.key === locationKey ? locationRate?.rate : undefined;
+  const isExempt = isExemptProject || !!selectedContact?.is_tax_exempt;
+  const establishedRate = isExempt ? 0
+    : (transactionLocation === 'customer' ? selectedContact?.tax_rate : null) ?? addressRate;
+  const usingDealerFallback = transactionLocation === 'customer' && establishedRate == null && !!dealerFallback
+    && !hasCompleteLocation;
+  const effectiveRate = establishedRate ?? (usingDealerFallback ? dealerFallback?.rate : null);
+  const awaitingLocationRate = !!selectedContact && effectiveRate == null && (
+    (hasCompleteLocation && locationRate?.key !== locationKey)
+    || (transactionLocation === 'customer' && dealerFallback === undefined)
+  );
 
   useEffect(() => {
     if (!hasCompleteLocation || isExemptProject || !jobsiteAddress || !jobsiteCity || !jobsiteState || !jobsiteZip) return;
@@ -875,7 +975,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                       sublabel: c.email || undefined,
                     }));
                     if (selectedContact && !list.find(c => c.id === selectedContact.id)) {
-                      list.unshift({
+                      list.push({
                         id: selectedContact.id,
                         label: getContactDisplayName(selectedContact),
                         sublabel: selectedContact.email || undefined,
@@ -925,11 +1025,25 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                 />
               </div>
 
+              {standaloneInvoice && (
+                <div className="lg:w-[140px] lg:flex-shrink-0">
+                  <label htmlFor="invoice-designation" className="mb-1 block text-xs font-medium text-gray-400">Invoice Type *</label>
+                  <select id="invoice-designation" value={invoiceDesignation} required
+                    onChange={event => setInvoiceDesignation(event.target.value)}
+                    className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white focus:border-transparent focus:ring-2 focus:ring-blue-500">
+                    <option value="">Select type</option>
+                    <option value="retail">Retail</option>
+                    <option value="service">Service</option>
+                  </select>
+                </div>
+              )}
+
               {/* Environment */}
               <div className="lg:w-[130px] lg:flex-shrink-0">
                 <label className="block text-xs font-medium text-gray-400 mb-1">Environment *</label>
                 <select
-                  value={taxEnvironment}
+                  id="invoice-tax-environment"
+                    value={taxEnvironment}
                   onChange={(e) => setTaxEnvironment(e.target.value as 'residential' | 'commercial')}
                   required
                   className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -941,7 +1055,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
               {/* Project Type */}
               <div className="col-span-2 md:col-span-3 lg:flex-1 lg:min-w-[180px]">
-                <label className="block text-xs font-medium text-gray-400 mb-1">Project Type *</label>
+                <label className="block text-xs font-medium text-gray-400 mb-1">Tax Scenario *</label>
                 <div className="flex items-center gap-1">
                   <select
                     value={taxProjectType}
@@ -1513,24 +1627,15 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                     <span className="font-medium text-white">{formatCurrency(calculateSubtotal())}</span>
                   </div>
                   <div className="flex justify-between text-sm">
-                    <div className="flex items-center gap-2 text-gray-400">
-                      <span>{isExemptProject || selectedContact?.is_tax_exempt
-                        ? 'Sales tax (exempt)'
-                        : awaitingLocationRate ? 'Sales tax' : `Sales tax (${(getEffectiveTaxRate() * 100).toFixed(2)}%)`}</span>
-                      <button
-                        type="button"
-                        ref={taxHelpButton}
-                        aria-label="How sales tax is calculated"
-                        aria-controls={showTaxExplanation ? 'invoice-tax-explanation' : undefined}
-                        aria-expanded={showTaxExplanation}
-                        onClick={() => setShowTaxExplanation(open => !open)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded text-blue-300 hover:bg-gray-700 focus-visible:outline focus-visible:outline-blue-400"
-                      >
-                        <HelpCircle size={16} aria-hidden="true" />
-                      </button>
-                    </div>
+                    <SalesTaxLabel
+                      rate={effectiveRate}
+                      onDetails={() => setShowTaxExplanation(open => !open)}
+                      detailsExpanded={showTaxExplanation}
+                      detailsRef={taxHelpButton}
+                      onEdit={() => document.getElementById('invoice-tax-environment')?.focus()}
+                    />
                     <span className="font-medium text-white">
-                      {awaitingLocationRate ? (!hasCompleteLocation ? 'Enter full location' : locationRate?.key === locationKey ? 'Rate unavailable' : 'Looking up rate…') : formatCurrency(calculateTax())}
+                      {effectiveRate == null ? (awaitingLocationRate ? 'Looking up rate…' : 'Rate unavailable') : formatCurrency(calculateTax())}
                     </span>
                   </div>
                   {showTaxExplanation && (
@@ -1556,9 +1661,17 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                           ? 'Exempt Project is selected. To submit with an exemption, the customer needs an active certificate for the state shown under Location.'
                           : selectedContact?.is_tax_exempt
                             ? 'The customer is marked Tax Exempt. At submission, MyJobView checks for an active certificate for the state shown under Location.'
-                            : awaitingLocationRate ? 'MyJobView needs a street-address rate for the invoice Location.'
+                            : effectiveRate == null ? missingDealerTaxRate
                             : `This preview applies ${(getEffectiveTaxRate() * 100).toFixed(2)}% to taxable line items based on their tax settings, the environment, and project type. MyJobView recalculates tax at submission.`}
                       </p>
+                      <dl className="space-y-1 text-xs">
+                        <div><dt className="inline font-medium">Rate source </dt><dd className="inline">{isExempt ? 'Exemption' : usingDealerFallback ? 'Primary dealer location fallback' : transactionLocation === 'dealer' ? 'Dealer location' : transactionLocation === 'custom' ? 'Custom transaction address' : 'Customer address'}</dd></div>
+                        <div><dt className="inline font-medium">Location </dt><dd className="inline">{(usingDealerFallback
+                          ? [dealerFallback.address.street, dealerFallback.address.city, dealerFallback.address.state, dealerFallback.address.zip]
+                          : [jobsiteAddress, jobsiteCity, jobsiteState, jobsiteZip]).filter(Boolean).join(', ') || 'Unavailable'}</dd></div>
+                        <div><dt className="inline font-medium">Tax treatment </dt><dd className="inline">{taxEnvironment} · {taxProjectType.replace(/_/g, ' ')}</dd></div>
+                        {effectiveRate != null && <div><dt className="inline font-medium">Estimated sales tax </dt><dd className="inline">{formatCurrency(calculateTax())}</dd></div>}
+                      </dl>
                       {selectedContactId ? (
                         <p>
                           To add a customer exemption, open{' '}
@@ -1579,7 +1692,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                   )}
                   <div className="flex justify-between pt-2 border-t border-gray-700">
                     <span className="font-semibold text-white">Estimated total</span>
-                    <span className="text-xl font-bold text-green-400">{awaitingLocationRate ? '—' : formatCurrency(calculateTotal())}</span>
+                    <span className="text-xl font-bold text-green-400">{effectiveRate == null ? '—' : formatCurrency(calculateTotal())}</span>
                   </div>
                 </div>
               </div>

@@ -1,7 +1,8 @@
+import { useDuplicateContactReview } from '../../hooks/useDuplicateContactReview';
 import { missingContactFields } from '../../lib/contactCompleteness';
 import { notify } from '../../lib/feedback';
-import { useState, useEffect, useRef } from 'react';
-import { X, AlertCircle, Upload, Scan, FileText, CircleUser as UserCircle2, Zap, Users, TrendingUp, UserCheck, ExternalLink, ChevronDown, ChevronRight } from 'lucide-react';
+import { useState, useEffect, useId, useRef } from 'react';
+import { X, AlertCircle, Upload, Scan, FileText, CircleUser as UserCircle2, Zap, Users, TrendingUp, UserCheck, ChevronDown, ChevronRight } from 'lucide-react';
 import { QuickActionModal } from '../Shared/QuickActionModal';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -13,11 +14,13 @@ import { CameraCapture } from './CameraCapture';
 import { processBusinessCard } from '../../lib/ocrService';
 import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { lookupTaxRateByZip } from '../../lib/taxCalculations';
+import { DuplicateContactDetails, DuplicateContactWarning } from './DuplicateContactReview';
 import { CompetitorSelector } from './CompetitorSelector';
 
 interface ContactFormProps {
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (contactId?: string) => void;
+  onUseExisting?: (contactId: string) => void;
   initialSalesStatus?: 'customer' | 'prospect' | 'lead';
 }
 
@@ -43,6 +46,7 @@ function clearDraft() {
 }
 
 const DEFAULT_CONTACT_FORM = {
+    business_contact_id: '',
     contact_type: 'person' as 'person' | 'business',
     company_name: '',
     first_name: '',
@@ -68,12 +72,12 @@ const DEFAULT_CONTACT_FORM = {
     accepts_po: false,
   };
 
-export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactFormProps) {
+export function ContactForm({ onClose, onSuccess, onUseExisting, initialSalesStatus }: ContactFormProps) {
   const { profile } = useAuth();
 
   const draft = loadDraft();
 
-  const [formData, setFormData] = useState<typeof DEFAULT_CONTACT_FORM>(draft?.formData ?? DEFAULT_CONTACT_FORM);
+  const [formData, setFormData] = useState<typeof DEFAULT_CONTACT_FORM>({ ...DEFAULT_CONTACT_FORM, ...draft?.formData });
   const [businessCardPhoto, setBusinessCardPhoto] = useState<File | null>(null);
   const [businessCardPhotoPreview, setBusinessCardPhotoPreview] = useState<string | null>(null);
   const [taxCertificateFile, setTaxCertificateFile] = useState<File | null>(null);
@@ -101,15 +105,17 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
   const [showBillingSection, setShowBillingSection] = useState(false);
   const [showBusinessCardSection, setShowBusinessCardSection] = useState(false);
 
-  type DuplicateMatch = {
-    id: string;
-    displayName: string;
-    source: 'contact' | 'lead';
-    matchReason: string;
-  };
-  const [duplicateMatches, setDuplicateMatches] = useState<DuplicateMatch[]>([]);
-  const [duplicateDismissed, setDuplicateDismissed] = useState(false);
-  const prevContactTypeRef = useRef(formData.contact_type);
+  const associatedNameId = useId();
+  const submitting = useRef(false);
+  const savedContact = useRef<{ id: string; username: string } | null>(null);
+  const review = useDuplicateContactReview({
+    first_name: formData.first_name,
+    last_name: formData.last_name,
+    company_name: formData.company_name,
+    email: formData.email,
+    phone: formData.phone,
+    business_phone: formData.business_phone,
+  }, !savedContact.current, formData.business_contact_id);
 
   useEffect(() => {
     saveDraft({
@@ -168,8 +174,8 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
 
         if (error) throw error;
 
-        if (data?.combined_rate) {
-          setFormData(prev => ({
+        if (data?.combined_rate != null) {
+          setFormData(prev => prev.tax_rate || prev.tax_jurisdiction_id ? prev : ({
             ...prev,
             tax_rate: data.combined_rate.toString(),
             tax_jurisdiction_id: data.id || '',
@@ -196,7 +202,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
         setLookingUpTaxRate(true);
         try {
           const jurisdiction = await lookupTaxRateByZip(formData.zip_code);
-          if (jurisdiction && jurisdiction.combined_rate) {
+          if (jurisdiction?.combined_rate != null) {
             let jurisdictionId = '';
             const { data: dbJurisdiction } = await supabase
               .from('tax_jurisdictions')
@@ -215,7 +221,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
                 .maybeSingle();
               jurisdictionId = defaultJ?.id || '';
             }
-            setFormData(prev => ({
+            setFormData(prev => prev.zip_code !== formData.zip_code || prev.is_tax_exempt ? prev : ({
               ...prev,
               tax_rate: jurisdiction.combined_rate.toString(),
               tax_jurisdiction_id: jurisdictionId,
@@ -233,195 +239,9 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
     return () => clearTimeout(timeoutId);
   }, [formData.zip_code, formData.is_tax_exempt]);
 
-  // Reset duplicates when contact type changes
-  useEffect(() => {
-    if (prevContactTypeRef.current !== formData.contact_type) {
-      setDuplicateMatches([]);
-      setDuplicateDismissed(false);
-      prevContactTypeRef.current = formData.contact_type;
-    }
-  }, [formData.contact_type]);
-
-  // Name-based duplicate detection (debounced)
-  useEffect(() => {
-    let cancelled = false;
-
-    async function checkNameDuplicates() {
-      if (!navigator.onLine) return;
-
-      const isPerson = formData.contact_type === 'person';
-      const fullName = isPerson
-        ? `${formData.first_name.trim()} ${formData.last_name.trim()}`.trim()
-        : formData.company_name.trim();
-
-      if (isPerson && (!formData.first_name.trim() || !formData.last_name.trim())) return;
-      if (!isPerson && !formData.company_name.trim()) {
-        setDuplicateMatches([]);
-        return;
-      }
-
-      const nameLower = fullName.toLowerCase();
-      const newMatches: DuplicateMatch[] = [];
-
-      try {
-        if (isPerson) {
-          const [contactsRes, leadsRes] = await Promise.all([
-            supabase
-              .from('contacts')
-              .select('id, first_name, last_name, contact_name, contact_type')
-              .ilike('contact_name', nameLower),
-            supabase
-              .from('leads')
-              .select('id, contact_name')
-              .ilike('contact_name', nameLower),
-          ]);
-
-          if (cancelled) return;
-
-          (contactsRes.data ?? []).forEach((c) => {
-            const cn = (c.contact_name ?? '').toLowerCase();
-            if (cn === nameLower) {
-              newMatches.push({ id: c.id, displayName: c.contact_name ?? fullName, source: 'contact', matchReason: 'name' });
-            }
-          });
-          (leadsRes.data ?? []).forEach((l) => {
-            const ln = (l.contact_name ?? '').toLowerCase();
-            if (ln === nameLower && !newMatches.find((m) => m.id === l.id && m.source === 'lead')) {
-              newMatches.push({ id: l.id, displayName: l.contact_name ?? fullName, source: 'lead', matchReason: 'name' });
-            }
-          });
-        } else {
-          const [contactsRes, leadsRes] = await Promise.all([
-            supabase
-              .from('contacts')
-              .select('id, company_name, contact_name, contact_type')
-              .ilike('company_name', nameLower),
-            supabase
-              .from('leads')
-              .select('id, contact_name, company_name')
-              .ilike('company_name', nameLower),
-          ]);
-
-          if (cancelled) return;
-
-          (contactsRes.data ?? []).forEach((c) => {
-            const cn = (c.company_name ?? '').toLowerCase();
-            if (cn === nameLower) {
-              newMatches.push({ id: c.id, displayName: c.company_name ?? c.contact_name ?? fullName, source: 'contact', matchReason: 'company name' });
-            }
-          });
-          (leadsRes.data ?? []).forEach((l) => {
-            const ln = (l.company_name ?? '').toLowerCase();
-            if (ln === nameLower && !newMatches.find((m) => m.id === l.id && m.source === 'lead')) {
-              newMatches.push({ id: l.id, displayName: l.company_name ?? l.contact_name ?? fullName, source: 'lead', matchReason: 'company name' });
-            }
-          });
-        }
-      } catch {
-        // silently ignore errors — duplicate check is advisory only
-      }
-
-      if (!cancelled) {
-        setDuplicateMatches((prev) => {
-          const nonNameMatches = prev.filter((m) => m.matchReason !== 'name' && m.matchReason !== 'company name');
-          const merged = [...nonNameMatches];
-          newMatches.forEach((nm) => {
-            if (!merged.find((m) => m.id === nm.id && m.source === nm.source)) {
-              merged.push(nm);
-            }
-          });
-          return merged;
-        });
-        if (newMatches.length > 0) setDuplicateDismissed(false);
-      }
-    }
-
-    const t = setTimeout(checkNameDuplicates, 600);
-    return () => { cancelled = true; clearTimeout(t); };
-  }, [formData.first_name, formData.last_name, formData.company_name, formData.contact_type]);
-
-  async function handleEmailBlur() {
-    const email = formData.email.trim();
-    if (!email || !navigator.onLine) return;
-
-    try {
-      const [contactsRes, leadsRes] = await Promise.all([
-        supabase.from('contacts').select('id, contact_name, company_name').ilike('email', email),
-        supabase.from('leads').select('id, contact_name').ilike('email', email),
-      ]);
-
-      const additions: DuplicateMatch[] = [];
-      (contactsRes.data ?? []).forEach((c) => {
-        additions.push({ id: c.id, displayName: c.contact_name ?? c.company_name ?? email, source: 'contact', matchReason: 'email' });
-      });
-      (leadsRes.data ?? []).forEach((l) => {
-        additions.push({ id: l.id, displayName: l.contact_name ?? email, source: 'lead', matchReason: 'email' });
-      });
-
-      if (additions.length > 0) {
-        setDuplicateMatches((prev) => {
-          const merged = [...prev];
-          additions.forEach((a) => {
-            if (!merged.find((m) => m.id === a.id && m.source === a.source)) merged.push(a);
-          });
-          return merged;
-        });
-        setDuplicateDismissed(false);
-      }
-    } catch {
-      // advisory only
-    }
-  }
-
-  async function handlePhoneBlur() {
-    const phone = formData.phone.trim();
-    if (!phone || !navigator.onLine) return;
-
-    const digitsOnly = phone.replace(/\D/g, '');
-    if (digitsOnly.length < 7) return;
-
-    try {
-      const [contactsRes, leadsRes] = await Promise.all([
-        supabase.from('contacts').select('id, contact_name, company_name').ilike('phone', `%${digitsOnly.slice(-10)}%`),
-        supabase.from('leads').select('id, contact_name').ilike('phone', `%${digitsOnly.slice(-10)}%`),
-      ]);
-
-      const additions: DuplicateMatch[] = [];
-      (contactsRes.data ?? []).forEach((c) => {
-        additions.push({ id: c.id, displayName: c.contact_name ?? c.company_name ?? phone, source: 'contact', matchReason: 'phone' });
-      });
-      (leadsRes.data ?? []).forEach((l) => {
-        additions.push({ id: l.id, displayName: l.contact_name ?? phone, source: 'lead', matchReason: 'phone' });
-      });
-
-      if (additions.length > 0) {
-        setDuplicateMatches((prev) => {
-          const merged = [...prev];
-          additions.forEach((a) => {
-            if (!merged.find((m) => m.id === a.id && m.source === a.source)) merged.push(a);
-          });
-          return merged;
-        });
-        setDuplicateDismissed(false);
-      }
-    } catch {
-      // advisory only
-    }
-  }
-
-  function navigateToDuplicate(match: DuplicateMatch) {
-    if (match.source === 'contact') {
-      window.location.hash = `#contact/${match.id}`;
-    } else {
-      const url = new URL(window.location.href);
-      url.searchParams.set('leadId', match.id);
-      window.history.pushState({}, '', url.toString());
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    }
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting.current || review.selected) return;
 
     // Validate required fields based on contact type
     if (formData.contact_type === 'person') {
@@ -440,25 +260,9 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
       }
     }
 
-    // Validate required zip code
-    if (!formData.zip_code || formData.zip_code.trim() === '') {
-      notify('Zip code is required to create a contact.', { theme: 'blue', tone: 'warning' });
-      return;
-    }
-
     // Validate office is selected
     if (!formData.office_id) {
       notify('Office Location is required. Please select an office.', { theme: 'blue', tone: 'warning' });
-      return;
-    }
-
-    // Validate tax rate and jurisdiction are provided if not tax exempt
-    if (!formData.is_tax_exempt && (!formData.tax_rate || formData.tax_rate === '')) {
-      notify('Tax rate is required. Please wait for the automatic lookup to complete or enter it manually.', { theme: 'blue', tone: 'warning' });
-      return;
-    }
-    if (!formData.is_tax_exempt && (!formData.tax_jurisdiction_id || formData.tax_jurisdiction_id === '')) {
-      notify('A sales tax jurisdiction is required. Please enter a valid ZIP code so the jurisdiction can be determined automatically.', { theme: 'blue', tone: 'warning' });
       return;
     }
 
@@ -468,10 +272,11 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
       return;
     }
 
+    submitting.current = true;
     setLoading(true);
 
     try {
-      let username = formData.username;
+      let username = savedContact.current?.username || formData.username;
       if (!username) {
         const displayName = formData.contact_type === 'business'
           ? formData.company_name
@@ -485,7 +290,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
 
       let businessCardPhotoUrl = null;
 
-      if (businessCardPhoto && navigator.onLine) {
+      if (!savedContact.current && businessCardPhoto && navigator.onLine) {
         setUploadingPhoto(true);
         const fileExt = businessCardPhoto.name.split('.').pop();
         const fileName = `${profile?.id}-${Date.now()}.${fileExt}`;
@@ -512,6 +317,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
 
       const contactData = {
         contact_type: resolvedContactType,
+        ...(formData.business_contact_id ? { business_contact_id: formData.business_contact_id } : {}),
         is_prospect: resolvedContactType === 'prospect',
         company_name: formData.company_name || null,
         first_name: formData.first_name || null,
@@ -542,13 +348,19 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
         created_by: profile?.id,
       };
 
-      const result = await offlineSupabaseInsert('contacts', contactData);
-
-      if (result.error) throw result.error;
-      const contact = Array.isArray(result.data) ? result.data[0] : result.data;
+      const firstSave = !savedContact.current;
+      if (firstSave) {
+        const result = await offlineSupabaseInsert<{ id: string }>('contacts', contactData);
+        if (result.error) throw result.error;
+        const created = Array.isArray(result.data) ? result.data[0] : result.data;
+        if (!created?.id) throw new Error('No contact record was returned.');
+        savedContact.current = { id: created.id, username };
+      }
+      const contact = savedContact.current;
+      if (!contact) throw new Error('The contact could not be saved.');
 
       // Add competitor relationships if this is a prospect
-      if (salesStatus === 'prospect' && selectedCompetitorIds.length > 0 && contact) {
+      if (firstSave && salesStatus === 'prospect' && selectedCompetitorIds.length > 0 && contact) {
         const competitorRelationships = selectedCompetitorIds.map((competitorId) => ({
           prospect_id: contact.id,
           competitor_id: competitorId,
@@ -567,7 +379,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
       }
 
       // Upload tax exemption certificate if provided
-      if (taxCertificateFile && contact && navigator.onLine) {
+      if (firstSave && taxCertificateFile && contact && navigator.onLine) {
         try {
           const fileExt = taxCertificateFile.name.split('.').pop();
           const fileName = `${contact.id}/${Date.now()}.${fileExt}`;
@@ -601,7 +413,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
         }
       }
 
-      if (formData.tags && contact) {
+      if (firstSave && formData.tags && contact) {
         const tags = formData.tags
           .split(/[\s,]+/)
           .filter((tag) => tag.startsWith('#'))
@@ -627,6 +439,8 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
           opportunity_description: opportunityDetails || formData.notes || null,
           created_by: profile?.id,
           priority: priority,
+          contact_id: contact.id,
+          converted_from_contact_id: contact.id,
         };
 
         if (leadDestination === 'assign' && assignedTo) {
@@ -646,18 +460,14 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
       clearDraft();
       setShowSuccess(true);
       await new Promise(resolve => setTimeout(resolve, 900));
-      onSuccess();
+      onSuccess(contact.id);
       onClose();
-
-      // Navigate to the contact detail page
-      if (contact?.id) {
-        window.location.hash = `#contact/${contact.id}`;
-      }
     } catch (error: any) {
       console.error('Error creating contact:', error);
       const errorMessage = error?.message || 'Unknown error';
       notify(`Failed to create contact: ${errorMessage}`, { theme: 'blue', tone: 'error' });
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   }
@@ -665,15 +475,35 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
   return (
     <>
     <QuickActionModal
+      responsiveQuickAction
       pageScroll
-      title="New Contact"
-      subtitle={isOffline ? 'Offline — will sync when reconnected' : 'Add a person or business to your contacts'}
+      title={review.selected ? "Review existing record" : initialSalesStatus === "prospect" ? "New Prospect" : "New Contact"}
+      subtitle={!review.selected && isOffline ? 'Offline — will sync when reconnected' : undefined}
       icon={<UserCircle2 className="w-5 h-5 text-primary" />}
       accentColor="from-blue-600 to-cyan-700"
-      onClose={onClose}
+      onClose={() => { if (review.selected) review.close(); else if (!submitting.current) onClose(); }}
       showSuccess={showSuccess}
       successMessage="Contact Created!"
     >
+        <DuplicateContactDetails
+        review={review}
+        onUse={onUseExisting && (record => {
+          clearDraft();
+          onUseExisting(record.id);
+          onClose();
+        })}
+        onAddToBusiness={(record) => {
+          setFormData(current => ({
+            ...current,
+            contact_type: 'person',
+            company_name: record.company_name || '',
+            business_contact_id: record.id,
+          }));
+          review.close();
+          requestAnimationFrame(() => document.getElementById(associatedNameId)?.focus());
+        }}
+      />
+      <div hidden={Boolean(review.selected)}>
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 min-w-0">
           {hasDraft && (
             <div className="flex items-center justify-between px-3 py-2 bg-blue-950/40 border border-blue-700/50 rounded-lg text-sm">
@@ -684,6 +514,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
                   clearDraft();
                   setHasDraft(false);
                   setFormData({
+                    business_contact_id: '',
                     tax_jurisdiction_id: '',
                     contact_type: 'person',
                     company_name: '', first_name: '', last_name: '', title: '', username: '',
@@ -711,7 +542,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
           {(() => {
             const missing = missingContactFields({
               full_name: [formData.first_name, formData.last_name].filter(Boolean).join(' ') || formData.company_name,
-              phone: formData.phone || formData.business_phone,
+              phone: formData.phone.trim() || formData.business_phone,
               email: formData.email,
               street_address: formData.street_address,
               city: formData.city,
@@ -743,7 +574,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
                   name="contact_type"
                   value="business"
                   checked={formData.contact_type === 'business'}
-                  onChange={(_e) => setFormData({ ...formData, contact_type: 'business' })}
+                  onChange={(_e) => setFormData({ ...formData, contact_type: 'business', business_contact_id: '' })}
                   className="w-4 h-4 text-blue-500 focus:ring-2 focus:ring-blue-500"
                 />
                 <span className="text-sm font-medium text-secondary">Business</span>
@@ -763,6 +594,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
                   <input
                     type="text"
                     required
+                    id={associatedNameId}
                     value={formData.first_name}
                     onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
                     className="w-full px-4 py-2 border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-surface text-primary placeholder-gray-500"
@@ -792,7 +624,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
                 <input
                   type="text"
                   value={formData.company_name}
-                  onChange={(e) => setFormData({ ...formData, company_name: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, company_name: e.target.value, business_contact_id: '' })}
                   className="w-full px-4 py-2 border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-surface text-primary placeholder-gray-500"
                   placeholder="Acme Corp"
                 />
@@ -822,7 +654,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
                   type="text"
                   required
                   value={formData.company_name}
-                  onChange={(e) => setFormData({ ...formData, company_name: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, company_name: e.target.value, business_contact_id: '' })}
                   className="w-full px-4 py-2 border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-surface text-primary placeholder-gray-500"
                   placeholder="Acme Corp"
                 />
@@ -871,59 +703,12 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
             </>
           )}
 
-          {/* Duplicate Warning Banner */}
-          {duplicateMatches.length > 0 && !duplicateDismissed && (
-            <div className="rounded-xl border border-amber-600/60 bg-amber-950/40 p-4">
-              <div className="flex items-start justify-between gap-3 mb-3">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
-                  <span className="text-sm font-semibold text-amber-300">
-                    {duplicateMatches.length === 1
-                      ? 'Possible duplicate found'
-                      : `${duplicateMatches.length} possible duplicates found`}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDuplicateDismissed(true)}
-                  className="p-1 text-amber-500 hover:text-amber-300 hover:bg-amber-900/50 rounded transition-colors flex-shrink-0"
-                  aria-label="Dismiss warning"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <p className="text-xs text-amber-400/80 mb-3">
-                A record with the same information already exists. You can still proceed, but review these first:
-              </p>
-              <ul className="space-y-2">
-                {duplicateMatches.map((match, idx) => (
-                  <li
-                    key={`${match.source}-${match.id}-${idx}`}
-                    className="flex items-center justify-between gap-3 px-3 py-2 bg-amber-900/30 border border-amber-700/40 rounded-lg"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium flex-shrink-0 ${
-                        match.source === 'contact'
-                          ? 'bg-blue-900/60 text-blue-300 border border-blue-700/50'
-                          : 'bg-amber-900/60 text-amber-300 border border-amber-700/50'
-                      }`}>
-                        {match.source === 'contact' ? 'Contact' : 'Lead'}
-                      </span>
-                      <span className="text-sm text-primary font-medium truncate">{match.displayName}</span>
-                      <span className="text-xs text-muted flex-shrink-0">matched by {match.matchReason}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => navigateToDuplicate(match)}
-                      className="flex items-center gap-1 text-xs text-amber-400 hover:text-amber-200 font-medium flex-shrink-0 hover:underline transition-colors"
-                    >
-                      View
-                      <ExternalLink className="w-3 h-3" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
+          <DuplicateContactWarning review={review} disabled={loading} />
+          {formData.business_contact_id && (
+            <p className="text-sm text-secondary">
+              Linked to {formData.company_name}.{' '}
+              <button type="button" className="underline" onClick={() => setFormData(current => ({ ...current, business_contact_id: '' }))}>Remove link</button>
+            </p>
           )}
 
           <div>
@@ -934,7 +719,6 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
               type="email"
               value={formData.email}
               onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-              onBlur={handleEmailBlur}
               className="w-full px-4 py-2 border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-surface text-primary placeholder-gray-500"
               placeholder="john@acme.com"
             />
@@ -949,7 +733,6 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
                 type="tel"
                 value={formData.phone}
                 onChange={(e) => setFormData({ ...formData, phone: formatPhoneNumber(e.target.value) })}
-                onBlur={handlePhoneBlur}
                 className="w-full px-4 py-2 border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-surface text-primary placeholder-gray-500"
                 placeholder="+1 (555) 123-4567"
               />
@@ -1054,7 +837,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
 
             <div>
               <label className="block text-sm font-medium text-secondary mb-1">
-                ZIP Code <span className="text-red-500">*</span>
+                ZIP Code
               </label>
               <input
                 type="text"
@@ -1062,7 +845,6 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
                 onChange={(e) => setFormData({ ...formData, zip_code: e.target.value })}
                 className="w-full px-4 py-2 border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-surface text-primary placeholder-gray-500"
                 placeholder="90210"
-                required
               />
               {lookingUpTaxRate && (
                 <p className="text-xs text-blue-600 mt-1">Looking up tax rate...</p>
@@ -1178,7 +960,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
               ) : (
                 <div>
                   <label className="block text-sm font-medium text-secondary mb-1">
-                    Tax Rate <span className="text-red-500">*</span>
+                    Tax Rate
                     {lookingUpTaxRate && (
                       <span className="ml-2 text-xs text-blue-600 animate-pulse">Looking up by zip code...</span>
                     )}
@@ -1192,7 +974,6 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
                     onChange={(e) => setFormData({ ...formData, tax_rate: e.target.value ? (parseFloat(e.target.value) / 100).toString() : '' })}
                     className="w-full px-4 py-2 border border-strong rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-surface text-primary placeholder-gray-500"
                     placeholder="8.25"
-                    required
                   />
                   <p className="text-xs text-muted mt-1">
                     {formData.tax_rate ?
@@ -1707,6 +1488,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
             <button
               type="button"
               onClick={onClose}
+              disabled={loading}
               className="flex-1 px-4 py-2 border border-subtle text-secondary rounded-lg hover:bg-surface transition-colors font-medium"
             >
               Cancel
@@ -1720,6 +1502,7 @@ export function ContactForm({ onClose, onSuccess, initialSalesStatus }: ContactF
             </button>
           </div>
         </form>
+      </div>
     </QuickActionModal>
 
       {showCamera && (

@@ -9,7 +9,7 @@ import Flow from '../Flow/Flow';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
-import { ArrowLeft, CreditCard as Edit2, Save, X, Plus, Clock, Calendar, User, Package, CheckSquare, FileText, Camera, Wrench, Award, UserPlus, Archive, ArchiveRestore, Link, Copy, History, Phone, PhoneOff, MapPin, Navigation, Repeat, Trash2 } from 'lucide-react';
+import { ArrowLeft, CreditCard as Edit2, Save, X, Plus, Clock, Calendar, User, Package, CheckSquare, FileText, Camera, Wrench, Award, UserPlus, Archive, ArchiveRestore, Link, Copy, History, Phone, PhoneOff, Map, MapPin, Navigation, Repeat, Trash2 } from 'lucide-react';
 import ConfirmModal from '../ui/ConfirmModal';
 import { useAuth } from '../../contexts/AuthContext';
 import { PartRequestForm } from './PartRequestForm';
@@ -765,6 +765,30 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
   const canComplete = workOrder.status !== 'completed' && isAssignedTech && !jobCompletion;
 
 
+  const customerName = workOrder.contact?.company_name || workOrder.contact?.full_name;
+  const description = workOrder.description?.trim() || '';
+  const titleDuplicatesDescription = workOrder.title.trim() === description
+    || workOrder.title.trim() === `Service: ${Array.from(description).slice(0, 60).join('').trimEnd()}`;
+  const serviceAddress = workOrder.service_location_address?.trim()
+    ? [workOrder.service_location_address, workOrder.service_location_city, [workOrder.service_location_state, workOrder.service_location_zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+    : workOrder.address || [workOrder.contact?.street_address, workOrder.contact?.city, [workOrder.contact?.state, workOrder.contact?.zip_code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+
+  const openWorkOrderTab = (tab: WorkOrderTab, scrollToSection = false) => {
+    if (activeTab === 'notes' && notesDirtyRef.current) void saveNotesDraft();
+    setActiveTab(tab);
+    const url = new URL(window.location.href);
+    if (tab === 'tasks') url.searchParams.delete('subtab');
+    else url.searchParams.set('subtab', tab);
+    window.history.replaceState({}, '', url.toString());
+    if (tab === 'tasks' || scrollToSection) {
+      const tasksSection = document.getElementById('work-order-tasks');
+      const target = tab === 'tasks' && tasksSection?.firstElementChild
+        ? tasksSection
+        : document.getElementById('work-order-sections');
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   const tabs = [
     { id: 'overview', label: 'Overview', icon: FileText },
     ...(isVipMaintenance ? [{ id: 'vip', label: 'VIP Maintenance', icon: CheckSquare }] : []),
@@ -779,9 +803,9 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
   ];
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2 sm:space-y-3">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row items-start justify-between gap-2 lg:gap-4">
+      <div className="flex items-start">
         <div className="flex items-start gap-2 sm:gap-3 min-w-0 max-w-full">
           <button
             onClick={onBack}
@@ -799,7 +823,12 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
                 className="text-xl font-bold text-gray-900 px-2 py-1 border border-gray-300 rounded-lg w-full"
               />
             ) : (
-              <div className="min-w-0"><h1 className="text-xl font-bold text-gray-900 leading-tight">{workOrder.contact?.company_name || workOrder.contact?.full_name || workOrder.title}</h1><p className="text-sm text-gray-600 truncate">{workOrder.title}</p></div>
+              <div className="min-w-0">
+                <h1 className="break-words text-xl font-bold leading-tight text-gray-900">{customerName || workOrder.title}</h1>
+                {customerName && (
+                  <p className={`truncate text-sm text-gray-600 ${titleDuplicatesDescription ? 'hidden sm:block' : ''}`}>{workOrder.title}</p>
+                )}
+              </div>
             )}
             <div className="flex items-center gap-2 mt-1.5 flex-wrap">
               <span className="text-xs font-mono text-gray-400">{workOrder.work_order_number}</span>
@@ -853,119 +882,151 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
             </div>
           </div>
         </div>
-
-        <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full lg:shrink-0">
-          {workOrder.type==='service' && workOrder.status!=='cancelled' && ['admin','manager','service_manager','finance'].includes(profile?.role || '') && <button onClick={async()=>{
-            const {data:link,error}=await supabase.from('work_order_invoice_links').select('invoice_id').eq('work_order_id',workOrderId).maybeSingle();
-            if(error){notify(error.message, { theme: 'blue', tone: 'error' });return;}
-            if(link){const {data:inv}=await supabase.from('invoices').select('status').eq('id',link.invoice_id).single();if(inv?.status!=='draft'){setBillingInvoiceId(link.invoice_id);return;}}
-            setShowBillingReview(true);
-          }} className="px-3 py-2 rounded-lg bg-blue-600 text-white text-sm">Review & Invoice</button>}
-          {canEdit && !editing && (
-            <button
-              onClick={() => setShowContactLogModal(true)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg font-medium border ${
-                workOrder.customer_contact_confirmed_at
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                  : 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
-              }`}
-            >
-              <Phone className="w-3.5 h-3.5" />
-              {workOrder.customer_contact_confirmed_at ? 'Log Contact' : 'Log Contact'}
-            </button>
-          )}
-          {canComplete && (
-            <button
-              onClick={() => setShowCompletionWizard(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700 font-medium"
-            >
-              <Award className="w-3.5 h-3.5" />
-              Complete Job
-            </button>
-          )}
-          {canEdit && !editing && (
-            <>
-              <button
-                onClick={() => {
-                  loadAvailableWorkOrders();
-                  setShowLinkModal(true);
-                }}
-                className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
-                title="Link work orders"
-              >
-                <Link className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setShowDuplicateModal(true)}
-                className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
-                title="Duplicate to another technician"
-              >
-                <Copy className="w-4 h-4" />
-              </button>
-            </>
-          )}
-          {canArchive && !editing && deleteEligible && (
-            <button onClick={handleDelete} className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-red-700 border border-red-200 rounded-lg hover:bg-red-50">
-              <Trash2 className="w-4 h-4" /> Delete
-            </button>
-          )}
-          {canArchive && !editing && (
-            <button
-              onClick={handleArchive}
-              className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
-              title={workOrder.is_archived ? 'Unarchive' : 'Archive'}
-            >
-              {workOrder.is_archived ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
-            </button>
-          )}
-          {canEdit && !editing && (
-            <button
-              onClick={() => setEditing(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
-            >
-              <Edit2 className="w-3.5 h-3.5" />
-              Edit
-            </button>
-          )}
-          {editing && (
-            <>
-              <button
-                onClick={() => { setEditing(false); setEditedWorkOrder(workOrder); }}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
-              >
-                <X className="w-3.5 h-3.5" />
-                Cancel
-              </button>
-              <button
-                onClick={handleSave}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700"
-              >
-                <Save className="w-3.5 h-3.5" />
-                Save
-              </button>
-            </>
-          )}
-        </div>
       </div>
 
-      {/* Technician-first arrival information: customer and destination before work instructions. */}
-      <section className="rounded-xl border border-gray-200 bg-white p-3 sm:p-4 space-y-2" aria-label="Customer and job location">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-900"><MapPin className="h-4 w-4" /> Where am I going?</h2>
-        <p className="font-semibold text-gray-900">{workOrder.contact?.company_name || workOrder.contact?.full_name || 'Customer not specified'}</p>
-        {(() => {
-          const address = workOrder.service_location_address || workOrder.address || [workOrder.contact?.street_address, workOrder.contact?.city, workOrder.contact?.state, workOrder.contact?.zip_code].filter(Boolean).join(', ');
-          return address ? <div className="flex flex-wrap items-center gap-3"><p className="text-sm text-gray-700">{address}</p><a className="inline-flex items-center gap-1 rounded-lg border border-blue-200 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer"><Navigation className="h-4 w-4" /> Directions</a></div> : <p className="text-sm text-amber-700">No service address on this work order. Confirm the destination with dispatch.</p>;
-        })()}
-        {workOrder.scheduled_date && <p className="text-xs text-gray-600">Scheduled: {workOrder.scheduled_date}{workOrder.scheduled_start_time ? ` · ${workOrder.scheduled_start_time.slice(0,5)}` : ''}</p>}
-      </section>
+      <div className="grid gap-3 rounded-xl border border-gray-200 bg-white p-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-5 lg:p-4">
+        <section className="min-w-0 space-y-1" aria-labelledby="work-order-address">
+          <h2 id="work-order-address" className="text-xs font-semibold text-gray-600">Service Address</h2>
+          {serviceAddress ? (
+            <div className="flex items-center gap-2">
+              <p className="min-w-0 flex-1 break-words text-sm font-medium text-gray-900">{serviceAddress}</p>
+              <a
+                aria-label="Directions"
+                title="Directions"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-blue-700 hover:bg-blue-50"
+                href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(serviceAddress)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Map className="h-5 w-5" aria-hidden="true" />
+              </a>
+            </div>
+          ) : (
+            <p className="text-sm text-amber-700">No service address on this work order. Confirm the destination with dispatch.</p>
+          )}
+          {workOrder.scheduled_date && (
+            <p className="text-xs text-gray-600">
+              Scheduled: {workOrder.scheduled_date}{workOrder.scheduled_start_time ? ` · ${workOrder.scheduled_start_time.slice(0, 5)}` : ''}
+            </p>
+          )}
+        </section>
+
+        <section className="min-w-0 space-y-1 border-t border-gray-200 pt-2 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0" aria-labelledby="work-order-description">
+          <h2 id="work-order-description" className="text-xs font-semibold text-gray-600">Work Order Description</h2>
+          {editing ? (
+            <textarea
+              aria-labelledby="work-order-description"
+              value={editedWorkOrder.description || ''}
+              onChange={(event) => setEditedWorkOrder({ ...editedWorkOrder, description: event.target.value })}
+              rows={4}
+              className="w-full rounded-lg border border-gray-300 p-2 text-base sm:text-sm"
+            />
+          ) : (
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-900">{workOrder.description || 'No description provided.'}</p>
+          )}
+        </section>
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => setActiveTab('time')} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+        <button type="button" onClick={() => openWorkOrderTab('time', true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">
           <Clock className="h-4 w-4" /> Job Clock In / Out
         </button>
-        <button type="button" onClick={() => setActiveTab('tasks')} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50">
+        <button type="button" onClick={() => openWorkOrderTab('tasks', true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50">
           <CheckSquare className="h-4 w-4" /> View Tasks
         </button>
+      </div>
+
+      <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
+        {workOrder.type==='service' && workOrder.status!=='cancelled' && ['admin','manager','service_manager','finance'].includes(profile?.role || '') && <button onClick={async()=>{
+          const {data:link,error}=await supabase.from('work_order_invoice_links').select('invoice_id').eq('work_order_id',workOrderId).maybeSingle();
+          if(error){notify(error.message, { theme: 'blue', tone: 'error' });return;}
+          if(link){const {data:inv}=await supabase.from('invoices').select('status').eq('id',link.invoice_id).single();if(inv?.status!=='draft'){setBillingInvoiceId(link.invoice_id);return;}}
+          setShowBillingReview(true);
+        }} className="px-3 py-2 rounded-lg bg-blue-600 text-white text-sm">Review & Invoice</button>}
+        {canEdit && !editing && (
+          <button
+            onClick={() => setShowContactLogModal(true)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg font-medium border ${
+              workOrder.customer_contact_confirmed_at
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                : 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
+            }`}
+          >
+            <Phone className="w-3.5 h-3.5" />
+            {workOrder.customer_contact_confirmed_at ? 'Log Contact' : 'Log Contact'}
+          </button>
+        )}
+        {canComplete && (
+          <button
+            onClick={() => setShowCompletionWizard(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700 font-medium"
+          >
+            <Award className="w-3.5 h-3.5" />
+            Complete Job
+          </button>
+        )}
+        {canEdit && !editing && (
+          <>
+            <button
+              onClick={() => {
+                loadAvailableWorkOrders();
+                setShowLinkModal(true);
+              }}
+              className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
+              title="Link work orders"
+            >
+              <Link className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setShowDuplicateModal(true)}
+              className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
+              title="Duplicate to another technician"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
+          </>
+        )}
+        {canArchive && !editing && deleteEligible && (
+          <button onClick={handleDelete} className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-red-700 border border-red-200 rounded-lg hover:bg-red-50">
+            <Trash2 className="w-4 h-4" /> Delete
+          </button>
+        )}
+        {canArchive && !editing && (
+          <button
+            onClick={handleArchive}
+            className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
+            title={workOrder.is_archived ? 'Unarchive' : 'Archive'}
+          >
+            {workOrder.is_archived ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
+          </button>
+        )}
+        {canEdit && !editing && (
+          <button
+            onClick={() => setEditing(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
+          >
+            <Edit2 className="w-3.5 h-3.5" />
+            Edit
+          </button>
+        )}
+        {editing && (
+          <>
+            <button
+              onClick={() => { setEditing(false); setEditedWorkOrder(workOrder); }}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
+            >
+              <X className="w-3.5 h-3.5" />
+              Cancel
+            </button>
+            <button
+              onClick={handleSave}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+            >
+              <Save className="w-3.5 h-3.5" />
+              Save
+            </button>
+          </>
+        )}
       </div>
 
       {/* Recurring Series Banner */}
@@ -997,32 +1058,18 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
         </div>
       )}
 
-      {/* Work instructions and the actual visit checklist are the primary work-order content. */}
-      <section className="bg-white rounded-t-xl border border-gray-200 p-3 sm:p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-gray-900">What am I doing? · Work Requested</h2>
-        {editing ? (
-          <textarea
-            value={editedWorkOrder.description || ''}
-            onChange={(event) => setEditedWorkOrder({ ...editedWorkOrder, description: event.target.value })}
-            rows={4}
-            className="w-full rounded-lg border border-gray-300 p-2 text-sm"
-          />
-        ) : (
-          <p className="text-sm leading-relaxed text-gray-800 whitespace-pre-wrap break-words">{workOrder.description || 'No instructions provided.'}</p>
-        )}
-        <div id="work-order-tasks" className="border-t border-gray-100 pt-3 space-y-3 scroll-mt-24">
-          <WorkOrderPunchlistChecklist workOrderId={workOrderId} contactId={workOrder.contact_id} readOnly={workOrder.status === 'completed' || !(isAssignedTech || canEdit)} />
-          {workOrder.project_id && (isAssignedTech || canEdit) && <ProjectCableTracker projectId={workOrder.project_id} projectName={workOrder.title || 'Project'} readOnly />}
-          <WorkOrderTasksChecklist
-            workOrderId={workOrderId}
-            projectId={workOrder.project_id ?? undefined}
-            laborPhaseId={workOrder.labor_phase_id}
-            workOrderGroupId={workOrder.work_order_group_id}
-            isGroupWorkOrder={workOrder.is_group_work_order}
-            currentUserId={profile?.id || ''}
-          />
-        </div>
-      </section>
+      <div id="work-order-tasks" className="space-y-3 scroll-mt-24 empty:hidden">
+        <WorkOrderPunchlistChecklist workOrderId={workOrderId} contactId={workOrder.contact_id} readOnly={workOrder.status === 'completed' || !(isAssignedTech || canEdit)} />
+        {workOrder.project_id && (isAssignedTech || canEdit) && <ProjectCableTracker projectId={workOrder.project_id} projectName={workOrder.title || 'Project'} readOnly />}
+        <WorkOrderTasksChecklist
+          workOrderId={workOrderId}
+          projectId={workOrder.project_id ?? undefined}
+          laborPhaseId={workOrder.labor_phase_id}
+          workOrderGroupId={workOrder.work_order_group_id}
+          isGroupWorkOrder={workOrder.is_group_work_order}
+          currentUserId={profile?.id || ''}
+        />
+      </div>
 
       <section className="rounded-xl border border-gray-200 bg-white px-3 py-2 sm:px-4" aria-label="Work order team">
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -1057,8 +1104,7 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
         )}
       </section>
 
-      {/* Integrated work-order section navigation; Tasks remains inline beneath Work Requested. */}
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+      <div id="work-order-sections" className="scroll-mt-24 overflow-hidden rounded-xl border border-gray-200 bg-white">
         <nav aria-label="Work order sections" className="flex items-center gap-1 overflow-x-auto border-b border-gray-200 bg-gray-50 px-2 py-1.5 sm:px-3">
           {tabs.map(tab => {
             const Icon = tab.icon;
@@ -1068,14 +1114,7 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
                 key={tab.id}
                 type="button"
                 aria-current={selected ? 'page' : undefined}
-                onClick={() => {
-                  if (activeTab === 'notes' && notesDirtyRef.current) void saveNotesDraft();
-                  setActiveTab(tab.id as WorkOrderTab);
-                  const url = new URL(window.location.href);
-                  if (tab.id === 'tasks') url.searchParams.delete('subtab'); else url.searchParams.set('subtab', tab.id);
-                  window.history.replaceState({}, '', url.toString());
-                  if (tab.id === 'tasks') document.getElementById('work-order-tasks')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                }}
+                onClick={() => openWorkOrderTab(tab.id as WorkOrderTab)}
                 className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${selected ? 'bg-white text-blue-700 shadow-sm ring-1 ring-gray-200' : 'text-gray-600 hover:bg-white hover:text-gray-900'}`}
               >
                 <Icon className="h-4 w-4" />
@@ -1118,20 +1157,6 @@ export function WorkOrderDetail({ workOrderId, onBack }: WorkOrderDetailProps) {
 
               {/* Left column */}
               <div className="space-y-5">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Instructions for this work order</label>
-                  {editing ? (
-                    <textarea
-                      value={editedWorkOrder.description || ''}
-                      onChange={(e) => setEditedWorkOrder({ ...editedWorkOrder, description: e.target.value })}
-                      rows={4}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
-                    />
-                  ) : (
-                    <p className="text-gray-800 text-sm leading-relaxed">{workOrder.description || 'No description provided.'}</p>
-                  )}
-                </div>
-
                 {workOrder.notes && !editing && (
                   <div>
                     <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Notes</label>

@@ -122,15 +122,127 @@ export async function ensureQboInvoiceAllocation(
 /** Compare monetary snapshots without overwriting local ledger-derived balances or workflow status. */
 export function compareQboInvoiceBalance(
   provider: { TotalAmt?: unknown; Balance?: unknown },
-  local: { total: unknown; amount_due: unknown; amount_paid: unknown }
+  local: { total: unknown; amount_due: unknown; amount_paid: unknown; credit_applied_amount?: unknown }
 ): 'matched' | 'mismatch' | 'unsupported' {
   const providerTotal = cents(provider.TotalAmt);
   const providerDue = cents(provider.Balance);
   const localTotal = cents(local.total);
   const localDue = cents(local.amount_due);
   const localPaid = cents(local.amount_paid);
-  if (providerTotal === null || providerDue === null || localTotal === null || localDue === null || localPaid === null
-    || providerDue > providerTotal || localDue > localTotal || localPaid > localTotal || localTotal - localDue !== localPaid)
+  const localCredit = cents(local.credit_applied_amount ?? 0);
+  if (providerTotal === null || providerDue === null || localTotal === null || localDue === null || localPaid === null || localCredit === null
+    || providerDue > providerTotal || localDue > localTotal || localPaid > localTotal || localTotal - localDue - localCredit !== localPaid)
     return 'unsupported';
   return providerTotal === localTotal && providerDue === localDue ? 'matched' : 'mismatch';
+}
+
+/** Empty queries omit Payment. A missing or malformed query response is a sync failure. */
+export function readQboPaymentQuery(data: unknown): Record<string, unknown>[] | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !('QueryResponse' in data)) return null;
+  const query = data.QueryResponse;
+  if (!query || typeof query !== 'object' || Array.isArray(query)) return null;
+  if (!('Payment' in query)) return [];
+  const rows = query.Payment;
+  if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) return null;
+  return rows;
+}
+
+/** Unmapped Stripe receipts require explicit accounting reconciliation, never amount-based matching. */
+export function requireUnambiguousQboImport(rows: readonly {qbo_payment_id?: unknown}[], providerId: string): void {
+ if(rows.some(row=>String(row.qbo_payment_id??'')!==providerId))
+  throw new Error('Stripe payment requires explicit QuickBooks reconciliation before import');
+}
+
+/** Only explicit accounting references are eligible; never match by amount alone. */
+export function mjvPayAccountingReference(payment: Payment & {PaymentRefNum?:unknown}): string|null {
+ const ref=payment.PaymentRefNum;
+ return typeof ref==='string' && /^pi_[A-Za-z0-9]+$/.test(ref) ? ref : null;
+}
+export async function bindReferencedMjvPayReceipt(input:{payment:Payment & {PaymentRefNum?:unknown;Id?:unknown}; invoiceId:string; amount:number; organizationId:string; realm:string; db:any; sandbox:boolean}):Promise<boolean>{
+ const intent=mjvPayAccountingReference(input.payment);
+ if(!input.sandbox||!intent||!/^\d+$/.test(input.realm))return false;
+ const classified=classifyInvoiceOnlyQboPayment(input.payment);
+ if(!classified.ok||classified.allocations.length!==1)return false;
+ const {data,error}=await input.db.from('payments').select('id,provider_merchant_account_id')
+ .eq('organization_id',input.organizationId).eq('invoice_id',input.invoiceId).eq('payment_processor','stripe')
+ .eq('provider_environment','sandbox').eq('stripe_payment_intent_id',intent).maybeSingle();
+ if(error)throw error;
+ if(!data)return false;
+ const result=await input.db.rpc('confirm_sandbox_mjv_pay_qbo_import',{p_realm:input.realm,p_org:input.organizationId,p_payment:data.id,p_merchant:data.provider_merchant_account_id,p_intent:intent,p_qbo_id:String(input.payment.Id),p_invoice:input.invoiceId,p_cents:classified.allocations[0].principalCents});
+ if(result.error||result.data!==data.id)throw Error('Stripe accounting binding requires reconciliation review');
+ return true;
+}
+
+/** Build a bookkeeping Payment, never a QuickBooks Payments charge. Only verified sandbox receipts. */
+export function buildMjvPayQboExport(input:{paymentId:string;intent:string;environment:string;processor:string;amount:unknown;fee:unknown;date:string;customerId:string;invoiceId:string;existingQboId?:unknown;reversed:boolean}){
+ const gross=cents(input.amount),fee=cents(input.fee);
+ if(input.environment!=='sandbox'||input.processor!=='stripe'||input.reversed!==false||input.existingQboId!=null||
+ !/^[0-9a-f-]{36}$/i.test(input.paymentId)||!/^pi_[A-Za-z0-9]+$/.test(input.intent)||
+ !/^\d+$/.test(input.customerId)||!/^\d+$/.test(input.invoiceId)||!validQboPaymentIdentity(input.paymentId,input.date)||
+ gross===null||fee===null||gross<=fee||gross-fee>MAX_INVOICE_PAYMENT_CENTS)throw Error('Receipt requires accounting review');
+ const principal=(gross-fee)/100;
+ return {requestId:'mjv-'+input.paymentId,body:{CustomerRef:{value:input.customerId},TxnDate:input.date,PaymentRefNum:input.intent,TotalAmt:principal,Line:[{Amount:principal,LinkedTxn:[{TxnId:input.invoiceId,TxnType:'Invoice'}]}]}};
+}
+
+type MjvPayExportReceipt = Parameters<typeof buildMjvPayQboExport>[0];
+
+export function assertMjvPayQboInvoiceCapacity(
+ invoice:{Id?:unknown; CustomerRef?:{value?:unknown}; Balance?:unknown}|null|undefined,
+ receipt:MjvPayExportReceipt,
+) {
+ if(!invoice||String(invoice.Id)!==receipt.invoiceId||String(invoice.CustomerRef?.value)!==receipt.customerId) {
+  throw Error('Provider invoice mapping mismatch');
+ }
+ const balance=cents(invoice.Balance);
+ const gross=cents(receipt.amount),fee=cents(receipt.fee);
+ if(balance===null||gross===null||fee===null||gross<=fee||balance<gross-fee) {
+  throw Error('QuickBooks invoice balance requires accounting review');
+ }
+}
+type MjvPayAccountingPayment = Payment & {
+ Id?:unknown; PaymentRefNum?:unknown; CustomerRef?:{value?:unknown}; TxnDate?:unknown; ProcessPayment?:unknown;
+};
+
+export function matchMjvPayAccountingPayment(remote:MjvPayAccountingPayment|null|undefined,receipt:MjvPayExportReceipt):string|null {
+ if(!remote||typeof remote.Id!=='string'||!/^\d+$/.test(remote.Id)
+   ||remote.TxnDate!==receipt.date||remote.PaymentRefNum!==receipt.intent||String(remote.CustomerRef?.value)!==receipt.customerId||remote.ProcessPayment===true) return null;
+ const classified=classifyInvoiceOnlyQboPayment(remote);
+ const gross=cents(receipt.amount),fee=cents(receipt.fee);
+ if(gross===null||fee===null||!classified.ok||classified.allocations.length!==1
+   ||classified.allocations[0].invoiceId!==receipt.invoiceId
+   ||classified.allocations[0].principalCents!==gross-fee)return null;
+ return remote.Id;
+}
+
+export async function findMjvPayAccountingPayment(input:{
+ receipt:MjvPayExportReceipt; request:(path:string)=>Promise<{ok:boolean;data?:unknown}>;
+}):Promise<string|null>{
+ const {receipt}=input;
+ if(!/^pi_[A-Za-z0-9]+$/.test(receipt.intent))throw Error('Invalid receipt reference');
+ // Two matching references are ambiguous, even if only one matches the amount.
+ const query="SELECT * FROM Payment WHERE PaymentRefNum = '"+receipt.intent+"' MAXRESULTS 2";
+ const result=await input.request('query?query='+encodeURIComponent(query));
+ const rows=result.ok?readQboPaymentQuery(result.data):null;
+ if(!rows||rows.length!==1)return null;
+ return matchMjvPayAccountingPayment(rows[0],receipt);
+}
+
+export async function executeMjvPayQboExport(input:{organizationId:string;receipt:MjvPayExportReceipt;realm?:string;db:any;request:(path:string,body:unknown)=>Promise<{ok:boolean;data?:any}>;sandbox:boolean}):Promise<'confirmed'|'review_required'|'already_reserved'>{
+ if(!input.sandbox)throw Error('Sandbox export disabled');
+ const payload=buildMjvPayQboExport(input.receipt);
+ if(input.realm!==undefined&&!/^\d+$/.test(input.realm))throw Error('Invalid sandbox company');
+ const args={p_org:input.organizationId,p_payment:input.receipt.paymentId,...(input.realm?{p_realm:input.realm}:{})};
+ const reservation=await input.db.rpc('reserve_sandbox_mjv_pay_qbo_export',args);
+ if(reservation.error)throw reservation.error;
+ if(reservation.data==null)return 'already_reserved';
+ if(reservation.data!==payload.requestId)throw Error('Unexpected export reservation');
+ let qboId:string|null=null;
+ try{
+ const response=await input.request('payment?requestid='+encodeURIComponent(payload.requestId),payload.body);
+ const payment=response.data?.Payment;
+ if(response.ok)qboId=matchMjvPayAccountingPayment(payment,input.receipt);
+ }catch{ /* uncertain external outcome must never be blindly resent */ }
+ const finish=await input.db.rpc('finish_sandbox_mjv_pay_qbo_export',{...args,p_qbo_id:qboId});
+ if(finish.error)throw finish.error;
+ return qboId&&finish.data===true?'confirmed':'review_required';
 }

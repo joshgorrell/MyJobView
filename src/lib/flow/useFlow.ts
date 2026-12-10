@@ -11,9 +11,11 @@ export function useFlow(filters: FlowFilters) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
+  const [olderError, setOlderError] = useState('');
   const [pending, setPending] = useState(0);
   const [connected, setConnected] = useState(false);
   const generation = useRef(0);
+  const loadingMoreVersion = useRef<number | null>(null);
   const readRevision = useRef(0);
   const eventsRef = useRef(events); eventsRef.current = events;
   const filterKey = JSON.stringify(filters);
@@ -24,7 +26,7 @@ export function useFlow(filters: FlowFilters) {
 
   const refresh = useCallback(async () => {
     const version = ++generation.current;
-    setLoading(true); setError(''); setPending(0);
+    setLoading(true); setLoadingMore(false); setError(''); setOlderError(''); setPending(0);
     try {
       const { data, error: failure } = await supabase.rpc('get_flow_events', { p_filters: filterRef.current, p_limit: PAGE_SIZE });
       if (failure) throw failure;
@@ -43,9 +45,11 @@ export function useFlow(filters: FlowFilters) {
   }, [filterKey, userId, refresh, invalidate]);
 
   const loadMore = async () => {
-    if (loadingMore || !hasMore || !events.length) return;
     const version = generation.current;
+    if (loading || loadingMoreVersion.current === version || !hasMore || !events.length) return;
+    loadingMoreVersion.current = version;
     setLoadingMore(true);
+    setOlderError('');
     try {
       const { data, error: failure } = await supabase.rpc('get_flow_events', {
         p_filters: filterRef.current, p_before: events[events.length - 1].id, p_limit: PAGE_SIZE,
@@ -54,8 +58,12 @@ export function useFlow(filters: FlowFilters) {
       if (version !== generation.current) return;
       setEvents(previous => [...previous, ...(data || []).filter((e: FlowEvent) => !previous.some(p => p.id === e.id))]);
       setHasMore((data || []).length === PAGE_SIZE);
-    } catch { if (version === generation.current) setError('Older activity could not load. Please retry.'); }
-    finally { setLoadingMore(false); }
+    } catch {
+      if (version === generation.current) setOlderError('Older activity could not load. Please retry.');
+    } finally {
+      if (loadingMoreVersion.current === version) loadingMoreVersion.current = null;
+      if (version === generation.current) setLoadingMore(false);
+    }
   };
 
   useEffect(() => {
@@ -75,14 +83,26 @@ export function useFlow(filters: FlowFilters) {
         if (disposed || version !== generation.current) return;
         const newest = (data || []) as FlowEvent[];
         // Do not reorder a list someone is reading. Polling also catches missed realtime messages.
+        if (readsAtStart !== readRevision.current) return;
+        if (!current.length && newest.length) {
+          setEvents(newest); setHasMore(newest.length === PAGE_SIZE); setPending(0);
+          return;
+        }
         const topId = current[0]?.id || 0;
-        setPending(newest.filter(e => e.id > topId).length);
+        const known = new Set(current.map(e => e.id));
+        setPending(newest.filter(e => !known.has(e.id) && (e.id > topId || filterRef.current.new_only || filterRef.current.viewed_only)).length);
         if (current.length) {
           const { data: views, error: viewError } = await supabase.from('flow_event_views').select('event_id').eq('user_id', userId).in('event_id', current.map(e => e.id));
           if (viewError) throw viewError;
           if (disposed || version !== generation.current || readsAtStart !== readRevision.current) return;
           const viewed = new Set((views || []).map(v => v.event_id));
           setEvents(previous => previous.map(e => ({ ...e, viewed: viewed.has(e.id) })));
+          if (filterRef.current.new_only && current.every(e => viewed.has(e.id))) {
+            // Retain the expanded row only while the current page is still being read.
+            // Once new unread activity arrives, use its actual page boundary.
+            if (newest.length) setEvents(newest);
+            setHasMore(newest.length === PAGE_SIZE); setPending(0);
+          }
         }
       } catch { /* Keep the last usable list; the refresh action surfaces query failures. */ }
       finally { checkRunning = false; }
@@ -95,15 +115,17 @@ export function useFlow(filters: FlowFilters) {
     const interval = setInterval(() => void check(), 30000);
     document.addEventListener('visibilitychange', queueCheck);
     window.addEventListener('flow-views-changed', queueCheck);
+    window.addEventListener('focus', queueCheck);
     return () => {
       disposed = true; clearInterval(interval); clearTimeout(timer);
       document.removeEventListener('visibilitychange', queueCheck); window.removeEventListener('flow-views-changed', queueCheck);
+      window.removeEventListener('focus', queueCheck);
       void supabase.removeChannel(channel);
     };
   }, [userId, organizationId, filterKey]);
 
   const markAllViewed = async (scope: Pick<FlowFilters, 'contact_id' | 'project_id' | 'work_order_id'> = {}) => {
-    if (!userId) return;
+    if (!userId) return false;
     try {
       let before: number | undefined;
       let total = 0;
@@ -123,13 +145,15 @@ export function useFlow(filters: FlowFilters) {
         total += page.length;
         if (page.length < PAGE_SIZE) break;
         const lastId = page[page.length - 1].id;
-        if (lastId === before) throw new Error('Activity pagination did not advance');
+        if (before !== undefined && lastId >= before) throw new Error('Activity pagination did not advance');
         before = lastId;
       }
       if (total) { readRevision.current++; window.dispatchEvent(new Event('flow-views-changed')); }
       await refresh();
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not mark all activity viewed. Please retry.');
+      return false;
     }
   };
 
@@ -146,5 +170,5 @@ export function useFlow(filters: FlowFilters) {
       window.dispatchEvent(new Event('flow-views-changed'));
     } catch { setError('Viewed status could not be saved. Please try again.'); }
   };
-  return { events, loading, loadingMore, hasMore, error, pending, connected, refresh, loadMore, markViewed, markAllViewed };
+  return { events, loading, loadingMore, hasMore, error, olderError, pending, connected, refresh, loadMore, markViewed, markAllViewed };
 }

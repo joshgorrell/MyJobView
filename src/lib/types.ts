@@ -12,6 +12,9 @@ export interface Profile {
   last_name?: string;
   username: string;
   role: 'admin' | 'finance' | 'manager' | 'service_manager' | 'sales' | 'tech';
+  role_id?: string | null;
+  additional_role_ids?: string[];
+  employment_classification?: 'employee' | 'non_employee' | 'unreviewed' | null;
   is_active: boolean;
   avatar_url: string | null;
   email_leads: boolean;
@@ -40,6 +43,7 @@ export interface Profile {
   can_delete_invoices?: boolean;
   can_create_purchase_orders?: boolean;
   can_create_work_orders?: boolean;
+  can_create_proposals?: boolean;
   last_seen_fishbowl_at: string | null;
   last_seen_punchlist_at: string | null;
   default_calendar_view: string | null;
@@ -49,6 +53,8 @@ export interface Profile {
 }
 
 export interface Lead {
+  contact_id?: string | null;
+  converted_from_contact_id?: string | null;
   priority?: string | null;
   id: string;
   company_name: string | null;
@@ -79,6 +85,7 @@ export interface Lead {
 }
 
 export interface Contact {
+  business_contact_id?: string | null;
   id: string;
   /**
    * contact_type encodes both entity shape AND sales status:
@@ -281,6 +288,8 @@ export interface CompanySettings {
 }
 
 export interface CompanyOffice {
+  dispatch_opens_at?: string | null;
+  dispatch_closes_at?: string | null;
   google_review_url?: string | null;
   id: string;
   office_name: string;
@@ -407,6 +416,7 @@ export interface Product {
   image_url?: string | null;
   product_link?: string | null;
   default_labor_hours?: number | null;
+  additional_labor_phases?: { phase_id: string; hours: number }[];
   labor_phase_id?: string | null;
   portal_io_product_id: string | null;
   portal_io_data: Record<string, any> | null;

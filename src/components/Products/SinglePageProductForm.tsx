@@ -1,3 +1,5 @@
+import AdditionalLaborPhases, { validAdditionalLaborPhases, type AdditionalLaborPhase } from './AdditionalLaborPhases';
+import { ProductOverviewCard, ProductOverviewIdentity, ProductOverviewMetrics, ProductOverviewPhoto, ProductOverviewValue } from './ProductOverviewLayout';
 import { notify } from '../../lib/feedback';
 import ProductAccessories from './ProductAccessories';
 import { normalizeBrandName } from './catalogGrouping';
@@ -5,7 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAutoSave } from '../../hooks/useAutoSave';
-import { X, Save, Package, Plus, Search, Upload, DollarSign, AlertCircle, Link2, FileText, Video, Sparkles, Globe, Loader2, ListChecks, Trash2, GripVertical, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from 'lucide-react';
+import { X, Save, Plus, Search, Upload, AlertCircle, Link2, FileText, Video, Sparkles, Loader2, ListChecks, Trash2, GripVertical, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from 'lucide-react';
 import ConfirmModal from '../ui/ConfirmModal';
 import { resolveVendorSellingPrice, type VendorPricingMode } from '../../lib/vendorPricing';
 
@@ -63,9 +65,10 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   const [prefixError,setPrefixError]=useState('');
   const loadCablePrefixes=async()=>{const {data,error}=await supabase.rpc('list_cable_prefixes');if(error){setPrefixError(error.message);return;}setCablePrefixes(data||[]);setPrefixError('');};
   useEffect(()=>{setCablePrefixes([]);if(profile?.organization_id)void loadCablePrefixes();},[profile?.organization_id]);
-  const [editorTab, setEditorTab] = useState<'overview' | 'pricing' | 'details' | 'instructions' | 'accessories'>(initialTab);
+  const isNewProduct = !productId;
+  const [editorTab, setEditorTab] = useState<'overview' | 'pricing' | 'details' | 'instructions' | 'accessories'>(isNewProduct && initialTab === 'pricing' ? 'overview' : initialTab);
   const selectEditorTab = (tab: typeof editorTab) => {
-    setEditorTab(tab);
+    setEditorTab(isNewProduct && tab === 'pricing' ? 'overview' : tab);
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   };
   const [duplicateReady,setDuplicateReady]=useState(false);
@@ -104,6 +107,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   // Image handling
   const [uploadingImage, setUploadingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [photoEditorOpen, setPhotoEditorOpen] = useState(false);
   const imageSectionRef = useRef<HTMLDivElement>(null);
   const [showMissingImagePrompt, setShowMissingImagePrompt] = useState(false);
   const [suggestedPhotos, setSuggestedPhotos] = useState<SuggestedPhoto[]>([]);
@@ -129,10 +133,10 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
   // Add from Web state
   const [productUrl, setProductUrl] = useState('');
+  const [aiImportOpen, setAiImportOpen] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState('');
   const [extractSuccess, setExtractSuccess] = useState(false);
-  const [showAddFromWeb, setShowAddFromWeb] = useState(false);
 
   // Track if there's saved draft data
   const [hasSavedDraft, setHasSavedDraft] = useState(false);
@@ -182,6 +186,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
     is_taxable: true,
     default_vendor_id: '',
     labor_phase_id: '',
+    additional_labor_phases: [] as AdditionalLaborPhase[],
     default_labor_hours: 0,
     labor_cost: 0,
 
@@ -540,6 +545,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         is_taxable,
         default_vendor_id,
         labor_phase_id,
+        additional_labor_phases,
         default_labor_hours,
         sales_description,
         purchase_description,
@@ -580,6 +586,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           cable_prefix: data.cable_prefix || '',
           default_vendor_id: data.default_vendor_id || '',
           labor_phase_id: data.labor_phase_id || '',
+          additional_labor_phases: data.additional_labor_phases || [],
           default_labor_hours: data.default_labor_hours || 0,
           labor_cost: 0,
           sales_description: data.sales_description || '',
@@ -628,6 +635,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         is_taxable,
         default_vendor_id,
         labor_phase_id,
+        additional_labor_phases,
         default_labor_hours,
         sales_description,
         purchase_description,
@@ -683,6 +691,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
           cable_prefix: data.cable_prefix || '',
           default_vendor_id: data.default_vendor_id || '',
           labor_phase_id: data.labor_phase_id || '',
+          additional_labor_phases: data.additional_labor_phases || [],
           default_labor_hours: data.default_labor_hours || 0,
           labor_cost: 0,
           sales_description: data.sales_description || '',
@@ -929,6 +938,9 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
     if (!formData.manufacturer_model_number) newErrors.model = 'Model number is required';
     if (!formData.sku) newErrors.sku = 'SKU is required';
     if (!formData.category_id) newErrors.category = 'Category is required';
+    if ((!duplicateFromId || copyOptions.labor) && !validAdditionalLaborPhases(formData.additional_labor_phases || [], formData.labor_phase_id)) {
+      newErrors.labor = 'Select distinct phases and enter positive hours for each additional phase.';
+    }
     if (formData.cost < 0) newErrors.cost = 'Cost must be positive';
     if (formData.our_price < 0) newErrors.price = 'Price must be positive';
 
@@ -942,7 +954,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       // Fields are split across tabs: reveal the invalid section before
       // attempting to focus or scroll to its first error.
       const firstError = Object.keys(newErrors)[0];
-      const errorTab = firstError === 'cost' || firstError === 'price' ? 'pricing' : 'overview';
+      const errorTab = firstError === 'cost' || firstError === 'price' || firstError === 'labor' ? 'pricing' : 'overview';
       selectEditorTab(errorTab);
       setTimeout(() => {
         const firstErrorEl = scrollContainerRef.current?.querySelector('[data-error-field]');
@@ -954,6 +966,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   }
 
   function requestSave() {
+    if (extracting || saving) return;
     if (!validateForm()) return;
     if (formData.item_type === 'material' && !formData.image_url.trim()) {
       setShowMissingImagePrompt(true);
@@ -963,6 +976,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   }
 
   async function handleSave() {
+    if (extracting || saving) return;
     if (!validateForm()) return;
     if (duplicateFromId && !duplicateReady) return;
     setSaving(true);
@@ -1001,6 +1015,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         cable_prefix: formData.cable_prefix || null,
         default_vendor_id: formData.default_vendor_id || null,
         labor_phase_id: formData.labor_phase_id || null,
+        additional_labor_phases: formData.additional_labor_phases || [],
         default_labor_hours: formData.default_labor_hours,
         sales_description: formData.sales_description || null,
         purchase_description: formData.purchase_description || null,
@@ -1020,7 +1035,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
       if(duplicateFromId){
         if(!copyOptions.image)productData.image_url=null;
         if(!copyOptions.descriptions){productData.sales_description=null;productData.purchase_description=null;productData.description=null;}
-        if(!copyOptions.labor){productData.default_labor_hours=0;productData.labor_phase_id=null;}
+        if(!copyOptions.labor){productData.default_labor_hours=0;productData.labor_phase_id=null;productData.additional_labor_phases=[];}
         if(!copyOptions.instructions){productData.default_install_task=null;productData.installation_video_url=null;}
       }
       console.log('=== SAVING PRODUCT ===');
@@ -1158,6 +1173,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
   }
 
   async function handleExtractFromWeb() {
+    if (extracting || saving) return;
     if (!productUrl.trim()) {
       setExtractError('Please enter a product URL');
       return;
@@ -1165,20 +1181,49 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
     setExtracting(true);
     setExtractError('');
-    setExtractSuccess(false);
+    // Preserve the previous review state if a subsequent import fails.
 
     try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !session?.access_token) {
+        setExtractError('Your session has expired. Sign in again to import a product.');
+        return;
+      }
+
       const { data, error } = await supabase.functions.invoke('extract-product-from-url', {
-        body: { url: productUrl }
+        headers: { Authorization: 'Bearer ' + session.access_token },
+        body: { url: productUrl.trim() },
       });
 
-      if (error) throw error;
+      if (error) {
+        const response = error.context;
+        const failure = response instanceof Response ? await response.clone().json().catch(() => null) : null;
+        if (response?.status === 401 || failure?.code === 'session_required' || failure?.error === 'Unauthorized') {
+          setExtractError('MyJobView could not verify your session. Sign in again and retry the import.');
+        } else if (response?.status === 403) {
+          setExtractError('Your account does not have access to product import.');
+        } else if (failure?.code === 'invalid_url') {
+          setExtractError('Enter a valid public product webpage URL.');
+        } else if (failure?.code === 'page_unavailable') {
+          setExtractError('MyJobView could not read this vendor page. Try a public product page or enter the details manually.');
+        } else if (response?.status === 429) {
+          setExtractError('Product import is temporarily rate limited. Wait a moment and try again.');
+        } else if (failure?.code === 'import_unavailable') {
+          setExtractError('Product import is unavailable for this account. Ask your administrator to check the AI integration.');
+        } else {
+          setExtractError('Product import is temporarily unavailable. Try again or enter the details manually.');
+        }
+        return;
+      }
 
-      if (data.error) {
+      if (data?.error) {
         throw new Error(data.error);
       }
 
-      const extractedData = data.data;
+      const extractedData = data?.data;
+      if (!extractedData || ![extractedData.manufacturer_model_number, extractedData.sales_description, extractedData.purchase_description, extractedData.specifications].some(value => typeof value === 'string' && value.trim())) {
+        throw new Error('No identifiable product information found');
+      }
 
       // Populate form with extracted data
       const updates: any = {};
@@ -1206,92 +1251,82 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         }
       }
 
-      if (extractedData.cost) {
+      // The extraction endpoint only returns prices supported by source evidence.
+      if (typeof extractedData.cost === 'number' && Number.isFinite(extractedData.cost) && extractedData.cost > 0) {
         updates.cost = extractedData.cost;
-        setLastEditedField('cost');
       }
-
-      if (extractedData.our_price) {
-        updates.our_price = extractedData.our_price;
-      }
-
-      if (extractedData.list_price) {
-        // Store list price in purchase description or a note
-        const listPriceNote = `\nMSRP: $${extractedData.list_price}`;
-        if (updates.purchase_description) {
-          updates.purchase_description += listPriceNote;
-        } else if (formData.purchase_description) {
-          updates.purchase_description = formData.purchase_description + listPriceNote;
-        } else {
-          updates.purchase_description = listPriceNote.trim();
-        }
+      const retail = extractedData.list_price ?? extractedData.our_price;
+      if (typeof retail === 'number' && Number.isFinite(retail) && retail > 0) {
+        updates.vendor_retail_price = retail;
+        updates.our_price = retail;
+        updates.pricing_mode = 'fixed';
+        setUserHasSetCustomPrice(true);
+        setLastEditedField('price');
       }
 
       if (extractedData.image_url) {
         updates.image_url = extractedData.image_url;
       }
 
-      // Set both product_link and supplier_url to the extracted URL
-      if (extractedData.product_link || productUrl) {
-        updates.product_link = extractedData.product_link || productUrl;
-        updates.supplier_url = extractedData.product_link || productUrl;
-      }
+      // Preserve the actual source supplied by the user, not an AI-generated URL.
+      updates.product_link = productUrl.trim();
 
-      // Set SKU to model number (preferred) or UPC code
-      if (extractedData.manufacturer_model_number) {
+      // Match existing catalog records only when the normalized name is unique.
+      const normalize = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const uniqueMatch = <T,>(items: T[], name: unknown, getName: (item: T) => string): T | undefined => {
+        if (typeof name !== 'string' || !normalize(name)) return;
+        const matches = items.filter(item => normalize(getName(item)) === normalize(name));
+        return matches.length === 1 ? matches[0] : undefined;
+      };
+      const manufacturer = uniqueMatch(manufacturers, extractedData.manufacturer_name, m => m.name);
+      if (manufacturer) updates.manufacturer_id = manufacturer.id;
+      const vendor = uniqueMatch(vendors, extractedData.vendor_name, v => v.vendor_name);
+      if (vendor) updates.default_vendor_id = vendor.id;
+      if (extractedData.vendor_sku && vendor) {
+        updates.sku = extractedData.vendor_sku;
+        setSkuManuallyEdited(true);
+      } else if (!formData.sku && extractedData.manufacturer_model_number) {
         updates.sku = extractedData.manufacturer_model_number;
-      } else if (extractedData.upc_code) {
-        updates.sku = extractedData.upc_code;
+      }
+      if (extractedData.item_color) updates.item_color = extractedData.item_color;
+      const category = uniqueMatch(categories, extractedData.category, c => c.name);
+      if (category) {
+        updates.category_id = category.id;
+        if (category.id !== formData.category_id) updates.subcategory_id = '';
+        const subcategory = uniqueMatch(subcategories.filter(s => s.category_id === category.id), extractedData.subcategory, s => s.name);
+        if (subcategory) updates.subcategory_id = subcategory.id;
       }
 
-      // Try to match manufacturer
-      if (extractedData.manufacturer_name) {
-        const matchedManufacturer = manufacturers.find(m =>
-          m.name.toLowerCase() === extractedData.manufacturer_name.toLowerCase()
-        );
-        if (matchedManufacturer) {
-          updates.manufacturer_id = matchedManufacturer.id;
+      setFormData(prev => {
+        const next = { ...prev, ...updates };
+        if (updates.cost !== undefined || updates.our_price !== undefined) {
+          next.margin_percent = next.our_price > 0
+            ? Math.round(((next.our_price - next.cost) / next.our_price) * 10000) / 100
+            : 0;
         }
-      }
-
-      // Try to match category
-      if (extractedData.category) {
-        const matchedCategory = categories.find(c =>
-          c.name.toLowerCase().includes(extractedData.category.toLowerCase()) ||
-          extractedData.category.toLowerCase().includes(c.name.toLowerCase())
-        );
-        if (matchedCategory) {
-          updates.category_id = matchedCategory.id;
-
-          // Try to match subcategory
-          if (extractedData.subcategory) {
-            const matchedSubcategory = subcategories.find(s =>
-              s.category_id === matchedCategory.id &&
-              (s.name.toLowerCase().includes(extractedData.subcategory.toLowerCase()) ||
-                extractedData.subcategory.toLowerCase().includes(s.name.toLowerCase()))
-            );
-            if (matchedSubcategory) {
-              updates.subcategory_id = matchedSubcategory.id;
-            }
-          }
-        }
-      }
-
-      setFormData(prev => ({ ...prev, ...updates }));
+        return next;
+      });
       setExtractSuccess(true);
+      setAiImportOpen(false);
       setExtractError('');
 
-      // Show success message briefly
-      setTimeout(() => setExtractSuccess(false), 5000);
+      // Keep the review visible until the user finishes editing.
 
     } catch (error: any) {
       console.error('Error extracting product:', error);
-      setExtractError(error.message || 'Failed to extract product information. Please check the URL and try again.');
+      setExtractError('Unable to read this webpage. Try another product URL or enter the product information manually.');
     } finally {
       setExtracting(false);
     }
   }
 
+  const importReviewFields = [["manufacturer_id","overview"],["manufacturer_model_number","overview"],["sku","overview"],["category_id","overview"],["image_url","overview"],["cost","pricing"],["our_price","pricing"],["default_vendor_id","overview"],["sales_description","details"],["purchase_description","details"]] as const;
+  const needsImportReview = (field: typeof importReviewFields[number][0]) => {
+    if (!extractSuccess || (field === 'image_url' && formData.item_type !== 'material')) return false;
+    const value = formData[field];
+    return typeof value === 'string' ? !value.trim() : !value;
+  };
+  const importReviewCount = (tab: string) => importReviewFields.filter(([field, section]) => section === tab && needsImportReview(field)).length;
   function handleClose() {
     // Keep auto-saved data so user can resume later
     // Data will only be cleared on successful save
@@ -1306,7 +1341,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         <div className="overflow-y-auto min-h-0 px-4 py-3 space-y-3">
           <p className="text-sm text-gray-500">Duplicating from <strong className="text-gray-900">{selectedManufacturerName} {duplicateSource}</strong></p>
           {!duplicateReady ? <p role="status">{duplicateError || 'Loading original product…'}</p> : <>
-          <div className="grid grid-cols-2 gap-2 sm:gap-3 text-sm">
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 sm:gap-3 text-sm">
             <label>Brand / Manufacturer<select className="block w-full border rounded p-2" value={formData.manufacturer_id} onChange={e=>setFormData(p=>({...p,manufacturer_id:e.target.value}))}>{manufacturers.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
             <label>New Model / Alias *<input ref={duplicateModelRef} className="block w-full border rounded p-2" value={formData.manufacturer_model_number} onChange={e=>setFormData(p=>({...p,manufacturer_model_number:e.target.value,...(!skuManuallyEdited?{sku:e.target.value}:{})}))}/></label>
             <label>Ordering SKU *<input className="block w-full border rounded p-2" value={formData.sku} onChange={e=>{setSkuManuallyEdited(true);setFormData(p=>({...p,sku:e.target.value}));}}/></label>
@@ -1331,11 +1366,10 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         role="dialog" aria-modal="true" aria-labelledby="product-form-title"
         className="bg-white text-gray-900 rounded-none sm:rounded-xl shadow-2xl max-w-5xl w-full h-[100dvh] sm:h-[calc(100dvh-2rem)] flex flex-col min-h-0 overflow-hidden"
       >
-        <div className="shrink-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
+        <div className="shrink-0 px-3 sm:px-4 py-2 border-b border-gray-200 grid grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-1">
           <div className="flex items-center gap-3 min-w-0">
-            <Package className="w-6 h-6 text-blue-600" />
             <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <h2 id="product-form-title" className="text-lg sm:text-xl font-semibold text-gray-900">
+              <h2 id="product-form-title" className="text-lg font-semibold text-gray-900">
                 {readOnly ? 'Product Details' : productId ? 'Product Details · Editing' : 'New Product'}
               </h2>
               {hasSavedDraft && !readOnly && (
@@ -1345,199 +1379,66 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
               )}
             </div>
           </div>
-          {!readOnly && productId && <div className="flex gap-2 text-xs">{onDuplicate && <button type="button" onClick={onDuplicate} className="rounded border px-3 py-2">Duplicate</button>}{onDelete && <button type="button" onClick={onDelete} className="rounded border px-3 py-2 text-red-700">Delete</button>}</div>}
-          <button onClick={handleClose} aria-label="Close product form" className="p-3 shrink-0 hover:bg-gray-100 rounded-lg">
-            <X className="w-5 h-5" />
-          </button>
+          <nav aria-label="Product editor sections" className="col-span-full order-last w-full min-w-0 lg:col-span-1 lg:w-auto lg:order-none flex flex-wrap gap-1 bg-gray-100 p-1 rounded-xl">
+            {(['overview', 'pricing', 'details', 'instructions', 'accessories'] as const).filter(tab => !isNewProduct || tab !== 'pricing').map(tab => {
+              const reviewCount = importReviewCount(tab) + (isNewProduct && tab === 'overview' ? importReviewCount('pricing') : 0);
+              return (
+                <button key={tab} type="button" onClick={() => selectEditorTab(tab)}
+                  aria-current={editorTab === tab ? 'page' : undefined}
+                  className={`min-w-0 rounded-lg px-2 sm:px-3 py-2 text-xs font-medium ${editorTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
+                  {{ overview: 'Overview', pricing: 'Pricing & Labor', details: 'Details', instructions: 'Instructions & Tasks', accessories: 'Accessories' }[tab]}
+                  {reviewCount > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 text-amber-900" aria-label={`${reviewCount} fields need review`}>{reviewCount}</span>}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="flex items-center gap-1">
+            {!readOnly && productId && <div className="flex gap-2 text-xs">{onDuplicate && <button type="button" onClick={onDuplicate} className="rounded border px-3 py-2">Duplicate</button>}{onDelete && <button type="button" onClick={onDelete} className="rounded border px-3 py-2 text-red-700">Delete</button>}</div>}
+            {!readOnly && !productId && <button type="button" aria-label="AI product assistant" aria-expanded={aiImportOpen} title="Import with AI" onClick={() => setAiImportOpen(open => !open)} className="rounded-lg p-2 text-blue-600 hover:bg-blue-50"><Sparkles className="w-5 h-5" /></button>}
+            <button onClick={handleClose} aria-label="Close product form" className="p-2 sm:p-3 shrink-0 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {extractSuccess && <span role="status" className="sr-only">Product imported. Review highlighted fields.</span>}
+          {/* ADD FROM WEB */}
+          {!readOnly && !productId && aiImportOpen && (
+            <div className="z-10 col-span-full order-last w-full sm:max-w-md justify-self-end rounded-lg border border-gray-200 bg-white p-2">
+              <div className="flex items-center gap-2">
+                <input type="url" aria-label="Product webpage URL" value={productUrl}
+                  onChange={e => { setProductUrl(e.target.value); setExtractError(''); }}
+                  placeholder="Paste product URL..."
+                  className="flex-1 min-w-0 h-10 px-3 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500"
+                  disabled={extracting} />
+                <button type="button" onClick={handleExtractFromWeb}
+                  aria-label={extracting ? "Importing product" : "Import with AI"} title="Import with AI"
+                  aria-busy={extracting} disabled={extracting || saving || !productUrl.trim()}
+                  className="h-10 w-10 shrink-0 flex items-center justify-center rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed">
+                  {extracting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5" />}
+                </button>
+              </div>
+              {extractError && <p role="alert" className="mt-1 text-xs text-red-700">{extractError}</p>}
+            </div>
+          )}
+
         </div>
 
-        <nav aria-label="Product editor sections" className="shrink-0 flex gap-1 overflow-x-auto border-b border-gray-200 bg-white px-4 sm:px-6 py-2">
-          {(['overview', 'pricing', 'details', 'instructions', 'accessories'] as const).map(tab => (
-            <button key={tab} type="button" onClick={() => selectEditorTab(tab)}
-              aria-current={editorTab === tab ? 'page' : undefined}
-              className={`shrink-0 rounded-lg px-3 py-2 text-sm font-medium ${editorTab === tab ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
-              {{ overview: 'Overview', pricing: 'Pricing & Labor', details: 'Details', instructions: 'Instructions & Resources', accessories: 'Accessories' }[tab]}
-            </button>
-          ))}
-        </nav>
 
-        <div ref={scrollContainerRef} role="tabpanel" aria-label={`${editorTab} product fields`} className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 sm:p-4 bg-gray-50/50 grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4 items-start content-start">
+
+        <div ref={scrollContainerRef} role="tabpanel" aria-label={`${editorTab} product fields`} className="flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] touch-pan-y p-2 sm:p-3 bg-gray-50/50 grid grid-cols-1 lg:grid-cols-2 gap-2 items-start content-start">
           {editorTab === 'overview' && (<React.Fragment>
-          {/* AUTO-SAVE INFO */}
-          {!readOnly && (
-            <div className="lg:col-span-2 flex items-center gap-2 text-gray-500">
-              <Save className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
-              <p className="text-xs text-gray-500">
-                Product draft saves as you type. Use Save accessory for accessory changes.
-              </p>
-            </div>
-          )}
-
-          {/* ADD FROM WEB */}
-          {!readOnly && !productId && showAddFromWeb && (
-            <div className="lg:col-span-2 bg-white border border-blue-200 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-2">
-                <Globe className="w-4 h-4 text-blue-600 flex-shrink-0" />
-                <span className="text-xs font-medium text-gray-700">Import from URL</span>
-                <button
-                  onClick={() => setShowAddFromWeb(false)}
-                  className="ml-auto text-gray-400 hover:text-gray-600"
-                  title="Hide"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="url"
-                  value={productUrl}
-                  onChange={(e) => {
-                    setProductUrl(e.target.value);
-                    setExtractError('');
-                  }}
-                  placeholder="Paste product URL..."
-                  className="flex-1 min-w-0 px-2 py-1.5 border border-gray-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                  disabled={extracting}
-                />
-                <button
-                  onClick={handleExtractFromWeb}
-                  disabled={extracting || !productUrl.trim()}
-                  className="px-3 py-1.5 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed flex items-center gap-1.5 text-xs font-medium whitespace-nowrap"
-                >
-                  {extracting ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Extracting</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Extract</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              {extractError && (
-                <div className="flex items-start gap-1.5 mt-2 p-1.5 bg-red-50 border border-red-200 rounded">
-                  <AlertCircle className="w-3.5 h-3.5 text-red-600 flex-shrink-0 mt-0.5" />
-                  <p className="text-xs text-red-700">{extractError}</p>
-                </div>
-              )}
-
-              {extractSuccess && (
-                <div className="flex items-start gap-1.5 mt-2 p-1.5 bg-green-50 border border-green-200 rounded">
-                  <Sparkles className="w-3.5 h-3.5 text-green-600 flex-shrink-0 mt-0.5" />
-                  <p className="text-xs text-green-700">Details extracted! Review below.</p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {!showAddFromWeb && !readOnly && !productId && (
-            <button
-              onClick={() => setShowAddFromWeb(true)}
-              className="lg:col-span-2 w-full p-3 border border-dashed border-gray-300 rounded hover:border-blue-400 hover:bg-blue-50 transition-colors flex items-center justify-center gap-1.5 text-gray-600 hover:text-blue-600"
-            >
-              <Globe className="w-4 h-4" />
-              <span className="text-xs font-medium">Import from URL</span>
-            </button>
-          )}
-
-          {/* BASIC INFO */}
-          <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white border border-gray-200 rounded-xl p-4 sm:p-5">
-            <h3 className="sm:col-span-2 text-base font-semibold text-gray-900 border-b border-gray-100 pb-3">Basic Information</h3>
-
-            {/* Manufacturer */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Brand / Manufacturer <span className="text-red-500">*</span>
-              </label>
-              {showNewManufacturer ? (
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="text"
-                    value={newItemName}
-                    onChange={(e) => setNewItemName(e.target.value)}
-                    className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                    placeholder="Enter manufacturer name"
-                    autoFocus
-                  />
-                  <button
-                    onClick={handleAddManufacturer}
-                    className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
-                  >
-                    Add
-                  </button>
-                  <button
-                    onClick={() => {
-                      setShowNewManufacturer(false);
-                      setNewItemName('');
-                    }}
-                    className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300"
-                  >
-                    Cancel
+          <div className="lg:col-span-2">
+            <ProductOverviewIdentity
+              photo={
+                <div ref={imageSectionRef}>
+                  <button type="button" aria-expanded={photoEditorOpen} onClick={() => setPhotoEditorOpen(open => !open)}
+                    className={`block w-full rounded-lg text-xs font-medium text-blue-600 hover:underline focus-visible:ring-2 focus-visible:ring-blue-500 ${needsImportReview("image_url") ? "ring-2 ring-amber-400" : ""}`}>
+                    <ProductOverviewPhoto src={formData.image_url} alt="" />
+                    <span className="flex min-h-9 items-center justify-center">{formData.image_url ? 'Edit photo' : 'Add photo'}</span>
                   </button>
                 </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  <select
-                    value={formData.manufacturer_id}
-                    onChange={(e) => setFormData(prev => ({ ...prev, manufacturer_id: e.target.value }))}
-                    className={`flex-1 min-w-0 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
-                      errors.manufacturer ? 'border-red-500' : 'border-gray-300'
-                    }`}
-                  >
-                    <option value="">Select Brand / Manufacturer</option>
-                    {manufacturers.map(m => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={() => setShowNewManufacturer(true)}
-                    className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
-                  >
-                    <Plus className="w-4 h-4" />
-                    New
-                  </button>
-                </div>
-              )}
-              {errors.manufacturer && (
-                <p className="text-sm text-red-600 mt-1" data-error-field="manufacturer">{errors.manufacturer}</p>
-              )}
-            </div>
-
-            {/* Model Number */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Model / Alias <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={formData.manufacturer_model_number}
-                onChange={(e) => setFormData(prev => ({ ...prev, manufacturer_model_number: e.target.value }))}
-                className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
-                  errors.model ? 'border-red-500' : 'border-gray-300'
-                }`}
-                placeholder="Enter model number"
-              />
-              {errors.model && (
-                <p className="text-sm text-red-600 mt-1">{errors.model}</p>
-              )}
-            </div>
-
-            {/* Product Image */}
-            <div ref={imageSectionRef} className="sm:col-span-2">
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Product Image
-              </label>
+              }
+              photoEditor={photoEditorOpen ? (
               <div className="space-y-2">
-                {!formData.image_url && formData.item_type === 'material' && (
-                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                    Add a product photo so this item is easy to recognize in the catalog and on documents.
-                  </p>
-                )}
                 {searchingPhotos && <p className="text-xs text-gray-600 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" />Finding photos for this make and model…</p>}
                 {!searchingPhotos && photoSearchMessage && <p className="text-xs text-gray-600">{photoSearchMessage}</p>}
                 {suggestedPhotos.length > 0 && !formData.image_url && (() => {
@@ -1568,15 +1469,15 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     className="flex-1 min-w-0 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-300 flex items-center justify-center gap-2"
                   >
                     <Search className="w-4 h-4" />
-                    Search Image
+                    Search
                   </button>
                   <button
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploadingImage}
-                    className="flex-1 min-w-0 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center justify-center gap-2"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center justify-center gap-2"
                   >
                     <Upload className="w-4 h-4" />
-                    {uploadingImage ? 'Uploading...' : 'Upload Image'}
+                    {uploadingImage ? 'Uploading...' : 'Upload'}
                   </button>
                   <input
                     ref={fileInputRef}
@@ -1590,63 +1491,176 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                   type="url"
                   value={formData.image_url}
                   onChange={(e) => setFormData(prev => ({ ...prev, image_url: e.target.value }))}
+                  aria-label="Product image URL"
                   placeholder="Or paste image URL here"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm"
+                  className={`w-full px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm ${needsImportReview("image_url") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                 />
-                <p className="text-xs text-gray-500">
-                  Search opens Google Images. Right-click image → "Copy image address" → Paste URL above. Or paste image directly (Ctrl+V)
-                </p>
-                {formData.image_url && (
-                  <div className="relative inline-block">
-                    <div className="relative w-32 h-32 border-2 border-gray-300 rounded-lg overflow-hidden bg-gray-50">
-                      <img
-                        src={formData.image_url}
-                        alt="Product preview"
-                        className="w-full h-full object-cover"
-                        onError={(e) => {
-                          console.error('Failed to load image:', formData.image_url);
-                          e.currentTarget.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><text x="50%" y="50%" text-anchor="middle" dy=".3em" fill="%23999">No Image</text></svg>';
-                        }}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setFormData(prev => ({ ...prev, image_url: '' }))}
-                      className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 hover:bg-red-600"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
+                {formData.image_url && <button type="button" className="text-sm text-red-600" onClick={() => setFormData(prev => ({ ...prev, image_url: '' }))}>Remove photo</button>}
               </div>
+              ) : undefined}
+            >
+            {/* Manufacturer */}
+            <div>
+              <label htmlFor="product-overview-manufacturer_id" className="block text-xs font-medium text-gray-600 mb-1">
+                Manufacturer <span className="text-red-500">*</span>
+              </label>
+              {showNewManufacturer ? (
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={newItemName}
+                    onChange={(e) => setNewItemName(e.target.value)}
+                    className="flex-1 min-w-0 basis-20 px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    placeholder="Enter manufacturer name"
+                    autoFocus
+                  />
+                  <button
+                    onClick={handleAddManufacturer}
+                    className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                  >
+                    Add
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowNewManufacturer(false);
+                      setNewItemName('');
+                    }}
+                    className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    id="product-overview-manufacturer_id"
+                    value={formData.manufacturer_id}
+                    onChange={(e) => setFormData(prev => ({ ...prev, manufacturer_id: e.target.value }))}
+                    className={`flex-1 min-w-0 px-2.5 py-1.5 text-base sm:text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 ${
+                      errors.manufacturer ? 'border-red-500' : 'border-gray-300'
+                    } ${needsImportReview("manufacturer_id") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
+                  >
+                    <option value="">Select Manufacturer</option>
+                    {manufacturers.map(m => (
+                      <option key={m.id} value={m.id}>{m.name}</option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={() => setShowNewManufacturer(true)}
+                    className="px-2.5 py-1.5 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4" />
+                    New
+                  </button>
+                </div>
+              )}
+              {errors.manufacturer && (
+                <p className="text-sm text-red-600 mt-1" data-error-field="manufacturer">{errors.manufacturer}</p>
+              )}
+            </div>
+
+            {/* Model Number */}
+            <div>
+              <label htmlFor="product-overview-manufacturer_model_number" className="block text-xs font-medium text-gray-600 mb-1">
+                Model <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                id="product-overview-manufacturer_model_number"
+                value={formData.manufacturer_model_number}
+                onChange={(e) => setFormData(prev => ({ ...prev, manufacturer_model_number: e.target.value }))}
+                className={`w-full px-2.5 py-1.5 text-base sm:text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 ${
+                  errors.model ? 'border-red-500' : 'border-gray-300'
+                } ${needsImportReview("manufacturer_model_number") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
+                placeholder="Enter model number"
+              />
+              {errors.model && (
+                <p className="text-sm text-red-600 mt-1">{errors.model}</p>
+              )}
             </div>
 
             {/* SKU */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Ordering SKU (Manufacturer / Distributor) <span className="text-red-500">*</span>
+              <label htmlFor="product-overview-sku" className="block text-xs font-medium text-gray-600 mb-1">
+                SKU <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
+                id="product-overview-sku"
                 value={formData.sku}
                 onChange={(e) => {
                   setFormData(prev => ({ ...prev, sku: e.target.value }));
                   setSkuManuallyEdited(true); // Mark that user has manually edited SKU
                 }}
-                className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
+                className={`w-full px-2.5 py-1.5 text-base sm:text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 ${
                   errors.sku ? 'border-red-500' : 'border-gray-300'
-                }`}
-                placeholder="Initially copied from Model / Alias; editable for purchasing"
+                } ${needsImportReview("sku") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
+                placeholder="Defaults to model"
               />
               {errors.sku && (
                 <p className="text-sm text-red-600 mt-1">{errors.sku}</p>
               )}
             </div>
 
+            {/* Vendor */}
+            <div>
+              <label htmlFor="product-overview-default_vendor_id" className="block text-xs font-medium text-gray-600 mb-1">
+                Vendor
+              </label>
+              {showNewVendor ? (
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={newItemName}
+                    onChange={(e) => setNewItemName(e.target.value)}
+                    className="flex-1 min-w-0 basis-20 px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    placeholder="Enter vendor name"
+                    autoFocus
+                  />
+                  <button
+                    onClick={handleAddVendor}
+                    className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                  >
+                    Add
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowNewVendor(false);
+                      setNewItemName('');
+                    }}
+                    className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    id="product-overview-default_vendor_id"
+                    value={formData.default_vendor_id}
+                    onChange={(e) => setFormData(prev => ({ ...prev, default_vendor_id: e.target.value }))}
+                    className={`flex-1 min-w-0 px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${needsImportReview("default_vendor_id") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
+                  >
+                    <option value="">Select vendor</option>
+                    {vendors.map(v => (
+                      <option key={v.id} value={v.id}>{v.vendor_name}</option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={() => setShowNewVendor(true)}
+                    className="px-2.5 py-1.5 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4" />
+                    New
+                  </button>
+                </div>
+              )}
+            </div>
+
             {/* Color */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Color/Finish
+              <label htmlFor="product-overview-item_color" className="block text-xs font-medium text-gray-600 mb-1">
+                Color
               </label>
               {showNewColor ? (
                 <div className="flex flex-wrap gap-2">
@@ -1654,7 +1668,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     type="text"
                     value={newItemName}
                     onChange={(e) => setNewItemName(e.target.value)}
-                    className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className="flex-1 min-w-0 basis-20 px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                     placeholder="Enter color/finish name"
                     autoFocus
                   />
@@ -1677,18 +1691,19 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
               ) : (
                 <div className="flex flex-wrap gap-2">
                   <select
+                    id="product-overview-item_color"
                     value={formData.item_color}
                     onChange={(e) => setFormData(prev => ({ ...prev, item_color: e.target.value }))}
-                    className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className="flex-1 min-w-0 basis-20 px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   >
-                    <option value="">Select Color/Finish</option>
+                    <option value="">Select Color</option>
                     {colors.map(c => (
                       <option key={c.id} value={c.name}>{c.name}</option>
                     ))}
                   </select>
                   <button
                     onClick={() => setShowNewColor(true)}
-                    className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
+                    className="px-2.5 py-1.5 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
                   >
                     <Plus className="w-4 h-4" />
                     New
@@ -1699,7 +1714,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
             {/* Category */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="product-overview-category_id" className="block text-xs font-medium text-gray-600 mb-1">
                 Category <span className="text-red-500">*</span>
               </label>
               {showNewCategory ? (
@@ -1708,7 +1723,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     type="text"
                     value={newItemName}
                     onChange={(e) => setNewItemName(e.target.value)}
-                    className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className="flex-1 min-w-0 basis-20 px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                     placeholder="Enter category name"
                     autoFocus
                   />
@@ -1731,11 +1746,12 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
               ) : (
                 <div className="flex flex-wrap gap-2">
                   <select
+                    id="product-overview-category_id"
                     value={formData.category_id}
                     onChange={(e) => setFormData(prev => ({ ...prev, category_id: e.target.value, subcategory_id: '' }))}
-                    className={`flex-1 min-w-0 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
+                    className={`flex-1 min-w-0 px-2.5 py-1.5 text-base sm:text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 ${
                       errors.category ? 'border-red-500' : 'border-gray-300'
-                    }`}
+                    } ${needsImportReview("category_id") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                   >
                     <option value="">Select Category</option>
                     {categories.map(c => (
@@ -1744,7 +1760,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                   </select>
                   <button
                     onClick={() => setShowNewCategory(true)}
-                    className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
+                    className="px-2.5 py-1.5 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
                   >
                     <Plus className="w-4 h-4" />
                     New
@@ -1759,7 +1775,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
             {/* Subcategory */}
             {formData.category_id && (
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="product-overview-subcategory_id" className="block text-xs font-medium text-gray-600 mb-1">
                   Subcategory
                 </label>
                 {showNewSubcategory ? (
@@ -1768,7 +1784,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                       type="text"
                       value={newItemName}
                       onChange={(e) => setNewItemName(e.target.value)}
-                      className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                      className="flex-1 min-w-0 basis-20 px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                       placeholder="Enter subcategory name"
                       autoFocus
                     />
@@ -1791,9 +1807,10 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                 ) : (
                   <div className="flex flex-wrap gap-2">
                     <select
+                      id="product-overview-subcategory_id"
                       value={formData.subcategory_id}
                       onChange={(e) => setFormData(prev => ({ ...prev, subcategory_id: e.target.value }))}
-                      className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                      className="flex-1 min-w-0 basis-20 px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="">Select Subcategory</option>
                       {filteredSubcategories.map(s => (
@@ -1802,7 +1819,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     </select>
                     <button
                       onClick={() => setShowNewSubcategory(true)}
-                      className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
+                      className="px-2.5 py-1.5 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
                     >
                       <Plus className="w-4 h-4" />
                       New
@@ -1812,56 +1829,21 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
               </div>
             )}
 
+            </ProductOverviewIdentity>
           </div>
 
           </React.Fragment>)}
-          {editorTab === 'pricing' && (<React.Fragment>
+          {(editorTab === 'pricing' || (isNewProduct && editorTab === 'overview')) && (
+          <div className="lg:col-span-2">
+          <ProductOverviewMetrics>
           {/* PRICING */}
-          <div className="space-y-4 bg-white border border-gray-200 rounded-xl p-4 sm:p-5 min-w-0">
-            <h3 className="text-base font-semibold text-gray-900 border-b border-gray-100 pb-3 flex items-center gap-2">
-              <DollarSign className="w-5 h-5" />
-              Pricing
-            </h3>
+          <ProductOverviewCard title="Pricing">
 
-            <div className="space-y-2 mb-4">
-              <label htmlFor="product-pricing-mode" className="block text-sm font-medium text-gray-700">Selling price method</label>
-              <select id="product-pricing-mode" value={formData.pricing_mode} disabled={readOnly}
-                onChange={e => { setUserHasSetCustomPrice(false); setLastEditedField('margin');
-                  setFormData(prev => ({ ...prev, pricing_mode: e.target.value as VendorPricingMode })); }}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg">
-                <option value="fixed">Fixed — dealer sets selling price</option>
-                <option value="retail">Retail / MSRP — vendor published price</option>
-                <option value="margin">Target margin — based on dealer cost</option>
-              </select>
-              <p className="text-xs text-gray-500">{formData.pricing_mode === 'fixed' ? 'Dealer cost updates do not change selling price.' : formData.pricing_mode === 'retail' ? 'Uses verified vendor MSRP when available; otherwise keeps existing price.' : 'Selling price follows dealer cost at the chosen target margin.'}</p>
-              {formData.pricing_mode === 'retail' && <p className="text-xs text-gray-500">Vendor MSRP: {formData.vendor_retail_price == null ? 'Not available yet' : formData.vendor_retail_price.toFixed(2) + ' USD'}</p>}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid gap-2 lg:grid-cols-2">
+              {/* Unit price */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Cost
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={formData.cost || ''}
-                    onChange={(e) => {
-                      setLastEditedField('cost');
-                      setFormData(prev => ({ ...prev, cost: parseFloat(e.target.value) || 0 }));
-                    }}
-                    placeholder="0.00"
-                    className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-
-              {/* Our Price */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Our Price
+                <label htmlFor="product-overview-our_price" className="block text-xs font-medium text-gray-600 mb-1">
+                  Unit price
                 </label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">$</span>
@@ -1869,6 +1851,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     type="number"
                     inputMode="decimal"
                     step="0.01"
+                    id="product-overview-our_price"
                     value={formData.our_price || ''}
                     onChange={(e) => {
                       const value = e.target.value === '' ? 0 : parseFloat(e.target.value);
@@ -1892,9 +1875,9 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                       }, 100);
                     }}
                     placeholder="0.00"
-                    className={`w-full pl-8 pr-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
+                    className={`w-full pl-7 pr-2 py-1.5 text-base sm:text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 ${
                       errors.price ? 'border-red-500' : 'border-gray-300'
-                    }`}
+                    } ${needsImportReview("our_price") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                   />
                 </div>
                 {errors.price && (
@@ -1902,9 +1885,50 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                 )}
               </div>
 
+              <div>
+                <label htmlFor="product-overview-cost" className="block text-xs font-medium text-gray-600 mb-1">
+                  Cost
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">$</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    id="product-overview-cost"
+                    value={formData.cost || ''}
+                    onChange={(e) => {
+                      setLastEditedField('cost');
+                      setFormData(prev => ({ ...prev, cost: parseFloat(e.target.value) || 0 }));
+                    }}
+                    placeholder="0.00"
+                    className={`w-full pl-7 pr-2 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${needsImportReview("cost") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
+                  />
+                </div>
+              </div>
+
+            </div>
+            <ProductOverviewValue label="Material margin">{formData.our_price > 0 ? `${((formData.our_price - formData.cost) / formData.our_price * 100).toFixed(1)}%` : null}</ProductOverviewValue>
+            <ProductOverviewValue label="MSRP">{formData.vendor_retail_price?.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}</ProductOverviewValue>
+            <details className="text-sm">
+              <summary className="cursor-pointer text-gray-600 py-1">Pricing options</summary>
+              <div className="mt-1 space-y-2">
+                <div className="space-y-2">
+                  <label htmlFor="product-pricing-mode" className="block text-sm font-medium text-gray-700">Selling price method</label>
+                  <select id="product-pricing-mode" value={formData.pricing_mode} disabled={readOnly}
+                    onChange={e => { setUserHasSetCustomPrice(false); setLastEditedField('margin');
+                      setFormData(prev => ({ ...prev, pricing_mode: e.target.value as VendorPricingMode })); }}
+                    className="w-full px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg">
+                    <option value="fixed">Fixed — dealer sets selling price</option>
+                    <option value="retail">Retail / MSRP — vendor published price</option>
+                    <option value="margin">Target margin — based on dealer cost</option>
+                  </select>
+                  <p className="text-xs text-gray-500">{formData.pricing_mode === 'fixed' ? 'Dealer cost updates do not change selling price.' : formData.pricing_mode === 'retail' ? 'Uses verified vendor MSRP when available; otherwise keeps existing price.' : 'Selling price follows dealer cost at the chosen target margin.'}</p>
+                  {formData.pricing_mode === 'retail' && <p className="text-xs text-gray-500">Vendor MSRP: {formData.vendor_retail_price == null ? 'Not available yet' : formData.vendor_retail_price.toFixed(2) + ' USD'}</p>}
+                </div>
               {/* Margin % */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label className="block text-xs font-medium text-gray-600 mb-1">
                   Margin %
                   <span className="text-xs text-gray-500 ml-2">(auto-adjusts with price)</span>
                 </label>
@@ -1926,7 +1950,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
 
               {/* Installed Price */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label className="block text-xs font-medium text-gray-600 mb-1">
                   Installed Price
                   <span className="text-xs text-gray-500 ml-2">(Material + Labor)</span>
                 </label>
@@ -1936,7 +1960,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     type="text"
                     value={(formData.our_price + formData.labor_cost).toFixed(2)}
                     disabled
-                    className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-lg bg-gray-50 text-gray-600"
+                    className="w-full pl-7 pr-2 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg bg-gray-50 text-gray-600"
                   />
                 </div>
               </div>
@@ -1944,7 +1968,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
               {/* Minimum Margin (Admin only) */}
               {profile?.role === 'admin' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label className="block text-xs font-medium text-gray-600 mb-1">
                     <input
                       type="checkbox"
                       checked={formData.enforce_minimum}
@@ -1959,11 +1983,12 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                     value={formData.minimum_margin}
                     onChange={(e) => setFormData(prev => ({ ...prev, minimum_margin: parseFloat(e.target.value) || 0 }))}
                     disabled={!formData.enforce_minimum}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+                    className="w-full px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
                   />
                 </div>
               )}
-            </div>
+              </div>
+            </details>
 
             {/* Minimum Price Display */}
             {(effectiveMinMargin > 0 || enforceMinPricing) && (
@@ -1977,173 +2002,111 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                 </div>
               </div>
             )}
-          </div>
+          </ProductOverviewCard>
 
           {/* INVENTORY & LABOR */}
-          <div className="space-y-4 bg-white border border-gray-200 rounded-xl p-4 sm:p-5 min-w-0">
-            <h3 className="text-base font-semibold text-gray-900 border-b border-gray-100 pb-3">Inventory</h3>
+          <ProductOverviewCard title="Inventory">
 
-            {/* Inventory Type and Item Type */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Type and Item Type */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Inventory Type
+                <label htmlFor="product-overview-inventory_type" className="block text-xs font-medium text-gray-600 mb-1">
+                  Type
                 </label>
                 <select
+                  id="product-overview-inventory_type"
                   value={formData.inventory_type}
                   onChange={(e) => setFormData(prev => ({ ...prev, inventory_type: e.target.value as any }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="inventory">Inventory</option>
                   <option value="non-inventory">Non-Inventory</option>
                   <option value="labor">Labor</option>
                 </select>
-                <p className="text-xs text-gray-500 mt-1">Stocked vs ordered per job</p>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="product-overview-item_type" className="block text-xs font-medium text-gray-600 mb-1">
                   Item Type <span className="text-red-500">*</span>
                 </label>
                 <select
+                  id="product-overview-item_type"
                   value={formData.item_type}
                   onChange={(e) => setFormData(prev => ({ ...prev, item_type: e.target.value as any }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   required
                 >
                   <option value="material">Material</option>
                   <option value="labor">Labor</option>
                 </select>
-                <p className="text-xs text-gray-500 mt-1">For tax calculation purposes</p>
               </div>
             </div>
 
-            {/* Vendor */}
+            <ProductOverviewValue label="Default quantity">{formData.default_qty}</ProductOverviewValue>
+            <ProductOverviewValue label="Unit">{formData.unit}</ProductOverviewValue>
+          </ProductOverviewCard>
+          <ProductOverviewCard title="Labor">
+            {/* Phase */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Default Vendor
-              </label>
-              {showNewVendor ? (
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="text"
-                    value={newItemName}
-                    onChange={(e) => setNewItemName(e.target.value)}
-                    className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                    placeholder="Enter vendor name"
-                    autoFocus
-                  />
-                  <button
-                    onClick={handleAddVendor}
-                    className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
-                  >
-                    Add
-                  </button>
-                  <button
-                    onClick={() => {
-                      setShowNewVendor(false);
-                      setNewItemName('');
-                    }}
-                    className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  <select
-                    value={formData.default_vendor_id}
-                    onChange={(e) => setFormData(prev => ({ ...prev, default_vendor_id: e.target.value }))}
-                    className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="">Select Vendor</option>
-                    {vendors.map(v => (
-                      <option key={v.id} value={v.id}>{v.vendor_name}</option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={() => setShowNewVendor(true)}
-                    className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 flex items-center gap-2"
-                  >
-                    <Plus className="w-4 h-4" />
-                    New
-                  </button>
-                </div>
-              )}
-            </div>
-
-          </div>
-          <div className="space-y-4 bg-white border border-gray-200 rounded-xl p-4 sm:p-5 min-w-0">
-            <h3 className="text-base font-semibold text-gray-900 border-b border-gray-100 pb-3">Labor</h3>
-            {/* Labor Phase */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Labor Phase
+              <label htmlFor="product-overview-labor_phase_id" className="block text-xs font-medium text-gray-600 mb-1">
+                Phase
               </label>
               <select
+                id="product-overview-labor_phase_id"
                 value={formData.labor_phase_id}
                 onChange={(e) => setFormData(prev => ({ ...prev, labor_phase_id: e.target.value }))}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                className="w-full px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
               >
-                <option value="">Select Labor Phase</option>
+                <option value="">Select Phase</option>
                 {laborPhases.map(p => (
                   <option key={p.id} value={p.id}>{p.name} (${p.default_price}/hr)</option>
                 ))}
               </select>
-              <p className="text-xs text-gray-500 mt-1">
-                Admin can set up labor phases in Settings
-              </p>
             </div>
 
-            {/* Labor Hours and Cost */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Default Labor Hours
+            <div className="mt-2">
+                <label htmlFor="product-overview-default_labor_hours" className="block text-xs font-medium text-gray-600 mb-1">
+                  Hours / unit
                 </label>
                 <input
                   type="number"
                   step="0.25"
+                  id="product-overview-default_labor_hours"
                   value={formData.default_labor_hours || ''}
                   onChange={(e) => setFormData(prev => ({ ...prev, default_labor_hours: e.target.value === '' ? 0 : parseFloat(e.target.value) }))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Calculated Labor Cost
-                </label>
-                <input
-                  type="text"
-                  value={`$${formData.labor_cost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                  disabled
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50 text-gray-600"
-                />
-              </div>
             </div>
 
-          </div>
+            <ProductOverviewValue label="Rate / hour">{laborPhases.find(phase => phase.id === formData.labor_phase_id)?.default_price?.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}</ProductOverviewValue>
+            <ProductOverviewValue label="Labor total">{formData.labor_cost.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}</ProductOverviewValue>
+            <AdditionalLaborPhases rows={formData.additional_labor_phases || []} phases={laborPhases} primaryPhase={formData.labor_phase_id}
+              onChange={readOnly ? undefined : rows => setFormData(prev => ({ ...prev, additional_labor_phases: rows }))} />
+            {errors.labor && <p data-error-field="labor" role="alert" className="text-xs text-red-600">{errors.labor}</p>}
+          </ProductOverviewCard>
+          </ProductOverviewMetrics>
+          </div>)}
+          {(editorTab === 'details' || (isNewProduct && editorTab === 'overview')) && (
+            <div className="lg:col-span-2"><ProductOverviewCard title="Sales description">
+            {/* Sales Description */}
+            <div>
+              <textarea
+                value={formData.sales_description}
+                onChange={(e) => setFormData(prev => ({ ...prev, sales_description: e.target.value }))}
+                rows={editorTab === 'overview' ? 3 : 5}
+                className={`w-full px-2.5 py-1.5 text-base sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${needsImportReview("sales_description") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
+                aria-label="Sales description"
+                placeholder="Description that customers will see on proposals"
+              />
+            </div>
 
-          </React.Fragment>)}
+            </ProductOverviewCard></div>
+          )}
+
           {editorTab === 'details' && (<React.Fragment>
           {/* DESCRIPTIONS */}
           <div className="lg:col-span-2 space-y-4 bg-white border border-gray-200 rounded-xl p-4 sm:p-5">
             <h3 className="text-base font-semibold text-gray-900 border-b border-gray-100 pb-3">Descriptions & Instructions</h3>
-
-            {/* Sales Description */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Sales Description (Shown on Proposals)
-              </label>
-              <textarea
-                value={formData.sales_description}
-                onChange={(e) => setFormData(prev => ({ ...prev, sales_description: e.target.value }))}
-                rows={5}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                placeholder="Description that customers will see on proposals"
-              />
-            </div>
 
             {/* Purchase Description */}
             <div>
@@ -2157,7 +2120,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
                   setUserEditedPurchaseDesc(true);
                 }}
                 rows={5}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                className={`w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${needsImportReview("purchase_description") ? "ring-2 ring-amber-400 bg-amber-50" : ""}`}
                 placeholder="Auto-copied from sales description, edit if needed"
               />
             </div>
@@ -2350,7 +2313,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
             </button>
             <button
               onClick={requestSave}
-              disabled={saving}
+              disabled={saving || extracting}
               className="px-4 sm:px-6 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-300 flex items-center gap-2"
             >
               <Save className="w-4 h-4" />
@@ -2363,7 +2326,7 @@ export default function SinglePageProductForm({ productId, duplicateFromId, read
         message="This item will show a placeholder in the catalog and documents. Add a photo now, or save without one if no useful photo exists."
         variant="warning" confirmLabel="Save without photo" cancelLabel="Add photo"
         onConfirm={() => { setShowMissingImagePrompt(false); void handleSave(); }}
-        onCancel={() => { setShowMissingImagePrompt(false); selectEditorTab('overview'); setTimeout(() => imageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }} />
+        onCancel={() => { setShowMissingImagePrompt(false); selectEditorTab('overview'); setPhotoEditorOpen(true); setTimeout(() => imageSectionRef.current?.querySelector('button')?.focus(), 50); }} />
     </div>
   );
 }
