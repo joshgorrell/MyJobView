@@ -62,6 +62,8 @@ interface DesignBriefModalProps {
   contactId?: string;
   leadId?: string;
   contactName?: string;
+  initialTitle?: string;
+  initialNotes?: string;
   onProposalCreated?: (proposalId: string) => void;
   existingBrief?: ExistingBrief;
 }
@@ -98,6 +100,8 @@ export default function DesignBriefModal({
   contactId,
   leadId,
   contactName,
+  initialTitle,
+  initialNotes,
   onProposalCreated,
   existingBrief,
 }: DesignBriefModalProps) {
@@ -109,8 +113,8 @@ export default function DesignBriefModal({
     if (existingBrief?.ai_summary && existingBrief.status !== 'draft') return 'preview';
     return 'input';
   });
-  const [title, setTitle] = useState(existingBrief?.title || '');
-  const [notes, setNotes] = useState('');
+  const [title, setTitle] = useState(existingBrief?.title || initialTitle || '');
+  const [notes, setNotes] = useState(initialNotes || '');
   const [entries, setEntries] = useState<Array<{ id: string; content: string; source: string; created_at: string }>>([]);
   const [entriesLoading, setEntriesLoading] = useState(!!existingBrief?.id);
   const [voiceUsed, setVoiceUsed] = useState(false);

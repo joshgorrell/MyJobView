@@ -1,3 +1,4 @@
+import { groupUnmatchedEquipment } from '../../lib/designBriefCatalog';
 import { useState, useEffect, useRef } from 'react';
 import { Sparkles, Clock, CheckCircle, AlertCircle, User, Calendar, FileText, Layers, Package, ExternalLink, MessageSquare, RefreshCw, Search, Loader, Send, Archive, PenTool, Trash2, CreditCard as Edit2, X, Save, ChevronDown, ChevronUp, Info, Plus, Zap, RotateCcw } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -993,6 +994,7 @@ export default function DesignQueue({ onNavigateToProposal, onNewBrief }: Design
 
   const currentRooms = localRooms || selectedBrief?.ai_summary?.rooms || [];
   const { matched, total } = countMatchedItems(currentRooms);
+  const unmatchedEquipment = groupUnmatchedEquipment(currentRooms);
   const allMatched = total > 0 && matched === total;
   const hasProposal = !!selectedBrief?.linked_proposal_id;
 
@@ -1549,6 +1551,28 @@ export default function DesignQueue({ onNavigateToProposal, onNewBrief }: Design
                     )}
                   </div>
                 </div>
+
+                {unmatchedEquipment.length > 0 && (
+                  <section className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4" aria-label="Needs Catalog Product">
+                    <h3 className="text-sm font-semibold text-amber-950">Needs Catalog Product</h3>
+                    <p className="mt-1 text-xs text-amber-800">
+                      Assign an existing product below. If the catalog is missing one, create it in Product Manager, then return and assign it.
+                    </p>
+                    <ul className="mt-3 divide-y divide-amber-200 text-sm text-amber-950">
+                      {unmatchedEquipment.map(item => (
+                        <li key={item.key} className="py-2">
+                          <div className="flex flex-wrap justify-between gap-x-3">
+                            <span className="font-medium">{item.description}</span>
+                            <span>{item.quantity.toLocaleString()} {item.unit}</span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-amber-800">
+                            {item.rooms.map(([room, quantity]) => `${room} (${quantity.toLocaleString()})`).join(' · ')}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
 
                 <div className="space-y-4">
                   {currentRooms.map((room, ri) => (

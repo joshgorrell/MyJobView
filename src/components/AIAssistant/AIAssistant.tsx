@@ -5,28 +5,9 @@ import { useAuth } from '../../contexts/AuthContext';
 import DesignBriefModal from '../Sales/DesignBriefModal';
 import { QuickActionModal } from '../Shared/QuickActionModal';
 
-export interface ProposalLineItemPrefill {
-  description: string;
-  quantity: number;
-  unit: string;
-  itemType: 'material' | 'labor';
-  laborHours?: number | null;
-}
-
-export interface ProposalRoomPrefill {
-  name: string;
-  lineItems: ProposalLineItemPrefill[];
-}
-
 export interface ProposalPrefill {
   title?: string;
   contactSearchName?: string;
-  contactId?: string;
-  leadId?: string;
-  taxEnvironment?: 'residential' | 'commercial';
-  taxProjectType?: string;
-  rooms?: ProposalRoomPrefill[];
-  notes?: string;
 }
 
 export interface ContactPrefill {
@@ -104,6 +85,7 @@ export interface ActionPayload {
   tab?: string;
   proposalId?: string;
   data?: Record<string, string>;
+  briefNotes?: string;
 }
 
 interface ChatMessage {
@@ -112,6 +94,7 @@ interface ChatMessage {
   content: string;
   action?: ActionPayload;
   actionFired?: boolean;
+  briefNotes?: string;
   timestamp: Date;
 }
 
@@ -320,6 +303,7 @@ export function AIAssistant({
         role: 'assistant',
         content: data.message || '',
         action: data.action ?? undefined,
+        briefNotes: data.action?.type === 'CREATE_PROPOSAL' ? userMessage.content : undefined,
         actionFired: false,
         timestamp: new Date(),
       };
@@ -359,7 +343,9 @@ export function AIAssistant({
       return;
     }
 
-    onAction(action);
+    onAction(action.type === 'CREATE_PROPOSAL'
+      ? { ...action, briefNotes: messages.find(message => message.id === msgId)?.briefNotes }
+      : action);
     setMessages(prev => prev.map(m => m.id === msgId ? { ...m, actionFired: true } : m));
     setIsMinimized(true);
   }
@@ -472,7 +458,7 @@ export function AIAssistant({
                       </div>
                       <div className="text-left">
                         <p className="text-xs font-semibold text-info">Start a Design Brief</p>
-                        <p className="text-xs text-blue-500 leading-tight mt-0.5">Capture field notes — AI builds the proposal</p>
+                        <p className="text-xs text-blue-500 leading-tight mt-0.5">Capture project notes and review the proposed design</p>
                       </div>
                       <Sparkles className="w-4 h-4 text-blue-400 ml-auto flex-shrink-0" />
                     </button>
@@ -581,7 +567,7 @@ export function AIAssistant({
 
 function getActionLabel(type: string): string {
   const labels: Record<string, string> = {
-    CREATE_PROPOSAL: 'Open Pre-filled Proposal Form',
+    CREATE_PROPOSAL: 'Review Design Brief',
     CREATE_CONTACT: 'Open Pre-filled Contact Form',
     CREATE_LEAD: 'Open Pre-filled Lead Form',
     CREATE_TASK: 'Open Pre-filled Task Form',

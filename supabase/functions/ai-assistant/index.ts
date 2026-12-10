@@ -303,7 +303,7 @@ Deno.serve(async (req: Request) => {
       const productLines = catalogProducts
         .map(p => `  - ${p.name} [${p.item_type ?? "material"}, ${p.unit ?? "EA"}]`)
         .join("\n");
-      productCatalogSection = `\n\nPRODUCT CATALOG (use EXACT names from this list when building proposals):\n${productLines}\n\nIMPORTANT: When a user mentions a product that matches or closely matches a name in the catalog above, use the EXACT catalog name as the description. If no match exists, use the name as the user stated it.`;
+      productCatalogSection = `\n\nVISIBLE PRODUCT CATALOG SAMPLE:\n${productLines}\n\nLabel exact matches by their catalog names. Show plausible alternatives as candidates. List any requests you cannot verify, retaining the requested item, quantity, and room. The supplied catalog is a sample, so absence from it does not prove a product is missing. Staff can resolve those requests in the catalog. Never promise or attempt to create a catalog product.`;
     }
 
     let contactsSection = "";
@@ -375,35 +375,17 @@ The action block is ALWAYS the last thing in your response. Your conversational 
 AVAILABLE ACTIONS & THEIR SCHEMAS
 ═══════════════════════════════════════════════
 
-1. CREATE_PROPOSAL (always opens pre-filled form for user to confirm + save)
+1. CREATE_PROPOSAL (opens Design Brief for review; staff select catalog products in Design Queue)
 \`\`\`action
 {
   "type": "CREATE_PROPOSAL",
   "prefill": {
-    "title": "string — descriptive project title (e.g. 'Home Theater - Smith Family Room')",
-    "contactSearchName": "string — the customer's full name to search for",
-    "contactId": "string — UUID if matched record has type:contact, otherwise omit",
-    "leadId": "string — UUID if matched record has type:lead, otherwise omit",
-    "taxEnvironment": "residential | commercial",
-    "taxProjectType": "original_construction | remodel | general_installation_repair | exempt_project | design_services | maintenance_agreement | membership | security_monitoring",
-    "rooms": [
-      {
-        "name": "string — room or area name (e.g. 'Family Room', 'Master Bedroom')",
-        "lineItems": [
-          {
-            "description": "string — exact product name or description",
-            "quantity": number,
-            "unit": "EA | HR | FT | LOT",
-            "itemType": "material | labor",
-            "laborHours": number or null
-          }
-        ]
-      }
-    ],
-    "notes": "string — any extra notes or instructions for the proposal"
+    "title": "string — descriptive project title",
+    "contactSearchName": "string — explicitly named customer, if known"
   }
 }
 \`\`\`
+The user's original request will carry into the brief. Do not output proposed catalog records, prices, product IDs, rooms, or generated line items in this action. Unmatched product requests are requirements for staff to review in Design Queue.
 
 2. CREATE_CONTACT (always opens pre-filled form for user to confirm + save)
 \`\`\`action
