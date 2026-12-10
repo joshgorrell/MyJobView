@@ -54,10 +54,11 @@ export function DuplicateContactWarning({ review, disabled = false, continueLabe
   );
 }
 
-export function RecordContactInformation({ record, contactFieldsOnly = false, hideAddress = false }: {
+export function RecordContactInformation({ record, contactFieldsOnly = false, hideAddress = false, compact = false }: {
   record: DuplicateRecord;
   contactFieldsOnly?: boolean;
   hideAddress?: boolean;
+  compact?: boolean;
 }) {
   const address = [record.street_address, record.city, record.state, record.zip_code].filter(Boolean).join(', ');
   const fields = [
@@ -79,11 +80,11 @@ export function RecordContactInformation({ record, contactFieldsOnly = false, hi
 
   if (!fields.length) return <p className="text-xs text-secondary">No contact information available</p>;
   return (
-    <dl className={contactFieldsOnly ? "grid gap-2" : "grid gap-x-6 gap-y-3 sm:grid-cols-2"}>
+    <dl className={compact ? "divide-y divide-subtle" : contactFieldsOnly ? "grid gap-2" : "grid gap-x-6 gap-y-3 sm:grid-cols-2"}>
       {fields.map(({ label, value, href, external }) => (
-        <div key={label} className="min-w-0">
+        <div key={label} className={compact ? "grid min-w-0 grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-x-2 py-1.5 first:pt-0" : "min-w-0"}>
           <dt className="text-xs font-medium text-secondary">{label}</dt>
-          <dd className="whitespace-pre-wrap break-words text-sm text-primary">
+          <dd className="min-w-0 whitespace-pre-wrap break-words text-sm text-primary">
             {href ? <a href={href} target={external ? '_blank' : undefined} rel={external ? 'noopener noreferrer' : undefined} className="text-info hover:underline">{value}</a> : value}
           </dd>
         </div>

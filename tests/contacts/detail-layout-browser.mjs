@@ -12,6 +12,7 @@ export const contact = {
   title: 'Babysitter', company_name: 'Candy Inc', username: 'johncandy', contact_type: 'person',
   email: 'john@example.test', phone: '785-555-0100', street_address: '123 Main Street',
   city: 'Topeka', state: 'KS', zip_code: '66606', created_at: '2026-12-01T12:00:00Z',
+  business_phone: '785-555-0101', default_payment_terms: 'Net 10', tax_rate: 0.0935,
   portal_access_enabled: true, notes: 'Customer prefers afternoon appointments.',
 };
 const rows = {
@@ -107,7 +108,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH, args: ['--no-sandbox'] });
   const page = await browser.newPage();
   for (const width of [390, 1024, 1280, 1440]) {
-    await page.setViewportSize({ width, height: 720 });
+    await page.setViewportSize({ width, height: width >= 1024 ? 600 : 720 });
     await page.goto(url);
     await page.getByRole('heading', { name: 'John Candy' }).waitFor();
     assert.equal(await page.getByText('Portal Access Active').count(), 0);
@@ -121,6 +122,12 @@ try {
     assert.equal(await overview.getAttribute('aria-pressed'), 'true');
     assert.ok(await page.getByRole('heading', {name:'Customer Details', exact:true}).isVisible());
     assert.ok(await page.getByRole('heading', {name:'Addresses', exact:true}).isVisible());
+    const email = page.getByRole('link', { name: 'john@example.test', exact: true });
+    assert.ok(await email.evaluate(link => {
+      const value = link.getBoundingClientRect();
+      const label = link.closest('dd').previousElementSibling.getBoundingClientRect();
+      return label.right <= value.left && label.top < value.bottom && value.top < label.bottom;
+    }), 'Email label and value share a row');
     if (width >= 1024) assert.equal(await page.locator('main').evaluate(el => el.scrollHeight > el.clientHeight), false, `Overview should fit at ${width}px`);
   }
   const shortcuts = page.getByRole('group', { name: 'Contact sections' });
