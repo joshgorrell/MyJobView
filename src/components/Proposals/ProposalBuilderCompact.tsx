@@ -1234,7 +1234,13 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       setUpdatingStatus(true);
       const { data, error } = await supabase
         .from('proposals')
-        .update({ status: newStatus })
+        .update(newStatus === 'designing' ? {
+          status: newStatus,
+          is_locked: false,
+          locked_at: null,
+          locked_by: null,
+          is_portal_visible: false,
+        } : { status: newStatus })
         .eq('id', proposalId)
         .eq('status', proposal.status)
         .select('id')
@@ -2808,56 +2814,60 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     <div className={containerClass} style={containerStyle}>
       {/* Header */}
       <div className="sticky top-0 bg-surface border-b border-subtle flex-shrink-0 z-30">
-        {/* Compact Header — single row */}
-        <div className="px-2 sm:px-4 py-1 sm:py-2 flex flex-wrap items-start justify-between gap-2 md:flex-nowrap">
-          {/* Left: Back + Title + Customer */}
-          <div className="flex items-center gap-2 min-w-0 flex-[1_1_12rem]">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onBack();
-                }}
-                className="text-muted hover:text-primary transition-colors flex-shrink-0"
-                title="Back to Proposals" aria-label="Back to Proposals"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
+        {/* Proposal header */}
+        <div className="px-2 sm:px-4 py-1 sm:py-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+          {/* Proposal details and settings */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 max-w-full">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onBack();
+              }}
+              className="text-muted hover:text-primary transition-colors flex-shrink-0"
+              title="Back to Proposals" aria-label="Back to Proposals"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
 
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-sm sm:text-base font-semibold text-primary break-words">
-                    {proposal?.title || proposal?.proposal_number || 'Proposal Builder'}
-                  </h1>
-                </div>
-                <div className="flex items-center flex-wrap gap-1.5 text-xs text-muted mt-0.5">
-                  <User className="w-3 h-3 flex-shrink-0" />
-                  <button type="button" disabled={!proposal?.contact_id} onClick={() => setShowCustomerQuickView(true)} className="truncate text-left hover:text-blue-500 hover:underline disabled:no-underline disabled:cursor-default" title="View customer details">{proposal?.contacts?.full_name || proposal?.contacts?.company_name || 'Loading...'}</button>
-                  <span className="text-gray-600">•</span>
-                  <span className="text-muted">#{proposal?.proposal_number}</span>
-                  {proposal && (
-                    <label className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-secondary">
-                      <span className="sr-only">Proposal status</span>
-                      {canMarkReady || canReturnToDesign ? (
-                        <select value={proposal.status} disabled={updatingStatus}
-                          className="max-w-40 rounded-md border border-subtle bg-surface px-2 py-1.5 text-primary"
-                          onChange={event => {
-                            void handleUpdateStatus(event.target.value);
-                          }}>
-                          <option value={proposal.status}>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</option>
-                          {canMarkReady && <option value="ready_to_submit">Ready to Send</option>}
-                          {canReturnToDesign && <option value="designing">Return to Designing</option>}
-                        </select>
-                      ) : <span>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</span>}
-                    </label>
-                  )}
-                </div>
-              </div>
+            <h1 className="min-w-0 break-words text-sm font-semibold text-primary sm:text-base">
+              {proposal?.title || proposal?.proposal_number || 'Proposal Builder'}
+            </h1>
+            <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+              <User className="w-3 h-3 flex-shrink-0" />
+              <button type="button" disabled={!proposal?.contact_id} onClick={() => setShowCustomerQuickView(true)} className="truncate text-left hover:text-blue-500 hover:underline disabled:no-underline disabled:cursor-default" title="View customer details">{proposal?.contacts?.full_name || proposal?.contacts?.company_name || 'Loading...'}</button>
+              <span className="text-gray-600">•</span>
+              <span className="shrink-0 text-muted">#{proposal?.proposal_number}</span>
+            </div>
+            {proposal && (
+              <label className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-secondary">
+                <span className="sr-only">Proposal status</span>
+                {canMarkReady || canReturnToDesign ? (
+                  <select value={proposal.status} disabled={updatingStatus}
+                    className="max-w-40 rounded-md border border-subtle bg-surface px-2 py-1.5 text-primary"
+                    onChange={event => {
+                      void handleUpdateStatus(event.target.value);
+                    }}>
+                    <option value={proposal.status}>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</option>
+                    {canMarkReady && <option value="ready_to_submit">Ready to Send</option>}
+                    {canReturnToDesign && <option value="designing">Return to Designing</option>}
+                  </select>
+                ) : <span>{presentation.expired ? 'Expired' : proposalStatusLabel(proposal.status)}</span>}
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="flex h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
+              title="Proposal Settings" aria-label="Proposal Settings"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
           </div>
 
           {/* Right: Badges + All Actions */}
-          <div className="flex items-center gap-1.5 ml-auto flex-wrap justify-end min-w-0 max-w-full md:shrink-0 md:max-w-[80%] md:max-lg:gap-1">
+          <div className="flex items-center gap-1.5 ml-auto flex-wrap justify-end min-w-0 max-w-full md:max-lg:gap-1">
 
               {/* Expiration Badge — countdown only for sent/portal; expired status is shown in the status control */}
               {(proposal?.status === 'sent' || proposal?.status === 'portal') && proposal?.sent_at && !presentation.expired && (() => {
@@ -2988,7 +2998,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             {proposal && <button type="button" onClick={() => { setPreviewMode('portal'); }} className="flex h-10 shrink-0 items-center gap-1.5 px-2 lg:px-3 text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors text-sm" title="Customer Preview" aria-label="Customer Preview">
               <Eye className="w-4 h-4" /><span className="hidden lg:inline">Preview</span>
             </button>}
-            {/* Toolbar icon buttons: Filter, Settings, Pop Out */}
+            {/* Toolbar icon buttons */}
             <button
               type="button"
               onClick={() => setShowFilterModal(true)}
@@ -3001,14 +3011,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
                   {activeFilterCount}
                 </span>
               )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSettings(true)}
-              className="flex h-10 w-9 shrink-0 lg:w-10 items-center justify-center text-muted hover:text-primary hover:bg-elevated rounded-lg transition-colors"
-              title="Proposal Settings" aria-label="Proposal Settings"
-            >
-              <Settings className="w-4 h-4" />
             </button>
             {!isStandalone && (
               <button
@@ -3059,6 +3061,12 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
           </div>
         )}
       </div>
+
+      {presentation.expired && presentation.locked && canReturnToDesign && (
+        <p className="border-b border-subtle bg-surface px-3 py-2 text-xs text-secondary sm:px-4">
+          To add or edit items, choose Return to Designing from the status dropdown.
+        </p>
+      )}
 
       {/* Warning Banner for Unlocked Live Proposals */}
       {proposal?.is_portal_visible && proposal?.is_active_revision && !proposal?.is_locked &&
