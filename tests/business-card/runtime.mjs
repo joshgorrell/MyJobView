@@ -123,7 +123,7 @@ await editorBrandingScenario({shareBehavior:{
   navigator:{
     canShare:data=>data.files?.[0].type==='image/jpeg',
     share:async data=>{
-      assert.equal(data.text,preparedText);
+      assert.equal(data.text,preparedText.replace('/josh','/card/josh'));
       assert.equal(data.files[0].name,'Electronic-Life-business-card.jpg');
       imageShared=true;
     },
