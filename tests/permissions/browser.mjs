@@ -222,9 +222,11 @@ try {
   }
   await page.goto(url + "/?user&nonemployee");
   await page.getByRole("button", { name: /Finance ·/ }).click();
-  const pto = page.getByRole("checkbox", { name: "Access My Time Off", exact: true });
-  assert.equal(await pto.getAttribute("aria-checked"), "false");
-  assert.equal(await pto.isEnabled(), false);
+  // My Time Off is a retired permission-catalog key; it must not be grantable.
+  assert.equal(
+    await page.getByRole("checkbox", { name: "Access My Time Off", exact: true }).count(),
+    0,
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Roles and unified user permissions passed on desktop, iPad and 390px phone: stale loads, canonical invoice, hidden legacy pages, atomic RPC feedback, matrix refresh, admin rules, exceptions/reset, and non-employee PTO.",
