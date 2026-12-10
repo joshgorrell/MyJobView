@@ -80,11 +80,8 @@ export async function printProposalDocument(file: ProposalDocument): Promise<voi
   }
 }
 
-export async function downloadProposalPdf(file: ProposalDocument): Promise<void> {
-  if (file.mimeType === 'application/pdf') {
-    downloadProposalDocument(file);
-    return;
-  }
+export async function prepareProposalPdf(file: ProposalDocument): Promise<ProposalDocument> {
+  if (file.mimeType === 'application/pdf') return file;
 
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import('html2canvas'), import('jspdf')]);
   const { frame, remove } = await createDocumentFrame(file);
@@ -132,10 +129,16 @@ export async function downloadProposalPdf(file: ProposalDocument): Promise<void>
       canvas.width = 0;
       top = bottom;
     }
-    pdf.save(file.filename.replace(/\.html$/i, '.pdf'));
+    const content = pdf.output('datauristring').split(',')[1];
+    if (!content) throw new Error('Could not encode proposal PDF.');
+    return { filename: file.filename.replace(/\.html$/i, '.pdf'), content, mimeType: 'application/pdf' };
   } finally {
     remove();
   }
+}
+
+export async function downloadProposalPdf(file: ProposalDocument): Promise<void> {
+  downloadProposalDocument(await prepareProposalPdf(file));
 }
 
 export function downloadProposalDocument(file: ProposalDocument): void {
