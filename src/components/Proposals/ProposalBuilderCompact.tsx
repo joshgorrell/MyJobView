@@ -1228,7 +1228,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   }
 
   async function handleUpdateStatus(newStatus: string) {
-    if (updatingStatus || !proposal) return;
+    if (updatingStatus || !proposal) return false;
 
     try {
       setUpdatingStatus(true);
@@ -1243,18 +1243,20 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         } : { status: newStatus })
         .eq('id', proposalId)
         .eq('status', proposal.status)
-        .select('id')
+        .select('status,is_locked')
         .maybeSingle();
 
-      if (error) throw error;
+      if (error) throw new Error(error.message);
       if (!data) {
         await loadData();
         throw new Error('Proposal status changed. Review the latest status and try again.');
       }
-      await loadData();
+      await loadData(false);
+      return data.status === newStatus && (newStatus !== 'designing' || !data.is_locked);
     } catch (error) {
       console.error('Error updating proposal status:', error);
       notify(error instanceof Error ? error.message : 'Failed to update proposal status', { theme: 'violet', tone: 'error' });
+      return false;
     } finally {
       setUpdatingStatus(false);
     }
@@ -2809,6 +2811,22 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     && ['designing', 'ready_to_submit', 'sent', 'portal', 'viewed'].includes(proposal.status);
   const canMarkReady = proposal?.status === 'designing' && !presentation.locked;
   const canReturnToDesign = !!proposal && ['ready_to_submit', 'sent', 'portal', 'viewed', 'expired', 'declined'].includes(proposal.status);
+  const canAddItems = isCoMode || (!!proposal && !presentation.expired &&
+    !['approved', 'accepted', 'approved_pending_action', 'declined'].includes(proposal.status));
+
+  async function openAddItems() {
+    if (!canAddItems || updatingStatus) return;
+    if (!isCoMode && presentation.locked) {
+      if (['designing', 'ready_to_submit'].includes(presentation.status)) {
+        if (!await handleUpdateStatus('designing')) return;
+      } else {
+        setShowUnlockWarningModal(true);
+        return;
+      }
+    }
+    setShowAddItemToAreasModal(true);
+  }
+
 
   return (
     <div className={containerClass} style={containerStyle}>
@@ -2983,11 +3001,10 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             )}
             {shareLinkMessage && <span role="status" className="max-w-[180px] truncate text-xs text-secondary">{shareLinkMessage}</span>}
 
-            {/* Editing actions are unavailable on locked proposals. */}
-            {!presentation.locked && <button
-              onClick={() => {
-                setShowAddItemToAreasModal(true);
-              }}
+            {canAddItems && <button
+              type="button"
+              disabled={updatingStatus}
+              onClick={() => { void openAddItems(); }}
               className="flex h-10 shrink-0 items-center gap-1.5 px-2 lg:px-3 bg-cyan-600 text-white hover:bg-cyan-700 rounded-lg transition-colors font-medium text-sm"
               title="Add Item"
             >
@@ -3045,7 +3062,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
             )}
               {!isCoMode && <AskMJV key={proposalId} kind="proposal" id={proposalId} getDraft={getAskDraft}
                 onReference={reference => locateAskLine(reference.id)}
-                onReviewAdditions={!presentation.locked ? ([item]) => {
+                onReviewAdditions={canAddItems && !presentation.locked ? ([item]) => {
                   if (!item || !rooms.some(room => room.id === item.roomId)) return;
                   setAskAddition(item);
                   setShowAddItemToAreasModal(true);
@@ -3062,7 +3079,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         )}
       </div>
 
-      {presentation.expired && presentation.locked && canReturnToDesign && (
+      {presentation.expired && canReturnToDesign && (
         <p className="border-b border-subtle bg-surface px-3 py-2 text-xs text-secondary sm:px-4">
           To add or edit items, choose Return to Designing from the status dropdown.
         </p>
