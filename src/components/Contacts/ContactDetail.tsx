@@ -11,6 +11,7 @@ import { formatPhoneNumber, formatCurrency } from '../../lib/utils';
 import { offlineSupabaseUpdate, offlineSupabaseDelete, offlineSupabaseInsert } from '../../lib/offlineSupport';
 import { lookupTaxRateByZip } from '../../lib/taxCalculations';
 import { ContactHistory } from './ContactHistory';
+import type { ContactHistoryFilter } from '../../lib/contactHistoryFilters';
 import DesignBriefModal from '../Sales/DesignBriefModal';
 import { CreateWorkOrderModal } from '../Production/CreateWorkOrderModal';
 import { TaskForm } from '../Tasks/TaskForm';
@@ -65,13 +66,14 @@ interface Appointment {
 
 interface ContactDetailProps {
   contact: Contact;
+  initialHistoryFilter?: ContactHistoryFilter;
   canEdit?: boolean;
   onBack: () => void;
   onConverted: () => void;
   onNavigateToProposal?: (proposalId: string) => void;
 }
 
-export function ContactDetail({ contact, canEdit = true, onBack, onConverted, onNavigateToProposal }: ContactDetailProps) {
+export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, onBack, onConverted, onNavigateToProposal }: ContactDetailProps) {
   const { profile } = useAuth();
   const [businessLinks, setBusinessLinks] = useState<{ id: string; contact_name: string; company_name: string | null }[]>([]);
   useEffect(() => {
@@ -138,7 +140,7 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
   const [portalAccessEnabled, setPortalAccessEnabled] = useState((contact as any).portal_access_enabled || false);
   const [punchlistExpirationEmailsEnabled, setPunchlistExpirationEmailsEnabled] = useState((contact as any).punchlist_expiration_emails_enabled !== false);
   const [savingPunchlistExpirationEmails, setSavingPunchlistExpirationEmails] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'history' | 'photos' | 'appointments' | 'portal' | 'flow' | 'payments_credits'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'history' | 'photos' | 'appointments' | 'portal' | 'flow' | 'payments_credits'>(initialHistoryFilter ? 'history' : 'overview');
   const [showDesignBrief, setShowDesignBrief] = useState(false);
   const [showCreateWorkOrder, setShowCreateWorkOrder] = useState(false);
   const [showCreateTask, setShowCreateTask] = useState(false);
@@ -2438,6 +2440,7 @@ export function ContactDetail({ contact, canEdit = true, onBack, onConverted, on
           ) : activeTab === 'history' ? (
             <ContactHistory
               contactId={contact.id}
+              initialFilter={initialHistoryFilter}
               onNavigateToProposal={onNavigateToProposal}
             />
           ) : activeTab === 'appointments' ? (

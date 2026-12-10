@@ -12,6 +12,7 @@ import { ApplyBulkPaymentModal } from './ApplyBulkPaymentModal';
 import { CreditMemosView } from './CreditMemosView';
 import { InvoiceStats } from './InvoiceStats';
 import { ContactQuickViewModal } from '../Shared/ContactQuickViewModal';
+import type { ContactHistoryFilter } from '../../lib/contactHistoryFilters';
 
 interface Invoice {
   updated_at: string;
@@ -40,7 +41,7 @@ interface InvoiceOpenStats {
 type ActiveTab = 'invoices' | 'stats' | 'credits';
 
 interface InvoicesViewProps {
-  onNavigateToContact?: (contactId: string) => void;
+  onNavigateToContact?: (contactId: string, historyFilter?: ContactHistoryFilter) => void;
   contactIdFilter?: string;
   onClearContactFilter?: () => void;
 }

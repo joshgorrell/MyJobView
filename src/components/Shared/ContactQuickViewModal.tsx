@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { X, Phone, Mail, MapPin, Building2, ExternalLink, FileText, Briefcase, DollarSign, CheckSquare, Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import type { ContactHistoryFilter } from '../../lib/contactHistoryFilters';
 import { TaxExemptionCertificateRequest } from './TaxExemptionCertificateRequest';
 
 interface ContactQuickViewData {
@@ -27,7 +28,7 @@ interface RelatedCounts {
 interface ContactQuickViewModalProps {
   contactId: string;
   onClose: () => void;
-  onNavigateToContact?: (contactId: string) => void;
+  onNavigateToContact?: (contactId: string, historyFilter?: ContactHistoryFilter) => void;
 }
 
 export function ContactQuickViewModal({ contactId, onClose, onNavigateToContact }: ContactQuickViewModalProps) {
@@ -67,11 +68,13 @@ export function ContactQuickViewModal({ contactId, onClose, onNavigateToContact 
     }
   }
 
-  function handleNavigate() {
+  function handleNavigate(historyFilter?: ContactHistoryFilter) {
     if (onNavigateToContact) {
-      onNavigateToContact(contactId);
+      onNavigateToContact(contactId, historyFilter);
     } else {
-      window.location.href = `/?tab=contacts&contactId=${contactId}`;
+      const params = new URLSearchParams({ tab: 'contacts', contactId });
+      if (historyFilter) params.set('contactHistory', historyFilter);
+      window.location.href = `/?${params}`;
     }
     onClose();
   }
@@ -163,24 +166,30 @@ export function ContactQuickViewModal({ contactId, onClose, onNavigateToContact 
 
             {/* Related counts */}
             <div className="px-5 pb-4 grid grid-cols-4 gap-2">
-              {[
-                { icon: <FileText className="w-4 h-4" />, label: 'Proposals', count: counts.proposals, color: 'text-blue-600' },
-                { icon: <CheckSquare className="w-4 h-4" />, label: 'Orders', count: counts.salesOrders, color: 'text-green-600' },
-                { icon: <DollarSign className="w-4 h-4" />, label: 'Invoices', count: counts.invoices, color: 'text-orange-600' },
-                { icon: <Briefcase className="w-4 h-4" />, label: 'Work Orders', count: counts.workOrders, color: 'text-teal-600' },
-              ].map(({ icon, label, count, color }) => (
-                <div key={label} className="bg-gray-50 rounded-xl p-2 text-center">
+              {([
+                { icon: <FileText className="w-4 h-4" />, filter: 'proposal', label: 'Proposals', count: counts.proposals, color: 'text-blue-600' },
+                { icon: <CheckSquare className="w-4 h-4" />, filter: 'sales_order', label: 'Sales Orders', count: counts.salesOrders, color: 'text-green-600' },
+                { icon: <DollarSign className="w-4 h-4" />, filter: 'invoice', label: 'Invoices', count: counts.invoices, color: 'text-orange-600' },
+                { icon: <Briefcase className="w-4 h-4" />, filter: 'work_order', label: 'Work Orders', count: counts.workOrders, color: 'text-teal-600' },
+              ] as const).map(({ icon, filter, label, count, color }) => (
+                <button
+                  key={filter}
+                  type="button"
+                  onClick={() => handleNavigate(filter)}
+                  aria-label={`View ${label} history (${count})`}
+                  className="flex flex-col items-center bg-gray-50 rounded-xl p-2 text-center transition-colors hover:bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                >
                   <div className={`flex justify-center mb-1 ${color}`}>{icon}</div>
                   <p className="text-lg font-bold text-gray-900 leading-none">{count}</p>
                   <p className="text-xs text-gray-500 mt-0.5 leading-tight">{label}</p>
-                </div>
+                </button>
               ))}
             </div>
 
             {/* Footer */}
             <div className="px-5 pb-5">
               <button
-                onClick={handleNavigate}
+                onClick={() => handleNavigate()}
                 className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-[#0f2347] text-white rounded-xl hover:bg-[#1a3460] transition-colors text-sm font-medium"
               >
                 <ExternalLink className="w-4 h-4" />

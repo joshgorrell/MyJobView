@@ -19,6 +19,7 @@ import { ThemeProvider } from './contexts/ThemeContext';
 import { MessageTicker } from './components/Layout/MessageTicker';
 import { DepartmentSidebar } from './components/Layout/DepartmentSidebar';
 import { PlatformFooter } from './components/Layout/PlatformFooter';
+import type { ContactHistoryFilter } from './lib/contactHistoryFilters';
 import { OfflineIndicator } from './components/Offline/OfflineIndicator';
 import TellUsModal from './components/Shared/TellUsModal';
 import { ToastProvider } from './components/Shared/Toast';
@@ -28,7 +29,7 @@ import { AIAssistant } from './components/AIAssistant/AIAssistant';
 import type { ProposalPrefill, LeadPrefill, ServiceRequestPrefill, SecurityContractPrefill } from './components/AIAssistant/AIAssistant';
 import type { SalesRecord } from './lib/salesDashboardRecords';
 import type { SalesRepAIContext } from './components/SalesDashboard/SalesDashboardPage';
-import { LogOut, FileText, TrendingUp, X } from 'lucide-react';
+import { FileText, TrendingUp, X } from 'lucide-react';
 import { offlineStorage } from './lib/offlineStorage';
 import { syncManager } from './lib/syncManager';
 import { useNotificationCount } from './hooks/useNotificationCount';
@@ -291,10 +292,12 @@ function AppContent() {
     }
     setActiveTabState(page);
   }, [profile, isPortalUser]);
-  function openContactRecord(id: string) {
+  function openContactRecord(id: string, historyFilter?: ContactHistoryFilter) {
     setActiveTab('contacts');
     const url = new URL(window.location.href);
     url.searchParams.set('contactId', id);
+    if (historyFilter) url.searchParams.set('contactHistory', historyFilter);
+    else url.searchParams.delete('contactHistory');
     window.history.replaceState({}, '', url);
     window.dispatchEvent(new PopStateEvent('popstate'));
   }
@@ -1076,12 +1079,7 @@ function AppContent() {
               key={activeTab}
               contactIdFilter={invoiceContactFilter ?? undefined}
               onClearContactFilter={() => setInvoiceContactFilter(null)}
-              onNavigateToContact={(contactId) => {
-                const url = new URL(window.location.href);
-                url.searchParams.set('contactId', contactId);
-                window.history.replaceState({}, '', url);
-                setActiveTab('contacts');
-              }}
+              onNavigateToContact={openContactRecord}
             />
           )}
           {(activeTab === 'commissions' || activeTab === 'commission_management') && checkModuleAccess('commissions') && <CommissionsPage key="commissions" />}
@@ -1275,30 +1273,11 @@ function AppContent() {
         </main>
       </div>
 
-      {!isStandalone && !phoneNavigation && (
-        <footer className="bg-canvas/50 border-t border-subtle mt-0 sm:mt-12 py-0 sm:py-6">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row items-center justify-end gap-3 sm:gap-4">
-            <div className="flex flex-wrap gap-2 sm:gap-3 justify-center items-center">
-              <button
-                onClick={signOut}
-                className="inline-flex min-h-11 items-center gap-2 px-4 py-2 text-secondary hover:text-primary hover:bg-elevated rounded-lg transition-colors justify-center"
-                title="Sign out"
-              >
-                <LogOut className="w-4 h-4 flex-shrink-0" />
-                <span className="text-sm whitespace-nowrap">Sign Out</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </footer>
-      )}
-
       {!isStandalone && (
         <PlatformFooter
           onTellUs={() => setShowTellUsModal(true)}
           onOpenPreferences={phoneNavigation ? togglePhoneProfile : undefined}
-          onSignOut={phoneNavigation ? signOut : undefined}
+          onSignOut={signOut}
         />
       )}
 

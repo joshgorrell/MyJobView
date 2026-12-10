@@ -6,6 +6,7 @@ import { Contact } from '../../lib/types';
 import { ContactForm } from './ContactForm';
 import { ContactDetail } from './ContactDetail';
 import { useAuth } from '../../contexts/AuthContext';
+import { readContactHistoryFilter, type ContactHistoryFilter } from '../../lib/contactHistoryFilters';
 
 interface ContactsViewProps {
   onNavigateToProposal?: (proposalId: string) => void;
@@ -68,7 +69,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   const [loadError, setLoadError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showContactForm, setShowContactForm] = useState(false);
-  const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
+  const [selectedContact, setSelectedContact] = useState<{ contact: Contact; historyFilter?: ContactHistoryFilter } | null>(null);
   const [viewFilter, setViewFilter] = useState<'my' | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'customer' | 'prospect' | 'lead'>('all');
   const [typeCounts, setTypeCounts] = useState({ all: 0, customer: 0, prospect: 0, lead: 0 });
@@ -108,8 +109,9 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
     const params = new URLSearchParams(window.location.search);
     const savedTypeFilter = params.get('type') || localStorage.getItem('contactTypeFilter') || 'all';
     const loadLocationContact = () => {
-      const contactId = new URL(window.location.href).searchParams.get('contactId');
-      if (contactId) void loadContactById(contactId);
+      const locationParams = new URLSearchParams(window.location.search);
+      const contactId = locationParams.get('contactId');
+      if (contactId) void loadContactById(contactId, readContactHistoryFilter(locationParams));
       else {
         contactRequestId.current += 1;
         setSelectedContact(null);
@@ -224,7 +226,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
     }
   }, [profile, authLoading, viewFilter, typeFilter, temperatureFilter]);
 
-  async function loadContactById(contactId: string) {
+  async function loadContactById(contactId: string, historyFilter?: ContactHistoryFilter) {
     const requestId = ++contactRequestId.current;
     try {
       const { data: contactData, error } = await supabase
@@ -242,7 +244,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
       if (requestId !== contactRequestId.current) return;
       if (error) throw error;
       if (contactData) {
-        setSelectedContact(contactData);
+        setSelectedContact({ contact: contactData, historyFilter });
       }
     } catch (error) {
       if (requestId !== contactRequestId.current) return;
@@ -250,6 +252,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
       notify('Could not load the contact profile.', { tone: 'error' });
       const url = new URL(window.location.href);
       url.searchParams.delete('contactId');
+      url.searchParams.delete('contactHistory');
       window.history.replaceState({}, '', url);
     }
   }
@@ -261,6 +264,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   function openContact(contactId: string) {
     const url = new URL(window.location.href);
     url.searchParams.set('contactId', contactId);
+    url.searchParams.delete('contactHistory');
     window.history.pushState({}, '', url);
     void loadContactById(contactId);
   }
@@ -270,6 +274,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
     setSelectedContact(null);
     const url = new URL(window.location.href);
     url.searchParams.delete('contactId');
+    url.searchParams.delete('contactHistory');
     window.history.replaceState({}, '', url);
   }
 
@@ -341,7 +346,9 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
   if (selectedContact) {
     return (
       <ContactDetail
-        contact={selectedContact}
+        key={`${selectedContact.contact.id}:${selectedContact.historyFilter ?? 'overview'}`}
+        contact={selectedContact.contact}
+        initialHistoryFilter={selectedContact.historyFilter}
         canEdit={canEdit}
         onBack={() => {
           clearSelectedContact();

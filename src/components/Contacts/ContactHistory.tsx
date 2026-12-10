@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { FileText, ShoppingCart, Briefcase, Wrench, CheckCircle2, Calendar, DollarSign, Users, ClipboardList, AlertCircle, RefreshCw, Star, Package } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import type { ContactHistoryFilter } from '../../lib/contactHistoryFilters';
 
 interface ContactHistoryProps {
   contactId: string;
+  initialFilter?: ContactHistoryFilter;
   onNavigateToProposal?: (proposalId: string) => void;
 }
 
@@ -21,10 +23,10 @@ interface HistoryItem {
   link?: string;
 }
 
-export function ContactHistory({ contactId, onNavigateToProposal }: ContactHistoryProps) {
+export function ContactHistory({ contactId, initialFilter = undefined, onNavigateToProposal }: ContactHistoryProps) {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<string>('all');
+  const [filter, setFilter] = useState<string>(initialFilter ?? 'all');
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -435,11 +437,12 @@ export function ContactHistory({ contactId, onNavigateToProposal }: ContactHisto
               ? history.length
               : history.filter(h => h.type === option.value).length;
 
-            if (count === 0 && option.value !== 'all') return null;
+            if (count === 0 && option.value !== 'all' && option.value !== initialFilter) return null;
 
             return (
               <button
                 key={option.value}
+                aria-pressed={filter === option.value}
                 onClick={() => setFilter(option.value)}
                 className={`px-3 py-1.5 rounded-full text-sm font-medium transition-all ${
                   filter === option.value
