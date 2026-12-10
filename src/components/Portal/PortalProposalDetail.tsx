@@ -4,7 +4,7 @@ import { proposalLineAmounts } from '../../../supabase/functions/_shared/proposa
 import { proposalCustomerName } from '../../../supabase/functions/_shared/proposalCustomerName';
 import { ProposalPromise } from './ProposalPromise';
 import { notify, requestConfirmation } from '../../lib/feedback';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, Fragment } from 'react';
 import { ArrowLeft, CheckCircle, XCircle, MessageSquare, Download, AlertCircle, Clock, DollarSign, Package, FileText, Layers, Video, Play, ChevronUp, CreditCard, Printer, RotateCcw } from 'lucide-react';
 import { useProposalEngagement } from '../../hooks/useProposalEngagement';
 import { supabase } from '../../lib/supabase';
@@ -145,6 +145,7 @@ interface ProposalRoom {
 interface LineItem {
   id: string;
   room_id: string | null;
+  class_id?: string | null;
   description: string;
   quantity: number;
   unit_price: number;
@@ -229,6 +230,8 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [rooms, setRooms] = useState<ProposalRoom[]>([]);
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
+  const [classMode, setClassMode] = useState('none');
+  const [classNames, setClassNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const declineRequestId = useRef(crypto.randomUUID());
@@ -350,6 +353,33 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
     } catch (error) { console.warn('Proposal download activity failed', error); }
   }
 
+  function groupForDisplay(items: LineItem[]) {
+    if (classMode !== 'inline' && classMode !== 'both') return items;
+    const groups = new Map<string, LineItem[]>();
+    for (const item of items) {
+      const key = item.class_id || '';
+      const group = groups.get(key) || [];
+      group.push(item);
+      groups.set(key, group);
+    }
+    return Array.from(groups.values()).flat();
+  }
+
+  function classHeading(item: LineItem, index: number, items: LineItem[]) {
+    if (classMode !== 'inline' && classMode !== 'both') return null;
+    if (index > 0 && (items[index - 1].class_id || '') === (item.class_id || '')) return null;
+    return <tr><th colSpan={6} scope="rowgroup" className="bg-gray-100 px-3 py-2 text-left text-sm font-semibold text-gray-700">{classNames[item.class_id || ''] || 'Uncategorized'}</th></tr>;
+  }
+
+  function classSummary() {
+    const totals = new Map<string, number>();
+    for (const item of lineItems) {
+      const key = item.class_id || '';
+      totals.set(key, (totals.get(key) || 0) + proposalLineAmounts(item).installed);
+    }
+    return Array.from(totals.entries());
+  }
+
   async function loadProposalDetails() {
     setTemplateLoadError('');
     try {
@@ -385,6 +415,17 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           .then(({ data, error }) => { if (!error && data) setRepContact(data); });
         setRooms(roomsRes.data || []);
         setLineItems(itemsRes.data || []);
+        setClassMode('none');
+        setClassNames({});
+        const { data: classSettings, error: classSettingsError } = await supabase.from('proposal_settings').select('class_display_mode').eq('proposal_id', proposalId).eq('organization_id', proposalRes.data.organization_id).maybeSingle();
+        if (classSettingsError) throw classSettingsError;
+        const classModeValue = classSettings?.class_display_mode ?? 'none';
+        if (classModeValue !== 'none') {
+          const { data: classes, error: classesError } = await supabase.from('proposal_classes').select('id,name').eq('organization_id', proposalRes.data.organization_id);
+          if (classesError) throw classesError;
+          setClassNames(Object.fromEntries((classes || []).map(cls => [cls.id, cls.name])));
+        }
+        setClassMode(classModeValue);
 
         setPromiseCompanyName('');
         setOrgLogoUrl(null);
@@ -906,8 +947,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                           </tr>
                         </thead>
                         <tbody>
-                          {roomItems.map((item) => (
-                            <tr key={item.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                          {groupForDisplay(roomItems).map((item, index, grouped) => (
+                            <Fragment key={item.id}>{classHeading(item, index, grouped)}
+                            <tr className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
                               {showImages && (
                                 <td className="py-3 pr-3 w-16">
                                   {item.products?.image_url ? (
@@ -947,7 +989,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                   {formatCurrency(item.line_total)}
                                 </td>
                               )}
-                            </tr>
+                            </tr></Fragment>
                           ))}
                         </tbody>
                         {template?.show_area_subtotals && !hideCostsOverride && (
@@ -1017,8 +1059,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                           </tr>
                         </thead>
                         <tbody>
-                          {unassignedItems.map((item) => (
-                            <tr key={item.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                          {groupForDisplay(unassignedItems).map((item, index, grouped) => (
+                            <Fragment key={item.id}>{classHeading(item, index, grouped)}
+                            <tr className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
                               {showImages && (
                                 <td className="py-3 pr-3 w-16">
                                   {item.products?.image_url ? (
@@ -1056,7 +1099,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                   {formatCurrency(item.line_total)}
                                 </td>
                               )}
-                            </tr>
+                            </tr></Fragment>
                           ))}
                         </tbody>
                         {template?.show_area_subtotals && !hideCostsOverride && hasRooms && (
@@ -1112,6 +1155,12 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                 <h3 className="text-lg font-bold text-gray-900">Proposal Summary</h3>
               </div>
 
+              {(classMode === 'summary' || classMode === 'both') && !hideCostsOverride && (
+                <section className="mb-6" aria-label="Class Summary" data-engagement-section="class-summary">
+                  <h4 className="mb-3 font-semibold text-gray-900">Class Summary</h4>
+                  {classSummary().map(([key, total]) => <div key={key} className="flex justify-between gap-3 border-b border-gray-100 py-2 text-sm text-gray-700"><span>{classNames[key] || 'Uncategorized'}</span><span className="font-medium">{formatCurrency(total)}</span></div>)}
+                </section>
+              )}
               {/* Total Amount */}
               {!hideCostsOverride && (
               <div data-engagement-section="pricing" className="mb-6">
