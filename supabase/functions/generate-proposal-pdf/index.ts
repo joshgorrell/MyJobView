@@ -706,7 +706,8 @@ function generateProposalHTML(
   const modifiers = options.showModifiers ? proposalModifierRows(proposal, proposalSettings || {}, options) : [];
 
   const taxAmount = proposal.tax_amount || 0;
-  const taxPercent = proposal.tax_rate || 0;
+  // Document tax rates are persisted as decimal fractions (0.0935 = 9.35%).
+  const taxPercent = Number(proposal.tax_rate || 0) * 100;
   // Pricing visibility must never change a customer's contractual investment.
   const finalTotal = Number(proposal.total ?? subtotal + taxAmount);
 
@@ -926,23 +927,10 @@ function generateProposalHTML(
           }
         }
 
-        /* Dense item tables must keep monetary values intact on printed letters.
-           Allow descriptive text to wrap, rather than splitting prices or headings. */
-        @media print {
-          /* Keep area headings with the following scope or first table rows,
-             without preventing long item tables from flowing across pages. */
-          .proposal-area-heading {
-            page-break-inside: avoid;
-            break-inside: avoid;
-            page-break-after: avoid;
-            break-after: avoid;
-          }
-
-          .proposal-item-table thead {
-            page-break-after: avoid;
-            break-after: avoid;
-          }
-
+        /* Downloads rasterize a letter-width screen document. Keep the compact
+           item-table rules there as well as in native print, without forcing
+           wider columns into the small-phone document preview. */
+        @media print, screen and (min-width: 640px) and (max-width: 800px) {
           .proposal-item-table th,
           .proposal-item-table td {
             padding: 5px 3px !important;
@@ -959,6 +947,23 @@ function generateProposalHTML(
             white-space: nowrap;
             overflow-wrap: normal;
             font-variant-numeric: tabular-nums;
+          }
+        }
+
+        /* Native printing also needs explicit pagination safeguards. */
+        @media print {
+          /* Keep area headings with the following scope or first table rows,
+             without preventing long item tables from flowing across pages. */
+          .proposal-area-heading {
+            page-break-inside: avoid;
+            break-inside: avoid;
+            page-break-after: avoid;
+            break-after: avoid;
+          }
+
+          .proposal-item-table thead {
+            page-break-after: avoid;
+            break-after: avoid;
           }
         }
 
