@@ -1,9 +1,22 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { previewRateAdjustment, type RateCandidate } from '../../lib/monitoringRateAdjustments';
 
 export default function MonitoringRatePreview({ accounts, organizationId, canEditCosts }: { accounts: (RateCandidate & { label: string })[]; organizationId: string; canEditCosts: boolean }) {
+  const [history,setHistory] = useState<{id:string;contract_id:string;effective_date:string;original_monthly_cents:number;proposed_monthly_cents:number;created_at:string}[]>([]);
+  const [historyError,setHistoryError] = useState(false);
+  const [historyLoading,setHistoryLoading] = useState(true);
+  async function loadHistory() {
+    setHistoryLoading(true); setHistoryError(false);
+    try {
+      const {data,error}=await supabase.from('security_monitoring_rate_proposals').select('id,contract_id,effective_date,original_monthly_cents,proposed_monthly_cents,created_at').eq('organization_id',organizationId).order('created_at',{ascending:false}).order('id').limit(100);
+      if(error) throw error;
+      setHistory(data ?? []);
+    } catch {setHistory([]);setHistoryError(true);}
+    finally {setHistoryLoading(false);}
+  }
+  useEffect(()=>{void loadHistory();},[organizationId]);
   const [saving,setSaving] = useState(false);
   const [message,setMessage] = useState('');
   const request = useRef<{key:string; id:string} | null>(null);
@@ -33,6 +46,7 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
       const {data,error}=await supabase.rpc('save_monitoring_rate_proposals',{p_organization_id:organizationId,p_request_id:request.current.id,p_effective_date:date,p_rows:selected});
       if(error) throw new Error(error.message);
       setMessage(String(data)+' planning proposals saved. No billing changes scheduled.');
+      await loadHistory();
     } catch(e) {setMessage(e instanceof Error?e.message:'Unable to save proposals.');}
     finally {setSaving(false);}
   }
@@ -56,5 +70,11 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
     <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Include','Agreement','Estimated term end','Current monthly','Scenario monthly','Eligibility exceptions'].map(x=><th key={x} className="p-2">{x}</th>)}</tr></thead><tbody>
       {rows.map(a=><tr key={a.id} className="border-t"><td className="p-2"><input type="checkbox" aria-label={'Include '+a.label} checked={!a.skip} onChange={e=>setExcluded(old=>e.target.checked?old.filter(id=>id!==a.id):[...old,a.id])}/></td><td className="p-2">{a.label}</td><td className="p-2">{a.initialTermEnd ?? "Unknown"}</td><td className="p-2">{a.monthlyRateCents===null?'—':formatCurrency(a.monthlyRateCents/100)}</td><td className="p-2">{a.skip||a.delta===null||a.monthlyRateCents===null?'—':formatCurrency((a.monthlyRateCents+a.delta)/100)}</td><td className="p-2">{a.reasons.join('; ')||'Verified'}</td></tr>)}
     </tbody></table></div>
+    <div className="border-t pt-4">
+      <h4 className="font-semibold">Recent saved planning proposals</h4>
+      <p className="text-sm text-gray-600">Latest 100 records. These are not approved or scheduled increases.</p>
+      <button type="button" onClick={()=>void loadHistory()} disabled={historyLoading} className="text-blue-700 underline">Refresh history</button>
+      {historyLoading ? <p>Loading history…</p> : historyError ? <p role="alert">Proposal history unavailable.</p> : !history.length ? <p>No saved proposals.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Agreement','Requested date','Original rate','Proposed rate','Created'].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{history.map(row=><tr key={row.id} className="border-t"><td className="p-2">{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id}</td><td className="p-2">{row.effective_date}</td><td className="p-2">{formatCurrency(row.original_monthly_cents/100)}</td><td className="p-2">{formatCurrency(row.proposed_monthly_cents/100)}</td><td className="p-2">{row.created_at.slice(0,10)}</td></tr>)}</tbody></table></div>}
+    </div>
   </section>;
 }
