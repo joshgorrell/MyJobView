@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { monitoringProfitability } from '../../src/lib/monitoringProfitability.ts';
+const provider = (monthlyDefaultCents, monthlyOverrideCents = null) => ({monthlyDefaultCents, monthlyOverrideCents});
+assert.deepEqual(monitoringProfitability(5000,[provider(1000),provider(500)],200,300),{knownCostCents:2000,missingCosts:0,grossProfitCents:3000,grossMarginPercent:60,annualGrossProfitCents:36000});
+assert.equal(monitoringProfitability(5000,[provider(1000,0)],0,0).grossProfitCents,5000);
+assert.equal(monitoringProfitability(5000,[provider(null)],0,0).grossProfitCents,null);
+assert.equal(monitoringProfitability(5000,[],0,0).grossProfitCents,null);
+assert.equal(monitoringProfitability(5000,[provider(6000)],0,0).grossProfitCents,-1000);
+assert.equal(monitoringProfitability(0,[provider(0)],0,0).grossMarginPercent,null);
+assert.equal(monitoringProfitability(5000,[provider(1000)],null,0).grossProfitCents,null);
+assert.equal(monitoringProfitability(null,[provider(1000)],0,0).grossProfitCents,null);
+assert.equal(Array.from({length:1201},()=>monitoringProfitability(5000,[provider(1000)],0,0).grossProfitCents).reduce((a,b)=>a+b,0),4804000);
+console.log('Monitoring profitability tests passed');
