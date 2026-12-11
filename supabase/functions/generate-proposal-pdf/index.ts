@@ -1,4 +1,4 @@
-import { resolveProposalPresentation } from '../_shared/proposalPresentation.ts';
+import { resolveProposalPresentation, proposalModifierRows } from '../_shared/proposalPresentation.ts';
 import { isProposalExpired, proposalValidityDate } from '../_shared/proposalValidity.ts';
 import { proposalLineAmounts } from '../_shared/proposalLineAmounts.ts';
 import { hasElectronicLifePromise, proposalPromiseStyles, renderProposalPromise } from '../_shared/proposalPromise.ts';
@@ -69,7 +69,13 @@ Deno.serve(async (req: Request) => {
           showRoomScope: template.show_area_descriptions,
           showProposalNotes: template.show_notes,
           showDeposit: template.show_deposit_amount ?? template.show_deposit_percentage,
-          showModifiers: template.show_discount || template.show_project_management_fee,
+          showModifiers: [template.show_discount, template.show_project_management_fee, template.show_design_fee, template.show_credit_card_fee, template.show_custom_modifiers].some(v => v !== false),
+          showSubtotal: template.show_subtotal,
+          showDiscount: template.show_discount,
+          showManagementFee: template.show_project_management_fee,
+          showDesignFee: template.show_design_fee,
+          showCardFee: template.show_credit_card_fee,
+          showCustomModifiers: template.show_custom_modifiers,
           showQuantity: template.show_quantity,
           showUnitPrice: template.show_unit_price,
           showLinePrice: template.show_line_item_total,
@@ -101,6 +107,12 @@ Deno.serve(async (req: Request) => {
       showProposalNotes: true,
       showDeposit: true,
       showModifiers: true,
+      showSubtotal: true,
+      showDiscount: true,
+      showManagementFee: true,
+      showDesignFee: true,
+      showCardFee: true,
+      showCustomModifiers: true,
       showQuantity: true,
       showUnitPrice: true,
       showLinePrice: true,
@@ -689,76 +701,20 @@ function generateProposalHTML(
 
   const classTotals = calculateClassTotals();
 
-  // Calculate totals with modifiers
-  const subtotal = proposal.subtotal || 0;
-  let runningTotal = subtotal;
-  const modifiers: { label: string; percent: number; amount: number }[] = [];
-
-  if (options.showModifiers) {
-    // Check both proposal and proposalSettings for modifiers (proposal takes precedence)
-    const discountPercent = proposal.discount_percent || proposalSettings?.discount_percent || 0;
-    const projectMgmtPercent = proposal.project_management_percent || proposalSettings?.project_management_percent || 0;
-    const projectDesignPercent = proposal.project_design_percent || proposalSettings?.project_design_percent || 0;
-    const systemDesignPercent = proposalSettings?.system_design_percent || 0;
-    const creditCardFeePercent = proposalSettings?.credit_card_fee_percent || 0;
-    const miscPartsPercent = proposalSettings?.misc_parts_percent || 0;
-    const customMod1Label = proposal.custom_modifier_1_label || proposalSettings?.custom_modifier_1_label;
-    const customMod1Percent = proposal.custom_modifier_1_percent || proposalSettings?.custom_modifier_1_percent || 0;
-    const customMod2Label = proposal.custom_modifier_2_label || proposalSettings?.custom_modifier_2_label;
-    const customMod2Percent = proposal.custom_modifier_2_percent || proposalSettings?.custom_modifier_2_percent || 0;
-
-    // Add modifiers if they exist
-    if (discountPercent > 0) {
-      const amount = subtotal * (discountPercent / 100);
-      modifiers.push({ label: 'Discount', percent: discountPercent, amount: -amount });
-      runningTotal -= amount;
-    }
-    if (projectMgmtPercent > 0) {
-      const amount = subtotal * (projectMgmtPercent / 100);
-      modifiers.push({ label: 'Project Management', percent: projectMgmtPercent, amount });
-      runningTotal += amount;
-    }
-    if (projectDesignPercent > 0) {
-      const amount = subtotal * (projectDesignPercent / 100);
-      modifiers.push({ label: 'Project Design', percent: projectDesignPercent, amount });
-      runningTotal += amount;
-    }
-    if (systemDesignPercent > 0) {
-      const amount = subtotal * (systemDesignPercent / 100);
-      modifiers.push({ label: 'System Design', percent: systemDesignPercent, amount });
-      runningTotal += amount;
-    }
-    if (creditCardFeePercent > 0) {
-      const amount = subtotal * (creditCardFeePercent / 100);
-      modifiers.push({ label: 'Credit Card Fee', percent: creditCardFeePercent, amount });
-      runningTotal += amount;
-    }
-    if (miscPartsPercent > 0) {
-      const amount = subtotal * (miscPartsPercent / 100);
-      modifiers.push({ label: 'Misc Parts', percent: miscPartsPercent, amount });
-      runningTotal += amount;
-    }
-    if (customMod1Percent > 0 && customMod1Label) {
-      const amount = subtotal * (customMod1Percent / 100);
-      modifiers.push({ label: customMod1Label, percent: customMod1Percent, amount });
-      runningTotal += amount;
-    }
-    if (customMod2Percent > 0 && customMod2Label) {
-      const amount = subtotal * (customMod2Percent / 100);
-      modifiers.push({ label: customMod2Label, percent: customMod2Percent, amount });
-      runningTotal += amount;
-    }
-  }
+  // Show the recorded amounts; hiding modifiers cannot change investment.
+  const subtotal = Number(proposal.subtotal || 0);
+  const modifiers = options.showModifiers ? proposalModifierRows(proposal, proposalSettings || {}, options) : [];
 
   const taxAmount = proposal.tax_amount || 0;
   const taxPercent = proposal.tax_rate || 0;
-  const finalTotal = runningTotal + taxAmount;
+  // Pricing visibility must never change a customer's contractual investment.
+  const finalTotal = Number(proposal.total ?? subtotal + taxAmount);
 
   // Generate deposit information
   let depositHTML = '';
   const showDeposit = options.showDeposit;
 
-  if (showDeposit && proposalSettings && proposalSettings.deposit_type) {
+  if (showDeposit && proposal.require_deposit !== false && proposalSettings && proposalSettings.deposit_type) {
     let depositAmount = 0;
     let depositLabel = 'Deposit Required';
 
@@ -775,6 +731,7 @@ function generateProposalHTML(
       depositLabel = 'Deposit Required (Parts Total)';
     }
 
+    if (proposal.deposit_amount_due != null) depositAmount = Number(proposal.deposit_amount_due);
     if (depositAmount > 0) {
       depositHTML = `
         <div style="margin-top: 28px; padding: 24px; background-color: #eff6ff; border: 2px solid #2563eb; border-radius: 8px;">
@@ -1357,15 +1314,6 @@ function generateProposalHTML(
           </div>
         ` : ''}
 
-        ${proposalSettings?.scope_of_work && !options.showScopeOfWorkPage ? `
-          <div class="info-box green" style="margin-bottom: 32px;">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 16px;">
-              <span class="badge" style="background-color: #10b981;">Project Overview</span>
-            </div>
-            <p style="margin: 0; font-size: 14px; line-height: 1.8; white-space: pre-wrap;">${proposalSettings.scope_of_work}</p>
-          </div>
-        ` : ''}
-
         <!-- Rooms / Areas -->
         <div style="margin-bottom: 40px;">
           <h2 style="margin: 0 0 24px 0;">Proposal Details</h2>
@@ -1381,14 +1329,14 @@ function generateProposalHTML(
             <div class="accent-bar" style="width: 120px; margin: 0 auto 40px auto;"></div>
 
             <div class="totals-section" style="max-width: 600px; margin: 0 auto;">
-              <div class="total-row">
+              ${options.showSubtotal ? `<div class="total-row">
                 <span class="total-label">Subtotal</span>
                 <span class="total-amount">$${subtotal.toFixed(2)}</span>
-              </div>
+              </div>` : ''}
 
               ${modifiers.length > 0 ? modifiers.map(mod => `
                 <div class="total-row">
-                  <span class="total-label">${mod.label} (${mod.percent > 0 ? '+' : ''}${mod.percent}%)</span>
+                  <span class="total-label">${escapeProposalText(mod.label)} (${mod.percent > 0 ? '+' : ''}${mod.percent}%)</span>
                   <span class="total-amount" style="color: ${mod.amount < 0 ? '#dc2626' : '#111827'};">${mod.amount < 0 ? '-' : ''}$${Math.abs(mod.amount).toFixed(2)}</span>
                 </div>
               `).join('') : ''}
@@ -1429,11 +1377,11 @@ function generateProposalHTML(
         ${options.showScopeOfWorkPage && proposalSettings?.scope_of_work ? `
           <div class="page-break" style="margin-top: 40px;">
             <h2 style="font-size: 24px; font-weight: 700; color: #1e3a8a; margin: 0 0 24px 0;">Detailed Scope of Work</h2>
-            <div style="font-size: 15px; line-height: 1.8; color: #374151; white-space: pre-wrap;">${proposalSettings.scope_of_work}</div>
+            <div style="font-size: 15px; line-height: 1.8; color: #374151; white-space: pre-wrap;">${escapeProposalText(proposalSettings.scope_of_work)}</div>
           </div>
         ` : ''}
 
-        ${options.showDepositPage && showDeposit && proposalSettings && proposalSettings.deposit_type ? `
+        ${options.showDepositPage && proposalSettings && proposalSettings.deposit_type ? `
           <div class="page-break" style="margin-top: 40px;">
             <h2 style="font-size: 24px; font-weight: 700; color: #1e3a8a; margin: 0 0 24px 0;">Payment Schedule</h2>
             ${(() => {
@@ -1454,6 +1402,11 @@ function generateProposalHTML(
                 depositAmount = partsTotal;
                 balanceAmount = finalTotal - depositAmount;
                 depositDescription = 'Full parts and materials cost';
+              }
+
+              if (proposalSettings.deposit_type !== 'custom' && proposal.deposit_amount_due != null) {
+                depositAmount = proposal.require_deposit === false ? 0 : Number(proposal.deposit_amount_due);
+                balanceAmount = finalTotal - depositAmount;
               }
 
               // Get payment terms configuration
