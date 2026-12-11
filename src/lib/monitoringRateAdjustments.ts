@@ -31,3 +31,16 @@ export function previewRateAdjustment(row: RateCandidate, adjustment: RateAdjust
   if (!Number.isSafeInteger(increase) || increase <= 0 || !Number.isSafeInteger((rate ?? 0) + increase)) reasons.push('Invalid proposed rate');
   return { id: row.id, currentRateCents: rate, proposedRateCents: reasons.length ? null : rate! + increase, incrementalRmrCents: reasons.length ? null : increase, reasons };
 }
+
+/** Planning estimate only; never establishes legal eligibility. Clamp month-end dates. */
+export function estimateInitialTermEnd(start: string | null, months: number | null): string | null {
+  if (!validDate(start) || months === null || !Number.isInteger(months) || months < 1 || months > 1200) return null;
+  const d = new Date(start + 'T00:00:00Z');
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const last = new Date(d.getTime());
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  d.setUTCDate(Math.min(day, last.getUTCDate()));
+  return d.toISOString().slice(0,10);
+}
