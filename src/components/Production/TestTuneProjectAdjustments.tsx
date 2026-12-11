@@ -148,8 +148,22 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
     [p.customer, p.name, p.number, t.customer_description, t.title].some(v => v?.toLowerCase().includes(search.trim().toLowerCase())));
   const rows = summaryRows.filter(({ t }) => matchesStatus(t, statusFilter))
     .sort((a, b) => (Date.parse(b.t.updated_at || b.t.created_at || '') || 0) - (Date.parse(a.t.updated_at || a.t.created_at || '') || 0));
+  function clearFilters() { setStatusFilter('all'); setVisibilityFilter('all'); setCustomerFilter('all'); setProjectFilter('all'); setSourceFilter('all'); setDateFilter('all'); setSearch(''); setSelected([]); const url = new URL(window.location.href); for (const key of ['projectId', 'contactId', 'taskId', 'serviceRequestId', 'tuneStatus', 'history']) url.searchParams.delete(key); window.history.replaceState(window.history.state, '', url); setContext(new URLSearchParams(url.search)); }
+  const feedRef = useRef<HTMLElement>(null);
+  const [wideFeed, setWideFeed] = useState(false);
+  useEffect(() => {
+    const element = feedRef.current;
+    if (!element) return;
+    const measure = () => setWideFeed(element.clientWidth >= 900);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const linkedScope = [contactId && (projects.find(p => p.contact_id === contactId)?.customer || 'Selected customer'), projectId && (projects.find(p => p.id === projectId)?.name || 'Selected project'), taskId && 'Selected task', requestId && 'Selected service request', taskStatus && taskStatus !== 'all' && taskStatus.replace(/_/g, ' ')].filter(Boolean);
+  const hasFilters = linkedScope.length > 0 || Boolean(search) || [statusFilter, visibilityFilter, customerFilter, projectFilter, sourceFilter, dateFilter].some(v => v !== 'all');
   const hasTasks = projects.some(p => p.tasks.length > 0);
-  return <section className="min-w-0 space-y-2" aria-label="Test and Tune punchlist feed">
+  return <section ref={feedRef} className="min-w-0 space-y-2" aria-label="Test and Tune punchlist feed">
     <div data-testid="punchlist-toolbar" className="flex min-w-0 items-center gap-2">
       <input aria-label="Search Test and Tune punchlist" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search tasks..." className="min-h-11 min-w-0 flex-1 rounded-xl border border-subtle bg-surface px-3 text-primary" />
       <button type="button" aria-label="Filter Test and Tune tasks" aria-haspopup="dialog" aria-expanded={showAdvancedFilters} onClick={() => setShowAdvancedFilters(true)} className="relative inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-subtle bg-surface px-3 text-sm font-medium text-primary">
@@ -158,6 +172,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
       </button>
       <button type="button" onClick={() => { setDraft({ customer: contactId || '', project: projectId || '', title: '', description: '', visible: true }); setShowNewTask(true); }} className="min-h-11 shrink-0 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white">+ New</button>
     </div>
+    {hasFilters && <div className="flex flex-wrap items-center gap-2 text-sm text-secondary"><span>{linkedScope.length ? `Showing: ${linkedScope.join(" · ")}` : "Filters applied"}</span><button type="button" onClick={clearFilters} className="min-h-11 px-2 text-info underline">Show all tasks</button></div>}
     {showAdvancedFilters && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-3 sm:p-6" onMouseDown={event => { if (event.target === event.currentTarget) setShowAdvancedFilters(false); }}>
       <section role="dialog" aria-modal="true" aria-label="Test and Tune filters" className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-subtle bg-surface text-primary shadow-2xl">
         <header className="flex items-center justify-between border-b border-subtle px-5 py-4">
@@ -176,7 +191,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
 
         </div>
         <footer className="flex items-center justify-between gap-2 border-t border-subtle px-5 py-4">
-          <button type="button" onClick={() => { setStatusFilter('all'); setVisibilityFilter('all'); setCustomerFilter('all'); setProjectFilter('all'); setSourceFilter('all'); setDateFilter('all'); }} className="min-h-11 px-3 text-sm text-info">Clear all</button>
+          <button type="button" onClick={clearFilters} className="min-h-11 px-3 text-sm text-info">Clear all</button>
           <button type="button" onClick={() => setShowAdvancedFilters(false)} className="min-h-11 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white">Show results</button>
         </footer>
       </section>
@@ -193,7 +208,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
     {lastRequestId && canViewServiceRequests && <a href={`/service-requests?serviceRequestId=${encodeURIComponent(lastRequestId)}`} className="inline-flex min-h-11 items-center text-sm text-info">View service request →</a>}
     {selected.length > 0 && <div className="flex flex-wrap items-center gap-2 text-sm"><span>{selected.length} selected · {selectedProject?.customer}</span><button disabled={busy || !selectedProject?.can_submit} onClick={() => void submit()} className="min-h-11 rounded-lg bg-blue-600 px-3 text-white disabled:opacity-50">{busy ? 'Submitting…' : 'Request service'}</button><button disabled={busy} onClick={() => setSelected([])} className="min-h-11 px-3 text-info">Clear selection</button></div>}
     {!loading && !error && !rows.length && <div className="rounded-xl border border-subtle bg-surface px-4 py-4 sm:px-5 sm:py-10 text-center"><h2 className="text-base font-semibold text-primary">{hasTasks ? 'No matching Test & Tune tasks' : 'No Test & Tune tasks yet'}</h2><p className="mt-2 text-sm text-secondary">{hasTasks ? 'Try adjusting your search or filters.' : 'Tasks created by customers or your team during Test & Tune will appear here.'}</p></div>}
-    <div className="space-y-2 md:hidden" aria-label="Mobile Test and Tune tasks">
+    <div className={wideFeed ? "hidden" : "space-y-2"} aria-label="Mobile Test and Tune tasks">
       {rows.map(({ p, t }) => {
         const description = t.customer_description || t.title;
         const requested = Boolean(t.request_id);
@@ -212,7 +227,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
         </article>;
       })}
     </div>
-    {rows.length > 0 && <div className="hidden max-w-full overflow-x-auto rounded-xl border border-subtle bg-surface md:block">
+    {rows.length > 0 && <div className={wideFeed ? "max-w-full overflow-x-auto rounded-xl border border-subtle bg-surface" : "hidden"}>
       <table className="w-full min-w-[680px] text-left text-sm">
         <thead className="bg-surface text-xs text-muted"><tr><th className="p-3">Select</th><th className="p-3">Updated</th><th className="p-3">Customer / Sales order</th><th className="p-3">Task</th><th className="p-3" title="Source">Source</th><th className="p-3" title="Visibility">👁</th><th className="p-3" title="Service status">Status</th></tr></thead>
         <tbody className="divide-y divide-subtle">
