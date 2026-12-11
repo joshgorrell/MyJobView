@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
+import { summarizeMonitoringRates } from '../../lib/monitoringPortfolio';
 import { formatCurrency } from '../../lib/utils';
 import { DollarSign, Users, TrendingUp, Calendar, Shield, Award, Receipt } from 'lucide-react';
 
@@ -24,6 +26,15 @@ interface TypeStats {
 }
 
 export default function RecurringDashboard() {
+  const { profile } = useAuth();
+  const organizationId = profile?.organization_id;
+  if (!organizationId) return null;
+  return <DealerRecurringDashboard key={organizationId} organizationId={organizationId} />;
+}
+
+function DealerRecurringDashboard({ organizationId }: { organizationId: string }) {
+  const [error, setError] = useState(false);
+  const [contracted, setContracted] = useState({ cents: 0, count: 0, unknownCount: 0 });
   const [stats, setStats] = useState<DashboardStats>({
     totalActiveSubscriptions: 0,
     monthlyRecurringRevenue: 0,
@@ -56,13 +67,28 @@ export default function RecurringDashboard() {
   async function loadDashboardStats() {
     try {
       setLoading(true);
-
-      const { data: subscriptions, error: subsError } = await supabase
-        .from('recurring_subscriptions')
-        .select('*, recurring_plans(billing_frequency, amount, plan_type)')
-        .eq('status', 'active');
-
-      if (subsError) throw subsError;
+      setError(false);
+      const subscriptions = [];
+      const contracts = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from('recurring_subscriptions')
+          .select('*, recurring_plans(billing_frequency, amount, plan_type)')
+          .eq('organization_id', organizationId).eq('status', 'active')
+          .order('id').range(offset, offset + 499);
+        if (error) throw error;
+        subscriptions.push(...(data ?? []));
+        if (!data || data.length < 500) break;
+      }
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from('security_contracts')
+          .select('agreement_type,monthly_price,mail_invoice_fee')
+          .eq('organization_id', organizationId).eq('status', 'active')
+          .order('id').range(offset, offset + 499);
+        if (error) throw error;
+        contracts.push(...(data ?? []));
+        if (!data || data.length < 500) break;
+      }
+      setContracted(summarizeMonitoringRates(contracts));
 
       const totalActive = subscriptions?.length || 0;
 
@@ -82,7 +108,7 @@ export default function RecurringDashboard() {
       let vipCount = 0;
 
       subscriptions?.forEach((sub: any) => {
-        const amount = sub.custom_amount || sub.recurring_plans?.amount || 0;
+        const amount = sub.custom_amount ?? sub.recurring_plans?.amount ?? 0;
         const frequency = sub.recurring_plans?.billing_frequency || 'monthly';
         const planType = sub.recurring_plans?.plan_type;
         const subMRR = calculateMRR(amount, frequency);
@@ -115,9 +141,10 @@ export default function RecurringDashboard() {
       const thirtyDaysAgo = new Date();
       thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
-      const { data: newSubs } = await supabase
+      const { data: newSubs, error: newError } = await supabase
         .from('recurring_subscriptions')
         .select('id')
+        .eq('organization_id', organizationId)
         .gte('created_at', thirtyDaysAgo.toISOString())
         .eq('status', 'active');
 
@@ -125,27 +152,28 @@ export default function RecurringDashboard() {
       const thirtyDaysFromNow = new Date();
       thirtyDaysFromNow.setDate(thirtyDaysFromNow.getDate() + 30);
 
-      const { data: upcoming } = await supabase
+      const { data: upcoming, error: upcomingError } = await supabase
         .from('recurring_subscriptions')
         .select('id')
+        .eq('organization_id', organizationId)
         .eq('status', 'active')
         .gte('next_billing_date', today)
         .lte('next_billing_date', thirtyDaysFromNow.toISOString().split('T')[0]);
 
       // Load billing preference breakdown
-      const { data: prefs } = await supabase
-        .from('customer_billing_preferences')
-        .select('billing_preference');
+      const prefs: { billing_preference: string }[] = [];
       const annualCount = prefs?.filter((p: any) => p.billing_preference === 'annual').length || 0;
       const monthlyCount = prefs?.filter((p: any) => p.billing_preference === 'monthly').length || 0;
 
       // Count combined invoices (invoices with multiple line items from recurring billing)
-      const { count: combinedCount } = await supabase
+      const { count: combinedCount, error: invoiceError } = await supabase
         .from('invoices')
         .select('*', { count: 'exact', head: true })
+        .eq('organization_id', organizationId)
         .eq('invoice_type', 'recurring')
         .gte('created_at', thirtyDaysAgo.toISOString());
 
+      if (newError || upcomingError || invoiceError) throw new Error('Unable to load recurring statistics');
       setStats({
         totalActiveSubscriptions: totalActive,
         monthlyRecurringRevenue: mrr,
@@ -161,6 +189,7 @@ export default function RecurringDashboard() {
       });
     } catch (error) {
       console.error('Error loading dashboard stats:', error);
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -174,9 +203,11 @@ export default function RecurringDashboard() {
     );
   }
 
+  if (error) return <div role="alert" className="p-6 text-red-300">Recurring statistics unavailable. <button onClick={loadDashboardStats} className="underline">Retry</button></div>;
+
   const statCards = [
     {
-      title: 'Monthly Recurring Revenue',
+      title: 'Estimated Subscription MRR',
       value: formatCurrency(stats.monthlyRecurringRevenue),
       icon: DollarSign,
       color: 'text-green-400',
@@ -197,7 +228,7 @@ export default function RecurringDashboard() {
       bgColor: 'bg-purple-500/10',
     },
     {
-      title: 'New This Month',
+      title: 'New Active Subscriptions (30d)',
       value: stats.newThisMonth.toString(),
       icon: Users,
       color: 'text-cyan-400',
@@ -211,7 +242,7 @@ export default function RecurringDashboard() {
       bgColor: 'bg-yellow-500/10',
     },
     {
-      title: 'Combined Invoices (30d)',
+      title: 'Recurring Invoices (30d)',
       value: stats.combinedInvoices.toString(),
       icon: Receipt,
       color: 'text-emerald-400',
@@ -252,20 +283,21 @@ export default function RecurringDashboard() {
             <div className="bg-blue-500/20 p-3 rounded-lg">
               <Shield className="w-6 h-6 text-blue-400" />
             </div>
-            <h3 className="text-xl font-bold text-white">Security Contracts</h3>
+            <h3 className="text-xl font-bold text-white">Security Monitoring</h3>
           </div>
+          {contracted.unknownCount > 0 && <p role="status" className="text-amber-300 text-sm mb-3">{contracted.unknownCount} agreements have missing rates; contracted RMR is partial.</p>}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-gray-300">Active Contracts</span>
-              <span className="text-2xl font-bold text-white">{securityStats.activeSubscriptions}</span>
+              <span className="text-gray-300">Active Monitoring Agreements</span>
+              <span className="text-2xl font-bold text-white">{contracted.count}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-gray-300">Monthly Revenue</span>
-              <span className="text-2xl font-bold text-green-400">{formatCurrency(securityStats.monthlyRecurringRevenue)}</span>
+              <span className="text-gray-300">Contracted Monitoring RMR</span>
+              <span className="text-2xl font-bold text-green-400">{formatCurrency(contracted.cents / 100)}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-gray-300">Avg Contract Value</span>
-              <span className="text-xl font-semibold text-blue-300">{formatCurrency(securityStats.avgSubscriptionValue)}</span>
+              <span className="text-gray-300">Estimated Security Subscription MRR</span>
+              <span className="text-xl font-semibold text-blue-300">{formatCurrency(securityStats.monthlyRecurringRevenue)}</span>
             </div>
           </div>
         </div>
@@ -294,44 +326,7 @@ export default function RecurringDashboard() {
         </div>
       </div>
 
-      {/* Billing Preference Breakdown */}
-      <div className="bg-gray-800 rounded-lg p-6 border border-gray-700">
-        <h3 className="text-lg font-semibold text-white mb-4">Billing Preference Breakdown</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-blue-900/30 border border-blue-700/50 rounded-lg p-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-blue-300 text-sm font-medium">Monthly Billing</span>
-              <span className="text-2xl font-bold text-white">{stats.monthlySubscriptions}</span>
-            </div>
-            <p className="text-gray-400 text-xs">Est. Monthly Revenue: {formatCurrency(stats.monthlyRevenue)}</p>
-          </div>
-          <div className="bg-green-900/30 border border-green-700/50 rounded-lg p-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-green-300 text-sm font-medium">Annual Billing</span>
-              <span className="text-2xl font-bold text-white">{stats.annualSubscriptions}</span>
-            </div>
-            <p className="text-gray-400 text-xs">Est. Annual Revenue: {formatCurrency(stats.annualRevenue)}</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-gray-800 rounded-lg p-6 border border-gray-700">
-        <h3 className="text-lg font-semibold text-white mb-4">Quick Actions</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <button className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-lg transition-colors">
-            Create New Plan
-          </button>
-          <button className="bg-green-600 hover:bg-green-700 text-white px-4 py-3 rounded-lg transition-colors">
-            Add Subscription
-          </button>
-          <button className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-3 rounded-lg transition-colors">
-            Process Billing
-          </button>
-          <button className="bg-gray-600 hover:bg-gray-700 text-white px-4 py-3 rounded-lg transition-colors">
-            View Reports
-          </button>
-        </div>
-      </div>
+      <p className="text-sm text-gray-400">Contracted monitoring RMR and estimated subscription MRR overlap and must not be added together. Neither represents collected revenue.</p>
     </div>
   );
 }
