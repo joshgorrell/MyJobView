@@ -89,16 +89,16 @@ export async function prepareProposalPdf(file: ProposalDocument): Promise<Propos
     const source = frame.contentDocument;
     if (!source?.body) throw new Error('Could not render the proposal for download.');
     const style = source.createElement('style');
-    style.textContent = 'body{padding:0!important;margin:0!important}.cover-page{height:960px;min-height:0!important}';
+    style.textContent = 'body{padding:0!important;margin:0!important}.cover-page,.styled-cover{height:960px;min-height:0!important}';
     source.head.appendChild(style);
     await source.fonts.ready;
 
     const body = source.body;
     const bodyTop = body.getBoundingClientRect().top;
     const height = Math.ceil(body.getBoundingClientRect().height);
-    const pageBreaks = Array.from(body.querySelectorAll('.page-break, .cover-page'), element => {
+    const pageBreaks = Array.from(body.querySelectorAll('.page-break, .cover-page, .styled-cover'), element => {
       const rect = element.getBoundingClientRect();
-      return Math.round((element.classList.contains('cover-page') ? rect.bottom : rect.top) - bodyTop);
+      return Math.round((element.matches('.cover-page, .styled-cover') ? rect.bottom : rect.top) - bodyTop);
     }).sort((a, b) => a - b);
     const indivisible = Array.from(body.querySelectorAll('tr, h1, h2, h3, figure, img'), element => {
       const rect = element.getBoundingClientRect();
