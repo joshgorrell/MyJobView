@@ -5,6 +5,8 @@ import { formatCurrency } from '../../lib/utils';
 
 const SecurityContractDetail = lazy(() => import('../Finance/SecurityContractDetail'));
 
+type MonitoringBalance = {outstanding_balance:number;invoice_count:number;unknown_balance_count:number};
+
 type Agreement = {
   id: string; contract_number: string | null; status: string;
   monthly_price: number | null; mail_invoice_fee: number | null;
@@ -20,14 +22,22 @@ const dateLabel = (value: string | null) => value ? new Date(value.slice(0,10)+'
 export default function ContactMonitoringSummary({contactId}:{contactId:string}) {
   const [selected,setSelected]=useState<string|null>(null);
   const [revision,setRevision]=useState(0);
-  const [result,setResult]=useState<{contactId:string;rows:Agreement[];error:boolean}|null>(null);
+  const [result,setResult]=useState<{contactId:string;rows:Agreement[];error:boolean;balance?:MonitoringBalance}|null>(null);
   useEffect(()=>{
     let active=true;
     void (async()=>{
       try {
         const {data,error}=await supabase.rpc('contact_monitoring_summary',{p_contact_id:contactId});
         if(error) throw error;
-        if(active) setResult({contactId,rows:(data??[]) as Agreement[],error:false});
+        const rows=(data??[]) as Agreement[];
+        let balance:MonitoringBalance|undefined;
+        if(rows.length) {
+          try {
+            const response=await supabase.rpc('contact_monitoring_balance',{p_contact_id:contactId});
+            if(!response.error && response.data) balance=response.data as MonitoringBalance;
+          } catch { /* Keep agreement details available if balance lookup fails. */ }
+        }
+        if(active) setResult({contactId,rows,error:false,balance});
       } catch {
         if(active) setResult({contactId,rows:[],error:true});
       }
@@ -39,6 +49,12 @@ export default function ContactMonitoringSummary({contactId}:{contactId:string})
   if(!result.rows.length) return null;
   return <section className="rounded-lg border border-gray-200 bg-white p-4 space-y-3">
     <h3 className="flex items-center gap-2 font-semibold text-gray-900"><ShieldCheck className="w-5 h-5 text-green-600"/>Security Monitoring</h3>
+    <div className="rounded-md bg-gray-50 p-3 text-sm">
+      <p className="text-gray-600">Outstanding balance on monitoring-linked invoices</p>
+      <p className="text-xl font-semibold">{result.balance ? formatCurrency(result.balance.outstanding_balance) : 'Unavailable'}</p>
+      {result.balance && result.balance.unknown_balance_count>0 && <p role="status">Some linked invoices have unknown balances; displayed total is incomplete.</p>}
+      <p className="text-xs text-gray-500">Counts each issued linked invoice once, including shared invoices in full. Excludes unrelated invoices and unallocated credits; not a monitoring-only allocation.</p>
+    </div>
     {selected && result.rows.some(a=>a.id===selected) ? <div className="min-w-0 overflow-x-auto">
       <button type="button" className="text-sm font-medium text-primary underline" onClick={()=>{setSelected(null);setRevision(v=>v+1);}}>Back to monitoring summary</button>
       <Suspense fallback={<p role="status">Loading agreement…</p>}><SecurityContractDetail key={selected} contractId={selected} onClose={()=>{setSelected(null);setRevision(v=>v+1);}} /></Suspense>
