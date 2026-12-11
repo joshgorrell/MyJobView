@@ -15,5 +15,7 @@ assert.ok(modal.indexOf('Proposal Expiration') > modal.indexOf('>Delivery</h3>')
 assert.ok(builder.includes("Boolean(proposal.is_portal_visible) : true"));
 console.log('Proposal submission source contracts passed');
 
-assert.ok(modal.includes('max-h-[40dvh] md:max-h-none md:w-72'), 'Mobile settings must leave room for document preview');
-assert.ok(modal.includes('disabled={locked || savingCopy} onClick={discardChanges}>Discard changes'), 'Submitted settings cannot be discarded');
+const preview = modal.slice(modal.indexOf('<ProposalFlowDialog key="preview"'));
+assert.ok(!preview.includes('<aside') && !preview.includes('Customize') && !preview.includes('Save as Personal Template'), 'Preview must not duplicate the template editor');
+assert.ok(preview.includes('flex-1 min-w-0 min-h-0'), 'Preview uses the available viewport');
+assert.ok(modal.includes('disabled={locked} onClick={discardChanges}>Discard changes'), 'Submitted settings cannot be discarded');
