@@ -17,6 +17,16 @@ CREATE POLICY "Anonymous users cannot access raw proposal lines"
 ON public.proposal_line_items AS RESTRICTIVE FOR ALL TO anon
 USING(false) WITH CHECK(false);
 
+-- Product master rows also contain dealer cost and margin. Customer proposal
+-- product details are provided by the allowlisted projection below.
+CREATE POLICY "Only staff may access raw proposal catalog"
+ON public.products AS RESTRICTIVE FOR ALL TO authenticated
+USING(public.can_access_internal_proposal_lines(organization_id))
+WITH CHECK(public.can_access_internal_proposal_lines(organization_id));
+CREATE POLICY "Anonymous users cannot access raw proposal catalog"
+ON public.products AS RESTRICTIVE FOR ALL TO anon
+USING(false) WITH CHECK(false);
+
 -- Customer projection never returns whole line/product records, even when a
 -- column is added later. No caller-supplied organization or contact identity.
 CREATE FUNCTION public.get_customer_proposal_lines(p_proposal_id uuid)
