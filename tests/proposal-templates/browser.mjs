@@ -67,7 +67,24 @@ try{
   const result=await requestDocument();assert.equal(result.status,200);
   await page.setViewportSize({width:816,height:1056});await page.setContent(await result.text());
   await page.locator('.styled-cover').waitFor();await page.screenshot({path:join(evidence,style+'-document.png'),fullPage:true});
+  // Letter page with half-inch margins: 7.5in (720 CSS px) of printable width.
+  await page.setViewportSize({width:720,height:960});await page.emulateMedia({media:'print'});
+  const layout=await page.locator('.proposal-item-table').evaluateAll(tables=>tables.map(table=>{
+   const amounts=Array.from(table.querySelectorAll('td.proposal-money'));
+   const split=amounts.filter(cell=>{const range=document.createRange();range.selectNodeContents(cell);return range.getClientRects().length!==1;});
+   const brokenHeaders=Array.from(table.querySelectorAll('th')).filter(cell=>getComputedStyle(cell).overflowWrap!=='normal');
+   return {amounts:amounts.length,split:split.map(cell=>cell.textContent),brokenHeaders:brokenHeaders.map(cell=>cell.textContent),width:table.getBoundingClientRect().width,available:table.parentElement.clientWidth};
+  }));
+  assert.equal(layout.length,4,style+' has four item tables');
+  for(const table of layout){
+   assert.ok(table.amounts>0,style+' prints monetary cells');
+   assert.deepEqual(table.split,[],style+' prints complete monetary values on one line');
+   assert.deepEqual(table.brokenHeaders,[],style+' does not break header words');
+   assert.ok(table.width<=table.available+1,style+' table fits printable width');
+  }
+  await page.setViewportSize({width:816,height:1056});
   const bytes=await page.pdf({path:join(evidence,style+'.pdf'),format:'Letter',printBackground:true,preferCSSPageSize:true});
+  await page.emulateMedia({media:'screen'});
   assert.ok(bytes.toString('latin1').startsWith('%PDF-'));assert.ok((bytes.toString('latin1').match(/\/Type \/Page\b/g)||[]).length>=2);
  }
  assert.deepEqual(errors,[]);console.log('Template/model/SKU browser tests passed: both product forms, edited-SKU preservation, portal flags and failures at 320/390/768/1440 in both themes, administrator/personal creation controls, actual document print.');
