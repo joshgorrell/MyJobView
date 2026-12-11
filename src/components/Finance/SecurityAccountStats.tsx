@@ -2,11 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
-import { isMonitoringAgreement, summarizeMonitoringRates } from '../../lib/monitoringPortfolio';
+import { monitoringProfitability } from '../../lib/monitoringProfitability';
+import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents } from '../../lib/monitoringPortfolio';
 import { Shield, Home, Building2, DollarSign, Clock, TrendingUp, RefreshCw, XCircle, Calendar } from 'lucide-react';
 
 interface ContractRow {
   id: string;
+  other_monthly_cost_cents: number | null;
+  financing_monthly_cost_cents: number | null;
   account_type: 'residential' | 'commercial' | null;
   account_services: string[] | null;
   monthly_price: number | null;
@@ -22,8 +25,10 @@ interface ContractRow {
 type MonitoringReportRow = {
   id: string;
   account_number: string;
+  contract_id: string;
+  monthly_override_cost_cents: number | null;
   services: string[];
-  provider: { id: string; name: string };
+  provider: { id: string; name: string; monthly_default_cost_cents: number | null };
   contract: { status: string; agreement_type: string | null; contact: { full_name: string | null } | null };
 };
 
@@ -128,6 +133,7 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [monitoringAccounts, setMonitoringAccounts] = useState<MonitoringReportRow[]>([]);
+  const [profitFilter, setProfitFilter] = useState('all');
   const [providerFilter, setProviderFilter] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
   const [reportError, setReportError] = useState(false);
@@ -148,7 +154,7 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
       const rows: ContractRow[] = [];
       for (let offset = 0; ; offset += 500) {
         const { data, error } = await supabase.from('security_contracts')
-          .select('id, account_type, account_services, monthly_price, mail_invoice_fee, agreement_type, term_months, renewal_term_months, status, activated_at, cancelled_at')
+          .select('id, other_monthly_cost_cents, financing_monthly_cost_cents, account_type, account_services, monthly_price, mail_invoice_fee, agreement_type, term_months, renewal_term_months, status, activated_at, cancelled_at')
           .eq('organization_id', organizationId)
           .in('status', ['active', 'pending_approval', 'approved', 'cancelled', 'pending_customer', 'draft'])
           .order('id').range(offset, offset + 499);
@@ -161,7 +167,7 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
       const rows: MonitoringReportRow[] = [];
       for (let offset = 0; ; offset += 500) {
         const { data, error } = await supabase.from('security_monitoring_accounts')
-          .select('id,account_number,services,provider:security_monitoring_providers!inner(id,name),contract:security_contracts!inner(status,agreement_type,contact:contacts(full_name))')
+          .select('id,contract_id,monthly_override_cost_cents,account_number,services,provider:security_monitoring_providers!inner(id,name,monthly_default_cost_cents),contract:security_contracts!inner(status,agreement_type,contact:contacts(full_name))')
           .eq('organization_id', organizationId)
           .order('account_number').order('id').range(offset, offset + 499)
           .returns<MonitoringReportRow[]>();
@@ -201,6 +207,28 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
 
   const portfolio = summarizeMonitoringRates(active);
   const totalMrr = portfolio.cents / 100;
+  const accountsByContract = new Map<string, MonitoringReportRow[]>();
+  for (const account of monitoringAccounts) {
+    const rows = accountsByContract.get(account.contract_id) ?? [];
+    rows.push(account);
+    accountsByContract.set(account.contract_id, rows);
+  }
+  const profitRows = active.map(contract => {
+    const accounts = accountsByContract.get(contract.id) ?? [];
+    const revenue = monitoringRmrCents(contract);
+    const profit = monitoringProfitability(revenue, accounts.map(account => ({
+      monthlyOverrideCents: account.monthly_override_cost_cents,
+      monthlyDefaultCents: account.provider.monthly_default_cost_cents,
+    })), contract.other_monthly_cost_cents, contract.financing_monthly_cost_cents);
+    return { contract, accounts, revenue, ...profit };
+  });
+  const completeProfit = profitRows.filter(row => row.grossProfitCents !== null);
+  const knownProfit = completeProfit.reduce((sum, row) => sum + (row.grossProfitCents ?? 0), 0);
+  const knownRevenue = completeProfit.reduce((sum, row) => sum + (row.revenue ?? 0), 0);
+  const filteredProfit = profitRows.filter(row => profitFilter === 'all' ||
+    (profitFilter === 'missing' && row.grossProfitCents === null) ||
+    (profitFilter === 'loss' && row.grossProfitCents !== null && row.grossProfitCents < 0) ||
+    (profitFilter === 'low' && row.grossMarginPercent !== null && row.grossMarginPercent < 30));
   const residential = summarizeMonitoringRates(active.filter(c => c.account_type === 'residential'));
   const commercial = summarizeMonitoringRates(active.filter(c => c.account_type === 'commercial'));
 
@@ -323,6 +351,30 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
           sub="Activated to cancelled" color="blue" />
       </div>
 
+      <section className="rounded-xl border border-gray-200 bg-white p-5">
+        <h3 className="font-semibold text-gray-900">Monitoring profitability</h3>
+        {reportError ? <p role="alert">Provider costs unavailable. Profitability cannot be calculated.</p> : <>
+          <p className="text-sm text-gray-600 my-2">{completeProfit.length} of {profitRows.length} active agreements have complete revenue and cost information.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 my-3">
+            <StatCard icon={DollarSign} label="Known monthly gross profit" value={completeProfit.length ? formatCurrency(knownProfit / 100) : '—'} />
+            <StatCard icon={DollarSign} label="Known annualized gross profit" value={completeProfit.length ? formatCurrency(knownProfit * 12 / 100) : '—'} />
+            <StatCard icon={TrendingUp} label="Margin on complete agreements" value={knownRevenue > 0 ? (knownProfit / knownRevenue * 100).toFixed(1) + '%' : '—'} />
+          </div>
+          <label className="text-sm">Show <select className="border rounded p-2 ml-2" value={profitFilter} onChange={e => setProfitFilter(e.target.value)}>
+            <option value="all">All agreements</option><option value="missing">Incomplete costs or revenue</option><option value="loss">Unprofitable</option><option value="low">Margin below 30%</option>
+          </select></label>
+          <div className="overflow-x-auto mt-3"><table className="w-full text-sm text-left">
+            <thead><tr>{['Customer / agreement','Monthly RMR','Known costs','Monthly profit','Margin'].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
+            <tbody>{filteredProfit.map(row => <tr key={row.contract.id} className="border-t">
+              <td className="p-2">{row.accounts[0]?.contract.contact?.full_name || row.contract.id}</td>
+              <td className="p-2">{row.revenue === null ? '—' : formatCurrency(row.revenue / 100)}</td>
+              <td className="p-2">{formatCurrency(row.knownCostCents / 100)}{row.missingCosts ? ' (partial)' : ''}</td>
+              <td className="p-2">{row.grossProfitCents === null ? 'Incomplete' : formatCurrency(row.grossProfitCents / 100)}</td>
+              <td className="p-2">{row.grossMarginPercent === null ? '—' : row.grossMarginPercent.toFixed(1) + '%'}</td>
+            </tr>)}</tbody>
+          </table></div>
+        </>}
+      </section>
       {/* Residential vs Commercial breakdown */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h3 className="text-base font-semibold text-gray-900 mb-4">Residential vs. Commercial</h3>
