@@ -233,9 +233,9 @@ for(const name of ['20261211173500_test_tune_request_completion.sql','2026121117
 await owner("DROP TRIGGER IF EXISTS require_visit_task_outcomes ON work_orders");
 await owner("CREATE TRIGGER require_visit_task_outcomes BEFORE UPDATE OF status ON work_orders FOR EACH ROW EXECUTE FUNCTION public.require_visit_task_outcomes()");
 await owner(`INSERT INTO work_orders(id,organization_id,contact_id,project_id,status) VALUES ('${id(340)}','${id(1)}','${id(31)}','${id(52)}','pending')`);
-await owner(`INSERT INTO work_order_tasks(work_order_id,organization_id,project_task_id,title,status) VALUES ('${id(340)}','${id(1)}','${adjustmentIds[3]}','Auto resolve','pending'),('${id(340)}','${id(1)}','${adjustmentIds[4]}','Follow-up','partial'),('${id(340)}','${id(1)}','${ordinary}','Ordinary','pending');`);
+await owner(`INSERT INTO work_order_tasks(work_order_id,organization_id,project_task_id,title,status) VALUES ('${id(340)}','${id(1)}','${adjustmentIds[3]}','Auto resolve','pending'),('${id(340)}','${id(1)}','${adjustmentIds[4]}','Follow-up','partial'),('${id(340)}','${id(1)}',NULL,'Ordinary','pending');`);
 await assert.rejects(owner(`UPDATE work_orders SET status='completed' WHERE id='${id(340)}'`),/Record an outcome/);
-await owner(`UPDATE work_order_tasks SET status='completed' WHERE work_order_id='${id(340)}' AND project_task_id='${ordinary}'`);
+await owner(`UPDATE work_order_tasks SET status='completed' WHERE work_order_id='${id(340)}' AND project_task_id IS NULL`);
 await owner(`UPDATE work_orders SET status='completed' WHERE id='${id(340)}'`);
 assert.equal((await owner(`SELECT status FROM project_tasks WHERE id='${adjustmentIds[3]}'`))[0].status,'completed');
 assert.equal((await owner(`SELECT status FROM project_tasks WHERE id='${adjustmentIds[4]}'`))[0].status,'open');
