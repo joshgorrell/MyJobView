@@ -5,7 +5,7 @@ import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { monitoringProfitability } from '../../lib/monitoringProfitability';
-import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents } from '../../lib/monitoringPortfolio';
+import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, type AppliedMonitoringRate } from '../../lib/monitoringPortfolio';
 import { Shield, Home, Building2, DollarSign, Clock, TrendingUp, RefreshCw, XCircle, Calendar } from 'lucide-react';
 
 interface ContractRow {
@@ -133,6 +133,7 @@ export default function SecurityAccountStats() {
 
 function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organizationId: string; canEditCosts: boolean }) {
   const [contractError, setContractError] = useState(false);
+  const [rateError, setRateError] = useState(false);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [monitoringAccounts, setMonitoringAccounts] = useState<MonitoringReportRow[]>([]);
@@ -173,6 +174,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
     setLoading(true);
     setReportError(false);
     setContractError(false);
+    setRateError(false);
     setContracts([]);
     setMonitoringAccounts([]);
     // Explicit dealer scope, stable ordering and pagination prevent silently
@@ -203,8 +205,20 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
         if (!data || data.length < 500) return rows.filter(row => (row.contract.agreement_type ?? 'monitoring') === 'monitoring');
       }
     }
-    const [contractsResult, providersResult] = await Promise.allSettled([loadContracts(), loadProviderAccounts()]);
-    if (contractsResult.status === 'fulfilled') setContracts(contractsResult.value);
+    async function loadApplications() {
+      const rows: AppliedMonitoringRate[] = [];
+      for (let offset=0;;offset+=500) {
+        const {data,error}=await supabase.rpc('monitoring_rate_application_history',{p_organization_id:organizationId})
+          .order('period_start').order('proposal_id').range(offset,offset+499);
+        if(error) throw error;
+        const page=(data??[]) as AppliedMonitoringRate[];
+        rows.push(...page);
+        if(page.length<500) return rows;
+      }
+    }
+    const [contractsResult, providersResult, applicationsResult] = await Promise.allSettled([loadContracts(), loadProviderAccounts(), loadApplications()]);
+    if (applicationsResult.status === 'rejected') setRateError(true);
+    if (contractsResult.status === 'fulfilled') setContracts(withAppliedMonitoringRates(contractsResult.value, applicationsResult.status==='fulfilled'?applicationsResult.value:null));
     else setContractError(true);
     if (providersResult.status === 'fulfilled') setMonitoringAccounts(providersResult.value);
     else setReportError(true);
@@ -351,7 +365,8 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
       </section>
 
       {contractError ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">Could not load agreement statistics. Refresh to retry; revenue totals are unavailable.</p> : <>
-      {portfolio.unknownCount > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{portfolio.unknownCount} active agreements have missing or invalid rates. Revenue totals are partial.</p>}
+      {rateError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Current rate history unavailable. Refresh to verify revenue and profitability; signed agreement prices are not substituted.</p>}
+      {portfolio.unknownCount > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{portfolio.unknownCount} active agreements have unresolved or invalid rates. Revenue totals exclude these agreements.</p>}
       {/* Top stat cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard icon={Shield} label="Active Monitoring Agreements" value={totalActive} color="blue" />
@@ -361,13 +376,13 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
         <StatCard icon={Building2} label="Commercial" value={commercialCount}
           sub={totalActive > 0 ? `${Math.round((commercialCount / totalActive) * 100)}% of active` : undefined}
           color="blue" />
-        <StatCard icon={DollarSign} label={portfolio.unknownCount ? "Known Contracted RMR" : "Contracted Monitoring RMR"} value={formatCurrency(totalMrr)}
-          sub="Monthly service rates, excluding statement fees"
+        <StatCard icon={DollarSign} label={portfolio.unknownCount ? "Known Monitoring RMR" : "Current Monitoring RMR"} value={rateError || (portfolio.count>0 && portfolio.count===portfolio.unknownCount)?'—':formatCurrency(totalMrr)}
+          sub="Current recurring service rates, excluding statement fees"
           color="amber" />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard icon={DollarSign} label="Annualized Contracted RMR" value={formatCurrency(totalMrr * 12)} sub={portfolio.unknownCount ? "Partial total; missing rates" : "Not cash collected"} color="emerald" />
+        <StatCard icon={DollarSign} label="Annualized Monitoring RMR" value={rateError || (portfolio.count>0 && portfolio.count===portfolio.unknownCount)?'—':formatCurrency(totalMrr * 12)} sub={portfolio.unknownCount ? "Partial total; missing rates" : "Not cash collected"} color="emerald" />
         <StatCard icon={DollarSign} label="Average Monthly Rate" value={portfolio.count > portfolio.unknownCount ? formatCurrency(totalMrr / (portfolio.count - portfolio.unknownCount)) : '—'} sub="Known monitoring rates" color="blue" />
         <StatCard icon={Shield} label="Recorded Active Provider Accounts" value={reportError ? '—' : monitoringAccounts.filter(a => a.contract.status === 'active').length} sub="Provider IDs, not unique customers" color="blue" />
       </div>
@@ -436,11 +451,11 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
         <div className="grid grid-cols-2 gap-4 mt-5 pt-4 border-t border-gray-100">
           <div>
             <div className="text-xs text-gray-500 uppercase tracking-wide mb-1">Residential MRR</div>
-            <div className="text-lg font-bold text-emerald-700">{formatCurrency(residential.cents / 100)}</div>
+            <div className="text-lg font-bold text-emerald-700">{rateError || (residential.count>0 && residential.count===residential.unknownCount)?'—':formatCurrency(residential.cents / 100)}{residential.unknownCount>0 && residential.unknownCount<residential.count && <span className="text-xs font-normal"> (partial)</span>}</div>
           </div>
           <div>
             <div className="text-xs text-gray-500 uppercase tracking-wide mb-1">Commercial MRR</div>
-            <div className="text-lg font-bold text-blue-700">{formatCurrency(commercial.cents / 100)}</div>
+            <div className="text-lg font-bold text-blue-700">{rateError || (commercial.count>0 && commercial.count===commercial.unknownCount)?'—':formatCurrency(commercial.cents / 100)}{commercial.unknownCount>0 && commercial.unknownCount<commercial.count && <span className="text-xs font-normal"> (partial)</span>}</div>
           </div>
         </div>
       </div>
