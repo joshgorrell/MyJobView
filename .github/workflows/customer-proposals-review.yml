@@ -54,6 +54,7 @@ jobs:
         timeout-minutes: 5
         run: npx playwright install --only-shell chromium
       - run: npm run test:customer-proposals:browser && node tests/proposals/preview-browser.mjs
+      - run: node tests/proposal-engagement/browser.mjs && node tests/proposal-engagement/activity-link-browser.mjs
   webkit:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
