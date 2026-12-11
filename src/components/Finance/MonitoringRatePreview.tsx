@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { monitoringRateNotice } from '../../lib/monitoringRateNotice';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { previewRateAdjustment, type RateCandidate } from '../../lib/monitoringRateAdjustments';
@@ -17,6 +18,12 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
     finally {setHistoryLoading(false);}
   }
   useEffect(()=>{void loadHistory();},[organizationId]);
+  const [noticeSubject,setNoticeSubject] = useState('Proposed monitoring service rate adjustment');
+  const [noticeIntro,setNoticeIntro] = useState('Thank you for trusting us with your security needs.');
+  const [noticeClosing,setNoticeClosing] = useState('Please contact our office with any questions.');
+  const [noticeOverrides,setNoticeOverrides] = useState<Record<string,string>>({});
+  const [draftBusy,setDraftBusy] = useState(false);
+  const [draftMessage,setDraftMessage] = useState('');
   const [reviewId,setReviewId] = useState('');
   const [decision,setDecision] = useState('needs_review');
   const [evidence,setEvidence] = useState('');
@@ -48,6 +55,37 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
     } catch(e) {setReviewMessage(e instanceof Error?e.message:'Unable to record review.');}
     finally {setReviewBusy(false);}
   }
+  useEffect(()=>{
+    let current=true;
+    setDraftMessage('');
+    if (!reviewId) return;
+    setDraftBusy(true);
+    void (async()=>{
+      try {
+        const {data,error}=await supabase.from('security_monitoring_rate_notice_drafts').select('subject,introduction,closing,individual_message').eq('organization_id',organizationId).eq('proposal_id',reviewId).maybeSingle();
+        if (!current) return;
+        if(error) throw new Error(error.message);
+        if(data) {
+          setNoticeSubject(data.subject);setNoticeIntro(data.introduction);setNoticeClosing(data.closing);
+          setNoticeOverrides(old=>({...old,[reviewId]:data.individual_message}));
+        }
+      } catch(e) {if(current)setDraftMessage(e instanceof Error?e.message:'Draft unavailable');}
+      finally {if(current)setDraftBusy(false);}
+    })();
+    return ()=>{current=false;};
+  },[reviewId,organizationId]);
+  async function saveNoticeDraft() {
+    if(draftBusy||!canEditCosts||!reviewId||!noticeSubject.trim())return;
+    setDraftBusy(true);setDraftMessage('');
+    try {
+      const {error}=await supabase.rpc('save_monitoring_rate_notice_draft',{p_organization_id:organizationId,p_proposal_id:reviewId,p_subject:noticeSubject.trim(),p_introduction:noticeIntro,p_closing:noticeClosing,p_individual_message:noticeOverrides[reviewId]??''});
+      if(error)throw new Error(error.message);
+      setDraftMessage('Draft saved. No notice sent.');
+    } catch(e){setDraftMessage(e instanceof Error?e.message:'Unable to save draft');}
+    finally{setDraftBusy(false);}
+  }
+  const noticeProposal = history.find(row=>row.id===reviewId);
+  const noticeDraft = noticeProposal ? monitoringRateNotice({customer:accounts.find(a=>a.id===noticeProposal.contract_id)?.label ?? 'Customer',originalCents:noticeProposal.original_monthly_cents,proposedCents:noticeProposal.proposed_monthly_cents,effectiveDate:noticeProposal.effective_date}) : null;
   const [saving,setSaving] = useState(false);
   const [message,setMessage] = useState('');
   const request = useRef<{key:string; id:string} | null>(null);
@@ -109,7 +147,18 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
       <div className="border-t pt-4 space-y-3">
         <h4 className="font-semibold">Contract and notice review</h4>
         <p className="text-sm text-gray-600">Record verified evidence for one saved proposal. This does not approve, send notices or schedule billing.</p>
-        <label className="block">Saved proposal<select disabled={reviewBusy} className="block border rounded p-2 w-full" value={reviewId} onChange={e=>setReviewId(e.target.value)}><option value="">Select proposal</option>{history.map(row=><option key={row.id} value={row.id}>{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id} — {row.effective_date} — {formatCurrency(row.proposed_monthly_cents/100)}</option>)}</select></label>
+        <label className="block">Saved proposal<select disabled={reviewBusy||draftBusy} className="block border rounded p-2 w-full" value={reviewId} onChange={e=>setReviewId(e.target.value)}><option value="">Select proposal</option>{history.map(row=><option key={row.id} value={row.id}>{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id} — {row.effective_date} — {formatCurrency(row.proposed_monthly_cents/100)}</option>)}</select></label>
+        {noticeDraft && canEditCosts && <section className="border rounded p-4 space-y-3">
+          <h4 className="font-semibold">Editable notice draft</h4>
+          <p className="text-sm text-gray-600">Shared wording can be reused across previews. Save stores wording for the selected proposal only. Nothing is sent.</p>
+          <fieldset disabled={draftBusy} className="space-y-3"><label className="block">Shared subject<input className="block border rounded p-2 w-full" maxLength={250} value={noticeSubject} onChange={e=>setNoticeSubject(e.target.value)}/></label>
+          <label className="block">Shared introduction<textarea className="block border rounded p-2 w-full" maxLength={4000} value={noticeIntro} onChange={e=>setNoticeIntro(e.target.value)}/></label>
+          <label className="block">Shared closing<textarea className="block border rounded p-2 w-full" maxLength={4000} value={noticeClosing} onChange={e=>setNoticeClosing(e.target.value)}/></label>
+          <label className="block">Individual additional message<textarea className="block border rounded p-2 w-full" maxLength={4000} value={noticeOverrides[reviewId]??''} onChange={e=>setNoticeOverrides(old=>({...old,[reviewId]:e.target.value}))}/></label>
+          <button type="button" disabled={draftBusy||!noticeSubject.trim()} onClick={()=>void saveNoticeDraft()} className="bg-blue-600 text-white rounded px-3 py-2">Save notice draft</button></fieldset>
+          {draftMessage && <p role="status">{draftMessage}</p>}
+          <div className="border rounded p-3 whitespace-pre-wrap text-sm"><strong>{noticeSubject}</strong><p>{noticeIntro}</p><p>{noticeDraft.body}</p><p>{noticeOverrides[reviewId]}</p><p>{noticeClosing}</p></div>
+        </section>}
         {reviewId && <>
           {reviews.map(r=><div key={r.id} className="border rounded p-2 text-sm"><strong>{r.decision.replace(/_/g,' ')}</strong> · {r.created_at.slice(0,10)}<p className="whitespace-pre-wrap">{r.evidence}</p></div>)}
           {canEditCosts && <fieldset disabled={reviewBusy} className="space-y-3">
