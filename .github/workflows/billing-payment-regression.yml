@@ -38,7 +38,13 @@ on:
       - 'supabase/migrations/20261203120000_invoice_checkout_attempts.sql'
       - 'supabase/functions/_shared/stripe-invoice-events.mjs'
       - 'supabase/functions/_shared/stripe-invoice-webhook-processing.mjs'
-      - 'supabase/functions/_shared/mjv-pay-direct.mjs'
+      - 'supabase/functions/_shared/mjv-pay-*'
+      - 'supabase/functions/mjv-pay-connect-*/**'
+      - 'supabase/functions/mjv-pay-credit-checkout/**'
+      - 'src/components/Admin/MjvPay*.tsx'
+      - 'src/components/Portal/MjvPay*.tsx'
+      - 'src/lib/mjvPayFeeEstimate.mjs'
+      - 'supabase/migrations/*customer_credit*'
       - 'supabase/functions/mjv-pay-invoice-checkout/**'
       - 'supabase/functions/mjv-pay-connect-webhook/**'
       - 'supabase/functions/mjv-pay-recurring-*/**'
@@ -69,7 +75,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: node --test tests/billing/credit-memo-drafts.mjs tests/billing/credit-memo-document.mjs tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs tests/billing/stripe-invoice-adapter.mjs tests/billing/stripe-sandbox-checkout.mjs tests/billing/stripe-invoice-events.mjs tests/billing/stripe-reversal-evidence.mjs tests/billing/stripe-ach-return-evidence.mjs tests/billing/stripe-recurring-authorization.mjs tests/billing/stripe-recurring-execution.mjs tests/billing/stripe-recurring-settlement.mjs tests/billing/stripe-recurring-setup.mjs tests/billing/mjv-pay-direct.mjs tests/billing/mjv-pay-recurring.mjs tests/billing/recurring-calendar-billing.mjs
+      - run: node --test tests/billing/credit-memo-drafts.mjs tests/billing/credit-memo-document.mjs tests/billing/bulk-fee.mjs tests/billing/convenience-fee-boundaries.mjs tests/billing/qbo-payment-classification.mjs tests/billing/qbo-allocation-unique.mjs tests/billing/manual-payment-batch-identity.mjs tests/billing/manual-payment-batch-writer.mjs tests/billing/provider-routing.mjs tests/billing/stripe-invoice-adapter.mjs tests/billing/stripe-sandbox-checkout.mjs tests/billing/stripe-invoice-events.mjs tests/billing/stripe-reversal-evidence.mjs tests/billing/stripe-ach-return-evidence.mjs tests/billing/stripe-recurring-authorization.mjs tests/billing/stripe-recurring-execution.mjs tests/billing/stripe-recurring-settlement.mjs tests/billing/stripe-recurring-setup.mjs tests/billing/mjv-pay-connect.mjs tests/billing/mjv-pay-onboarding.mjs tests/billing/mjv-pay-fee-estimate.mjs tests/billing/mjv-pay-direct.mjs tests/billing/mjv-pay-recurring.mjs tests/billing/recurring-calendar-billing.mjs
 
       - uses: denoland/setup-deno@v2
         with:
