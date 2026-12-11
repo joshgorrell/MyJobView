@@ -8,6 +8,7 @@ type Agreement = {
   monthly_price: number | null; mail_invoice_fee: number | null;
   term_months: number | null; renewal_term_months: number | null;
   start_date: string | null; initial_term_end: string | null;
+  signed_at: string | null; billing_mode: string | null; autopay_paused: boolean | null; autopay_revoked: boolean | null; latest_billing_status: string | null; legacy_cycle_balance: number | null;
   billing_frequency: string | null; next_billing_date: string | null;
 };
 const dateLabel = (value: string | null) => value ? new Date(value.slice(0,10)+'T12:00:00').toLocaleDateString() : 'Not recorded';
@@ -41,10 +42,15 @@ export default function ContactMonitoringSummary({contactId}:{contactId:string})
           ['Initial term',a.term_months==null?'Not recorded':a.term_months+' months'],
           ['Renewal term',a.renewal_term_months==null?'Not recorded':a.renewal_term_months+' months'],
           ['Billing frequency',a.billing_frequency??'Not recorded'],
-          ['Next billing date',dateLabel(a.next_billing_date)]
+          ['Next billing date',dateLabel(a.next_billing_date)],
+          ['Agreement signed',dateLabel(a.signed_at)],
+          ['Recorded billing method',a.billing_mode?.replace(/_/g,' ')??'Not recorded'],
+          ['Automatic payment status',a.autopay_revoked?'Revoked':a.autopay_paused?'Paused':'Not verified'],
+          ['Latest legacy billing status',a.latest_billing_status?.replace(/_/g,' ')??'Not recorded'],
+          ['Legacy security invoice balance',a.legacy_cycle_balance==null?'Not recorded':formatCurrency(a.legacy_cycle_balance)]
         ].map(([label,value])=><div key={label}><dt className="text-gray-500">{label}</dt><dd className="font-medium text-gray-900">{value}</dd></div>)}
       </dl>
-      <p className="text-xs text-gray-500">Initial term expiration does not mean monitoring service has ended. Monthly monitoring rate excludes recorded paper statement fees.</p>
+      <p className="text-xs text-gray-500">Initial term expiration does not mean monitoring service has ended. Monthly monitoring rate excludes recorded paper statement fees. Legacy security invoice balance does not include all MJVpay invoices.</p>
     </article>)}
   </section>;
 }
