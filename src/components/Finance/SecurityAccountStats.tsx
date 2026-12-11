@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
+import { useAuth } from '../../contexts/AuthContext';
+import { isMonitoringAgreement, summarizeMonitoringRates } from '../../lib/monitoringPortfolio';
 import { Shield, Home, Building2, DollarSign, Clock, TrendingUp, RefreshCw, XCircle, Calendar } from 'lucide-react';
 
 interface ContractRow {
@@ -8,6 +10,8 @@ interface ContractRow {
   account_type: 'residential' | 'commercial' | null;
   account_services: string[] | null;
   monthly_price: number | null;
+  mail_invoice_fee: number | null;
+  agreement_type: string | null;
   term_months: number | null;
   renewal_term_months: number | null;
   status: string;
@@ -20,7 +24,7 @@ type MonitoringReportRow = {
   account_number: string;
   services: string[];
   provider: { id: string; name: string };
-  contract: { status: string; contact: { full_name: string | null } | null };
+  contract: { status: string; agreement_type: string | null; contact: { full_name: string | null } | null };
 };
 
 const SERVICE_LABELS: Record<string, string> = {
@@ -113,6 +117,14 @@ function HBar({ leftLabel, leftCount, rightLabel, rightCount, leftColor, rightCo
 }
 
 export default function SecurityAccountStats() {
+  const { profile } = useAuth();
+  const organizationId = profile?.organization_id;
+  if (!organizationId) return null;
+  return <DealerSecurityAccountStats key={organizationId} organizationId={organizationId} />;
+}
+
+function DealerSecurityAccountStats({ organizationId }: { organizationId: string }) {
+  const [contractError, setContractError] = useState(false);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [monitoringAccounts, setMonitoringAccounts] = useState<MonitoringReportRow[]>([]);
@@ -121,31 +133,49 @@ export default function SecurityAccountStats() {
   const [reportError, setReportError] = useState(false);
 
   useEffect(() => {
-    load();
-  }, []);
+    void load();
+  }, [organizationId]);
 
   async function load() {
     setLoading(true);
     setReportError(false);
-    try {
-      const [{ data, error }, report] = await Promise.all([
-        supabase.from('security_contracts')
-          .select('id, account_type, account_services, monthly_price, term_months, renewal_term_months, status, activated_at, cancelled_at')
-          .in('status', ['active', 'pending_approval', 'approved', 'cancelled', 'pending_customer', 'draft']),
-        supabase.from('security_monitoring_accounts')
-          .select('id,account_number,services,provider:security_monitoring_providers!inner(id,name),contract:security_contracts!inner(status,contact:contacts(full_name))')
-          .order('account_number').returns<MonitoringReportRow[]>(),
-      ]);
-
-      if (error) throw error;
-      setContracts(data || []);
-      setMonitoringAccounts(report.data ?? []);
-      setReportError(Boolean(report.error));
-    } catch (err) {
-      console.error('Error loading contract stats:', err);
-    } finally {
-      setLoading(false);
+    setContractError(false);
+    setContracts([]);
+    setMonitoringAccounts([]);
+    // Explicit dealer scope, stable ordering and pagination prevent silently
+    // dropping contracts when the portfolio exceeds the API row limit.
+    async function loadContracts() {
+      const rows: ContractRow[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from('security_contracts')
+          .select('id, account_type, account_services, monthly_price, mail_invoice_fee, agreement_type, term_months, renewal_term_months, status, activated_at, cancelled_at')
+          .eq('organization_id', organizationId)
+          .in('status', ['active', 'pending_approval', 'approved', 'cancelled', 'pending_customer', 'draft'])
+          .order('id').range(offset, offset + 499);
+        if (error) throw error;
+        rows.push(...(data ?? []));
+        if (!data || data.length < 500) return rows.filter(isMonitoringAgreement);
+      }
     }
+    async function loadProviderAccounts() {
+      const rows: MonitoringReportRow[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from('security_monitoring_accounts')
+          .select('id,account_number,services,provider:security_monitoring_providers!inner(id,name),contract:security_contracts!inner(status,agreement_type,contact:contacts(full_name))')
+          .eq('organization_id', organizationId)
+          .order('account_number').order('id').range(offset, offset + 499)
+          .returns<MonitoringReportRow[]>();
+        if (error) throw error;
+        rows.push(...(data ?? []));
+        if (!data || data.length < 500) return rows.filter(row => (row.contract.agreement_type ?? 'monitoring') === 'monitoring');
+      }
+    }
+    const [contractsResult, providersResult] = await Promise.allSettled([loadContracts(), loadProviderAccounts()]);
+    if (contractsResult.status === 'fulfilled') setContracts(contractsResult.value);
+    else setContractError(true);
+    if (providersResult.status === 'fulfilled') setMonitoringAccounts(providersResult.value);
+    else setReportError(true);
+    setLoading(false);
   }
 
   const providers = [...new Map(monitoringAccounts.map(account => [account.provider.id, account.provider])).values()]
@@ -169,13 +199,10 @@ export default function SecurityAccountStats() {
   const commercialCount = active.filter(c => c.account_type === 'commercial').length;
   const unclassifiedCount = totalActive - residentialCount - commercialCount;
 
-  const totalMrr = active.reduce((sum, c) => sum + (c.monthly_price ?? 0), 0);
-  const residentialMrr = active
-    .filter(c => c.account_type === 'residential')
-    .reduce((sum, c) => sum + (c.monthly_price ?? 0), 0);
-  const commercialMrr = active
-    .filter(c => c.account_type === 'commercial')
-    .reduce((sum, c) => sum + (c.monthly_price ?? 0), 0);
+  const portfolio = summarizeMonitoringRates(active);
+  const totalMrr = portfolio.cents / 100;
+  const residential = summarizeMonitoringRates(active.filter(c => c.account_type === 'residential'));
+  const commercial = summarizeMonitoringRates(active.filter(c => c.account_type === 'commercial'));
 
   // Service type counts — an account can have multiple
   const serviceCounts = Object.keys(SERVICE_LABELS).reduce((acc, key) => {
@@ -185,6 +212,7 @@ export default function SecurityAccountStats() {
 
   // Initial term distribution
   const termBuckets = [12, 24, 36, 48, 60];
+  const renewalBuckets = [1, ...termBuckets];
   const initialTermDist = termBuckets.reduce((acc, t) => {
     acc[t] = active.filter(c => c.term_months === t).length;
     return acc;
@@ -192,11 +220,11 @@ export default function SecurityAccountStats() {
   const otherInitialTerm = active.filter(c => c.term_months && !termBuckets.includes(c.term_months)).length;
 
   // Renewal term distribution
-  const renewalTermDist = termBuckets.reduce((acc, t) => {
+  const renewalTermDist = renewalBuckets.reduce((acc, t) => {
     acc[t] = active.filter(c => c.renewal_term_months === t).length;
     return acc;
   }, {} as Record<number, number>);
-  const otherRenewalTerm = active.filter(c => c.renewal_term_months && !termBuckets.includes(c.renewal_term_months)).length;
+  const otherRenewalTerm = active.filter(c => c.renewal_term_months && !renewalBuckets.includes(c.renewal_term_months)).length;
 
   const maxServiceCount = Math.max(...Object.values(serviceCounts), 1);
   const maxTermCount = Math.max(...Object.values(initialTermDist), otherInitialTerm, 1);
@@ -267,20 +295,27 @@ export default function SecurityAccountStats() {
           ) : <p className="text-sm text-gray-600">No monitoring accounts match these filters.</p>}
       </section>
 
+      {contractError ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">Could not load agreement statistics. Refresh to retry; revenue totals are unavailable.</p> : <>
+      {portfolio.unknownCount > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{portfolio.unknownCount} active agreements have missing or invalid rates. Revenue totals are partial.</p>}
       {/* Top stat cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard icon={Shield} label="Total Active Accounts" value={totalActive} color="blue" />
+        <StatCard icon={Shield} label="Active Monitoring Agreements" value={totalActive} color="blue" />
         <StatCard icon={Home} label="Residential" value={residentialCount}
           sub={totalActive > 0 ? `${Math.round((residentialCount / totalActive) * 100)}% of active` : undefined}
           color="emerald" />
         <StatCard icon={Building2} label="Commercial" value={commercialCount}
           sub={totalActive > 0 ? `${Math.round((commercialCount / totalActive) * 100)}% of active` : undefined}
           color="blue" />
-        <StatCard icon={DollarSign} label="Total Monthly RMR" value={formatCurrency(totalMrr)}
-          sub={`Avg ${formatCurrency(totalActive > 0 ? totalMrr / totalActive : 0)}/acct`}
+        <StatCard icon={DollarSign} label={portfolio.unknownCount ? "Known Contracted RMR" : "Contracted Monitoring RMR"} value={formatCurrency(totalMrr)}
+          sub="Monthly service rates, excluding statement fees"
           color="amber" />
       </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <StatCard icon={DollarSign} label="Annualized Contracted RMR" value={formatCurrency(totalMrr * 12)} sub={portfolio.unknownCount ? "Partial total; missing rates" : "Not cash collected"} color="emerald" />
+        <StatCard icon={DollarSign} label="Average Monthly Rate" value={portfolio.count > portfolio.unknownCount ? formatCurrency(totalMrr / (portfolio.count - portfolio.unknownCount)) : '—'} sub="Known monitoring rates" color="blue" />
+        <StatCard icon={Shield} label="Recorded Active Provider Accounts" value={reportError ? '—' : monitoringAccounts.filter(a => a.contract.status === 'active').length} sub="Provider IDs, not unique customers" color="blue" />
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard icon={XCircle} label="Total Cancelled" value={cancelled.length} color="rose" />
         <StatCard icon={Calendar} label="Cancelled This Month" value={cancelledThisMonth} color="amber" />
@@ -305,11 +340,11 @@ export default function SecurityAccountStats() {
         <div className="grid grid-cols-2 gap-4 mt-5 pt-4 border-t border-gray-100">
           <div>
             <div className="text-xs text-gray-500 uppercase tracking-wide mb-1">Residential MRR</div>
-            <div className="text-lg font-bold text-emerald-700">${residentialMrr.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+            <div className="text-lg font-bold text-emerald-700">{formatCurrency(residential.cents / 100)}</div>
           </div>
           <div>
             <div className="text-xs text-gray-500 uppercase tracking-wide mb-1">Commercial MRR</div>
-            <div className="text-lg font-bold text-blue-700">${commercialMrr.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+            <div className="text-lg font-bold text-blue-700">{formatCurrency(commercial.cents / 100)}</div>
           </div>
         </div>
       </div>
@@ -389,7 +424,7 @@ export default function SecurityAccountStats() {
             <h3 className="text-base font-semibold text-gray-900">Renewal Term</h3>
           </div>
           <div className="space-y-2">
-            {termBuckets.map(months => {
+            {renewalBuckets.map(months => {
               const count = renewalTermDist[months] ?? 0;
               return (
                 <div key={months} className="flex items-center gap-3">
@@ -429,6 +464,7 @@ export default function SecurityAccountStats() {
           <p className="text-sm">No active accounts yet. Stats will appear as contracts are activated.</p>
         </div>
       )}
+      </>}
     </div>
   );
 }

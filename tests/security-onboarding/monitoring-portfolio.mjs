@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { summarizeMonitoringRates, monitoringRmrCents } from '../../src/lib/monitoringPortfolio.ts';
+const rate = (monthly_price, mail_invoice_fee = 0, agreement_type = 'monitoring') => ({monthly_price, mail_invoice_fee, agreement_type});
+assert.equal(monitoringRmrCents(rate(54.95, 5)), 4995);
+assert.equal(monitoringRmrCents(rate(30, 0, 'maintenance')), 0);
+assert.equal(monitoringRmrCents(rate(null)), null);
+assert.equal(monitoringRmrCents(rate(0)), 0);
+assert.equal(monitoringRmrCents(rate(2, 5)), null);
+assert.equal(monitoringRmrCents(rate(25, 0, null)), 2500);
+assert.deepEqual(summarizeMonitoringRates([rate(54.95, 5),rate(30),rate(10,0,'equipment_warranty'),rate(null)]),{cents:7995,unknownCount:1,count:3});
+assert.deepEqual(summarizeMonitoringRates(Array.from({length: 1200},()=>rate(49.95))),{cents:5994000,unknownCount:0,count:1200});
+console.log('Monitoring portfolio rate tests passed');
