@@ -8,6 +8,7 @@ import { useState, useEffect, useRef, Fragment } from 'react';
 import { ArrowLeft, CheckCircle, XCircle, MessageSquare, Download, AlertCircle, Clock, DollarSign, Package, FileText, Layers, Video, Play, ChevronUp, CreditCard, Printer, RotateCcw } from 'lucide-react';
 import { useProposalEngagement } from '../../hooks/useProposalEngagement';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
 import { formatCurrency } from '../../lib/utils';
 import { downloadProposalPdf, loadProposalDocument } from '../../lib/proposalDocument';
 import { ProposalApprovalModal } from './ProposalApprovalModal';
@@ -125,7 +126,6 @@ interface Proposal {
   created_at: string;
   valid_until: string | null;
   expires_at: string | null;
-  notes: string | null;
   revision_notes: string | null;
   renewal_count: number;
   discount_amount: number;
@@ -166,6 +166,7 @@ interface ReportTemplate {
   show_deposit_amount?: boolean;
   show_notes?: boolean;
   show_contract_terms?: boolean;
+  show_payment_schedule?: boolean;
   show_quantity: boolean;
   show_unit_price: boolean;
   show_installed_price?: boolean;
@@ -227,6 +228,8 @@ interface PortalProposalDetailProps {
 }
 
 export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMode = false, templateOverrideId, displayOverrides, includePromiseOverride, hideExpiration = false, overrideDisplayNumber, hideCostsOverride = false }: PortalProposalDetailProps) {
+  const { profile, isPortalUser } = useAuth();
+  const customerAccount = isPortalUser || ['portal_user', 'customer'].includes(profile?.role || '');
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [rooms, setRooms] = useState<ProposalRoom[]>([]);
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
@@ -249,6 +252,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   const [downloading, setDownloading] = useState(false);
   const [animate, setAnimate] = useState(false);
   const [templateLoadError, setTemplateLoadError] = useState('');
+  const [billingPhases, setBillingPhases] = useState<Array<{phase_order:number;title:string;amount_type:string;amount:number;notes?:string}>>([]);
   const [contract, setContract] = useState<{name: string; content: string} | null>(null);
   const [savedTemplate, setTemplate] = useState<ReportTemplate | null>(null);
   const template = previewMode && displayOverrides ? { ...savedTemplate, ...displayOverrides } as ReportTemplate : savedTemplate;
@@ -270,7 +274,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   useEffect(() => {
     loadProposalDetails();
     setTimeout(() => setAnimate(true), 100);
-  }, [proposalId, templateOverrideId]);
+  }, [proposalId, templateOverrideId, customerAccount]);
 
   useEffect(() => {
     if (previewMode || hideExpiration) return;
@@ -417,32 +421,37 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
         supabase
           .from('proposals')
           .select(`
-            *,
+            id, contact_id, organization_id, proposal_number, title, status, total, subtotal,
+            customer_notes, acceptance_methods, tax_amount, deposit_amount_due, deposit_percent,
+            require_deposit, deposit_paid, deposit_request_sent, deposit_invoice_id, created_at,
+            valid_until, expires_at, revision_notes, renewal_count, discount_amount,
+            project_management_amount, current_portal_version, include_promise_page,
+            is_portal_visible, is_active_revision, report_template_id,
             contacts:contacts!proposals_contact_id_fkey(full_name, contact_name, first_name, last_name, company_name)
           `)
           .eq('id', proposalId)
           .maybeSingle(),
         supabase
           .from('proposal_rooms')
-          .select('*')
+          .select('id,name,sort_order,description,show_scope')
           .eq('proposal_id', proposalId)
           .order('sort_order'),
-        supabase
+        customerAccount ? supabase.rpc('get_customer_proposal_lines', { p_proposal_id: proposalId }) : supabase
           .from('proposal_line_items')
-          .select('*, products(image_url,item_color,sku,manufacturer_model_number,manufacturer)')
+          .select('id,room_id,class_id,description,quantity,unit_price,line_total,labor_hours,labor_rate,labor_total,is_hidden,parent_item_id,item_type,is_customer_supplied,product_id,products(image_url,item_color,sku,manufacturer_model_number,manufacturer)')
           .eq('proposal_id', proposalId)
           .order('sort_order'),
       ]);
 
       if (proposalRes.error) throw proposalRes.error;
       if (roomsRes.error) throw roomsRes.error;
-      if (itemsRes.error) throw itemsRes.error;
 
       if (proposalRes.data && !previewMode && !hideExpiration &&
           (!proposalRes.data.is_portal_visible || !proposalRes.data.is_active_revision || ['designing', 'ready_to_submit'].includes(proposalRes.data.status))) {
         setPublicationUnavailable(true);
         return;
       }
+      if (itemsRes.error) throw itemsRes.error;
       if (proposalRes.data) {
         setProposal(proposalRes.data);
         setRepContact(null);
@@ -466,7 +475,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
         setOrgLogoUrl(null);
         // Load the proposal organization’s branding
         if (proposalRes.data.organization_id) {
-          supabase
+          await supabase
             .from('organizations')
             .select('name, header_logo_url, logo_url')
             .eq('id', proposalRes.data.organization_id)
@@ -490,6 +499,28 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           }
           setContract(resolved?.contract ?? null);
           const templateData = resolved?.template;
+          setBillingPhases([]);
+          if (resolved?.published_billing_phases != null) {
+            setBillingPhases(resolved.published_billing_phases);
+          } else if (previewMode && templateData?.show_payment_schedule !== false) {
+            const {data: phases, error: phasesError} = await supabase.from('proposal_billing_phases')
+              .select('phase_order,title,amount_type,amount,notes').eq('proposal_id',proposalId).order('phase_order');
+            if (!phasesError) setBillingPhases(phases || []);
+          }
+          if (resolved?.published_classes != null) {
+            setClassNames(Object.fromEntries(resolved.published_classes.map((cls: {id:string; name:string}) => [cls.id,cls.name])));
+          }
+          if (resolved?.published_brand != null) {
+            const brand = resolved.published_brand;
+            setPromiseCompanyName(brand.name || '');
+            setOrgLogoUrl(brand.header_logo_url || brand.logo_url || null);
+          }
+          if (resolved?.published_product_details != null) {
+            const frozen = resolved.published_product_details;
+            setLineItems(((itemsRes.data || []) as LineItem[]).map(item => ({
+              ...item, products: item.product_id ? frozen[item.product_id] ?? null : null,
+            })));
+          }
           setTemplate({
             show_quantity: true,
             show_unit_price: true,
@@ -512,7 +543,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           });
         }
 
-        setCustomerName(proposalCustomerName(proposalRes.data.contacts));
+        setCustomerName(proposalCustomerName(Array.isArray(proposalRes.data.contacts) ? proposalRes.data.contacts[0] : proposalRes.data.contacts));
 
         // Load visible recordings
         const { data: recordingsData } = await supabase
@@ -1173,20 +1204,6 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
               );
             })()}
 
-            {/* Additional Notes */}
-            {proposal.notes && (
-              <div data-engagement-section="notes" className="bg-gradient-to-br from-blue-50 to-cyan-50 border border-blue-200 rounded-2xl p-4 sm:p-6 shadow-md">
-                <div className="flex items-start gap-3">
-                  <div className="bg-blue-500/10 p-2 rounded-lg">
-                    <FileText className="w-5 h-5 text-blue-600" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-blue-900 mb-2">Additional Notes</h3>
-                    <p className="text-sm text-blue-800 whitespace-pre-wrap leading-relaxed">{proposal.notes}</p>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Sidebar */}
@@ -1220,6 +1237,13 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
               </div>
               )}
 
+              {template?.show_payment_schedule !== false && !hideCostsOverride && billingPhases.length > 0 && <section className="mb-6" aria-label="Payment schedule" data-engagement-section="payment-schedule">
+                <h4 className="mb-3 font-semibold text-gray-900">Payment Schedule</h4>
+                {billingPhases.map((phase,index) => <div key={index} className="border-b border-gray-100 py-2 text-sm text-gray-700">
+                  <div className="flex justify-between gap-3"><span>{phase.title || 'Payment '+(index+1)}</span><span className="font-medium">{phase.amount_type === 'percentage' ? phase.amount+'% · ' : ''}{formatCurrency(phase.amount_type === 'percentage' ? (proposal.total || 0)*phase.amount/100 : phase.amount)}</span></div>
+                  {phase.notes && <p className="mt-1 break-words text-xs text-gray-600">{phase.notes}</p>}
+                </div>)}
+              </section>}
               {template?.show_tax_breakdown && !hideCostsOverride && <p className="mb-4 text-sm text-gray-700">Sales tax {formatCurrency(proposal.tax_amount || 0)}</p>}
 
               {!hideExpiration && !expired && validityDate && (

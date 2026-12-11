@@ -14,7 +14,7 @@ export const supabase={
  async rpc(name,args){window.calls.push({name,args}); if(params.has('staff'))return {data:null,error:null};
   if(params.has('fail') && window.calls.filter(c=>c.name===name).length===1)return {data:null,error:{message:'Temporary failure'}};
   if(name==='start_proposal_engagement')return {data:args.p_proposal_id+'-'+args.p_visit_id,error:null};return {data:true,error:null};},
- from(table){const q=new Proxy({},{get(_,key){if(key==='then')return(resolve,reject)=>Promise.resolve({data:table==='proposal_rooms'?[{id:'room1',name:'Home Theater'}]:[row,{id:'old',activity_type:'viewed',duration_seconds:100,created_at:'2026-10-10T12:00:00Z',metadata:{},ip_address:'Unknown'}],error:params.has('error')?{message:'Denied'}:null}).then(resolve,reject);return()=>q;}});return q;}
+ from(table){let unread=false;const q=new Proxy({},{get(_,key){if(key==='eq')return(k,v)=>{if(k==='is_read'&&v===false)unread=true;return q};if(key==='then')return(resolve,reject)=>Promise.resolve({count:table==='messages'?(unread?17:1205):null,data:table==='message_threads'?[{id:'thread1'}]:table==='messages'?[{created_at:row.created_at}]:table==='proposal_rooms'?[{id:'room1',name:'Home Theater'}]:[row,{id:'old',activity_type:'viewed',duration_seconds:100,created_at:'2026-10-10T12:00:00Z',metadata:{},ip_address:'Unknown'}],error:params.has('error')|| (table==='messages'&&params.has('message-error'))?{message:'Denied'}:null}).then(resolve,reject);return()=>q;}});return q;}
 };`;
 const source=`
 import React,{useState,StrictMode} from 'react';import {createRoot} from 'react-dom/client';
@@ -38,7 +38,9 @@ try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH || undefined,args:['--no-sandbox']});
  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const url='http://127.0.0.1:'+server.address().port;
- await page.goto(url);await page.getByRole('heading',{name:'Activity'}).waitFor();
+ await page.goto(url);await page.getByRole('heading',{name:'Most viewed sections'}).waitFor();
+ assert.ok(await page.getByText('1205 customer messages',{exact:true}).isVisible(),'Exact count not limited to fetched rows');
+ assert.ok(await page.getByText('17',{exact:true}).isVisible());
  await page.waitForFunction(()=>window.calls.filter(c=>c.name==='start_proposal_engagement').length>=1);
  const visits=await page.evaluate(()=>window.calls.filter(c=>c.name==='start_proposal_engagement').map(c=>c.args.p_visit_id));
  assert.equal(new Set(visits).size,1,'StrictMode initialization retries same visit');
@@ -60,10 +62,11 @@ try{
  assert.notEqual(await tab.evaluate(()=>window.calls.find(c=>c.name==='start_proposal_engagement').args.p_visit_id),visits[0]);await tab.close();
  for(const width of [390,1280]){await page.setViewportSize({width,height:850});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.ok(await page.getByText('Most active viewing in Home Theater.',{exact:false}).isVisible());if(process.env.ENGAGEMENT_SCREENSHOT_DIR)await page.screenshot({path:join(process.env.ENGAGEMENT_SCREENSHOT_DIR,'activity-'+width+'.png'),fullPage:true});}
  assert.ok(await page.getByText('Older records contain 1m 40s',{exact:false}).isVisible());
- await page.goto(url+'?preview');await page.getByRole('heading',{name:'Activity'}).waitFor();await page.evaluate(()=>window.advance(30));assert.equal(await page.evaluate(()=>window.calls.length),0,'Previews never call tracking');
- await page.goto(url+'?staff');await page.getByRole('heading',{name:'Activity'}).waitFor();await page.evaluate(()=>window.advance(30));assert.equal(await page.evaluate(()=>window.calls.some(c=>c.name==='report_proposal_engagement')),false,'Employee denial stops heartbeats');
- await page.goto(url+'?fail');await page.getByRole('heading',{name:'Activity'}).waitFor();await page.evaluate(()=>window.advance(15));await page.waitForFunction(()=>window.calls.filter(c=>c.name==='start_proposal_engagement').length>=2);await page.evaluate(()=>window.advance(15));await page.waitForFunction(()=>window.calls.some(c=>c.name==='report_proposal_engagement'));await page.evaluate(()=>window.advance(15));
+ await page.goto(url+'?preview');await page.getByRole('heading',{name:'Most viewed sections'}).waitFor();await page.evaluate(()=>window.advance(30));assert.equal(await page.evaluate(()=>window.calls.length),0,'Previews never call tracking');
+ await page.goto(url+'?staff');await page.getByRole('heading',{name:'Most viewed sections'}).waitFor();await page.evaluate(()=>window.advance(30));assert.equal(await page.evaluate(()=>window.calls.some(c=>c.name==='report_proposal_engagement')),false,'Employee denial stops heartbeats');
+ await page.goto(url+'?fail');await page.getByRole('heading',{name:'Most viewed sections'}).waitFor();await page.evaluate(()=>window.advance(15));await page.waitForFunction(()=>window.calls.filter(c=>c.name==='start_proposal_engagement').length>=2);await page.evaluate(()=>window.advance(15));await page.waitForFunction(()=>window.calls.some(c=>c.name==='report_proposal_engagement'));await page.evaluate(()=>window.advance(15));
  const retries=await page.evaluate(()=>window.calls.filter(c=>c.name==='start_proposal_engagement').map(c=>c.args.p_visit_id));assert.equal(new Set(retries).size,1);
+ await page.goto(url+'?message-error');await page.getByText('Message count unavailable').waitFor();assert.ok(await page.getByText('Most active viewing in Home Theater.',{exact:false}).isVisible());
  await page.goto(url+'?error');await page.getByRole('alert').waitFor();assert.equal(await page.getByText('No customer activity recorded yet.').count(),0,'Permission failure is not empty history');
  assert.deepEqual(errors,[]);console.log('Browser: real hook, StrictMode, tab/navigation isolation, idle/background, retry, preview, privacy, summary, and mobile layout pass');
 }finally{await browser?.close();server.close();await rm(directory,{recursive:true,force:true});}

@@ -105,22 +105,28 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
       if (error) throw error;
       const rows: ActivityRow[] = data ?? [];
       setActivities(rows);
+
       if (!compact) {
         const { data: threads, error: threadError } = await supabase.from('message_threads')
           .select('id').eq('proposal_id', proposalId).eq('context_type', 'proposal');
+        if (generation !== loadGeneration.current) return;
         if (!threadError) {
           const ids = (threads || []).map(thread => thread.id);
           if (!ids.length) setQuestions({ unread: 0, total: 0, latest: null });
           else {
-            const { data: messages, error: messageError } = await supabase.from('messages')
-              .select('is_read,created_at').in('thread_id', ids).eq('author_type', 'customer')
-              .eq('is_internal', false).order('created_at', { ascending: false });
+            const customerMessages = () => supabase.from('messages').select('created_at', { count: 'exact' })
+              .in('thread_id', ids).eq('author_type', 'customer').eq('is_internal', false);
+            const [total, unread] = await Promise.all([
+              customerMessages().order('created_at', { ascending: false }).limit(1),
+              customerMessages().eq('is_read', false).limit(1),
+            ]);
             if (generation !== loadGeneration.current) return;
-            if (!messageError) setQuestions({ unread: (messages || []).filter(message => !message.is_read).length, total: messages?.length || 0, latest: messages?.[0]?.created_at || null });
+            if (!total.error && !unread.error && total.count !== null && unread.count !== null) {
+              setQuestions({ unread: unread.count, total: total.count, latest: total.data?.[0]?.created_at ?? null });
+            }
           }
         }
       }
-      if (generation !== loadGeneration.current) return;
 
       const views = rows.filter(r => r.activity_type === 'viewed');
       const chronologicalViews = [...views].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
@@ -158,13 +164,14 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
     <div className="space-y-4">
       {stats && !compact && (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <StatCard icon={<Eye className="w-4 h-4 text-blue-500" />} label="Views" value={stats.totalViews} sub={`${stats.verifiedViewers} verified customer${stats.verifiedViewers !== 1 ? 's' : ''}`} />
             <StatCard icon={<Timer className="w-4 h-4 text-violet-500" />} label="Active Viewing" value={formatDuration(stats.totalEngagedSeconds)} sub={engagement.trackedVisits ? 'Approximate; pauses when idle' : 'No visits with active timing yet'} />
+            <StatCard icon={<Download className="w-4 h-4 text-teal-500" />} label="Downloads" value={stats.downloads} />
+            <StatCard icon={<CheckCircle className="w-4 h-4 text-green-500" />} label="Approvals" value={stats.approvals} />
             <StatCard icon={<MessageSquare className="w-4 h-4 text-amber-500" />} label="Unread customer messages" value={questions?.unread ?? "—"} sub={questions ? `${questions.total} customer messages` : "Message count unavailable"} />
-            <StatCard icon={<Clock className="w-4 h-4 text-green-500" />} label="Last viewed" value={stats.lastViewedAt ? formatDistanceToNow(new Date(stats.lastViewedAt), { addSuffix: true }) : "Not viewed"} />
           </div>
-          <div className="flex flex-wrap gap-4 text-xs text-secondary"><span>Downloads: {stats.downloads}</span><span>Approvals: {stats.approvals}</span><span>Declines: {stats.declines}</span>{questions?.latest && <span>Latest customer message: {formatDistanceToNow(new Date(questions.latest), { addSuffix: true })}</span>}</div>
+          <div className="flex flex-wrap gap-4 text-xs text-secondary"><span>Declines: {stats.declines}</span>{questions?.latest && <span>Latest customer message: {formatDistanceToNow(new Date(questions.latest), { addSuffix: true })}</span>}</div>
           {(stats.firstViewedAt || stats.lastViewedAt) && (
             <div className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-2 text-xs text-blue-800">
               {stats.firstViewedAt && <span><strong>First viewed:</strong> {format(new Date(stats.firstViewedAt), 'MMM d, yyyy h:mm a')}</span>}
@@ -208,7 +215,7 @@ export function ProposalActivityPanel({ proposalId, compact = false }: ProposalA
             </button>
           ))}
         </div>
-        <button onClick={load} className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg transition-colors" title="Refresh" aria-label="Refresh proposal activity"><RefreshCw className="w-3.5 h-3.5" /></button>
+        <button onClick={load} className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg transition-colors" title="Refresh"><RefreshCw className="w-3.5 h-3.5" /></button>
       </div>
 
       {!loadError && (filtered.length === 0 ? (
