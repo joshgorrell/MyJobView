@@ -60,3 +60,31 @@ export function withAppliedMonitoringRates<T extends MonitoringContractRate & {i
   const current=appliedMonitoringRateMap(applications);
   return contracts.map(contract=>current.has(contract.id)?{...contract,current_monthly_cents:current.get(contract.id)!}:contract);
 }
+
+type ProjectionPage<T> = {data:T[] | null; error:unknown};
+
+/** Retry only missing optional schema columns, never authorization or transport errors. */
+export async function loadMonitoringProjection<T>(
+  readPage:(extended:boolean,offset:number)=>PromiseLike<ProjectionPage<T>>,
+  optionalColumns:readonly string[],
+  normalizeLegacy:(row:T)=>T,
+):Promise<{rows:T[];extended:boolean}> {
+  async function readAll(extended:boolean) {
+    const rows:T[]=[];
+    for(let offset=0;;offset+=500) {
+      const {data,error}=await readPage(extended,offset);
+      if(error) throw error;
+      const page=data??[];
+      rows.push(...page);
+      if(page.length<500) return rows;
+    }
+  }
+  try {return {rows:await readAll(true),extended:true};}
+  catch(error) {
+    const err=error as {code?:string;message?:string}|null;
+    if(!err || !['42703','PGRST204'].includes(err.code??'') ||
+       !optionalColumns.some(column=>new RegExp('\\b'+column+'\\b','i').test(err.message??''))) throw error;
+    // Restart pagination, so no mixed-schema or duplicate rows survive a mid-read failure.
+    return {rows:(await readAll(false)).map(normalizeLegacy),extended:false};
+  }
+}
