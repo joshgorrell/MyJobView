@@ -21,12 +21,18 @@ CREATE POLICY monitoring_rate_review_read ON public.security_monitoring_rate_rev
 CREATE INDEX monitoring_rate_review_proposal_idx ON public.security_monitoring_rate_reviews(proposal_id,created_at DESC);
 CREATE FUNCTION public.record_monitoring_rate_review(p_organization_id uuid,p_proposal_id uuid,p_decision text,p_evidence text,p_notice_required boolean,p_notice_delivered_on date,p_earliest_allowed_date date,p_prepaid_through date)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE result_id uuid; proposal public.security_monitoring_rate_proposals%ROWTYPE;
+DECLARE result_id uuid; c public.security_contracts%ROWTYPE; proposal public.security_monitoring_rate_proposals%ROWTYPE;
 BEGIN
  IF NOT EXISTS (SELECT 1 FROM public.profiles p WHERE p.id=auth.uid() AND p.organization_id=p_organization_id AND p.role='admin' AND p.is_active)
  OR NOT private.security_staff_access(p_organization_id) THEN RAISE EXCEPTION 'Dealer admin access required' USING ERRCODE='42501'; END IF;
  SELECT * INTO proposal FROM public.security_monitoring_rate_proposals WHERE id=p_proposal_id AND organization_id=p_organization_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'Proposal unavailable'; END IF;
+ IF p_decision='reviewed' THEN
+ SELECT * INTO c FROM public.security_contracts WHERE id=proposal.contract_id AND organization_id=p_organization_id FOR UPDATE;
+ IF NOT FOUND OR c.status IS DISTINCT FROM 'active' OR coalesce(c.agreement_type,'monitoring') <> 'monitoring'
+ OR c.monthly_price IS NULL OR round(c.monthly_price*100)-round(coalesce(c.mail_invoice_fee,0)*100) IS DISTINCT FROM proposal.original_monthly_cents
+ OR proposal.effective_date <= CURRENT_DATE THEN RAISE EXCEPTION 'Proposal stale; refresh before review'; END IF;
+ END IF;
  IF p_notice_delivered_on > CURRENT_DATE THEN RAISE EXCEPTION 'Notice delivery cannot be in the future'; END IF;
  IF p_decision='reviewed' AND (p_notice_required IS NULL OR (p_notice_required AND p_notice_delivered_on IS NULL)
  OR p_earliest_allowed_date IS NULL OR p_earliest_allowed_date > proposal.effective_date
