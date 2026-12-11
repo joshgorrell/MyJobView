@@ -1,3 +1,4 @@
+import ContactMonitoringSummary from './ContactMonitoringSummary';
 import { RecordContactInformation } from './DuplicateContactReview';
 import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
@@ -1664,6 +1665,7 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
             revision={historyRevision} onCount={setPaymentCount} />
           {activeTab === 'flow' ? (<Flow contactId={contact.id} />) : activeTab === 'overview' ? (
             <div className="space-y-4">
+              <ContactMonitoringSummary key={contact.id} contactId={contact.id} />
               {/* Prospect Statistics */}
               {(() => {
                 const contactType = getContactType();
