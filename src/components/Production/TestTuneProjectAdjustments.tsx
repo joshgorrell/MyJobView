@@ -160,7 +160,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const linkedScope = [contactId && (projects.find(p => p.contact_id === contactId)?.customer || 'Selected customer'), projectId && (projects.find(p => p.id === projectId)?.name || 'Selected project'), taskId && 'Selected task', requestId && 'Selected service request', taskStatus && taskStatus !== 'all' && taskStatus.replaceAll('_', ' ')].filter(Boolean);
+  const linkedScope = [contactId && (projects.find(p => p.contact_id === contactId)?.customer || 'Selected customer'), projectId && (projects.find(p => p.id === projectId)?.name || 'Selected project'), taskId && 'Selected task', requestId && 'Selected service request', taskStatus && taskStatus !== 'all' && taskStatus.replace(/_/g, ' ')].filter(Boolean);
   const hasFilters = linkedScope.length > 0 || Boolean(search) || [statusFilter, visibilityFilter, customerFilter, projectFilter, sourceFilter, dateFilter].some(v => v !== 'all');
   const hasTasks = projects.some(p => p.tasks.length > 0);
   return <section ref={feedRef} className="min-w-0 space-y-2" aria-label="Test and Tune punchlist feed">
