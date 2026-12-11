@@ -131,13 +131,17 @@ function PricingModifiersModal({ proposal, originalModifiers, showApplyToggles =
       custom_modifier_1_percent: custom1Percent,
       custom_modifier_2_label: custom2Label || null,
       custom_modifier_2_percent: custom2Percent,
-      apply_discount: applyDiscount,
-      apply_project_management: applyPm,
-      apply_project_design: applyDesign,
-      apply_system_design: applySystemDesign,
-      apply_misc_parts: applyMiscParts,
-      apply_custom_modifier_1: applyCustom1,
-      apply_custom_modifier_2: applyCustom2,
+      // Only change_orders supports per-modifier apply flags. Standard proposals
+      // use the percentages themselves and must not send these columns.
+      ...(showApplyToggles ? {
+        apply_discount: applyDiscount,
+        apply_project_management: applyPm,
+        apply_project_design: applyDesign,
+        apply_system_design: applySystemDesign,
+        apply_misc_parts: applyMiscParts,
+        apply_custom_modifier_1: applyCustom1,
+        apply_custom_modifier_2: applyCustom2,
+      } : {}),
     });
     setSaving(false);
   };
