@@ -7,7 +7,7 @@ try {
  CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
  CREATE SCHEMA auth; CREATE SCHEMA private;
  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT '00000000-0000-0000-0000-000000000002'::uuid $$;
- CREATE FUNCTION private.security_staff_access(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT $1='00000000-0000-0000-0000-000000000001'::uuid $;
+ CREATE FUNCTION private.security_staff_access(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT $1='00000000-0000-0000-0000-000000000001'::uuid $$;
  CREATE TABLE organizations(id uuid PRIMARY KEY);
  CREATE TABLE profiles(id uuid PRIMARY KEY,organization_id uuid,role text,is_active boolean);
  CREATE TABLE security_contracts(id uuid PRIMARY KEY,organization_id uuid,status text,agreement_type text,monthly_price numeric,mail_invoice_fee numeric);
