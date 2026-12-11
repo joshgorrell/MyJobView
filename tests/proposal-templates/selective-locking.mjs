@@ -7,12 +7,12 @@ await db.exec(`
 CREATE ROLE authenticated;CREATE ROLE anon;CREATE SCHEMA private;
 CREATE TABLE proposals(id uuid PRIMARY KEY,status text,is_portal_visible boolean,is_locked boolean,title text,total numeric,tax_amount numeric);
 CREATE TABLE proposal_line_items(id uuid PRIMARY KEY,proposal_id uuid,description text,quantity numeric,unit_price numeric,line_total numeric,
-labor_hours numeric,labor_rate numeric,labor_total numeric,is_customer_supplied boolean,cost numeric,notes text,install_notes text,tech_notes text,updated_at timestamptz);
+labor_hours numeric,labor_rate numeric,labor_total numeric,is_customer_supplied boolean,cost numeric,notes text,install_notes text,tech_notes text,updated_at timestamptz,task_notes text,show_task_notes boolean default false,programming_notes text,show_programming_notes boolean default false,task_completed boolean default false);
 CREATE TABLE proposal_rooms(id uuid PRIMARY KEY,proposal_id uuid,name text,updated_at timestamptz);
 CREATE TABLE proposal_settings(proposal_id uuid,scope_of_work text,proposal_items_hash text);
 CREATE FUNCTION calculate_proposal_totals(p uuid) RETURNS void LANGUAGE SQL AS $$ UPDATE proposals SET total=12345 WHERE id=p $$;
 INSERT INTO proposals VALUES('${p}','sent',true,true,'Original',200,10);
-INSERT INTO proposal_line_items VALUES('${line}','${p}','Speaker',2,100,0,1,50,0,false,70,NULL,NULL,NULL,now());
+INSERT INTO proposal_line_items VALUES('${line}','${p}','Speaker',2,100,0,1,50,0,false,70,NULL,NULL,NULL,now(),NULL,false,NULL,true,false);
 INSERT INTO proposal_rooms VALUES('${room}','${p}','Media room',now());
 INSERT INTO proposal_settings VALUES('${p}','Original scope','original');
 `);
@@ -29,6 +29,9 @@ assert.equal(await scalar('select cost from proposal_line_items'),'80');
 assert.equal(await scalar('select line_total from proposal_line_items'),'0','Do not auto-repair legacy published pricing from a cost edit');
 assert.equal(await scalar('select labor_total from proposal_line_items'),'0');
 assert.equal(await scalar('select total from proposals'),'200','Do not recalculate customer totals from internal edits');
+await db.exec("UPDATE proposal_line_items SET task_notes='Internal technician note',task_completed=true");
+await denied("UPDATE proposal_line_items SET programming_notes='Customer-visible changed'");
+await denied("UPDATE proposal_line_items SET show_task_notes=true");
 await denied("UPDATE proposal_line_items SET description='Different'");
 await denied('UPDATE proposal_line_items SET quantity=3');
 await denied('UPDATE proposal_line_items SET unit_price=200,cost=40');
