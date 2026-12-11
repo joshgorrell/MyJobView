@@ -166,6 +166,7 @@ interface ReportTemplate {
   show_deposit_amount?: boolean;
   show_notes?: boolean;
   show_contract_terms?: boolean;
+  show_payment_schedule?: boolean;
   show_quantity: boolean;
   show_unit_price: boolean;
   show_installed_price?: boolean;
@@ -251,6 +252,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   const [downloading, setDownloading] = useState(false);
   const [animate, setAnimate] = useState(false);
   const [templateLoadError, setTemplateLoadError] = useState('');
+  const [billingPhases, setBillingPhases] = useState<Array<{phase_order:number;title:string;amount_type:string;amount:number;notes?:string}>>([]);
   const [contract, setContract] = useState<{name: string; content: string} | null>(null);
   const [savedTemplate, setTemplate] = useState<ReportTemplate | null>(null);
   const template = previewMode && displayOverrides ? { ...savedTemplate, ...displayOverrides } as ReportTemplate : savedTemplate;
@@ -473,7 +475,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
         setOrgLogoUrl(null);
         // Load the proposal organization’s branding
         if (proposalRes.data.organization_id) {
-          supabase
+          await supabase
             .from('organizations')
             .select('name, header_logo_url, logo_url')
             .eq('id', proposalRes.data.organization_id)
@@ -497,6 +499,22 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           }
           setContract(resolved?.contract ?? null);
           const templateData = resolved?.template;
+          setBillingPhases([]);
+          if (resolved?.published_billing_phases != null) {
+            setBillingPhases(resolved.published_billing_phases);
+          } else if (previewMode && templateData?.show_payment_schedule !== false) {
+            const {data: phases, error: phasesError} = await supabase.from('proposal_billing_phases')
+              .select('phase_order,title,amount_type,amount,notes').eq('proposal_id',proposalId).order('phase_order');
+            if (!phasesError) setBillingPhases(phases || []);
+          }
+          if (resolved?.published_classes != null) {
+            setClassNames(Object.fromEntries(resolved.published_classes.map((cls: {id:string; name:string}) => [cls.id,cls.name])));
+          }
+          if (resolved?.published_brand != null) {
+            const brand = resolved.published_brand;
+            setPromiseCompanyName(brand.name || '');
+            setOrgLogoUrl(brand.header_logo_url || brand.logo_url || null);
+          }
           if (resolved?.published_product_details != null) {
             const frozen = resolved.published_product_details;
             setLineItems(((itemsRes.data || []) as LineItem[]).map(item => ({
@@ -1219,6 +1237,13 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
               </div>
               )}
 
+              {template?.show_payment_schedule !== false && !hideCostsOverride && billingPhases.length > 0 && <section className="mb-6" aria-label="Payment schedule" data-engagement-section="payment-schedule">
+                <h4 className="mb-3 font-semibold text-gray-900">Payment Schedule</h4>
+                {billingPhases.map((phase,index) => <div key={index} className="border-b border-gray-100 py-2 text-sm text-gray-700">
+                  <div className="flex justify-between gap-3"><span>{phase.title || 'Payment '+(index+1)}</span><span className="font-medium">{phase.amount_type === 'percentage' ? phase.amount+'% · ' : ''}{formatCurrency(phase.amount_type === 'percentage' ? (proposal.total || 0)*phase.amount/100 : phase.amount)}</span></div>
+                  {phase.notes && <p className="mt-1 break-words text-xs text-gray-600">{phase.notes}</p>}
+                </div>)}
+              </section>}
               {template?.show_tax_breakdown && !hideCostsOverride && <p className="mb-4 text-sm text-gray-700">Sales tax {formatCurrency(proposal.tax_amount || 0)}</p>}
 
               {!hideExpiration && !expired && validityDate && (

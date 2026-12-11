@@ -75,7 +75,14 @@ await db.exec(`
 RESET ROLE;
 ALTER TABLE proposals ADD COLUMN contact_id uuid, ADD COLUMN report_template_id uuid, ADD COLUMN report_display_overrides jsonb DEFAULT '{}'::jsonb, ADD COLUMN is_locked boolean DEFAULT false;
 ALTER TABLE proposal_settings ADD COLUMN contract_id uuid;
-ALTER TABLE proposal_line_items ADD COLUMN product_id uuid, ADD COLUMN is_hidden boolean DEFAULT false;
+ALTER TABLE proposal_line_items ADD COLUMN product_id uuid, ADD COLUMN class_id uuid, ADD COLUMN is_hidden boolean DEFAULT false;
+ALTER TABLE organizations ADD COLUMN name text, ADD COLUMN primary_contact_email text, ADD COLUMN phone text, ADD COLUMN address text, ADD COLUMN header_logo_url text, ADD COLUMN logo_url text;
+UPDATE organizations SET name='Original dealer' WHERE id='${org}';
+CREATE TABLE proposal_billing_phases(id uuid,proposal_id uuid,phase_order int,title text,amount_type text,amount numeric,notes text);
+CREATE TABLE proposal_classes(id uuid,organization_id uuid,name text,color text,sort_order int);
+INSERT INTO proposal_classes VALUES('${id(25)}','${org}','Original class','blue',0);
+INSERT INTO proposal_billing_phases VALUES('${id(26)}','${id(22)}',1,'Original payment','fixed',25,NULL);
+
 CREATE TABLE products(id uuid,organization_id uuid,image_url text,item_color text,sku text,manufacturer_model_number text,manufacturer text,cost numeric);
 INSERT INTO products VALUES('${id(23)}','${org}','https://example.test/original.png','White','Original SKU','Original Model','Brand',19);
 
@@ -98,17 +105,20 @@ INSERT INTO contracts VALUES('${id(21)}','${org}','Contract','Original terms');
 INSERT INTO proposals(id,organization_id,status,is_portal_visible,is_active_revision,title,total,grand_total,report_template_id,report_display_overrides)
  VALUES('${id(22)}','${org}','designing',false,true,'Presentation',99,99,'${id(20)}','{"show_quantity":false}');
 INSERT INTO proposal_settings VALUES('${id(22)}','${org}','${id(21)}');
-INSERT INTO proposal_line_items(id,proposal_id,organization_id,sort_order,cost,description,product_id) VALUES('${id(24)}','${id(22)}','${org}',0,19,'Equipment','${id(23)}');
+INSERT INTO proposal_line_items(id,proposal_id,organization_id,sort_order,cost,description,product_id,class_id) VALUES('${id(24)}','${id(22)}','${org}',0,19,'Equipment','${id(23)}','${id(25)}');
 `);
 await db.exec(await readFile('supabase/migrations/20261211092000_freeze_proposal_publication_presentation.sql','utf8'));
 await as(staff);
 await db.query("UPDATE proposals SET status='sent',is_portal_visible=true,is_locked=true WHERE id=$1",[id(22)]);
-await db.exec("RESET ROLE; UPDATE proposal_report_templates SET show_sku=false; UPDATE contracts SET content='Changed master terms'; UPDATE products SET sku='New SKU',image_url='https://example.test/new.png'");
+await db.exec("RESET ROLE; UPDATE proposal_report_templates SET show_sku=false; UPDATE contracts SET content='Changed master terms'; UPDATE products SET sku='New SKU',image_url='https://example.test/new.png'; UPDATE proposal_classes SET name='Changed class'; UPDATE proposal_billing_phases SET amount=50; UPDATE organizations SET name='Changed dealer'");
 await as(customer);
 const frozen=await scalar('select get_proposal_display_template($1)',[id(22)]);
 assert.equal(frozen.template.show_sku,true);assert.equal(frozen.template.show_quantity,false);assert.equal(frozen.contract.content,'Original terms');
 assert.equal(frozen.published_product_details[id(23)].sku,'Original SKU');assert.equal(frozen.published_product_details[id(23)].image_url,'https://example.test/original.png');
 assert.ok(!Object.hasOwn(frozen.published_product_details[id(23)],'cost'));
+assert.equal(frozen.published_classes[0].name,'Original class');
+assert.equal(frozen.published_billing_phases[0].amount,25);
+assert.equal(frozen.published_brand.name,'Original dealer');
 await as(foreign);await denied('select get_proposal_display_template($1)',[id(22)]);
 await as(staff);
 assert.equal(await scalar('select capture_format from proposal_portal_versions where proposal_id=$1',[id(22)]),'publication_presentation_v1');

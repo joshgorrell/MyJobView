@@ -281,7 +281,9 @@ Deno.serve(async (req: Request) => {
 
     // Fetch billing phases if deposit type is custom
     let billingPhases: any[] = [];
-    if (proposalSettings?.deposit_type === 'custom') {
+    if (resolved.published_billing_phases != null) {
+      billingPhases = resolved.published_billing_phases;
+    } else if (proposalSettings?.deposit_type === 'custom') {
       const { data: phasesData } = await supabaseClient
         .from('proposal_billing_phases')
         .select('*')
@@ -299,12 +301,13 @@ Deno.serve(async (req: Request) => {
       .eq('id', proposal.organization_id)
       .maybeSingle();
 
-    const companySettings = org ? {
-      company_name: org.name,
-      company_email: org.primary_contact_email,
-      company_phone: org.phone,
-      company_address: org.address,
-      company_logo_url: org.header_logo_url || org.logo_url
+    const brand = resolved.published_brand ?? org;
+    const companySettings = brand ? {
+      company_name: brand.name,
+      company_email: brand.primary_contact_email,
+      company_phone: brand.phone,
+      company_address: brand.address,
+      company_logo_url: brand.header_logo_url || brand.logo_url
     } : null;
 
     const { data: salesRep } = await caller.rpc('get_customer_proposal_representative', {
@@ -328,7 +331,7 @@ Deno.serve(async (req: Request) => {
       companySettings,
       options,
       contract,
-      proposalClasses || [],
+      resolved.published_classes ?? proposalClasses ?? [],
       options.includeCoverPage
         ? safeProposalImage((resolved.can_customize && coverPageImage) || proposalSettings?.cover_page_image_url)
         : null,
@@ -1484,8 +1487,8 @@ function generateProposalHTML(
                     <div style="padding: 24px; background-color: ${color.bg}; border: 2px solid ${color.border}; border-radius: 12px; margin-bottom: 16px;">
                       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                         <div>
-                          <div style="font-size: 14px; color: ${color.text}; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px;">Payment ${idx + 1} — ${phase.title || `Phase ${idx + 1}`}</div>
-                          ${phase.notes ? `<div style="font-size: 13px; color: ${color.text};">${phase.notes}</div>` : ''}
+                          <div style="font-size: 14px; color: ${color.text}; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px;">Payment ${idx + 1} — ${escapeProposalText(phase.title || `Phase ${idx + 1}`)}</div>
+                          ${phase.notes ? `<div style="font-size: 13px; color: ${color.text};">${escapeProposalText(phase.notes)}</div>` : ''}
                         </div>
                         <span style="font-size: 32px; font-weight: 700; color: ${color.dark};">${amountDisplay}</span>
                       </div>

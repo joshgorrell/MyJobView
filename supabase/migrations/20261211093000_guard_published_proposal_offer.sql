@@ -126,6 +126,10 @@ FOR EACH ROW EXECUTE FUNCTION private.guard_open_proposal_child_edit();
 CREATE TRIGGER zz_guard_open_proposal_room_edit BEFORE INSERT OR UPDATE OR DELETE ON public.proposal_rooms
 FOR EACH ROW EXECUTE FUNCTION private.guard_open_proposal_child_edit();
 
+CREATE TRIGGER zz_guard_open_proposal_billing_edit BEFORE INSERT OR UPDATE OR DELETE ON public.proposal_billing_phases
+FOR EACH ROW EXECUTE FUNCTION private.guard_open_proposal_child_edit();
+CREATE TRIGGER zz_guard_open_proposal_recordings_edit BEFORE INSERT OR UPDATE OR DELETE ON public.proposal_recordings
+FOR EACH ROW EXECUTE FUNCTION private.guard_open_proposal_child_edit();
 CREATE TRIGGER zz_guard_open_proposal_settings_edit BEFORE INSERT OR UPDATE OR DELETE ON public.proposal_settings
 FOR EACH ROW EXECUTE FUNCTION private.guard_open_proposal_child_edit();
 

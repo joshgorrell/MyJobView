@@ -8,6 +8,9 @@ DECLARE
   t jsonb;
   terms jsonb;
   product_details jsonb;
+  billing_phases jsonb;
+  class_details jsonb;
+  brand jsonb;
 BEGIN
   IF NEW.capture_format <> 'publication_rows_v1' THEN RETURN NEW; END IF;
   IF chosen IS NULL THEN
@@ -36,8 +39,19 @@ BEGIN
     WHERE pr.organization_id=NEW.organization_id AND EXISTS(
       SELECT 1 FROM public.proposal_line_items i WHERE i.proposal_id=NEW.proposal_id
         AND i.organization_id=NEW.organization_id AND i.product_id=pr.id AND i.is_hidden IS NOT TRUE);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('phase_order',b.phase_order,'title',b.title,
+    'amount_type',b.amount_type,'amount',b.amount,'notes',b.notes) ORDER BY b.phase_order,b.id),'[]'::jsonb)
+    INTO billing_phases FROM public.proposal_billing_phases b WHERE b.proposal_id=NEW.proposal_id;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'color',c.color) ORDER BY c.sort_order,c.id),'[]'::jsonb)
+    INTO class_details FROM public.proposal_classes c WHERE c.organization_id=NEW.organization_id AND EXISTS(
+      SELECT 1 FROM public.proposal_line_items i WHERE i.proposal_id=NEW.proposal_id
+      AND i.organization_id=NEW.organization_id AND i.class_id=c.id AND i.is_hidden IS NOT TRUE);
+  SELECT jsonb_build_object('name',o.name,'primary_contact_email',o.primary_contact_email,'phone',o.phone,
+    'address',o.address,'header_logo_url',o.header_logo_url,'logo_url',o.logo_url)
+    INTO brand FROM public.organizations o WHERE o.id=NEW.organization_id;
   NEW.snapshot_data := NEW.snapshot_data || jsonb_build_object('presentation',jsonb_build_object(
-    'template',t,'contract',terms,'product_details',product_details));
+    'template',t,'contract',terms,'product_details',product_details,'billing_phases',billing_phases,
+    'class_details',class_details,'brand',brand));
   NEW.capture_format := 'publication_presentation_v1';
   RETURN NEW;
 END $$;
@@ -83,6 +97,9 @@ BEGIN
         result := jsonb_set(result,'{template}',coalesce(v->'template','null'::jsonb));
       END IF;
       result := jsonb_set(result,'{contract}',coalesce(v->'contract','null'::jsonb));
+      IF v ? 'billing_phases' THEN result := result || jsonb_build_object('published_billing_phases',v->'billing_phases'); END IF;
+      IF v ? 'class_details' THEN result := result || jsonb_build_object('published_classes',v->'class_details'); END IF;
+      IF v ? 'brand' THEN result := result || jsonb_build_object('published_brand',v->'brand'); END IF;
       IF v ? 'product_details' THEN
         result := result || jsonb_build_object('published_product_details',v->'product_details');
       END IF;

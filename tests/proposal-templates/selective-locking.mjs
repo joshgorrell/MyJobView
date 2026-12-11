@@ -9,6 +9,10 @@ CREATE TABLE proposals(id uuid PRIMARY KEY,status text,is_portal_visible boolean
 CREATE TABLE proposal_line_items(id uuid PRIMARY KEY,proposal_id uuid,description text,quantity numeric,unit_price numeric,line_total numeric,
 labor_hours numeric,labor_rate numeric,labor_total numeric,is_customer_supplied boolean,cost numeric,notes text,install_notes text,tech_notes text,updated_at timestamptz,task_notes text,show_task_notes boolean default false,programming_notes text,show_programming_notes boolean default false,task_completed boolean default false);
 CREATE TABLE proposal_rooms(id uuid PRIMARY KEY,proposal_id uuid,name text,updated_at timestamptz);
+CREATE TABLE proposal_billing_phases(proposal_id uuid,amount numeric);
+CREATE TABLE proposal_recordings(proposal_id uuid,video_url text);
+INSERT INTO proposal_billing_phases VALUES('${p}',50);
+INSERT INTO proposal_recordings VALUES('${p}','https://example.test/old');
 CREATE TABLE proposal_settings(proposal_id uuid,scope_of_work text,proposal_items_hash text);
 CREATE FUNCTION calculate_proposal_totals(p uuid) RETURNS void LANGUAGE SQL AS $$ UPDATE proposals SET total=12345 WHERE id=p $$;
 INSERT INTO proposals VALUES('${p}','sent',true,true,'Original',200,10);
@@ -38,6 +42,8 @@ await denied('UPDATE proposal_line_items SET unit_price=200,cost=40');
 await denied('DELETE FROM proposal_line_items');
 await denied("UPDATE proposal_rooms SET name='Different'");
 await denied('DELETE FROM proposal_rooms');
+await denied('UPDATE proposal_billing_phases SET amount=100');
+await denied("UPDATE proposal_recordings SET video_url='https://example.test/new'");
 await denied("UPDATE proposal_settings SET scope_of_work='Different'");
 await db.exec("UPDATE proposal_settings SET proposal_items_hash='updated'");
 await denied("UPDATE proposals SET title='Different'");
