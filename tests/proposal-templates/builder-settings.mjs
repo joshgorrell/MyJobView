@@ -570,3 +570,43 @@ assert.equal(invoiceRows[1].item_type, 'labor');
 assert.equal(invoiceRows[1].quantity, 0.33);
 assert.equal(invoiceRows[1].amount, 41.25);
 console.log('Direct invoice package selection keeps fixed wire-run labor and material pricing.');
+
+// Exercise the real compact-builder mutation handlers, not a separate pricing implementation.
+const pricingModule = await import('data:text/javascript;base64,' + Buffer.from(
+  ts.transpileModule(await readFile('src/components/Proposals/proposalItemChanges.ts', 'utf8'),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText
+).toString('base64'));
+const amountWrites = [];
+let compactPricingContext;
+const compactSpeaker = { id: 'speaker', product_id: 'product', quantity: 1, unit_price: 299.95,
+  line_total: 299.95, labor_hours: 1, labor_rate: 125, labor_total: 125 };
+compactPricingContext = vm.createContext({
+  proposalId: 'proposal', proposal: { is_locked: false }, isCoMode: false,
+  rooms: [{ line_items: [compactSpeaker, { ...compactSpeaker, id: 'second', quantity: 3, line_total: 899.85, labor_total: 375 }] }],
+  proposalItemUpdate: pricingModule.proposalItemUpdate, console,
+  setRooms(fn) { compactPricingContext.rooms = fn(compactPricingContext.rooms); },
+  setProposal() {}, setPendingBulkUpdate() {}, setBulkUpdateLoading() {},
+  notify(message) { throw new Error(message); },
+  supabase: {
+    from(table) {
+      return {
+        update(values) { assert.equal(table, 'proposal_line_items'); amountWrites.push(JSON.parse(JSON.stringify(values))); return this; },
+        eq() { return this; }, select() { return this; }, maybeSingle() { return { data: null }; }
+      };
+    },
+    rpc() { return {}; }
+  }
+});
+await vm.runInContext(handler('applyLineItemUpdate') + ';applyLineItemUpdate("speaker",{quantity:2})', compactPricingContext);
+assert.deepEqual(amountWrites[0], { quantity: 2, line_total: 599.9, labor_total: 250 });
+assert.equal(compactPricingContext.rooms[0].line_items[0].line_total, 599.9);
+await vm.runInContext('applyLineItemUpdate("speaker",{description:"New description"})', compactPricingContext);
+assert.deepEqual(amountWrites[1], { description: 'New description' }, 'Description edit must not rewrite prices');
+compactPricingContext.pendingBulkUpdate = { fieldName: 'unit_price', productId: 'product', newValue: 300, fullUpdates: { unit_price: 300 } };
+await vm.runInContext(handler('handleBulkUpdateAll') + ';handleBulkUpdateAll()', compactPricingContext);
+assert.deepEqual(amountWrites.slice(2), [
+  { unit_price: 300, line_total: 600, labor_total: 250 },
+  { unit_price: 300, line_total: 900, labor_total: 375 }
+], 'Bulk updates persist parts and per-quantity labor together');
+assert.equal(compactPricingContext.rooms[0].line_items[1].labor_total, 375);
+console.log('Compact builder quantity, description and bulk price writes preserve canonical separated parts and labor.');

@@ -35,7 +35,7 @@ const PreSendValidationModal = lazy(() => import('./PreSendValidationModal').the
 const ReactivateProposalModal = lazy(() => import('./ReactivateProposalModal').then(m => ({ default: m.ReactivateProposalModal })));
 const ProposalQA = lazy(() => import('./ProposalQA').then(m => ({ default: m.ProposalQA })));
 import MatchingItemActionDialog from './MatchingItemActionDialog';
-import { proposalSubstitutionUpdate } from './proposalItemChanges';
+import { proposalItemUpdate, proposalSubstitutionUpdate } from './proposalItemChanges';
 import { insertProposalItemsAtEnd } from './insertProposalItemsAtEnd';
 import { orderProposalGroup } from './proposalGroupOrder';
 import BulkUpdateConfirmationModal from './BulkUpdateConfirmationModal';
@@ -2133,25 +2133,10 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     }
 
     const currentItem = rooms.flatMap(r => r.line_items).find(i => i.id === itemId);
-    if (currentItem) {
-      const merged = { ...currentItem, ...updates };
-      const quantity = merged.quantity || 0;
-      const unitPrice = merged.unit_price || 0;
-      const laborHours = merged.labor_hours || 0;
-      const laborRate = merged.labor_rate || 0;
-      const partsTotal = quantity * unitPrice;
-      const laborTotal = laborHours * quantity * laborRate;
-      const lineTotal = partsTotal + laborTotal;
-      if (updates.quantity !== undefined || updates.unit_price !== undefined) {
-        updates.line_total = lineTotal;
-        if (laborHours > 0 && laborRate > 0) {
-          updates.labor_total = laborTotal;
-        }
-      }
-      if (updates.labor_hours !== undefined || updates.labor_rate !== undefined) {
-        updates.labor_total = laborTotal;
-        updates.line_total = lineTotal;
-      }
+    if (currentItem && ['quantity', 'unit_price', 'labor_hours', 'labor_rate', 'is_customer_supplied'].some(key => key in updates)) {
+      // line_total is equipment only; labor_total is separate in the database,
+      // customer portal and PDF. Reuse the product editor's calculation.
+      updates = proposalItemUpdate(currentItem, updates, true);
     }
 
     const { error } = await supabase
@@ -2166,15 +2151,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         ...room,
         line_items: room.line_items.map(item => {
           if (item.id === itemId) {
-            const updatedItem = { ...item, ...updates };
-            const quantity = updatedItem.quantity || 0;
-            const unitPrice = updatedItem.unit_price || 0;
-            const laborHours = updatedItem.labor_hours || 0;
-            const laborRate = updatedItem.labor_rate || 0;
-            updatedItem.parts_total = quantity * unitPrice;
-            updatedItem.labor_total = laborHours * quantity * laborRate;
-            updatedItem.line_total = updatedItem.parts_total + updatedItem.labor_total;
-            return updatedItem;
+            return { ...item, ...updates };
           }
           return item;
         })
@@ -2324,44 +2301,28 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       const priceUpdate: any = {};
       priceUpdate[pendingBulkUpdate.fieldName] = pendingBulkUpdate.newValue;
 
-      const { error } = await supabase
-        .from('proposal_line_items')
-        .update(priceUpdate)
-        .eq('proposal_id', proposalId)
-        .eq('product_id', pendingBulkUpdate.productId);
-
-      if (error) throw error;
-
       if (pendingBulkUpdate.fieldName === 'unit_price') {
         const affectedItems = rooms.flatMap(r => r.line_items).filter(
           item => item.product_id === pendingBulkUpdate.productId
         );
+        // Update each row's unit price and its own extended amounts together.
         for (const item of affectedItems) {
-
-          const laborTotal = (item.labor_hours || 0) * item.quantity * (item.labor_rate || 0);
-          await supabase
-            .from('proposal_line_items')
-            .update({ line_total: (item.quantity * pendingBulkUpdate.newValue) + laborTotal })
-            .eq('id', item.id);
+          const rowUpdate = proposalItemUpdate(item, priceUpdate);
+          const { error } = await supabase.from('proposal_line_items')
+            .update(rowUpdate).eq('proposal_id', proposalId).eq('id', item.id);
+          if (error) throw error;
         }
+      } else {
+        const { error } = await supabase.from('proposal_line_items')
+          .update(priceUpdate).eq('proposal_id', proposalId).eq('product_id', pendingBulkUpdate.productId);
+        if (error) throw error;
       }
 
       setRooms(prevRooms => prevRooms.map(room => ({
         ...room,
-        line_items: room.line_items.map(item => {
-          if (item.product_id === pendingBulkUpdate.productId) {
-            const updatedItem = { ...item, ...priceUpdate };
-            const quantity = updatedItem.quantity || 0;
-            const unitPrice = updatedItem.unit_price || 0;
-            const laborHours = updatedItem.labor_hours || 0;
-            const laborRate = updatedItem.labor_rate || 0;
-            updatedItem.parts_total = quantity * unitPrice;
-            updatedItem.labor_total = laborHours * laborRate;
-            updatedItem.line_total = updatedItem.parts_total + updatedItem.labor_total;
-            return updatedItem;
-          }
-          return item;
-        })
+        line_items: room.line_items.map(item => item.product_id !== pendingBulkUpdate.productId
+          ? item
+          : { ...item, ...(pendingBulkUpdate.fieldName === 'unit_price' ? proposalItemUpdate(item, priceUpdate) : priceUpdate) })
       })));
 
       await supabase.rpc('calculate_proposal_totals', { p_proposal_id: proposalId });
