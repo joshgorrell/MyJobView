@@ -17,6 +17,37 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
     finally {setHistoryLoading(false);}
   }
   useEffect(()=>{void loadHistory();},[organizationId]);
+  const [reviewId,setReviewId] = useState('');
+  const [decision,setDecision] = useState('needs_review');
+  const [evidence,setEvidence] = useState('');
+  const [notice,setNotice] = useState('');
+  const [delivered,setDelivered] = useState('');
+  const [earliest,setEarliest] = useState('');
+  const [prepaid,setPrepaid] = useState('');
+  const [reviewBusy,setReviewBusy] = useState(false);
+  const [reviewMessage,setReviewMessage] = useState('');
+  const [reviews,setReviews] = useState<{id:string;decision:string;evidence:string;created_at:string}[]>([]);
+  useEffect(()=>{
+    let current = true;
+    setReviews([]);
+    setEvidence(''); setDecision('needs_review'); setNotice(''); setDelivered(''); setEarliest(''); setPrepaid('');
+    if(reviewId) void (async()=>{
+      const {data,error}=await supabase.from('security_monitoring_rate_reviews').select('id,decision,evidence,created_at').eq('organization_id',organizationId).eq('proposal_id',reviewId).order('created_at',{ascending:false}).limit(100);
+      if(current) {if(error) setReviewMessage('Review history unavailable.'); else setReviews(data ?? []);}
+    })();
+    return ()=>{current=false;};
+  },[reviewId,organizationId]);
+  async function recordReview() {
+    if(reviewBusy || !canEditCosts || !history.some(row=>row.id===reviewId) || !evidence.trim()) return;
+    setReviewBusy(true); setReviewMessage('');
+    try {
+      const {error}=await supabase.rpc('record_monitoring_rate_review',{p_organization_id:organizationId,p_proposal_id:reviewId,p_decision:decision,p_evidence:evidence.trim(),p_notice_required:notice===''?null:notice==='yes',p_notice_delivered_on:delivered||null,p_earliest_allowed_date:earliest||null,p_prepaid_through:prepaid||null});
+      if(error) throw new Error(error.message);
+      setReviewId('');
+      setReviewMessage('Review recorded. No billing change authorized.');
+    } catch(e) {setReviewMessage(e instanceof Error?e.message:'Unable to record review.');}
+    finally {setReviewBusy(false);}
+  }
   const [saving,setSaving] = useState(false);
   const [message,setMessage] = useState('');
   const request = useRef<{key:string; id:string} | null>(null);
@@ -75,6 +106,26 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
       <p className="text-sm text-gray-600">Latest 100 records. These are not approved or scheduled increases.</p>
       <button type="button" onClick={()=>void loadHistory()} disabled={historyLoading} className="text-blue-700 underline">Refresh history</button>
       {historyLoading ? <p>Loading history…</p> : historyError ? <p role="alert">Proposal history unavailable.</p> : !history.length ? <p>No saved proposals.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Agreement','Requested date','Original rate','Proposed rate','Created'].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{history.map(row=><tr key={row.id} className="border-t"><td className="p-2">{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id}</td><td className="p-2">{row.effective_date}</td><td className="p-2">{formatCurrency(row.original_monthly_cents/100)}</td><td className="p-2">{formatCurrency(row.proposed_monthly_cents/100)}</td><td className="p-2">{row.created_at.slice(0,10)}</td></tr>)}</tbody></table></div>}
+      <div className="border-t pt-4 space-y-3">
+        <h4 className="font-semibold">Contract and notice review</h4>
+        <p className="text-sm text-gray-600">Record verified evidence for one saved proposal. This does not approve, send notices or schedule billing.</p>
+        <label className="block">Saved proposal<select disabled={reviewBusy} className="block border rounded p-2 w-full" value={reviewId} onChange={e=>setReviewId(e.target.value)}><option value="">Select proposal</option>{history.map(row=><option key={row.id} value={row.id}>{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id} — {row.effective_date} — {formatCurrency(row.proposed_monthly_cents/100)}</option>)}</select></label>
+        {reviewId && <>
+          {reviews.map(r=><div key={r.id} className="border rounded p-2 text-sm"><strong>{r.decision.replace(/_/g,' ')}</strong> · {r.created_at.slice(0,10)}<p className="whitespace-pre-wrap">{r.evidence}</p></div>)}
+          {canEditCosts && <fieldset disabled={reviewBusy} className="space-y-3">
+            <label className="block">Review decision<select className="block border rounded p-2 w-full" value={decision} onChange={e=>setDecision(e.target.value)}><option value="needs_review">Needs further review</option><option value="ineligible">Ineligible</option><option value="reviewed">Evidence reviewed (not approval)</option></select></label>
+            <label className="block">Contractual evidence and authorization details<textarea className="block border rounded p-2 w-full" maxLength={4000} value={evidence} onChange={e=>setEvidence(e.target.value)}/></label>
+            <label className="block">Notice required<select className="block border rounded p-2 w-full" value={notice} onChange={e=>setNotice(e.target.value)}><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label>Notice delivered<input className="block border rounded p-2 w-full" type="date" value={delivered} onChange={e=>setDelivered(e.target.value)}/></label>
+              <label>Earliest permitted date<input className="block border rounded p-2 w-full" type="date" value={earliest} onChange={e=>setEarliest(e.target.value)}/></label>
+              <label>Paid through date<input className="block border rounded p-2 w-full" type="date" value={prepaid} onChange={e=>setPrepaid(e.target.value)}/></label>
+            </div>
+            <button type="button" disabled={reviewBusy||!evidence.trim()||(decision==='reviewed'&&(!notice||!earliest||!prepaid||(notice==='yes'&&!delivered)))} onClick={()=>void recordReview()} className="bg-blue-600 text-white rounded px-3 py-2 disabled:opacity-50">Record review evidence</button>
+          </fieldset>}
+        </>}
+        {reviewMessage && <p role="status">{reviewMessage}</p>}
+      </div>
     </div>
   </section>;
 }
