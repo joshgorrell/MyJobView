@@ -153,14 +153,14 @@ export function PortalPunchlist({
     };
   }, [load]);
   useEffect(() => {
-    if (!description && !files.length && !pendingPhotos) return;
+    if (!description && !files.length && !pendingPhotos && !editingId) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [description, files.length, pendingPhotos]);
+  }, [description, files.length, pendingPhotos, editingId]);
   const project = data?.projects.find((p) => p.id === projectId);
   useEffect(() => {
     setSelected([]);
@@ -452,8 +452,8 @@ export function PortalPunchlist({
                 <p><strong>What happens afterward?</strong> This project punchlist becomes view-only. Unfinished items remain for our team to resolve.</p>
                 {showServiceRequests && <p>{data.vip_service_access
                   ? 'Your active VIP plan lets you submit new general service requests online. Plan benefits determine any service charges.'
-                  : 'An active paid or complimentary VIP plan enables new general service requests online. Your shared project items remain viewable either way.'}</p>}
-                {showServiceRequests && <button type="button" disabled={busy} onClick={() => changeView('service')} className="min-h-11 text-blue-700 underline">{data.vip_service_access ? 'Open VIP Service Requests' : 'View Service Request Access'}</button>}
+                  : 'For ongoing support after Test & Tune, ask our team about VIP service. You can still view your project history without a VIP plan.'}</p>}
+                {showServiceRequests && <button type="button" disabled={busy} onClick={() => changeView('service')} className="min-h-11 text-blue-700 underline">{data.vip_service_access ? 'Open VIP Service Requests' : 'Explore VIP Service Access'}</button>}
               </aside>
               <div className="space-y-3">
                 {project.tasks.map((item) => (
@@ -497,7 +497,7 @@ export function PortalPunchlist({
                     </p>
                     {item.source === "customer" && item.status === "open" && !item.requested && project.can_submit && !preview && (
                       editingId === item.id ? <div className="space-y-2">
-                        <textarea aria-label="Edit punchlist description" value={editingText} onChange={e => setEditingText(e.target.value)} maxLength={10000} className="w-full min-h-24 rounded-lg border p-2" />
+                        <textarea aria-label="Edit punchlist description" value={editingText} onChange={e => setEditingText(e.target.value)} maxLength={10000} className="w-full min-w-0 min-h-24 rounded-lg border p-3 text-base" />
                         <div className="flex gap-2"><button type="button" disabled={busy || !editingText.trim()} onClick={() => void saveDraftEdit()} className="min-h-11 rounded-lg bg-blue-600 px-3 text-white">Save</button><button type="button" disabled={busy} onClick={() => setEditingId(null)} className="min-h-11 px-3">Cancel</button></div>
                       </div> : <button type="button" disabled={busy} onClick={() => { setEditingId(item.id); setEditingText(item.description); }} className="min-h-11 text-sm text-blue-700 underline">Edit item</button>
                     )}
@@ -506,7 +506,7 @@ export function PortalPunchlist({
                       <label className="block text-sm text-blue-700">
                         Add photos (up to 10 total)
                         <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy || Boolean(pendingPhotos) || (item.photos?.length || 0) >= 10}
-                          className="mt-1 block w-full text-sm" onChange={event => {
+                          className="mt-1 block w-full min-w-0 max-w-full text-base" onChange={event => {
                             const chosen = Array.from(event.currentTarget.files || []);
                             event.currentTarget.value = '';
                             void addDraftPhotos(item.id, chosen);
