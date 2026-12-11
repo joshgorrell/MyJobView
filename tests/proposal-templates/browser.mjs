@@ -69,26 +69,37 @@ try{
   const result=await requestDocument();assert.equal(result.status,200);
   await page.setViewportSize({width:816,height:1056});await page.setContent(await result.text());
   await page.locator('.styled-cover').waitFor();await page.screenshot({path:join(evidence,style+'-document.png'),fullPage:true});
+  // Downloads rasterize a 720px screen frame; native print checks alone miss this.
+  const checkItemTableLayout=async label=>{
+   const layout=await page.locator('.proposal-item-table').evaluateAll(tables=>tables.map(table=>{
+    const amounts=Array.from(table.querySelectorAll('td.proposal-money'));
+    const split=amounts.filter(cell=>{const range=document.createRange();range.selectNodeContents(cell);return range.getClientRects().length!==1;});
+    const brokenHeaders=Array.from(table.querySelectorAll('th')).filter(cell=>{
+     const css=getComputedStyle(cell), range=document.createRange();range.selectNodeContents(cell);
+     return css.overflowWrap!=='normal'||css.wordBreak!=='normal'||(!/\s/.test(cell.textContent.trim())&&range.getClientRects().length!==1);
+    });
+    return {amounts:amounts.length,split:split.map(cell=>cell.textContent),brokenHeaders:brokenHeaders.map(cell=>cell.textContent),width:table.getBoundingClientRect().width,available:table.parentElement.clientWidth};
+   }));
+   assert.equal(layout.length,4,label+' has four item tables');
+   for(const table of layout){
+    assert.ok(table.amounts>0,label+' renders monetary cells');
+    assert.deepEqual(table.split,[],label+' keeps complete monetary values on one line');
+    assert.deepEqual(table.brokenHeaders,[],label+' does not break header words');
+    assert.ok(table.width<=table.available+1,label+' table fits document width');
+   }
+  };
+  await page.setViewportSize({width:720,height:960});
+  const screenStyle=await page.addStyleTag({content:'body{padding:0!important;margin:0!important}.cover-page{height:960px;min-height:0!important}'});
+  await checkItemTableLayout(style+' PDF download screen');
+  await screenStyle.evaluate(element=>element.remove());
   // Letter page with half-inch margins: 7.5in (720 CSS px) of printable width.
-  await page.setViewportSize({width:720,height:960});await page.emulateMedia({media:'print'});
+  await page.emulateMedia({media:'print'});
   const headings=await page.locator('.proposal-area-heading').evaluateAll(nodes=>nodes.map(node=>({after:getComputedStyle(node).breakAfter,inside:getComputedStyle(node).breakInside})));
   assert.equal(headings.length,4,style+' has four area headings');
   assert.ok(headings.every(h=>h.after==='avoid'&&h.inside==='avoid'),style+' keeps each area heading with its following content');
   const tableHeaderBreaks=await page.locator('.proposal-item-table thead').evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).breakAfter));
   assert.ok(tableHeaderBreaks.every(value=>value==='avoid'),style+' keeps column headings with the first table row');
-  const layout=await page.locator('.proposal-item-table').evaluateAll(tables=>tables.map(table=>{
-   const amounts=Array.from(table.querySelectorAll('td.proposal-money'));
-   const split=amounts.filter(cell=>{const range=document.createRange();range.selectNodeContents(cell);return range.getClientRects().length!==1;});
-   const brokenHeaders=Array.from(table.querySelectorAll('th')).filter(cell=>getComputedStyle(cell).overflowWrap!=='normal');
-   return {amounts:amounts.length,split:split.map(cell=>cell.textContent),brokenHeaders:brokenHeaders.map(cell=>cell.textContent),width:table.getBoundingClientRect().width,available:table.parentElement.clientWidth};
-  }));
-  assert.equal(layout.length,4,style+' has four item tables');
-  for(const table of layout){
-   assert.ok(table.amounts>0,style+' prints monetary cells');
-   assert.deepEqual(table.split,[],style+' prints complete monetary values on one line');
-   assert.deepEqual(table.brokenHeaders,[],style+' does not break header words');
-   assert.ok(table.width<=table.available+1,style+' table fits printable width');
-  }
+  await checkItemTableLayout(style+' native print');
   await page.setViewportSize({width:816,height:1056});
   const bytes=await page.pdf({path:join(evidence,style+'.pdf'),format:'Letter',printBackground:true,preferCSSPageSize:true});
   await page.emulateMedia({media:'screen'});
