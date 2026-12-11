@@ -12,6 +12,8 @@ interface PortalVersion {
   title: string | null;
   total: number | null;
   notes: string | null;
+  submitted_by: string | null;
+  capture_format: string;
   submitted_by_profile?: {
     full_name?: string;
     first_name?: string;
@@ -37,6 +39,7 @@ export function PortalVersionHistoryModal({
 }: PortalVersionHistoryModalProps) {
   const [versions, setVersions] = useState<PortalVersion[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<PortalVersion | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -47,17 +50,27 @@ export function PortalVersionHistoryModal({
 
   async function loadVersions() {
     setLoading(true);
+    setLoadError(false);
     try {
       const { data, error } = await supabase
         .from('proposal_portal_versions')
-        .select('*, submitted_by_profile:submitted_by(full_name, first_name, last_name, username)')
+        .select('id, proposal_id, portal_version_number, submitted_at, title, total, notes, capture_format, submitted_by')
         .eq('proposal_id', proposalId)
         .order('portal_version_number', { ascending: false });
 
       if (error) throw error;
-      setVersions(data || []);
+      // submitted_by references auth.users, not profiles. Read permitted
+      // profiles separately; missing profile access must not hide the history.
+      const ids = [...new Set((data || []).map(v => v.submitted_by).filter(Boolean))];
+      const { data: submitters } = ids.length
+        ? await supabase.from('profiles').select('id, full_name, first_name, last_name, username').in('id', ids)
+        : { data: [] };
+      const byId = new Map((submitters || []).map(p => [p.id, p]));
+      setVersions((data || []).map(v => ({...v, submitted_by_profile: byId.get(v.submitted_by) ?? null})));
     } catch (err) {
       console.error('Error loading portal versions:', err);
+      setVersions([]);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -73,7 +86,7 @@ export function PortalVersionHistoryModal({
       if (error) throw error;
 
       if (data?.success) {
-        setToast(`Version ${version.portal_version_number} restored. Review and re-submit when ready.`);
+        setToast(`Version ${version.portal_version_number} restored to Designing. Review current template, contract and validity before submitting.`);
         setTimeout(() => {
           setToast(null);
           onRestored();
@@ -128,8 +141,8 @@ export function PortalVersionHistoryModal({
         {/* Info bar */}
         <div className="px-6 py-3 bg-gray-750 border-b border-gray-700 flex-shrink-0">
           <p className="text-xs text-gray-400">
-            Each entry below is a snapshot of the proposal as it was published to the customer portal.
-            Restoring a version sets the proposal back to that state in an unlocked, editable state so you can review before re-submitting.
+            Published versions preserve the recorded offer. Older incomplete records are retained for reference only.
+            Restore returns eligible offer fields to Designing without deleting operational records; structural or payment schedule changes require manual review.
           </p>
         </div>
 
@@ -139,6 +152,8 @@ export function PortalVersionHistoryModal({
             <div className="flex items-center justify-center py-12">
               <div className="w-6 h-6 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
             </div>
+          ) : loadError ? (
+            <div role="alert" className="p-5 text-sm text-amber-300">Publication history could not be loaded. <button className="underline" onClick={loadVersions}>Try again</button></div>
           ) : versions.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <FileText className="w-10 h-10 text-gray-600 mb-3" />
@@ -149,6 +164,7 @@ export function PortalVersionHistoryModal({
             versions.map((v) => {
               const isCurrent = v.portal_version_number === currentPortalVersion;
               const isRestoring = restoring === v.id;
+              const isComplete = v.capture_format === 'publication_presentation_v1';
 
               return (
                 <div
@@ -175,10 +191,11 @@ export function PortalVersionHistoryModal({
                           <span className="text-sm font-semibold text-white">
                             Version {v.portal_version_number}
                           </span>
+                          {!isComplete && <span className="text-xs text-amber-400">Historical · incomplete</span>}
                           {isCurrent && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-500/15 text-green-400 border border-green-500/25">
                               <CheckCircle className="w-3 h-3" />
-                              Current
+                              Latest publication
                             </span>
                           )}
                         </div>
@@ -207,7 +224,7 @@ export function PortalVersionHistoryModal({
                       </div>
                     </div>
 
-                    {!isCurrent && (
+                    {isComplete && (
                       <button
                         onClick={() => setConfirmRestore(v)}
                         disabled={isRestoring || restoring !== null}
@@ -251,8 +268,7 @@ export function PortalVersionHistoryModal({
                   Restore Portal Version {confirmRestore.portal_version_number}?
                 </h3>
                 <p className="text-sm text-gray-400 mt-1">
-                  The proposal will be reset to this version in an unlocked, editable state. It will be
-                  hidden from the customer portal until you review and re-submit.
+                  Recorded offer fields will be restored to Designing if the existing rooms, items and payment schedule can be safely preserved. The link goes offline. Review current master template, contract, catalog and validity before submitting.
                 </p>
               </div>
             </div>
