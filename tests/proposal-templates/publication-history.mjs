@@ -69,5 +69,48 @@ await denied('SELECT restore_portal_version($1)',[first]);
 await db.exec('RESET ROLE; SET ROLE anon');
 await denied('SELECT * FROM proposal_portal_versions');
 await denied('SELECT save_portal_version_snapshot($1)',[proposal]);
+// Exercise the new presentation capture using the current authorized display
+// API shape. Existing template authorization is exercised by database.mjs.
+await db.exec(`
+RESET ROLE;
+ALTER TABLE proposals ADD COLUMN contact_id uuid, ADD COLUMN report_template_id uuid, ADD COLUMN report_display_overrides jsonb DEFAULT '{}'::jsonb, ADD COLUMN is_locked boolean DEFAULT false;
+ALTER TABLE proposal_settings ADD COLUMN contract_id uuid;
+CREATE TABLE proposal_report_templates(id uuid PRIMARY KEY, organization_id uuid, name text, is_default boolean, is_personal boolean, show_sku boolean, show_quantity boolean);
+CREATE TABLE contracts(id uuid PRIMARY KEY,organization_id uuid,name text,content text);
+CREATE TABLE sales_orders(proposal_id uuid,organization_id uuid,contact_id uuid);
+CREATE FUNCTION public.get_proposal_display_template(p_proposal_id uuid,p_template_id uuid DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE result jsonb; p proposals;
+BEGIN
+ SELECT * INTO p FROM proposals WHERE id=p_proposal_id;
+ IF NOT EXISTS(SELECT 1 FROM profiles WHERE id=auth.uid() AND organization_id=p.organization_id AND is_active)
+ THEN RAISE EXCEPTION 'Access denied' USING ERRCODE='42501'; END IF;
+ SELECT jsonb_build_object('template',to_jsonb(t),'can_customize',EXISTS(SELECT 1 FROM profiles WHERE id=auth.uid() AND role NOT IN ('customer','portal_user')),'contract',(SELECT jsonb_build_object('name',c.name,'content',c.content) FROM contracts c JOIN proposal_settings s ON s.contract_id=c.id WHERE s.proposal_id=p.id)) INTO result
+ FROM proposal_report_templates t WHERE t.id=coalesce(p_template_id,p.report_template_id);
+ RETURN result;
+END $$;
+INSERT INTO proposal_report_templates VALUES('${id(20)}','${org}','Residential',true,false,true,true);
+INSERT INTO contracts VALUES('${id(21)}','${org}','Contract','Original terms');
+INSERT INTO proposals(id,organization_id,status,is_portal_visible,is_active_revision,title,total,grand_total,report_template_id,report_display_overrides)
+ VALUES('${id(22)}','${org}','designing',false,true,'Presentation',99,99,'${id(20)}','{"show_quantity":false}');
+INSERT INTO proposal_settings VALUES('${id(22)}','${org}','${id(21)}');
+`);
+await db.exec(await readFile('supabase/migrations/20261211092000_freeze_proposal_publication_presentation.sql','utf8'));
+await as(staff);
+await db.query("UPDATE proposals SET status='sent',is_portal_visible=true,is_locked=true WHERE id=$1",[id(22)]);
+await db.exec("RESET ROLE; UPDATE proposal_report_templates SET show_sku=false; UPDATE contracts SET content='Changed master terms'");
+await as(customer);
+const frozen=await scalar('select get_proposal_display_template($1)',[id(22)]);
+assert.equal(frozen.template.show_sku,true);assert.equal(frozen.template.show_quantity,false);assert.equal(frozen.contract.content,'Original terms');
+await as(foreign);await denied('select get_proposal_display_template($1)',[id(22)]);
+await as(staff);
+assert.equal(await scalar('select capture_format from proposal_portal_versions where proposal_id=$1',[id(22)]),'publication_presentation_v1');
+assert.equal(await scalar('select capture_format from proposal_portal_versions where id=$1',[first]),'publication_rows_v1','No historical reconstruction');
+await db.query("UPDATE proposals SET status='designing',is_portal_visible=false,is_locked=false WHERE id=$1",[id(22)]);
+assert.equal((await scalar('select get_proposal_display_template($1)',[id(22)])).contract.content,'Changed master terms');
+await as(customer);await assert.rejects(()=>scalar('select get_proposal_display_template($1)',[id(22)]),/not currently available/);await as(staff);
+await db.query("UPDATE proposals SET status='sent',is_portal_visible=true,is_locked=true WHERE id=$1",[id(22)]);
+assert.equal((await scalar('select get_proposal_display_template($1)',[id(22)])).contract.content,'Changed master terms');
+console.log('Published display flags and terms are frozen; draft and resubmission use current master values.');
 await db.close();
 console.log('Publication history: atomic version capture, no duplicate captures, staff entitlement, tenant isolation, immutable archive, legacy RPC authorization and accepted-state restore guard passed.');
