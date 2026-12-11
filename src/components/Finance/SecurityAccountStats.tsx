@@ -1,3 +1,4 @@
+import MonitoringRatePreview from './MonitoringRatePreview';
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
@@ -411,6 +412,11 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
           </table></div>
         </>}
       </section>
+      {!reportError && <MonitoringRatePreview accounts={profitRows.map(row=>({
+        id:row.contract.id, label:row.accounts[0]?.contract.contact?.full_name || row.contract.id,
+        monthlyRateCents:row.revenue,status:row.contract.status,initialTermEnd:null,
+        eligibility:'unknown',earliestAllowedDate:null,paidThrough:null,excluded:false,
+      }))}/>}
       {/* Residential vs Commercial breakdown */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h3 className="text-base font-semibold text-gray-900 mb-4">Residential vs. Commercial</h3>
