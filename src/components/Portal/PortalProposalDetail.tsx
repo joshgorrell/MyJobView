@@ -1,6 +1,6 @@
 import { proposalPresentation } from '../../lib/proposalPresentation';
 import { isProposalExpired, proposalValidityDate } from '../../../supabase/functions/_shared/proposalValidity';
-import { resolveProposalPresentation, type ProposalPresentationStyle } from '../../../supabase/functions/_shared/proposalPresentation';
+import { resolveProposalPresentation, proposalModifierRows, type ProposalPresentationStyle } from '../../../supabase/functions/_shared/proposalPresentation';
 import { proposalLineAmounts } from '../../../supabase/functions/_shared/proposalLineAmounts';
 import { proposalCustomerName } from '../../../supabase/functions/_shared/proposalCustomerName';
 import { ProposalPromise } from './ProposalPromise';
@@ -168,6 +168,13 @@ interface ReportTemplate {
   show_line_item_description?: boolean;
   show_deposit_amount?: boolean;
   show_notes?: boolean;
+  show_scope_of_work?: boolean;
+  show_subtotal?: boolean;
+  show_discount?: boolean;
+  show_project_management_fee?: boolean;
+  show_design_fee?: boolean;
+  show_credit_card_fee?: boolean;
+  show_custom_modifiers?: boolean;
   show_contract_terms?: boolean;
   show_payment_schedule?: boolean;
   show_quantity: boolean;
@@ -257,6 +264,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   const [templateLoadError, setTemplateLoadError] = useState('');
   const [billingPhases, setBillingPhases] = useState<Array<{phase_order:number;title:string;amount_type:string;amount:number;notes?:string}>>([]);
   const [contract, setContract] = useState<{name: string; content: string} | null>(null);
+  const [projectScope, setProjectScope] = useState('');
   const [savedTemplate, setTemplate] = useState<ReportTemplate | null>(null);
   const template = previewMode && displayOverrides ? { ...savedTemplate, ...displayOverrides } as ReportTemplate : savedTemplate;
   const [recordings, setRecordings] = useState<ProposalRecording[]>([]);
@@ -419,6 +427,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
 
   async function loadProposalDetails() {
     setTemplateLoadError('');
+    setProjectScope('');
     try {
       const [proposalRes, roomsRes, itemsRes] = await Promise.all([
         supabase
@@ -428,7 +437,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
             customer_notes, acceptance_methods, tax_amount, deposit_amount_due, deposit_percent,
             require_deposit, deposit_paid, deposit_request_sent, deposit_invoice_id, created_at,
             valid_until, expires_at, revision_notes, renewal_count, discount_amount,
-            project_management_amount, current_portal_version, include_promise_page,
+            project_management_amount, project_design_amount, system_design_amount, credit_card_fee_amount, misc_parts_amount,
+            custom_modifier_1_label, custom_modifier_1_amount, custom_modifier_2_label, custom_modifier_2_amount,
+            current_portal_version, include_promise_page,
             is_portal_visible, is_active_revision, report_template_id,
             contacts:contacts!proposals_contact_id_fkey(full_name, contact_name, first_name, last_name, company_name)
           `)
@@ -464,8 +475,9 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
         setLineItems(itemsRes.data || []);
         setClassMode('none');
         setClassNames({});
-        const { data: classSettings, error: classSettingsError } = await supabase.from('proposal_settings').select('class_display_mode').eq('proposal_id', proposalId).eq('organization_id', proposalRes.data.organization_id).maybeSingle();
+        const { data: classSettings, error: classSettingsError } = await supabase.from('proposal_settings').select('class_display_mode,scope_of_work').eq('proposal_id', proposalId).eq('organization_id', proposalRes.data.organization_id).maybeSingle();
         if (classSettingsError) throw classSettingsError;
+        setProjectScope(classSettings?.scope_of_work || '');
         const classModeValue = classSettings?.class_display_mode ?? 'none';
         if (classModeValue !== 'none') {
           const { data: classes, error: classesError } = await supabase.from('proposal_classes').select('id,name').eq('organization_id', proposalRes.data.organization_id);
@@ -913,6 +925,15 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
               <h2 className="font-semibold text-gray-900">Proposal Notes</h2>
               <p className="mt-2 whitespace-pre-wrap break-words text-sm text-gray-700">{proposal.customer_notes}</p>
             </section>}
+            {template?.show_scope_of_work !== false && projectScope.trim() && (
+              <section data-engagement-section="scope" className="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+                <div className="flex items-center gap-2 mb-3">
+                  <FileText className="h-5 w-5 text-blue-600" />
+                  <h2 className="text-lg font-semibold text-gray-900">Project Scope of Work</h2>
+                </div>
+                <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-700">{projectScope}</p>
+              </section>
+            )}
             {/* Revision Notice */}
             {proposal.revision_notes && proposal.renewal_count > 0 && (
               <div className="bg-gradient-to-r from-blue-50 to-cyan-50 border-l-4 border-blue-500 rounded-xl p-4 sm:p-6 shadow-md">
@@ -1062,6 +1083,8 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                   {template?.show_sku && item.products?.sku && <p className="mt-1 text-xs text-gray-500">SKU: {item.products.sku}</p>}
                                 </div>
                                 {template?.show_item_color && item.products?.item_color && <p className="mt-1 text-xs text-gray-500">Color: {item.products.item_color}</p>}
+                                {!hideCostsOverride && (template?.show_labor_total || template?.show_labor_hours || template?.show_labor_rate) && proposalLineAmounts(item).labor > 0 &&
+                                  <p className="mt-1 text-xs text-gray-600">Labor: {[template?.show_labor_hours && item.labor_hours != null ? item.labor_hours+' hr' : '', template?.show_labor_rate && item.labor_rate != null ? formatCurrency(item.labor_rate)+'/hr' : '', template?.show_labor_total ? formatCurrency(proposalLineAmounts(item).labor) : ''].filter(Boolean).join(' · ')}</p>}
                               </td>
                               {template?.show_quantity && (
                                 <td className="text-center py-4 text-sm text-gray-700 font-medium">{item.quantity}</td>
@@ -1091,13 +1114,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                 (template?.show_quantity ? 1 : 0) +
                                 (template?.show_unit_price && !hideCostsOverride ? 1 : 0) +
                                 (template?.show_line_item_total && !hideCostsOverride ? 1 : 0) +
-                                (template?.show_installed_price !== false && !hideCostsOverride ? 1 : 0) - 1
-                              } className="pt-4 pb-4 pr-4 text-right font-bold text-gray-900 text-sm uppercase tracking-wide">
-                                Room Subtotal:
-                              </td>
-                              <td className="pt-4 pb-4 text-right font-bold text-blue-600 text-lg">
-                                {formatCurrency(roomSubtotal)}
-                              </td>
+                                (template?.show_installed_price !== false && !hideCostsOverride ? 1 : 0) } className="py-4 px-2"><div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1"><span className="font-bold text-gray-900 text-sm uppercase tracking-wide">Room Subtotal:</span><span className="font-bold text-blue-600 text-lg">{formatCurrency(roomSubtotal)}</span></div></td>
                             </tr>
                           </tfoot>
                         )}
@@ -1172,6 +1189,8 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                 {template?.show_model_number && item.products?.manufacturer_model_number && <p className="mt-1 text-xs text-gray-500">Model: {item.products.manufacturer_model_number}</p>}
                                 {template?.show_sku && item.products?.sku && <p className="mt-1 text-xs text-gray-500">SKU: {item.products.sku}</p>}
                                 {template?.show_item_color && item.products?.item_color && <p className="mt-1 text-xs text-gray-500">Color: {item.products.item_color}</p>}
+                                {!hideCostsOverride && (template?.show_labor_total || template?.show_labor_hours || template?.show_labor_rate) && proposalLineAmounts(item).labor > 0 &&
+                                  <p className="mt-1 text-xs text-gray-600">Labor: {[template?.show_labor_hours && item.labor_hours != null ? item.labor_hours+' hr' : '', template?.show_labor_rate && item.labor_rate != null ? formatCurrency(item.labor_rate)+'/hr' : '', template?.show_labor_total ? formatCurrency(proposalLineAmounts(item).labor) : ''].filter(Boolean).join(' · ')}</p>}
                               </td>
                               {template?.show_quantity && (
                                 <td className="text-center py-4 text-sm text-gray-700 font-medium">{item.quantity}</td>
@@ -1201,13 +1220,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                                 (template?.show_quantity ? 1 : 0) +
                                 (template?.show_unit_price && !hideCostsOverride ? 1 : 0) +
                                 (template?.show_installed_price !== false && !hideCostsOverride ? 1 : 0) +
-                                (template?.show_line_item_total && !hideCostsOverride ? 1 : 0) - 1
-                              } className="pt-4 pb-4 pr-4 text-right font-bold text-gray-900 text-sm uppercase tracking-wide">
-                                Subtotal:
-                              </td>
-                              <td className="pt-4 pb-4 text-right font-bold text-blue-600 text-lg">
-                                {formatCurrency(unassignedSubtotal)}
-                              </td>
+                                (template?.show_line_item_total && !hideCostsOverride ? 1 : 0) } className="py-4 px-2"><div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1"><span className="font-bold text-gray-900 text-sm uppercase tracking-wide">Subtotal:</span><span className="font-bold text-blue-600 text-lg">{formatCurrency(unassignedSubtotal)}</span></div></td>
                             </tr>
                           </tfoot>
                         )}
@@ -1240,6 +1253,13 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
               {/* Total Amount */}
               {!hideCostsOverride && (
               <div data-engagement-section="pricing" className="mb-6">
+                <div className="mb-3 space-y-2 text-sm text-gray-700">
+                  {template?.show_subtotal !== false && <div className="flex justify-between gap-3"><span>Subtotal</span><span>{formatCurrency(proposal.subtotal || 0)}</span></div>}
+                  {proposalModifierRows(proposal, {}, { showDiscount: template?.show_discount, showManagementFee: template?.show_project_management_fee,
+                    showDesignFee: template?.show_design_fee, showCardFee: template?.show_credit_card_fee, showCustomModifiers: template?.show_custom_modifiers })
+                    .map((row, index) => <div key={index} className="flex justify-between gap-3"><span>{row.label}</span><span>{row.amount < 0 ? '−' : ''}{formatCurrency(Math.abs(row.amount))}</span></div>)}
+                  {template?.show_tax_breakdown && <div className="flex justify-between gap-3"><span>Sales tax</span><span>{formatCurrency(proposal.tax_amount || 0)}</span></div>}
+                </div>
                 <div className="bg-blue-50 rounded-xl p-5 border border-blue-200">
                   <div className="text-center">
                     <div className="text-xs font-bold text-gray-600 uppercase tracking-wide mb-2">Total Investment</div>
@@ -1258,7 +1278,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
                   {phase.notes && <p className="mt-1 break-words text-xs text-gray-600">{phase.notes}</p>}
                 </div>)}
               </section>}
-              {template?.show_tax_breakdown && !hideCostsOverride && <p className="mb-4 text-sm text-gray-700">Sales tax {formatCurrency(proposal.tax_amount || 0)}</p>}
+
 
               {!hideExpiration && !expired && validityDate && (
                 <div className="mb-6 flex items-center gap-2 text-xs text-gray-500 bg-gray-50 px-3 py-2 rounded-lg">

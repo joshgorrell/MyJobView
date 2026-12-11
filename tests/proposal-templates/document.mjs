@@ -77,3 +77,21 @@ html=await (await requestDocument()).text();assert.ok(html.includes('Frozen cata
 f.publishedProductDetails={};
 html=await (await requestDocument()).text();assert.ok(!html.includes('MFR-X-009'),'Missing frozen catalog entry never falls back to mutable master');
 console.log('Published PDF uses frozen public product metadata rather than mutable catalog.');
+
+// Customer investment and deposit must not change with presentation settings.
+for (const style of ['residential_signature','commercial_professional']) {
+ f=resetFixture();f.canCustomize=false;
+ Object.assign(f.rows.proposals[0],{total:487.19,subtotal:525,tax_amount:37.19,discount_percent:20,discount_amount:105,project_management_percent:5,project_management_amount:30,deposit_amount_due:123,require_deposit:true});
+ Object.assign(f.rows.proposal_settings[0],{scope_of_work:'Install and commission <safe>',deposit_type:'percentage',deposit_percent:50});
+ Object.assign(f.template,{presentation_style:style,show_subtotal:false,show_discount:false,show_project_management_fee:false,show_design_fee:false,show_custom_modifiers:false,show_credit_card_fee:false,show_tax_breakdown:false,show_scope_of_work:false,show_deposit_amount:true});
+ html=await (await requestDocument()).text();
+ assert.match(html,/Total Investment<\/span>\s*<span class="grand-total-amount">\$487\.19/);
+ assert.ok(!html.includes('Discount (')&&!html.includes('Project Management (')&&!html.includes('Install and commission'));
+ assert.ok(html.includes('$123.00'),'Stored deposit, not recalculated percentage');
+ f.template.show_scope_of_work=true;f.template.show_discount=true;
+ html=await (await requestDocument()).text();
+ assert.ok(html.includes('Install and commission &lt;safe&gt;')&&!html.includes('Install and commission <safe>'));
+ assert.ok(html.includes('Discount (')&&!html.includes('Project Management ('));
+ assert.match(html,/Total Investment<\/span>\s*<span class="grand-total-amount">\$487\.19/);
+}
+console.log('Authoritative investment and deposit unchanged across styles and hidden price modifiers; scope toggle and escaping pass.');

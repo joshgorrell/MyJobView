@@ -819,6 +819,28 @@ export default function ProposalTemplateManager() {
                 </select>
                 <p className="mt-2 text-xs text-gray-600">Style is independent of your pricing and content settings.</p>
               </div>
+              {isEditing && <section className="mb-6 rounded-lg border border-gray-200 p-4">
+                <h4 className="text-sm font-semibold text-gray-900">Pricing visibility</h4>
+                <p className="mt-1 text-xs text-gray-600">Choose a starting point, then fine-tune the existing options below. This never changes the proposal price or presentation style.</p>
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    { name: 'Itemized', description: 'Unit and installed prices', line: true, room: true },
+                    { name: 'Room totals', description: 'Hide individual prices', line: false, room: true },
+                    { name: 'Project investment', description: 'Hide individual and room prices', line: false, room: false },
+                  ].map(preset => <button type="button" key={preset.name} onClick={() => setSelectedTemplate({
+                    ...selectedTemplate, show_unit_price: preset.line, show_installed_price: preset.line,
+                    show_line_item_total: preset.line, show_labor_rate: preset.line, show_labor_total: preset.line,
+                    show_labor_hours: preset.line, show_labor_separate_from_parts: preset.line, show_area_subtotals: preset.room,
+                    show_subtotal: preset.room, show_discount: preset.room, show_project_management_fee: preset.room,
+                    show_design_fee: preset.room, show_credit_card_fee: preset.room, show_custom_modifiers: preset.room,
+                    show_tax_breakdown: preset.room,
+                  })} className="rounded-lg border border-gray-300 px-3 py-2 text-left hover:border-blue-500 hover:bg-blue-50">
+                    <span className="block text-sm font-semibold text-gray-800">{preset.name}</span>
+                    <span className="block text-xs text-gray-500">{preset.description}</span>
+                  </button>)}
+                </div>
+                <p className="mt-2 text-xs text-gray-500">Class summary and payment terms are controlled separately on the proposal.</p>
+              </section>}
               {/* Template Options */}
               {isEditing ? (
                 <div className="space-y-8">
