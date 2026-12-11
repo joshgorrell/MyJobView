@@ -11,6 +11,9 @@ type Agreement = {
   term_months: number | null; renewal_term_months: number | null;
   start_date: string | null; initial_term_end: string | null;
   signed_at: string | null; billing_mode: string | null; autopay_paused: boolean | null; autopay_revoked: boolean | null; latest_billing_status: string | null; legacy_cycle_balance: number | null;
+  property_address?: string; property_city?: string; property_state?: string; property_zip?: string;
+  approved_rate_change?: {effective_date:string;monthly_cents:number}|null;
+  linked_invoices?: {id:string;number:string|null;date:string|null;status:string;amount_due:number|null}[];
   billing_frequency: string | null; next_billing_date: string | null;
 };
 const dateLabel = (value: string | null) => value ? new Date(value.slice(0,10)+'T12:00:00').toLocaleDateString() : 'Not recorded';
@@ -57,6 +60,12 @@ export default function ContactMonitoringSummary({contactId}:{contactId:string})
           ['Legacy security invoice balance',a.legacy_cycle_balance==null?'Not recorded':formatCurrency(a.legacy_cycle_balance)]
         ].map(([label,value])=><div key={label}><dt className="text-gray-500">{label}</dt><dd className="font-medium text-gray-900">{value}</dd></div>)}
       </dl>
+      <div className="text-sm break-words"><span className="text-gray-500">Monitored property: </span>{[a.property_address,a.property_city,a.property_state,a.property_zip].filter(Boolean).join(', ') || 'Not recorded'}</div>
+      {a.approved_rate_change && <p className="text-sm">Approved rate change: <strong>{formatCurrency(a.approved_rate_change.monthly_cents/100)}/month</strong> — proposed effective date {dateLabel(a.approved_rate_change.effective_date)}. Billing application not verified.</p>}
+      {a.linked_invoices && <details className="text-sm"><summary className="cursor-pointer font-medium">Recent linked invoices ({a.linked_invoices.length})</summary>
+        {!a.linked_invoices.length ? <p>No linked invoices recorded.</p> : <ul className="divide-y">{a.linked_invoices.map(i=><li key={i.id} className="flex flex-wrap justify-between gap-2 py-2"><span>{i.number??'Invoice'} · {dateLabel(i.date)}</span><span>{i.status.replace(/_/g,' ')} · {i.amount_due==null?'Balance unknown':formatCurrency(i.amount_due)+' due'}</span></li>)}</ul>}
+        <p className="text-xs text-gray-500">Up to 12 recent invoices. Shared recurring invoices may cover multiple agreements; amounts are invoice totals due, not agreement allocations.</p>
+      </details>}
       <p className="text-xs text-gray-500">Initial term expiration does not mean monitoring service has ended. Monthly monitoring rate excludes recorded paper statement fees. Legacy security invoice balance does not include all MJVpay invoices.</p>
     </article>)}
   </section>;
