@@ -579,7 +579,7 @@ function generateProposalHTML(
 
     return `
       <div style="margin-bottom: 48px;">
-        <div style="margin-bottom: 20px;">
+        <div class="proposal-area-heading" style="margin-bottom: 20px;">
           <h3 style="margin: 0; color: #111827;">${room.name}</h3>
           <div class="accent-bar" style="width: 60px;"></div>
         </div>
@@ -656,7 +656,7 @@ function generateProposalHTML(
     unassignedHTML = `
       <div style="margin-bottom: 48px;">
         ${hasRooms ? `
-          <div style="margin-bottom: 20px;">
+          <div class="proposal-area-heading" style="margin-bottom: 20px;">
             <h3 style="margin: 0; color: #92400e;">Unassigned Items</h3>
             <div class="accent-bar" style="width: 60px; background: #d97706;"></div>
           </div>
@@ -929,6 +929,20 @@ function generateProposalHTML(
         /* Dense item tables must keep monetary values intact on printed letters.
            Allow descriptive text to wrap, rather than splitting prices or headings. */
         @media print {
+          /* Keep area headings with the following scope or first table rows,
+             without preventing long item tables from flowing across pages. */
+          .proposal-area-heading {
+            page-break-inside: avoid;
+            break-inside: avoid;
+            page-break-after: avoid;
+            break-after: avoid;
+          }
+
+          .proposal-item-table thead {
+            page-break-after: avoid;
+            break-after: avoid;
+          }
+
           .proposal-item-table th,
           .proposal-item-table td {
             padding: 5px 3px !important;
