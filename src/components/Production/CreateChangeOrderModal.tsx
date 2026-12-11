@@ -4,6 +4,7 @@ import { useDealerTaxFallback, missingDealerTaxRate } from '../../lib/dealerTax'
 import { notify } from '../../lib/feedback';
 import { accessoryPricing } from '../../lib/accessoryPricing';
 import React, { useState, useEffect } from 'react';
+import { inheritChangeOrderModifiers, excludeChangeOrderModifiers, changeOrderModifierSubtotal } from '../../lib/changeOrderModifiers';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { X, Plus, Trash2, Save, Send, Package, AlertCircle, Info, Link2, ChevronDown, ChevronUp, Globe, Lock } from 'lucide-react';
@@ -106,7 +107,9 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
   const [products, setProducts] = useState<Product[]>([]);
   const [browseProductIndex, setBrowseProductIndex] = useState<number | null>(null);
   const [selectedSalesOrder, setSelectedSalesOrder] = useState<string>(initialSalesOrderId || '');
-  const [proposalSettings, setProposalSettings] = useState<ProposalSettings>({});
+  const [originalModifiers, setOriginalModifiers] = useState(() => inheritChangeOrderModifiers());
+  const [loadedOrderId, setLoadedOrderId] = useState<string | null>(null);
+  const [orderLoadError, setOrderLoadError] = useState(false);
   const [showModifiers, setShowModifiers] = useState(false);
 
   // Change order fields
@@ -134,24 +137,8 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
   const [showTaxDetails, setShowTaxDetails] = useState(false);
   const [isTaxExempt, setIsTaxExempt] = useState(false);
 
-  // Modifiers
-  const [applyDiscount, setApplyDiscount] = useState(false);
-  const [applyProjectManagement, setApplyProjectManagement] = useState(false);
-  const [applyProjectDesign, setApplyProjectDesign] = useState(false);
-  const [applySystemDesign, setApplySystemDesign] = useState(false);
-  const [applyCreditCardFee, setApplyCreditCardFee] = useState(false);
-  const [applyMiscParts, setApplyMiscParts] = useState(false);
-  const [applyCustomMod1, setApplyCustomMod1] = useState(false);
-  const [applyCustomMod2, setApplyCustomMod2] = useState(false);
-
-  const [discountPercent, setDiscountPercent] = useState(0);
-  const [projectManagementPercent, setProjectManagementPercent] = useState(0);
-  const [projectDesignPercent, setProjectDesignPercent] = useState(0);
-  const [systemDesignPercent, setSystemDesignPercent] = useState(0);
-  const [creditCardFeePercent, setCreditCardFeePercent] = useState(0);
-  const [miscPartsPercent, setMiscPartsPercent] = useState(0);
-  const [customMod1Percent, setCustomMod1Percent] = useState(0);
-  const [customMod2Percent, setCustomMod2Percent] = useState(0);
+  // Each change order owns a separate modifier snapshot.
+  const [modifiers, setModifiers] = useState(() => inheritChangeOrderModifiers());
 
   // Calculated totals
   const [originalContractAmount, setOriginalContractAmount] = useState(0);
@@ -181,18 +168,20 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
   }, [isOpen, initialSalesOrderId]);
 
   useEffect(() => {
-    if (selectedSalesOrder) {
-      loadSalesOrderDetails();
+    let active = true;
+    setLoadedOrderId(null);
+    setOrderLoadError(false);
+    setOriginalModifiers(inheritChangeOrderModifiers());
+    setModifiers(inheritChangeOrderModifiers());
+    if (isOpen && selectedSalesOrder) {
+      void loadSalesOrderDetails(selectedSalesOrder, () => active);
     }
-  }, [selectedSalesOrder]);
+    return () => { active = false; };
+  }, [isOpen, selectedSalesOrder]);
 
   useEffect(() => {
     calculateTotals();
-  }, [lineItems, originalContractAmount, applyDiscount, applyProjectManagement, applyProjectDesign,
-      applySystemDesign, applyCreditCardFee, applyMiscParts, applyCustomMod1, applyCustomMod2,
-      discountPercent, projectManagementPercent, projectDesignPercent, systemDesignPercent,
-      creditCardFeePercent, miscPartsPercent, customMod1Percent, customMod2Percent,
-      taxRate, taxEnvironment, taxProjectType, isTaxExempt]);
+  }, [lineItems, originalContractAmount, modifiers, taxRate, taxEnvironment, taxProjectType, isTaxExempt]);
 
   async function loadSalesOrders() {
     try {
@@ -252,7 +241,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     }
   }
 
-  async function loadSalesOrderDetails() {
+  async function loadSalesOrderDetails(orderId: string, isCurrent: () => boolean) {
     try {
       const { data, error } = await supabase
         .from('sales_orders')
@@ -281,31 +270,26 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
             )
           )
         `)
-        .eq('id', selectedSalesOrder)
-        .single().overrideTypes<{ contract_total: number; proposal: { id: string; tax_environment: string | null; tax_project_type: string | null; tax_rate: number | null; contact: { tax_rate: number | null; is_tax_exempt: boolean | null } | null; proposal_settings: ProposalSettings[] } | null }, { merge: false }>();
+        .eq('id', orderId)
+        .single().overrideTypes<{ contract_total: number; proposal: { id: string; tax_environment: string | null; tax_project_type: string | null; tax_rate: number | null; contact: { tax_rate: number | null; is_tax_exempt: boolean | null } | null; proposal_settings: ProposalSettings | ProposalSettings[] | null } | null }, { merge: false }>();
 
       if (error) throw error;
+      if (!isCurrent()) return;
 
       setOriginalContractAmount(data.contract_total);
+      setTaxEnvironment(data.proposal?.tax_environment || 'residential');
+      setTaxProjectType(data.proposal?.tax_project_type || 'general_installation_repair');
+      setTaxRate(data.proposal?.tax_rate ?? data.proposal?.contact?.tax_rate ?? null);
+      setIsTaxExempt(data.proposal?.contact?.is_tax_exempt || false);
 
-      if (data.proposal) {
-        setTaxEnvironment(data.proposal.tax_environment || 'residential');
-        setTaxProjectType(data.proposal.tax_project_type || 'general_installation_repair');
-        setTaxRate(data.proposal.tax_rate ?? data.proposal.contact?.tax_rate ?? null);
-        setIsTaxExempt(data.proposal.contact?.is_tax_exempt || false);
+      const inherited = inheritChangeOrderModifiers(data.proposal?.proposal_settings);
+      setOriginalModifiers(inherited);
+      setModifiers({ ...inherited });
+      setLoadedOrderId(orderId);
 
-        const settings = data.proposal.proposal_settings?.[0] || {};
-        setProposalSettings(settings);
-        setDiscountPercent(settings.discount_percent || 0);
-        setProjectManagementPercent(settings.project_management_percent || 0);
-        setProjectDesignPercent(settings.project_design_percent || 0);
-        setSystemDesignPercent(settings.system_design_percent || 0);
-        setCreditCardFeePercent(settings.credit_card_fee_percent || 0);
-        setMiscPartsPercent(settings.misc_parts_percent || 0);
-        setCustomMod1Percent(settings.custom_modifier_1_percent || 0);
-        setCustomMod2Percent(settings.custom_modifier_2_percent || 0);
-      }
     } catch (error) {
+      if (!isCurrent()) return;
+      setOrderLoadError(true);
       console.error('Error loading sales order details:', error);
     }
   }
@@ -345,16 +329,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     setLaborSubtotal(labor);
 
     const baseSubtotal = parts + labor;
-    let runningTotal = baseSubtotal;
-
-    runningTotal -= applyDiscount ? baseSubtotal * (discountPercent / 100) : 0;
-    runningTotal += applyProjectManagement ? baseSubtotal * (projectManagementPercent / 100) : 0;
-    runningTotal += applyProjectDesign ? baseSubtotal * (projectDesignPercent / 100) : 0;
-    runningTotal += applySystemDesign ? baseSubtotal * (systemDesignPercent / 100) : 0;
-    runningTotal += applyCreditCardFee ? baseSubtotal * (creditCardFeePercent / 100) : 0;
-    runningTotal += applyMiscParts ? baseSubtotal * (miscPartsPercent / 100) : 0;
-    runningTotal += applyCustomMod1 ? baseSubtotal * (customMod1Percent / 100) : 0;
-    runningTotal += applyCustomMod2 ? baseSubtotal * (customMod2Percent / 100) : 0;
+    const runningTotal = changeOrderModifierSubtotal(baseSubtotal, modifiers);
 
     setSubtotalAfterModifiers(runningTotal);
 
@@ -634,23 +609,57 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     setEditingLineIndex(null);
   }
 
-  function applyOriginalModifiers() {
-    setApplyDiscount(false);
-    setApplyProjectManagement(!!proposalSettings.project_management_percent);
-    setApplyProjectDesign(!!proposalSettings.project_design_percent);
-    setApplySystemDesign(!!proposalSettings.system_design_percent);
-    setApplyCreditCardFee(!!proposalSettings.credit_card_fee_percent);
-    setApplyMiscParts(!!proposalSettings.misc_parts_percent);
-    setApplyCustomMod1(!!proposalSettings.custom_modifier_1_percent);
-    setApplyCustomMod2(!!proposalSettings.custom_modifier_2_percent);
+  const modifierRows = [
+    { label: 'Discount', rate: 'discount_percent', apply: 'apply_discount' },
+    { label: 'Project Management', rate: 'project_management_percent', apply: 'apply_project_management' },
+    { label: 'Project Design', rate: 'project_design_percent', apply: 'apply_project_design' },
+    { label: 'System Design', rate: 'system_design_percent', apply: 'apply_system_design' },
+    { label: 'Miscellaneous Parts', rate: 'misc_parts_percent', apply: 'apply_misc_parts' },
+    { label: originalModifiers.custom_modifier_1_label || 'Custom Modifier 1', rate: 'custom_modifier_1_percent', apply: 'apply_custom_modifier_1' },
+    { label: originalModifiers.custom_modifier_2_label || 'Custom Modifier 2', rate: 'custom_modifier_2_percent', apply: 'apply_custom_modifier_2' },
+  ] as const;
+  const inheritedRows = modifierRows.filter(row => originalModifiers[row.rate] > 0);
+  const hasAnyModifiers = inheritedRows.length > 0;
+  const orderReady = !!selectedSalesOrder && loadedOrderId === selectedSalesOrder;
+
+  function renderModifierControls() {
+    if (!orderReady) return <p role="status" className="text-sm text-gray-600">{orderLoadError ? 'Unable to load contract modifiers. Reopen the change order to retry.' : 'Loading contract modifiers…'}</p>;
+    if (!hasAnyModifiers) return <p className="text-sm text-gray-600">The parent contract has no pricing modifiers.</p>;
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-gray-600">Inherited from the original contract. Changes apply only to this change order.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setModifiers({ ...originalModifiers })} className="px-3 py-2 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200">Reset to original</button>
+          <button type="button" onClick={() => setModifiers(current => excludeChangeOrderModifiers(current))} className="px-3 py-2 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200">Exclude all</button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {inheritedRows.map(row => (
+            <div key={row.rate} className="p-3 border border-gray-200 rounded-lg space-y-2">
+              <label className="flex items-center gap-2 text-sm font-medium text-gray-900">
+                <input type="checkbox" checked={modifiers[row.apply]} onChange={event => setModifiers(current => ({ ...current, [row.apply]: event.target.checked }))} className="w-4 h-4" />
+                {row.label}
+              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-1 text-sm text-gray-600">
+                  <span className="sr-only">{row.label} percentage</span>
+                  <input type="number" min="0" step="0.01" value={modifiers[row.rate]} onChange={event => {
+                    const value = Number(event.target.value);
+                    if (Number.isFinite(value) && value >= 0) setModifiers(current => ({ ...current, [row.rate]: value }));
+                  }} className="w-24 px-2 py-1 border border-gray-300 rounded text-gray-900" />
+                  %
+                </label>
+                <span className="text-xs text-gray-600">{modifiers[row.apply] ? formatCurrency((partsSubtotal + laborSubtotal) * modifiers[row.rate] / 100 * (row.rate === 'discount_percent' ? -1 : 1)) : 'Excluded'}</span>
+              </div>
+              <p className="text-xs text-gray-500">Original: {originalModifiers[row.rate]}%</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   }
 
-  const hasAnyModifiers = discountPercent > 0 || projectManagementPercent > 0 || projectDesignPercent > 0 ||
-    systemDesignPercent > 0 || creditCardFeePercent > 0 || miscPartsPercent > 0 ||
-    customMod1Percent > 0 || customMod2Percent > 0;
-
   async function handleSave(submit: boolean) {
-    if (!selectedSalesOrder || !title || lineItems.length === 0) {
+    if (!orderReady || !title || lineItems.length === 0) {
       notify('Please fill in all required fields and add at least one line item', { theme: 'blue', tone: 'warning' });
       return;
     }
@@ -699,15 +708,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
         }
       });
       const calcBase = calcParts + calcLabor;
-      let calcRunning = calcBase;
-      calcRunning -= applyDiscount ? calcBase * (discountPercent / 100) : 0;
-      calcRunning += applyProjectManagement ? calcBase * (projectManagementPercent / 100) : 0;
-      calcRunning += applyProjectDesign ? calcBase * (projectDesignPercent / 100) : 0;
-      calcRunning += applySystemDesign ? calcBase * (systemDesignPercent / 100) : 0;
-      calcRunning += applyCreditCardFee ? calcBase * (creditCardFeePercent / 100) : 0;
-      calcRunning += applyMiscParts ? calcBase * (miscPartsPercent / 100) : 0;
-      calcRunning += applyCustomMod1 ? calcBase * (customMod1Percent / 100) : 0;
-      calcRunning += applyCustomMod2 ? calcBase * (customMod2Percent / 100) : 0;
+      const calcRunning = changeOrderModifierSubtotal(calcBase, modifiers);
       let calcLaborTaxable = false;
       if (taxEnvironment === 'residential' && taxProjectType === 'general_installation_repair') calcLaborTaxable = true;
       if (taxEnvironment === 'commercial' && (taxProjectType === 'remodel' || taxProjectType === 'general_installation_repair')) calcLaborTaxable = true;
@@ -742,22 +743,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
           tax_environment: taxEnvironment,
           tax_project_type: taxProjectType,
           tax_rate: effectiveTaxRate,
-          apply_discount: applyDiscount,
-          apply_project_management: applyProjectManagement,
-          apply_project_design: applyProjectDesign,
-          apply_system_design: applySystemDesign,
-          apply_credit_card_fee: applyCreditCardFee,
-          apply_misc_parts: applyMiscParts,
-          apply_custom_modifier_1: applyCustomMod1,
-          apply_custom_modifier_2: applyCustomMod2,
-          discount_percent: discountPercent,
-          project_management_percent: projectManagementPercent,
-          project_design_percent: projectDesignPercent,
-          system_design_percent: systemDesignPercent,
-          credit_card_fee_percent: creditCardFeePercent,
-          misc_parts_percent: miscPartsPercent,
-          custom_modifier_1_percent: customMod1Percent,
-          custom_modifier_2_percent: customMod2Percent,
+          ...modifiers,
           subtotal_after_modifiers: calcRunning,
           parts_tax: calcPartsTax,
           labor_tax: calcLaborTax,
@@ -888,19 +874,14 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     setRemoveDialogOpen(false);
     setRemoveDialogIndex(null);
     setShowModifiers(false);
-    setApplyDiscount(false);
-    setApplyProjectManagement(false);
-    setApplyProjectDesign(false);
-    setApplySystemDesign(false);
-    setApplyCreditCardFee(false);
-    setApplyMiscParts(false);
-    setApplyCustomMod1(false);
-    setApplyCustomMod2(false);
+    setLoadedOrderId(null);
+    setOriginalModifiers(inheritChangeOrderModifiers());
+    setModifiers(inheritChangeOrderModifiers());
     onClose();
   }
 
   async function handleCreateDraft() {
-    if (!selectedSalesOrder || !title) {
+    if (!orderReady || !title) {
       notify('Please enter a title for the change order', { theme: 'blue', tone: 'warning' });
       return;
     }
@@ -931,6 +912,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
           type: 'addition',
           status: 'draft',
           original_contract_amount: soData.contract_total,
+          ...modifiers,
           change_amount: 0,
           new_contract_total: soData.contract_total,
           requested_by: profile?.id,
@@ -1004,6 +986,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
     : step;
 
   const isNextDisabled = () => {
+    if (!orderReady) return true;
     if (hasPreselectedOrder) {
       if (step === 1) return lineItems.length === 0;
       if (step === 2) return !title;
@@ -1040,10 +1023,11 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                 maxLength={60}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 autoFocus
-                onKeyDown={(e) => { if (e.key === 'Enter' && title && !loading) handleCreateDraft(); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && title && !loading && orderReady) handleCreateDraft(); }}
               />
               <div className="mt-1 text-xs text-gray-500 text-right">{title.length} / 60</div>
             </div>
+            {orderReady ? <p className="text-sm text-gray-600">Contract pricing modifiers are inherited automatically. You can edit or exclude them in the change order’s Pricing Details.</p> : <p role="status" className="text-sm text-gray-600">{orderLoadError ? 'Unable to load contract modifiers. Reopen to retry.' : 'Loading contract modifiers…'}</p>}
           </div>
 
           <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 p-6 border-t border-gray-200 bg-gray-50">
@@ -1052,7 +1036,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
             </button>
             <button
               onClick={handleCreateDraft}
-              disabled={loading || !title}
+              disabled={loading || !title || !orderReady}
               className="flex items-center justify-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] sm:min-h-0"
             >
               <Plus className="w-4 h-4" />
@@ -1120,6 +1104,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                 </select>
               </div>
 
+              {selectedSalesOrder && !orderReady && <p role="status" className="text-sm text-gray-600">{orderLoadError ? 'Unable to load contract modifiers. Select the order again to retry.' : 'Loading contract modifiers…'}</p>}
               {selectedSO && (
                 <div className="space-y-4">
                   <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
@@ -1469,117 +1454,8 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
           {/* Step: Modifiers (standalone mode only, step 3) */}
           {contentStep === 3 && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900">Pricing Modifiers</h3>
-                  <p className="text-sm text-gray-600 mt-1">Select which modifiers apply to this change order</p>
-                </div>
-                <button
-                  onClick={applyOriginalModifiers}
-                  className="px-4 py-2 text-sm bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200"
-                >
-                  Use Original Modifiers
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {discountPercent > 0 && (
-                  <label className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                    <div className="flex items-center gap-3">
-                      <input type="checkbox" checked={applyDiscount} onChange={(e) => setApplyDiscount(e.target.checked)} className="w-4 h-4" />
-                      <div>
-                        <p className="font-medium text-gray-900">Discount</p>
-                        <p className="text-sm text-gray-500">{discountPercent}%</p>
-                      </div>
-                    </div>
-                    {applyDiscount && <span className="text-red-600 font-medium text-sm">-${((partsSubtotal + laborSubtotal) * (discountPercent / 100)).toFixed(2)}</span>}
-                  </label>
-                )}
-                {projectManagementPercent > 0 && (
-                  <label className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                    <div className="flex items-center gap-3">
-                      <input type="checkbox" checked={applyProjectManagement} onChange={(e) => setApplyProjectManagement(e.target.checked)} className="w-4 h-4" />
-                      <div>
-                        <p className="font-medium text-gray-900">Project Management</p>
-                        <p className="text-sm text-gray-500">{projectManagementPercent}%</p>
-                      </div>
-                    </div>
-                    {applyProjectManagement && <span className="text-green-600 font-medium text-sm">+${((partsSubtotal + laborSubtotal) * (projectManagementPercent / 100)).toFixed(2)}</span>}
-                  </label>
-                )}
-                {projectDesignPercent > 0 && (
-                  <label className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                    <div className="flex items-center gap-3">
-                      <input type="checkbox" checked={applyProjectDesign} onChange={(e) => setApplyProjectDesign(e.target.checked)} className="w-4 h-4" />
-                      <div>
-                        <p className="font-medium text-gray-900">Project Design</p>
-                        <p className="text-sm text-gray-500">{projectDesignPercent}%</p>
-                      </div>
-                    </div>
-                    {applyProjectDesign && <span className="text-green-600 font-medium text-sm">+${((partsSubtotal + laborSubtotal) * (projectDesignPercent / 100)).toFixed(2)}</span>}
-                  </label>
-                )}
-                {systemDesignPercent > 0 && (
-                  <label className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                    <div className="flex items-center gap-3">
-                      <input type="checkbox" checked={applySystemDesign} onChange={(e) => setApplySystemDesign(e.target.checked)} className="w-4 h-4" />
-                      <div>
-                        <p className="font-medium text-gray-900">System Design</p>
-                        <p className="text-sm text-gray-500">{systemDesignPercent}%</p>
-                      </div>
-                    </div>
-                    {applySystemDesign && <span className="text-green-600 font-medium text-sm">+${((partsSubtotal + laborSubtotal) * (systemDesignPercent / 100)).toFixed(2)}</span>}
-                  </label>
-                )}
-                {creditCardFeePercent > 0 && (
-                  <label className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                    <div className="flex items-center gap-3">
-                      <input type="checkbox" checked={applyCreditCardFee} onChange={(e) => setApplyCreditCardFee(e.target.checked)} className="w-4 h-4" />
-                      <div>
-                        <p className="font-medium text-gray-900">Credit Card Fee</p>
-                        <p className="text-sm text-gray-500">{creditCardFeePercent}%</p>
-                      </div>
-                    </div>
-                    {applyCreditCardFee && <span className="text-green-600 font-medium text-sm">+${((partsSubtotal + laborSubtotal) * (creditCardFeePercent / 100)).toFixed(2)}</span>}
-                  </label>
-                )}
-                {miscPartsPercent > 0 && (
-                  <label className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                    <div className="flex items-center gap-3">
-                      <input type="checkbox" checked={applyMiscParts} onChange={(e) => setApplyMiscParts(e.target.checked)} className="w-4 h-4" />
-                      <div>
-                        <p className="font-medium text-gray-900">Misc Parts</p>
-                        <p className="text-sm text-gray-500">{miscPartsPercent}%</p>
-                      </div>
-                    </div>
-                    {applyMiscParts && <span className="text-green-600 font-medium text-sm">+${((partsSubtotal + laborSubtotal) * (miscPartsPercent / 100)).toFixed(2)}</span>}
-                  </label>
-                )}
-                {customMod1Percent > 0 && (
-                  <label className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                    <div className="flex items-center gap-3">
-                      <input type="checkbox" checked={applyCustomMod1} onChange={(e) => setApplyCustomMod1(e.target.checked)} className="w-4 h-4" />
-                      <div>
-                        <p className="font-medium text-gray-900">{proposalSettings.custom_modifier_1_label || 'Custom Modifier 1'}</p>
-                        <p className="text-sm text-gray-500">{customMod1Percent}%</p>
-                      </div>
-                    </div>
-                    {applyCustomMod1 && <span className="text-green-600 font-medium text-sm">+${((partsSubtotal + laborSubtotal) * (customMod1Percent / 100)).toFixed(2)}</span>}
-                  </label>
-                )}
-                {customMod2Percent > 0 && (
-                  <label className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                    <div className="flex items-center gap-3">
-                      <input type="checkbox" checked={applyCustomMod2} onChange={(e) => setApplyCustomMod2(e.target.checked)} className="w-4 h-4" />
-                      <div>
-                        <p className="font-medium text-gray-900">{proposalSettings.custom_modifier_2_label || 'Custom Modifier 2'}</p>
-                        <p className="text-sm text-gray-500">{customMod2Percent}%</p>
-                      </div>
-                    </div>
-                    {applyCustomMod2 && <span className="text-green-600 font-medium text-sm">+${((partsSubtotal + laborSubtotal) * (customMod2Percent / 100)).toFixed(2)}</span>}
-                  </label>
-                )}
-              </div>
+              <h3 className="text-lg font-semibold text-gray-900">Pricing Modifiers</h3>
+              {renderModifierControls()}
 
               <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg flex justify-between items-center">
                 <span className="font-medium text-gray-900">Subtotal After Modifiers:</span>
@@ -1670,91 +1546,17 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                 )}
               </div>
 
-              {/* Modifiers section (collapsed by default in simplified flow) */}
-              {hasPreselectedOrder && hasAnyModifiers && (
+              {/* Change-order-specific modifiers (simplified flow) */}
+              {hasPreselectedOrder && (
                 <div className="border border-gray-200 rounded-lg overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setShowModifiers(!showModifiers)}
-                    className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors"
-                  >
+                  <button type="button" onClick={() => setShowModifiers(!showModifiers)} className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100">
                     <span className="text-sm font-medium text-gray-700">Pricing Modifiers</span>
-                    <div className="flex items-center gap-2">
-                      {(applyDiscount || applyProjectManagement || applyProjectDesign || applySystemDesign ||
-                        applyCreditCardFee || applyMiscParts || applyCustomMod1 || applyCustomMod2) && (
-                        <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full font-medium">Active</span>
-                      )}
-                      {showModifiers ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
-                    </div>
+                    <span className="flex items-center gap-2 text-xs text-gray-600">
+                      {inheritedRows.filter(row => modifiers[row.apply] && modifiers[row.rate] > 0).length} active
+                      {showModifiers ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </span>
                   </button>
-
-                  {showModifiers && (
-                    <div className="p-4 space-y-3">
-                      <div className="flex justify-end">
-                        <button onClick={applyOriginalModifiers} className="text-xs text-blue-600 hover:text-blue-800 font-medium">
-                          Use Original Contract Modifiers
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {discountPercent > 0 && (
-                          <label className="flex items-center gap-2 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input type="checkbox" checked={applyDiscount} onChange={(e) => setApplyDiscount(e.target.checked)} className="w-4 h-4" />
-                            <span className="text-sm text-gray-700">Discount ({discountPercent}%)</span>
-                            {applyDiscount && <span className="ml-auto text-red-600 text-sm font-medium">-${((partsSubtotal + laborSubtotal) * (discountPercent / 100)).toFixed(2)}</span>}
-                          </label>
-                        )}
-                        {projectManagementPercent > 0 && (
-                          <label className="flex items-center gap-2 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input type="checkbox" checked={applyProjectManagement} onChange={(e) => setApplyProjectManagement(e.target.checked)} className="w-4 h-4" />
-                            <span className="text-sm text-gray-700">Proj. Mgmt ({projectManagementPercent}%)</span>
-                            {applyProjectManagement && <span className="ml-auto text-green-600 text-sm font-medium">+${((partsSubtotal + laborSubtotal) * (projectManagementPercent / 100)).toFixed(2)}</span>}
-                          </label>
-                        )}
-                        {projectDesignPercent > 0 && (
-                          <label className="flex items-center gap-2 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input type="checkbox" checked={applyProjectDesign} onChange={(e) => setApplyProjectDesign(e.target.checked)} className="w-4 h-4" />
-                            <span className="text-sm text-gray-700">Proj. Design ({projectDesignPercent}%)</span>
-                            {applyProjectDesign && <span className="ml-auto text-green-600 text-sm font-medium">+${((partsSubtotal + laborSubtotal) * (projectDesignPercent / 100)).toFixed(2)}</span>}
-                          </label>
-                        )}
-                        {systemDesignPercent > 0 && (
-                          <label className="flex items-center gap-2 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input type="checkbox" checked={applySystemDesign} onChange={(e) => setApplySystemDesign(e.target.checked)} className="w-4 h-4" />
-                            <span className="text-sm text-gray-700">System Design ({systemDesignPercent}%)</span>
-                            {applySystemDesign && <span className="ml-auto text-green-600 text-sm font-medium">+${((partsSubtotal + laborSubtotal) * (systemDesignPercent / 100)).toFixed(2)}</span>}
-                          </label>
-                        )}
-                        {creditCardFeePercent > 0 && (
-                          <label className="flex items-center gap-2 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input type="checkbox" checked={applyCreditCardFee} onChange={(e) => setApplyCreditCardFee(e.target.checked)} className="w-4 h-4" />
-                            <span className="text-sm text-gray-700">CC Fee ({creditCardFeePercent}%)</span>
-                            {applyCreditCardFee && <span className="ml-auto text-green-600 text-sm font-medium">+${((partsSubtotal + laborSubtotal) * (creditCardFeePercent / 100)).toFixed(2)}</span>}
-                          </label>
-                        )}
-                        {miscPartsPercent > 0 && (
-                          <label className="flex items-center gap-2 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input type="checkbox" checked={applyMiscParts} onChange={(e) => setApplyMiscParts(e.target.checked)} className="w-4 h-4" />
-                            <span className="text-sm text-gray-700">Misc Parts ({miscPartsPercent}%)</span>
-                            {applyMiscParts && <span className="ml-auto text-green-600 text-sm font-medium">+${((partsSubtotal + laborSubtotal) * (miscPartsPercent / 100)).toFixed(2)}</span>}
-                          </label>
-                        )}
-                        {customMod1Percent > 0 && (
-                          <label className="flex items-center gap-2 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input type="checkbox" checked={applyCustomMod1} onChange={(e) => setApplyCustomMod1(e.target.checked)} className="w-4 h-4" />
-                            <span className="text-sm text-gray-700">{proposalSettings.custom_modifier_1_label || 'Custom 1'} ({customMod1Percent}%)</span>
-                            {applyCustomMod1 && <span className="ml-auto text-green-600 text-sm font-medium">+${((partsSubtotal + laborSubtotal) * (customMod1Percent / 100)).toFixed(2)}</span>}
-                          </label>
-                        )}
-                        {customMod2Percent > 0 && (
-                          <label className="flex items-center gap-2 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input type="checkbox" checked={applyCustomMod2} onChange={(e) => setApplyCustomMod2(e.target.checked)} className="w-4 h-4" />
-                            <span className="text-sm text-gray-700">{proposalSettings.custom_modifier_2_label || 'Custom 2'} ({customMod2Percent}%)</span>
-                            {applyCustomMod2 && <span className="ml-auto text-green-600 text-sm font-medium">+${((partsSubtotal + laborSubtotal) * (customMod2Percent / 100)).toFixed(2)}</span>}
-                          </label>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                  {showModifiers && <div className="p-4">{renderModifierControls()}</div>}
                 </div>
               )}
             </div>
@@ -1878,7 +1680,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
               <>
                 <button
                   onClick={() => handleSave(false)}
-                  disabled={loading}
+                  disabled={loading || !orderReady}
                   className="flex items-center gap-2 px-5 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 disabled:opacity-50 min-h-[44px] sm:min-h-0"
                 >
                   <Save className="w-4 h-4" />
@@ -1886,7 +1688,7 @@ export function CreateChangeOrderModal({ isOpen, onClose, salesOrderId: initialS
                 </button>
                 {!initialAdditions && <button
                   onClick={() => handleSave(true)}
-                  disabled={loading}
+                  disabled={loading || !orderReady}
                   className="flex items-center gap-2 px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 min-h-[44px] sm:min-h-0"
                 >
                   <Send className="w-4 h-4" />
