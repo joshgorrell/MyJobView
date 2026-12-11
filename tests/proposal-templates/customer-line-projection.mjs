@@ -22,8 +22,10 @@ INSERT INTO products VALUES ('${product}','${org}','https://test.example/p.png',
 INSERT INTO proposal_line_items VALUES ('${line}','${org}','${proposal}',NULL,NULL,'Speaker',2,100,200,1,50,100,false,NULL,'part',false,'${product}',1,50,150,'SECRET'),
  ('${hidden}','${org}','${proposal}',NULL,NULL,'Hidden',2,100,200,1,50,100,true,NULL,'part',false,'${product}',2,50,150,'SECRET');
 ALTER TABLE proposal_line_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE products ENABLE ROW LEVEL SECURITY;
+CREATE POLICY permissive_catalog ON products FOR ALL TO authenticated,anon USING(true) WITH CHECK(true);
 CREATE POLICY permissive ON proposal_line_items FOR ALL TO authenticated,anon USING(true) WITH CHECK(true);
-GRANT USAGE ON SCHEMA auth,public TO authenticated,anon;GRANT ALL ON proposal_line_items TO authenticated,anon;
+GRANT USAGE ON SCHEMA auth,public TO authenticated,anon;GRANT ALL ON proposal_line_items,products TO authenticated,anon;
 `);
 await db.exec(await readFile('supabase/migrations/20261211091000_customer_proposal_line_projection.sql','utf8'));
 const as=async who=>db.exec(`RESET ROLE;SELECT set_config('test.uid','${who||''}',false);SET ROLE authenticated`);
@@ -31,11 +33,12 @@ const scalar=async(q,p=[])=>Object.values((await db.query(q,p)).rows[0])[0];
 const read=()=>scalar('select get_customer_proposal_lines($1)',[proposal]);
 await as(customer);
 assert.equal(await scalar('select count(*)::int from proposal_line_items'),0);
+assert.equal(await scalar('select count(*)::int from products'),0);
 assert.equal((await db.query('update proposal_line_items set cost=0 returning id')).rows.length,0);
 const rows=await read();assert.equal(rows.length,1);assert.equal(rows[0].description,'Speaker');assert.equal(rows[0].products.sku,'SKU');
 assert.ok(!/cost|margin|SECRET|install_notes/.test(JSON.stringify(rows)));
 for (const who of [foreign,inactive,staff,null]) {await as(who);await assert.rejects(read,/access denied/);}
-await as(staff);assert.equal(await scalar('select count(*)::int from proposal_line_items'),2);
+await as(staff);assert.equal(await scalar('select count(*)::int from proposal_line_items'),2);assert.equal(await scalar('select count(*)::int from products'),1);
 await db.exec("RESET ROLE;UPDATE proposals SET is_portal_visible=false,status='designing'");await as(customer);await assert.rejects(read,/not currently available/);
 await db.exec("RESET ROLE;UPDATE proposals SET status='approved'");await as(customer);await assert.rejects(read,/not currently available/);
 await db.exec(`RESET ROLE;INSERT INTO sales_orders VALUES('${order}','${proposal}','${org}','${contact}')`);await as(customer);assert.equal((await read()).length,1);
