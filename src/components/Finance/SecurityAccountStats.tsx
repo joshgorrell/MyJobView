@@ -414,7 +414,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
           </table></div>
         </>}
       </section>
-      {!reportError && <MonitoringRatePreview accounts={profitRows.map(row=>({
+      {!reportError && <MonitoringRatePreview organizationId={organizationId} canEditCosts={canEditCosts} accounts={profitRows.map(row=>({
         id:row.contract.id, label:row.accounts[0]?.contract.contact?.full_name || row.contract.id,
         monthlyRateCents:row.revenue,status:row.contract.status,initialTermEnd:estimateInitialTermEnd(row.contract.monitoring_start_date,row.contract.term_months),
         eligibility:'unknown',earliestAllowedDate:null,paidThrough:null,excluded:false,
