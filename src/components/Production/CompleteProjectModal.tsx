@@ -293,11 +293,11 @@ export function CompleteProjectModal({ customer, onClose, onComplete, onOpenSale
                 <div className="space-y-3" role="radiogroup" aria-label="Project completion outcome">
                   <label className="flex gap-3 rounded-xl border border-gray-700 p-4 cursor-pointer">
                     <input type="radio" name="completionChoice" checked={completionChoice === 'close'} onChange={() => setCompletionChoice('close')} />
-                    <span><strong className="block text-white text-sm">Complete &amp; Close</strong><span className="text-xs text-gray-400">Finish this job. No Test &amp; Tune period or invitation.</span></span>
+                    <span><strong className="block text-primary text-sm">Complete &amp; Close</strong><span className="text-xs text-gray-400">Close the project without starting a customer adjustment period or sending a Test &amp; Tune invitation.</span></span>
                   </label>
                   <label className="flex gap-3 rounded-xl border border-gray-700 p-4 cursor-pointer">
                     <input type="radio" name="completionChoice" checked={completionChoice === 'test_and_tune'} onChange={() => setCompletionChoice('test_and_tune')} />
-                    <span><strong className="block text-white text-sm">Start Test &amp; Tune</strong><span className="text-xs text-gray-400">Start the {ttDays}-day period immediately. Existing access dates will not reset.</span></span>
+                    <span><strong className="block text-white text-sm">Start Test &amp; Tune</strong><span className="text-xs text-gray-400">Start the {ttDays}-day customer adjustment period now. Existing access dates will not reset.</span></span>
                   </label>
                   {completionChoice === 'test_and_tune' && (
                     <div className="rounded-xl bg-gray-800 p-4 space-y-3">

@@ -60,7 +60,7 @@ const css=(await readdir('dist/assets')).find(p=>p.startsWith('index-')&&p.endsW
 await writeFile(join(directory,'index.html'),'<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"><div id="root"></div><script src="app.js"></script>');
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined,args:['--no-sandbox']});
 const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
-for(const width of [375,390,1280]){
+for(const width of [320,375,390,768,834,1024,1194,1280,1440,1920]){
  await page.setViewportSize({width,height:800});await page.goto('http://127.0.0.1:'+server.address().port);await page.evaluate(()=>localStorage.clear());await page.reload();
  await page.getByRole('checkbox',{name:'Select Adjustment a',exact:true}).waitFor();
  await page.getByRole('button',{name:'Filter Test and Tune tasks'}).click();
@@ -83,7 +83,7 @@ for(const width of [375,390,1280]){
 
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  assert.equal(await page.getByRole('checkbox',{name:'Select Expired adjustment',exact:true}).isDisabled(),true);
- await page.getByRole('button',{name: width < 768 ? 'Open task Adjustment a' : 'Preview Adjustment a'}).first().dispatchEvent('click');
+ await page.getByRole('button',{name: await page.getByLabel('Mobile Test and Tune tasks').isVisible() ? 'Open task Adjustment a' : 'Preview Adjustment a'}).first().dispatchEvent('click');
  const preview=page.getByRole('dialog',{name:'Test and Tune task: a'});
  await preview.waitFor();
  const bounds=await preview.boundingBox();
@@ -99,7 +99,10 @@ for(const width of [375,390,1280]){
  await page.reload();assert.equal(await page.getByRole('checkbox',{name:'Select Adjustment a',exact:true}).count(),0);await page.getByRole('checkbox',{name:'Select Adjustment d',exact:true}).waitFor();
  await page.getByRole('button',{name:'Filter Test and Tune tasks'}).click();await page.getByRole('combobox',{name:'Filter punchlist status'}).selectOption('requested');await page.getByRole('button',{name:'Close filters'}).click();assert.equal(await page.getByRole('checkbox',{name:'Select Adjustment a'}).count(),0);
  await page.goto('http://127.0.0.1:'+server.address().port+'/?projectId=missing&contactId=c1');await page.getByRole('alert').filter({hasText:'unavailable or you no longer have access'}).waitFor();
- await page.goBack();await page.getByRole('button',{name: width < 768 ? 'Open task Adjustment d' : 'Preview Adjustment d'}).first().waitFor();
+ await page.getByRole('button',{name:'Show all tasks'}).click();
+ assert.equal(new URL(page.url()).searchParams.has('projectId'),false);
+ await page.getByRole('checkbox',{name:'Select Adjustment d',exact:true}).waitFor();
+ await page.goBack();await page.getByRole('button',{name: await page.getByLabel('Mobile Test and Tune tasks').isVisible() ? 'Open task Adjustment d' : 'Preview Adjustment d'}).first().waitFor();
 }
 await page.goto('http://127.0.0.1:'+server.address().port+'/customers');
 const accessStatus=page.getByRole('combobox',{name:'Customer access status'});
