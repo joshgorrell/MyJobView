@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { monitoringProfitability } from '../../src/lib/monitoringProfitability.ts';
-import { summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates } from '../../src/lib/monitoringPortfolio.ts';
+import { summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, loadMonitoringProjection } from '../../src/lib/monitoringPortfolio.ts';
 const rate = (monthly_price, mail_invoice_fee = 0, agreement_type = 'monitoring') => ({monthly_price, mail_invoice_fee, agreement_type});
 assert.equal(monitoringRmrCents(rate(54.95, 5)), 4995);
 assert.equal(monitoringRmrCents(rate(30, 0, 'maintenance')), 0);
@@ -23,3 +23,26 @@ assert.equal(monitoringRmrCents({...rate(40),current_monthly_cents:0}),0);
 assert.equal(monitoringProfitability(monitoringRmrCents(current[0]),[{monthlyDefaultCents:1000,monthlyOverrideCents:null}],200,300).grossProfitCents,3500);
 assert.equal(monitoringProfitability(monitoringRmrCents(current[2]),[{monthlyDefaultCents:1000,monthlyOverrideCents:null}],200,300).grossProfitCents,null);
 console.log('Monitoring portfolio rate tests passed');
+
+const optional=['monthly_default_cost_cents'];
+const normalize=row=>({...row,cost:null});
+let calls=[];
+const missing={code:'42703',message:'column provider.monthly_default_cost_cents does not exist'};
+const result=await loadMonitoringProjection(async (full,offset)=>{
+  calls.push([full,offset]);
+  if(full && offset===0) return {data:Array.from({length:500},(_,id)=>({id,cost:100})),error:null};
+  if(full) return {data:null,error:missing};
+  return {data:[{id:42}],error:null};
+},optional,normalize);
+assert.deepEqual(calls,[[true,0],[true,500],[false,0]]);
+assert.deepEqual(result,{rows:[{id:42,cost:null}],extended:false});
+for(const err of [{code:'42501',message:'permission denied monthly_default_cost_cents'},{code:'42703',message:'column organization_id does not exist'},{code:'PGRST201',message:'ambiguous relationship'}]) {
+  let retries=0;
+  await assert.rejects(loadMonitoringProjection(async()=>{retries++;return {data:null,error:err}},optional,normalize),e=>e===err);
+  assert.equal(retries,1);
+}
+assert.deepEqual(await loadMonitoringProjection(async()=>({data:[{id:1,cost:200}],error:null}),optional,normalize),{rows:[{id:1,cost:200}],extended:true});
+assert.deepEqual(await loadMonitoringProjection(async(full)=>full?{data:null,error:{code:'PGRST204',message:"Could not find the 'monthly_default_cost_cents' column in the schema cache"}}:{data:[],error:null},optional,normalize),{rows:[],extended:false});
+const baseError={code:'42501',message:'base permission denied'};
+await assert.rejects(loadMonitoringProjection(async(full)=>({data:null,error:full?missing:baseError}),optional,normalize),e=>e===baseError);
+console.log('Monitoring optional-schema compatibility tests passed');
