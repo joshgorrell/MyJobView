@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { monitoringRateNotice } from '../../lib/monitoringRateNotice';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
+import { appliedMonitoringRateMap } from '../../lib/monitoringPortfolio';
 import { previewRateAdjustment, type RateCandidate } from '../../lib/monitoringRateAdjustments';
 
 type RateApplication = {proposal_id:string;contract_id:string;period_start:string;applied_at:string;previous_amount:number;applied_amount:number;current_monthly_cents:number|null};
@@ -220,7 +221,7 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
   const [termFilter,setTermFilter] = useState('all');
   const input = /^\d+(\.\d{1,2})?$/.test(amount) ? Math.round(Number(amount)*100) : 0;
   const adjustment = kind === 'fixed' ? {kind, cents:input} as const : {kind,basisPoints:input} as const;
-  const appliedBaselines = new Map(Object.values(applications).map(a=>[a.contract_id,a.current_monthly_cents]));
+  const appliedBaselines = appliedMonitoringRateMap(Object.values(applications));
   const ratesUnavailable = historyLoading || historyError || applicationError;
   const rows = accounts.map(a=>({...a,monthlyRateCents:ratesUnavailable?null:appliedBaselines.has(a.id)?appliedBaselines.get(a.id)!:a.monthlyRateCents})).filter(a=>a.label.toLowerCase().includes(query.toLowerCase()) && (termFilter==='all' || (termFilter==='expired' && date && a.initialTermEnd && a.initialTermEnd < date) || (termFilter==='unknown' && !a.initialTermEnd))).map(a=>{
     const skip = excluded.includes(a.id);

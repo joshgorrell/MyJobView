@@ -3,6 +3,8 @@ export interface MonitoringContractRate {
   agreement_type: string | null;
   monthly_price: number | null;
   mail_invoice_fee: number | null;
+  /** Present only when an applied-rate lookup supplies the current amount; null means unresolved. */
+  current_monthly_cents?: number | null;
 }
 
 export function isMonitoringAgreement(contract: MonitoringContractRate): boolean {
@@ -12,6 +14,10 @@ export function isMonitoringAgreement(contract: MonitoringContractRate): boolean
 
 export function monitoringRmrCents(contract: MonitoringContractRate): number | null {
   if (!isMonitoringAgreement(contract)) return 0;
+  if (contract.current_monthly_cents !== undefined) {
+    const cents = contract.current_monthly_cents;
+    return cents !== null && Number.isSafeInteger(cents) && cents >= 0 ? cents : null;
+  }
   if (contract.monthly_price === null || !Number.isFinite(contract.monthly_price)) return null;
   const fee = contract.mail_invoice_fee ?? 0;
   if (!Number.isFinite(fee) || fee < 0) return null;
@@ -31,4 +37,26 @@ export function summarizeMonitoringRates(contracts: MonitoringContractRate[]) {
     else cents += rate;
   }
   return { cents, unknownCount, count };
+}
+
+export interface AppliedMonitoringRate {
+  contract_id: string;
+  current_monthly_cents: number | null;
+}
+
+export function appliedMonitoringRateMap(applications: AppliedMonitoringRate[]) {
+  const current = new Map<string,number|null>();
+  for (const row of applications) {
+    // A paginated read can cross an application boundary; conflicting values require refresh.
+    if (current.has(row.contract_id) && current.get(row.contract_id)!==row.current_monthly_cents) current.set(row.contract_id,null);
+    else current.set(row.contract_id,row.current_monthly_cents);
+  }
+  return current;
+}
+
+/** An unavailable lookup must never present signed values as verified current rates. */
+export function withAppliedMonitoringRates<T extends MonitoringContractRate & {id:string}>(contracts:T[], applications:AppliedMonitoringRate[] | null): T[] {
+  if (applications === null) return contracts.map(contract=>({...contract,current_monthly_cents:null}));
+  const current=appliedMonitoringRateMap(applications);
+  return contracts.map(contract=>current.has(contract.id)?{...contract,current_monthly_cents:current.get(contract.id)!}:contract);
 }
