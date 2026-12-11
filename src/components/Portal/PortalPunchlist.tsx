@@ -110,6 +110,7 @@ export function PortalPunchlist({
   const submission = useRef(crypto.randomUUID());
   const visitSubmission = useRef(crypto.randomUUID());
   const uploaded = useRef<string[]>([]);
+  const [pendingPhotos, setPendingPhotos] = useState<{ projectId: string; itemId: string; files: File[]; batch: string; paths: string[] } | null>(null);
   const load = useCallback(async () => {
     const version = ++generation.current;
     if (!contactId) {
@@ -152,14 +153,14 @@ export function PortalPunchlist({
     };
   }, [load]);
   useEffect(() => {
-    if (!description && !files.length) return;
+    if (!description && !files.length && !pendingPhotos) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [description, files.length]);
+  }, [description, files.length, pendingPhotos]);
   const project = data?.projects.find((p) => p.id === projectId);
   useEffect(() => {
     setSelected([]);
@@ -262,22 +263,25 @@ export function PortalPunchlist({
       setError('Use up to 10 total JPG, PNG or WebP photos, each under 10 MB.');
       return;
     }
+    const retry = pendingPhotos?.projectId === projectId && pendingPhotos.itemId === itemId && pendingPhotos.files === newFiles;
+    const packet = retry && pendingPhotos ? pendingPhotos : { projectId, itemId, files: newFiles, batch: crypto.randomUUID(), paths: [] as string[] };
+    setPendingPhotos(packet);
     writing.current = true; setBusy(true); setError('');
     try {
-      const batch = crypto.randomUUID();
-      const paths: string[] = [];
-      for (let index = 0; index < newFiles.length; index++) {
+      const { batch, paths } = packet;
+      for (let index = paths.length; index < newFiles.length; index++) {
         const file = newFiles[index];
         const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
         const path = `${data.organization_id}/${contactId}/${batch}/${index}.${ext}`;
         const { error: uploadError } = await supabase.storage.from('portal-support').upload(path, file, { upsert: false });
-        if (uploadError) throw uploadError;
+        if (uploadError && !/already exists|duplicate/i.test(uploadError.message)) throw uploadError;
         paths.push(path);
       }
       const { error: failure } = await supabase.rpc('add_customer_punchlist_draft_photos', {
         p_project_id: projectId, p_task_id: itemId, p_photos: paths,
       });
       if (failure) throw failure;
+      setPendingPhotos(null);
       setMessage('Photos added to your punchlist item.');
       await load();
     } catch (failure) { setError((failure as Error).message || 'Unable to add photos.'); }
@@ -501,7 +505,7 @@ export function PortalPunchlist({
                     {item.source === "customer" && item.status === "open" && !item.requested && project.can_submit && !preview && (
                       <label className="block text-sm text-blue-700">
                         Add photos (up to 10 total)
-                        <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy || (item.photos?.length || 0) >= 10}
+                        <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy || Boolean(pendingPhotos) || (item.photos?.length || 0) >= 10}
                           className="mt-1 block w-full text-sm" onChange={event => {
                             const chosen = Array.from(event.currentTarget.files || []);
                             event.currentTarget.value = '';
@@ -509,6 +513,7 @@ export function PortalPunchlist({
                           }} />
                       </label>
                     )}
+                    {pendingPhotos?.projectId === projectId && pendingPhotos.itemId === item.id && <div className="flex flex-wrap items-center gap-2 text-sm" role="status"><span>{pendingPhotos.files.length} photos waiting to be saved.</span><button type="button" disabled={busy} onClick={() => void addDraftPhotos(item.id, pendingPhotos.files)} className="min-h-11 text-blue-700 underline">Retry photos</button><button type="button" disabled={busy} onClick={() => setPendingPhotos(null)} className="min-h-11 underline">Discard pending photos</button></div>}
                     <SupportPhotos paths={item.photos} />
                     {item.legacy_photos
                       ?.filter((url) => /^https:\/\//i.test(url))
