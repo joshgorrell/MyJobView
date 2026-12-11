@@ -14,6 +14,7 @@ interface DashboardStats {
   avgSubscriptionValue: number;
   newThisMonth: number;
   recurringInvoices: number;
+  combinedInvoices: number;
 }
 
 interface TypeStats {
@@ -44,6 +45,7 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
     avgSubscriptionValue: 0,
     newThisMonth: 0,
     recurringInvoices: 0,
+    combinedInvoices: 0,
   });
   const [securityStats, setSecurityStats] = useState<TypeStats>({
     activeSubscriptions: 0,
@@ -156,6 +158,23 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
         .eq('invoice_type', 'recurring')
         .gte('created_at', thirtyDaysAgo.toISOString());
 
+      const invoiceSubscriptions = new Map<string, Set<string>>();
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from('recurring_invoices')
+          .select('id,invoice_id,subscription_id,invoices!inner(organization_id,created_at)')
+          .eq('invoices.organization_id', organizationId)
+          .gte('invoices.created_at', thirtyDaysAgo.toISOString())
+          .order('id').range(offset, offset + 499);
+        if (error) throw error;
+        for (const row of data ?? []) {
+          if (!row.invoice_id || !row.subscription_id) continue;
+          const ids = invoiceSubscriptions.get(row.invoice_id) ?? new Set<string>();
+          ids.add(row.subscription_id);
+          invoiceSubscriptions.set(row.invoice_id, ids);
+        }
+        if (!data || data.length < 500) break;
+      }
+      const combinedInvoices = [...invoiceSubscriptions.values()].filter(ids => ids.size > 1).length;
       if (overdueError || invoiceError) throw new Error('Unable to load recurring statistics');
       setStats({
         totalActiveSubscriptions: totalActive,
@@ -165,6 +184,7 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
         avgSubscriptionValue: avgValue,
         newThisMonth: newSubs?.length || 0,
         recurringInvoices: combinedCount ?? 0,
+        combinedInvoices,
       });
     } catch (error) {
       console.error('Error loading dashboard stats:', error);
@@ -185,6 +205,7 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
   if (error) return <div role="alert" className="p-6 text-red-300">Recurring statistics unavailable. <button onClick={loadDashboardStats} className="underline">Retry</button></div>;
 
   const statCards = [
+    { title: 'Combined Subscription Invoices (30d)', value: String(stats.combinedInvoices), icon: Receipt, color: 'text-emerald-400', bgColor: 'bg-emerald-500/10' },
     { title: 'Overdue Recurring Invoices', value: String(stats.overdueInvoices), icon: Receipt, color: 'text-red-400', bgColor: 'bg-red-500/10' },
     {
       title: 'Estimated Subscription MRR',
