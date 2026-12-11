@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {PGlite} from '@electric-sql/pglite';
+const db=new PGlite();
+try {
+ await db.exec(`
+ CREATE ROLE anon; CREATE ROLE authenticated;
+ CREATE SCHEMA auth; CREATE SCHEMA private;
+ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT '00000000-0000-0000-0000-000000000002'::uuid $$;
+ CREATE FUNCTION private.security_staff_access(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
+ CREATE TABLE organizations(id uuid PRIMARY KEY);
+ CREATE TABLE profiles(id uuid PRIMARY KEY,organization_id uuid,role text,is_active boolean);
+ CREATE TABLE security_contracts(id uuid PRIMARY KEY,organization_id uuid,status text,agreement_type text,monthly_price numeric,mail_invoice_fee numeric);
+ CREATE TABLE security_monitoring_rate_proposals(id uuid PRIMARY KEY,organization_id uuid,contract_id uuid,effective_date date,original_monthly_cents integer);
+ CREATE TABLE security_monitoring_rate_reviews(id uuid PRIMARY KEY,proposal_id uuid,organization_id uuid,decision text,notice_required boolean,earliest_allowed_date date,prepaid_through date,notice_delivered_on date,created_at timestamptz);
+ CREATE TABLE security_monitoring_rate_notice_drafts(proposal_id uuid,organization_id uuid,subject text,introduction text,closing text,individual_message text,updated_at timestamptz);
+ `);
+ await db.exec(readFileSync(new URL('../../supabase/migrations/20261211162000_monitoring_rate_approvals.sql',import.meta.url),'utf8'));
+ const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
+ const org=id(1),admin=id(2),contract=id(3),first=id(4),second=id(5);
+ await db.exec(`INSERT INTO organizations VALUES ('${org}'); INSERT INTO profiles VALUES ('${admin}','${org}','admin',true);
+ INSERT INTO security_contracts VALUES ('${contract}','${org}','active','monitoring',30,0);`);
+ for(const [p,r] of [[first,id(6)],[second,id(7)]]) {
+ await db.query("INSERT INTO security_monitoring_rate_proposals VALUES ($1,$2,$3,CURRENT_DATE+30,3000)",[p,org,contract]);
+ await db.query("INSERT INTO security_monitoring_rate_reviews VALUES ($1,$2,$3,'reviewed',false,CURRENT_DATE+1,CURRENT_DATE,NULL,now())",[r,p,org]);
+ }
+ const approve=ids=>db.query('SELECT public.approve_monitoring_rate_proposals($1,$2::uuid[]) AS count',[org,ids]);
+ await assert.rejects(approve([first,second]),/already has an authorized/);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM security_monitoring_rate_approvals')).rows[0].n,0);
+ assert.equal((await approve([first])).rows[0].count,1);
+ await assert.rejects(approve([second]),/already has an authorized/);
+ await assert.rejects(db.query('SELECT public.cancel_monitoring_rate_approval($1,$2,$3)',[org,first,'']),/reason required/);
+ await db.query('SELECT public.cancel_monitoring_rate_approval($1,$2,$3)',[org,first,'Customer requested delay']);
+ assert.equal((await approve([second])).rows[0].count,1);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM security_monitoring_rate_approvals WHERE cancelled_at IS NOT NULL')).rows[0].n,1);
+ await db.query("UPDATE profiles SET role='employee' WHERE id=$1",[admin]);
+ await assert.rejects(db.query('SELECT public.cancel_monitoring_rate_approval($1,$2,$3)',[org,second,'Unauthorized']),/admin access required/);
+ assert.equal((await db.query('SELECT monthly_price::int AS price FROM security_contracts')).rows[0].price,30);
+ console.log('Monitoring rate authorization database regression passed');
+} finally { await db.close(); }
