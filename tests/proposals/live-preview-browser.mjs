@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {createServer} from 'node:http';
 const dir=await mkdtemp(join(tmpdir(),'live-preview-'));
 const fixture=`export const useAuth=()=>({profile:{id:'rep',organization_id:'org'}});
-export const EmailProposalModal=()=>null;
+export const EmailProposalModal=({deliveryMode})=>{window.openedEmail=deliveryMode;return null;};
 const reviewed=Object.fromEntries(['details','scope','contract','billing','tax','fees'].map(section=>[section+'_reviewed_at','2026-12-10']));
 const proposal={id:'p',contact_id:'contact',contacts:{full_name:'John Candy',company_name:'Candy Inc',email:null},title:'Test Proposal',proposal_number:'P-1',status:'designing',expires_at:null,total:250,tax_amount:0,report_template_id:'t',include_promise_page:true,report_display_overrides:{},tax_environment:'taxable',tax_project_type:'residential',proposal_line_items:[{count:1}],proposal_settings:{scope_of_work:'Install speakers',contract_id:'contract',require_deposit:false,deposit_type:'none',...reviewed}};
 const templates=[{id:'t',name:'Standard',is_default:true,show_quantity:true},{id:'t2',name:'Summary',show_quantity:false}];
@@ -43,9 +43,11 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));
 browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,args:['--no-sandbox']});
 const page=await browser.newPage();await page.goto('http://127.0.0.1:'+server.address().port);
 await page.getByText('John Candy | Test Proposal', {exact:true}).waitFor();
-const submission = page.getByRole('dialog',{name:'Submit Proposal'});
+const submission = page.getByRole('dialog',{name:'Share Proposal'});
 assert.equal(await submission.evaluate(el=>el.matches(':modal')), true);
 const visibility = submission.getByRole('switch');
+assert.equal(await submission.getByRole('button',{name:/Email Proposal Link/}).isDisabled(),true);
+assert.equal(await submission.getByRole('button',{name:/Email PDF/}).isDisabled(),true);
 await submission.getByText('Viewable in Customer Portal',{exact:true}).click();
 assert.equal(await visibility.isChecked(),false);
 await submission.getByText('Viewable in Customer Portal',{exact:true}).click();
@@ -110,12 +112,12 @@ assert.equal(await preview.getByRole('checkbox',{name:'Show quantities',exact:tr
 assert.equal(await page.evaluate(()=>window.writes[0].report_display_overrides.show_quantity),false);
 assert.deepEqual(await page.evaluate(()=>window.submissions),[[30,true]]);
 await preview.getByRole('button',{name:'Close Preview',exact:true}).click();
-const delivery = page.getByRole('dialog',{name:'Proposal delivery'});
+const delivery = page.getByRole('dialog',{name:'Share Proposal'});
 await delivery.waitFor();
-await delivery.getByRole('button',{name:'Portal Link',exact:true}).click();
+await delivery.getByRole('button',{name:/Copy Proposal Link/}).click();
 assert.equal(await page.evaluate(()=>window.copiedPortalLink),true);
-await delivery.getByRole('button',{name:'Email',exact:true}).click();
-assert.equal(await page.evaluate(()=>window.openedEmail),true);
+await delivery.getByRole('button',{name:/Email Proposal Link/}).click();
+assert.equal(await page.evaluate(()=>window.openedEmail),'link');
 
 await page.goto('http://127.0.0.1:'+server.address().port+'?preview-only');
 await page.getByText('Ceiling speaker',{exact:true}).waitFor();
@@ -131,7 +133,7 @@ assert.equal(await lockedPreview.getByText('Unlock this proposal in the builder 
 assert.equal(await lockedPreview.locator('header').getByText('Standard',{exact:true}).count(),0);
 assert.equal(await lockedPreview.getByRole('button',{name:'Print',exact:true}).isEnabled(),true);
 await page.goto('http://127.0.0.1:'+server.address().port+'?locked');
-await page.getByRole('dialog',{name:'Submit Proposal'}).getByText('Unlock this proposal in the builder to submit it.',{exact:true}).waitFor();
+await page.getByRole('dialog',{name:'Share Proposal'}).getByText('Unlock this proposal in the builder to submit it.',{exact:true}).waitFor();
 await page.goto('http://127.0.0.1:'+server.address().port+'?report-draft');
 await page.getByTitle('Proposal document preview').waitFor();
 assert.deepEqual(await page.evaluate(()=>window.renders), [{
