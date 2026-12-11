@@ -19,6 +19,11 @@ try {
  await db.exec(`ALTER TABLE security_contracts ADD COLUMN subscription_id uuid;
  CREATE TABLE recurring_subscriptions(id uuid,organization_id uuid,next_billing_date date,calendar_billing_months smallint);`);
  await db.exec(readFileSync(new URL('../../supabase/migrations/20261211200000_monitoring_rate_schedule_readiness.sql',import.meta.url),'utf8'));
+ await db.exec(`ALTER TABLE security_contracts ADD COLUMN contact_id uuid;
+ CREATE TABLE invoices(id uuid,organization_id uuid,contact_id uuid,status text);
+ CREATE TABLE recurring_invoices(company_id uuid,subscription_id uuid,invoice_id uuid,billing_period_end date);
+ CREATE TABLE security_billing_cycles(organization_id uuid,contract_id uuid,invoice_id uuid,period_end date);`);
+ await db.exec(readFileSync(new URL('../../supabase/migrations/20261211203000_monitoring_rate_readiness_revalidation.sql',import.meta.url),'utf8'));
  const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
  const org=id(1),admin=id(2),contract=id(3),first=id(4),second=id(5);
  await db.exec(`INSERT INTO organizations VALUES ('${org}'); INSERT INTO profiles VALUES ('${admin}','${org}','admin',true);
@@ -46,6 +51,27 @@ try {
  await db.exec("UPDATE security_contracts SET monthly_price=31");
  assert.equal((await readiness())[0].readiness,'rate_changed');
  await db.exec("UPDATE security_contracts SET monthly_price=30");
+ assert.equal((await readiness()).length,1);
+ assert.equal((await readiness())[0].proposal_id,second);
+ await db.query("UPDATE security_contracts SET contact_id=$1 WHERE id=$2",[id(9),contract]);
+ await db.query("INSERT INTO invoices VALUES ($1,$2,$3,'submitted')",[id(10),org,id(9)]);
+ await db.query("INSERT INTO recurring_invoices VALUES ($1,$2,$3,CURRENT_DATE+50)",[org,id(8),id(10)]);
+ assert.equal((await readiness())[0].readiness,'issued_period_overlap');
+ await db.exec("UPDATE invoices SET status='draft'");
+ assert.equal((await readiness())[0].readiness,'awaiting_billing_date');
+ await db.exec("UPDATE invoices SET status='paid'");
+ await db.exec("UPDATE recurring_invoices SET billing_period_end=CURRENT_DATE+39");
+ assert.equal((await readiness())[0].readiness,'awaiting_billing_date');
+ await db.query("INSERT INTO security_billing_cycles VALUES ($1,$2,$3,CURRENT_DATE+40)",[org,contract,id(10)]);
+ assert.equal((await readiness())[0].readiness,'issued_period_overlap');
+ await db.exec("UPDATE invoices SET organization_id='00000000-0000-0000-0000-000000000099'");
+ assert.equal((await readiness())[0].readiness,'awaiting_billing_date');
+ for (const months of [1,3,12]) {
+   await db.query("UPDATE recurring_subscriptions SET calendar_billing_months=$1",[months]);
+   assert.equal((await readiness())[0].calendar_months,months);
+ }
+ await db.query("INSERT INTO security_monitoring_rate_reviews VALUES ($1,$2,$3,'ineligible',false,CURRENT_DATE+1,CURRENT_DATE,NULL,now()+interval '1 second')",[id(11),second,org]);
+ assert.equal((await readiness())[0].readiness,'review_superseded');
  await db.query("UPDATE profiles SET role='employee' WHERE id=$1",[admin]);
  await assert.rejects(db.query('SELECT public.cancel_monitoring_rate_approval($1,$2,$3)',[org,second,'Unauthorized']),/admin access required/);
  assert.equal((await db.query('SELECT monthly_price::int AS price FROM security_contracts')).rows[0].price,30);

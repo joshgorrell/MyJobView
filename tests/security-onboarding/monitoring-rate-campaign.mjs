@@ -11,4 +11,8 @@ const ui=read('src/components/Finance/MonitoringRatePreview.tsx');
 assert.match(ui,/eq\('request_id',campaignId\)/);
 assert.match(ui,/range\(offset,offset\+499\)/);
 assert.match(ui,/save_monitoring_rate_campaign_drafts/);
+assert.ok(ui.includes("monitoring_rate_schedule_readiness"));
+assert.ok(ui.includes("Readiness unavailable"));
+assert.ok(ui.includes("execution not enabled"));
+assert.ok(ui.includes(".order('effective_date').order('proposal_id').range(offset,offset+499)"));
 console.log('Campaign draft source safeguards passed; database execution requires separate tests');
