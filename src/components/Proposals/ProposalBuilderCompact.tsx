@@ -1,3 +1,4 @@
+import { inheritChangeOrderModifiers } from '../../lib/changeOrderModifiers';
 import { AskMJV, revealAskMJVTarget, type AskMJVAddition } from '../AIAssistant/AskMJV';
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { requestConfirmation, notify } from '../../lib/feedback';
@@ -68,7 +69,7 @@ interface RoomWithItems extends ProposalRoom {
   line_items: (ProposalLineItem & { products?: Product })[];
 }
 
-function PricingModifiersModal({ proposal, showApplyToggles = false, onClose, onSave }: { proposal: any; showApplyToggles?: boolean; onClose: () => void; onSave: (modifiers: any) => Promise<void> }) {
+function PricingModifiersModal({ proposal, originalModifiers, showApplyToggles = false, onClose, onSave }: { proposal: any; originalModifiers?: COModifierSnapshot; showApplyToggles?: boolean; onClose: () => void; onSave: (modifiers: any) => Promise<void> }) {
   const [discountPercent, setDiscountPercent] = useState(proposal?.discount_percent || 0);
   const [pmPercent, setPmPercent] = useState(proposal?.project_management_percent || 0);
   const [designPercent, setDesignPercent] = useState(proposal?.project_design_percent || 0);
@@ -87,6 +88,36 @@ function PricingModifiersModal({ proposal, showApplyToggles = false, onClose, on
   const [applyCustom1, setApplyCustom1] = useState(proposal?.apply_custom_modifier_1 ?? (proposal?.custom_modifier_1_percent !== 0));
   const [applyCustom2, setApplyCustom2] = useState(proposal?.apply_custom_modifier_2 ?? (proposal?.custom_modifier_2_percent !== 0));
   const [saving, setSaving] = useState(false);
+
+  function excludeAll() {
+    setApplyDiscount(false);
+    setApplyPm(false);
+    setApplyDesign(false);
+    setApplySystemDesign(false);
+    setApplyMiscParts(false);
+    setApplyCustom1(false);
+    setApplyCustom2(false);
+  }
+
+  function resetOriginal() {
+    if (!originalModifiers) return;
+    setDiscountPercent(originalModifiers.discount_percent);
+    setPmPercent(originalModifiers.project_management_percent);
+    setDesignPercent(originalModifiers.project_design_percent);
+    setSystemDesignPercent(originalModifiers.system_design_percent);
+    setMiscPartsPercent(originalModifiers.misc_parts_percent);
+    setCustom1Label(originalModifiers.custom_modifier_1_label || '');
+    setCustom1Percent(originalModifiers.custom_modifier_1_percent);
+    setCustom2Label(originalModifiers.custom_modifier_2_label || '');
+    setCustom2Percent(originalModifiers.custom_modifier_2_percent);
+    setApplyDiscount(originalModifiers.apply_discount);
+    setApplyPm(originalModifiers.apply_project_management);
+    setApplyDesign(originalModifiers.apply_project_design);
+    setApplySystemDesign(originalModifiers.apply_system_design);
+    setApplyMiscParts(originalModifiers.apply_misc_parts);
+    setApplyCustom1(originalModifiers.apply_custom_modifier_1);
+    setApplyCustom2(originalModifiers.apply_custom_modifier_2);
+  }
 
   const handleSave = async () => {
     setSaving(true);
@@ -115,7 +146,7 @@ function PricingModifiersModal({ proposal, showApplyToggles = false, onClose, on
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
       <div className="bg-surface rounded-lg shadow-xl w-full max-w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <div className="sticky top-0 bg-surface border-b border-subtle px-6 py-4 flex items-center justify-between">
-          <h2 className="text-xl font-semibold text-primary">Pricing Modifiers</h2>
+          <h2 className="text-xl font-semibold text-primary">{showApplyToggles ? 'Change Order Modifiers' : 'Pricing Modifiers'}</h2>
           <button onClick={onClose} className="text-muted hover:text-primary">
             <X className="w-5 h-5" />
           </button>
@@ -123,9 +154,15 @@ function PricingModifiersModal({ proposal, showApplyToggles = false, onClose, on
 
         <div className="p-6 space-y-6">
           {showApplyToggles && (
-            <div className="bg-amber-900/30 border border-amber-700/40 rounded-lg px-4 py-2.5 text-xs text-amber-300 flex items-center gap-2">
-              <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>You are editing modifiers for this Change Order. Toggle each modifier on/off and adjust its percentage. Changes will be tracked in the CO audit trail.</span>
+            <div className="space-y-2">
+              <div className="bg-amber-900/30 border border-amber-700/40 rounded-lg px-4 py-2.5 text-xs text-amber-300 flex items-center gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>Contract modifiers are inherited when a new change order is created. Toggle or edit them here for this change order only; the original contract is unchanged.</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {originalModifiers && <button type="button" onClick={resetOriginal} disabled={saving} className="px-3 py-2 text-sm bg-elevated border border-strong rounded-lg text-primary">Reset to original</button>}
+                <button type="button" onClick={excludeAll} disabled={saving} className="px-3 py-2 text-sm bg-elevated border border-strong rounded-lg text-primary">Exclude all</button>
+              </div>
             </div>
           )}
           <div className="space-y-4">
@@ -717,26 +754,25 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
   // Use external state if provided, otherwise use local state
 
 
-  const refreshCOLineItems = useCallback(async () => {
-    if (!changeOrderId) return;
-    const items = await loadCOLineItems(changeOrderId);
-    setCoLineItems(items);
-  }, [changeOrderId]);
-
   const loadCORecord = useCallback(async () => {
     if (!changeOrderId) return;
     const { data } = await supabase
       .from('change_orders')
-      .select('discount_percent,project_management_percent,project_design_percent,system_design_percent,credit_card_fee_percent,misc_parts_percent,custom_modifier_1_percent,custom_modifier_2_percent,custom_modifier_1_label,custom_modifier_2_label,apply_discount,apply_project_management,apply_project_design,apply_system_design,apply_credit_card_fee,apply_misc_parts,apply_custom_modifier_1,apply_custom_modifier_2')
+      .select('id,status,is_locked,change_amount,subtotal_after_modifiers,tax_amount,new_contract_total,discount_percent,project_management_percent,project_design_percent,system_design_percent,credit_card_fee_percent,misc_parts_percent,custom_modifier_1_percent,custom_modifier_2_percent,custom_modifier_1_label,custom_modifier_2_label,apply_discount,apply_project_management,apply_project_design,apply_system_design,apply_credit_card_fee,apply_misc_parts,apply_custom_modifier_1,apply_custom_modifier_2')
       .eq('id', changeOrderId)
       .maybeSingle();
     if (data) setCoRecord(data);
   }, [changeOrderId]);
 
+  const refreshCOLineItems = useCallback(async () => {
+    if (!changeOrderId) return;
+    const [items] = await Promise.all([loadCOLineItems(changeOrderId), loadCORecord()]);
+    setCoLineItems(items);
+  }, [changeOrderId, loadCORecord]);
+
   useEffect(() => {
     refreshCOLineItems();
-    loadCORecord();
-  }, [refreshCOLineItems, loadCORecord]);
+  }, [refreshCOLineItems]);
 
   useEffect(() => {
     if (proposalId) {
@@ -2527,8 +2563,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         designAmount: parseFloat(String(proposal.project_design_amount || 0)),
         systemDesignPercent: proposalSettings?.system_design_percent || 0,
         systemDesignAmount: parseFloat(String(proposal.system_design_amount || 0)),
-        ccFeePercent: proposalSettings?.credit_card_fee_percent || 0,
-        ccFeeAmount: parseFloat(String(proposal.credit_card_fee_amount || 0)),
         miscPartsPercent: proposalSettings?.misc_parts_percent || 0,
         miscPartsAmount: parseFloat(String(proposal.misc_parts_amount || 0)),
         custom1Label: proposalSettings?.custom_modifier_1_label || '',
@@ -2537,7 +2571,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
         custom2Label: proposalSettings?.custom_modifier_2_label || '',
         custom2Percent: proposalSettings?.custom_modifier_2_percent || 0,
         custom2Amount: parseFloat(String(proposal.custom_modifier_2_amount || 0)),
-        adjustedSubtotal: parseFloat(String(proposal.subtotal || 0)) - parseFloat(String(proposal.discount_amount || 0)) + parseFloat(String(proposal.project_management_amount || 0)) + parseFloat(String(proposal.project_design_amount || 0)) + parseFloat(String(proposal.system_design_amount || 0)) + parseFloat(String(proposal.credit_card_fee_amount || 0)) + parseFloat(String(proposal.misc_parts_amount || 0)) + parseFloat(String(proposal.custom_modifier_1_amount || 0)) + parseFloat(String(proposal.custom_modifier_2_amount || 0)),
+        adjustedSubtotal: parseFloat(String(proposal.subtotal || 0)) - parseFloat(String(proposal.discount_amount || 0)) + parseFloat(String(proposal.project_management_amount || 0)) + parseFloat(String(proposal.project_design_amount || 0)) + parseFloat(String(proposal.system_design_amount || 0)) + parseFloat(String(proposal.misc_parts_amount || 0)) + parseFloat(String(proposal.custom_modifier_1_amount || 0)) + parseFloat(String(proposal.custom_modifier_2_amount || 0)),
         taxRate: proposal?.tax_rate || 0,
         taxAmount: parseFloat(String(proposal.tax_amount || 0)),
         total: parseFloat(String(proposal.total || 0)),
@@ -2562,9 +2596,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     const systemDesignPercent = proposalSettings?.system_design_percent || 0;
     const systemDesignAmount = subtotal * (systemDesignPercent / 100);
 
-    const ccFeePercent = proposalSettings?.credit_card_fee_percent || 0;
-    const ccFeeAmount = subtotal * (ccFeePercent / 100);
-
     const miscPartsPercent = proposalSettings?.misc_parts_percent || 0;
     const miscPartsAmount = subtotal * (miscPartsPercent / 100);
 
@@ -2577,7 +2608,7 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
     const custom2Label = proposalSettings?.custom_modifier_2_label || '';
 
     // Calculate net modifier percent (sum of all modifiers)
-    const netModifierPercent = -discountPercent + pmPercent + designPercent + systemDesignPercent + ccFeePercent + miscPartsPercent + custom1Percent + custom2Percent;
+    const netModifierPercent = -discountPercent + pmPercent + designPercent + systemDesignPercent + miscPartsPercent + custom1Percent + custom2Percent;
 
     // Apply modifiers proportionally to parts and labor (matches database logic)
     const modifiedMaterials = totalMaterials * (1 + netModifierPercent / 100);
@@ -2622,8 +2653,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       designAmount,
       systemDesignPercent,
       systemDesignAmount,
-      ccFeePercent,
-      ccFeeAmount,
       miscPartsPercent,
       miscPartsAmount,
       custom1Label,
@@ -2659,7 +2688,6 @@ export default function ProposalBuilderCompact({ proposalId, onBack, onNavigateT
       pmAmount: 0, pmPercent: 0,
       designAmount: 0, designPercent: 0,
       systemDesignAmount: 0, systemDesignPercent: 0,
-      ccFeeAmount: 0, ccFeePercent: 0,
       miscPartsAmount: 0, miscPartsPercent: 0,
       custom1Amount: 0, custom1Percent: 0, custom1Label: '',
       custom2Amount: 0, custom2Percent: 0, custom2Label: '',
@@ -4249,9 +4277,10 @@ lineTotal: (
               <div className="flex items-center gap-1 sm:gap-2">
                 <button
                   onClick={() => setShowModifiersModal(true)}
+                  disabled={isCoMode && (coRecord?.id !== changeOrderId || coRecord?.status !== 'draft' || coRecord?.is_locked)}
                   className="text-[10px] sm:text-xs px-1.5 sm:px-2 py-1 bg-elevated text-secondary rounded hover:bg-strong/25 hover:text-primary transition-colors"
                 >
-                  Edit Modifiers
+                  {isCoMode ? 'Change Order Modifiers' : 'Edit Modifiers'}
                 </button>
                 <button
                   onClick={() => setPricingExpanded(false)}
@@ -4304,7 +4333,7 @@ lineTotal: (
               </div>
 
               {/* Modifiers Section */}
-              {(pricing.discountAmount !== 0 || pricing.pmAmount !== 0 || pricing.designAmount !== 0 || pricing.systemDesignAmount !== 0 || pricing.ccFeeAmount !== 0 || pricing.miscPartsAmount !== 0 || pricing.custom1Amount !== 0 || pricing.custom2Amount !== 0) && (
+              {(pricing.discountAmount !== 0 || pricing.pmAmount !== 0 || pricing.designAmount !== 0 || pricing.systemDesignAmount !== 0 || pricing.miscPartsAmount !== 0 || pricing.custom1Amount !== 0 || pricing.custom2Amount !== 0) && (
                 <div className="pt-2 border-t border-subtle space-y-2">
                   <div className="text-xs text-muted font-semibold uppercase">Adjustments</div>
 
@@ -4336,12 +4365,7 @@ lineTotal: (
                     </div>
                   )}
 
-                  {pricing.ccFeeAmount !== 0 && (
-                    <div className="flex justify-between">
-                      <span className="text-muted">Credit Card Fee ({pricing.ccFeePercent}%):</span>
-                      <span className="text-green-400 font-medium">{formatCurrency(pricing.ccFeeAmount)}</span>
-                    </div>
-                  )}
+
 
                   {pricing.miscPartsAmount !== 0 && (
                     <div className="flex justify-between">
@@ -4372,6 +4396,15 @@ lineTotal: (
                     <span className="text-muted">Adjusted Subtotal:</span>
                     <span className="text-primary font-medium">{formatCurrency(pricing.adjustedSubtotal)}</span>
                   </div>
+                </div>
+              )}
+
+              {isCoMode && coRecord?.id === changeOrderId && (
+                <div className="pt-2 border-t border-subtle space-y-1.5" aria-label="Change order pricing">
+                  <div className="text-sm font-semibold">Change order pricing</div>
+                  <div className="flex justify-between"><span className="text-muted">Change subtotal after modifiers</span><span>{formatCurrency(Number(coRecord.subtotal_after_modifiers) || 0)}</span></div>
+                  <div className="flex justify-between"><span className="text-muted">Change order tax</span><span>{formatCurrency(Number(coRecord.tax_amount) || 0)}</span></div>
+                  <div className="flex justify-between font-semibold"><span>Change order total</span><span>{formatCurrency(Number(coRecord.change_amount) || 0)}</span></div>
                 </div>
               )}
 
@@ -4441,7 +4474,6 @@ lineTotal: (
                       Math.max(0, pricing.pmAmount || 0) +
                       Math.max(0, pricing.designAmount || 0) +
                       Math.max(0, pricing.systemDesignAmount || 0) +
-                      Math.max(0, pricing.ccFeeAmount || 0) +
                       Math.max(0, pricing.miscPartsAmount || 0) +
                       Math.max(0, pricing.custom1Amount || 0) +
                       Math.max(0, pricing.custom2Amount || 0)
@@ -4489,18 +4521,11 @@ lineTotal: (
             <div className="flex flex-wrap min-w-0 items-center gap-2 sm:gap-4 text-xs sm:text-sm">
               <span className="text-muted">Subtotal: <span className="text-primary font-medium">{formatCurrency(pricing.subtotal)}</span></span>
               <span className="text-muted hidden sm:inline">Tax: <span className="text-primary font-medium">{displayedTax}</span></span>
-              {isCoMode && (() => {
-                const nonModifierItems = coLineItems.filter(c => c.action_type !== 'modify_modifiers');
-                const coDelta = nonModifierItems.reduce((sum, c) => sum + (c.change_amount || 0), 0);
-                const hasModifierAdj = coLineItems.some(r => r.action_type === 'modify_modifiers' && r.modifier_adjustments && r.modifier_adjustments.length > 0);
-                if (coLineItems.length === 0 && !hasModifierAdj) return null;
-                return (
-                  <span className={`font-semibold ${coDelta >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                    CO: {coDelta >= 0 ? '+' : ''}{formatCurrency(coDelta)}
-                    {hasModifierAdj && <span className="ml-1 text-amber-400 text-[10px]">+modifiers</span>}
-                  </span>
-                );
-              })()}
+              {isCoMode && coRecord?.id === changeOrderId && (
+                <span className={`font-semibold ${Number(coRecord.change_amount) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                  CO total: {Number(coRecord.change_amount) >= 0 ? '+' : ''}{formatCurrency(Number(coRecord.change_amount) || 0)}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 sm:gap-3">
               <div className="text-right">
@@ -4733,9 +4758,10 @@ lineTotal: (
         </div>
       )}
 
-      {showModifiersModal && (
+      {showModifiersModal && (!isCoMode || (coRecord?.id === changeOrderId && coRecord?.status === 'draft' && !coRecord?.is_locked)) && (
         <PricingModifiersModal
-          proposal={isCoMode ? (coRecord || proposalSettings || {}) : (proposalSettings || {})}
+          proposal={isCoMode ? coRecord : (proposalSettings || {})}
+          originalModifiers={isCoMode && proposalSettings ? inheritChangeOrderModifiers(proposalSettings) : undefined}
           showApplyToggles={isCoMode}
           onClose={() => setShowModifiersModal(false)}
           onSave={async (modifiers) => {
@@ -4766,7 +4792,7 @@ lineTotal: (
                   project_management_percent: modifiers.project_management_percent ?? 0,
                   project_design_percent: modifiers.project_design_percent ?? 0,
                   system_design_percent: modifiers.system_design_percent ?? 0,
-                  credit_card_fee_percent: modifiers.credit_card_fee_percent ?? 0,
+                  credit_card_fee_percent: oldSnapshot.credit_card_fee_percent,
                   misc_parts_percent: modifiers.misc_parts_percent ?? 0,
                   custom_modifier_1_percent: modifiers.custom_modifier_1_percent ?? 0,
                   custom_modifier_2_percent: modifiers.custom_modifier_2_percent ?? 0,
@@ -4776,7 +4802,7 @@ lineTotal: (
                   apply_project_management: modifiers.apply_project_management ?? false,
                   apply_project_design: modifiers.apply_project_design ?? false,
                   apply_system_design: modifiers.apply_system_design ?? false,
-                  apply_credit_card_fee: modifiers.apply_credit_card_fee ?? false,
+                  apply_credit_card_fee: oldSnapshot.apply_credit_card_fee,
                   apply_misc_parts: modifiers.apply_misc_parts ?? false,
                   apply_custom_modifier_1: modifiers.apply_custom_modifier_1 ?? false,
                   apply_custom_modifier_2: modifiers.apply_custom_modifier_2 ?? false,
@@ -4804,7 +4830,11 @@ lineTotal: (
                     apply_custom_modifier_1: newSnapshot.apply_custom_modifier_1,
                     apply_custom_modifier_2: newSnapshot.apply_custom_modifier_2,
                   })
-                  .eq('id', changeOrderId);
+                  .eq('id', changeOrderId)
+                  .eq('status', 'draft')
+                  .eq('is_locked', false)
+                  .select('id')
+                  .single();
 
                 if (coError) throw coError;
 
@@ -4812,7 +4842,6 @@ lineTotal: (
                 await recordCOModifierChange(changeOrderId, oldSnapshot, newSnapshot, freshItems);
                 await updateCOTotals(changeOrderId, onCORefresh);
 
-                await loadCORecord();
                 await refreshCOLineItems();
                 setShowModifiersModal(false);
                 loadData();

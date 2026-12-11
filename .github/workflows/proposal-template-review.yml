@@ -50,6 +50,7 @@ jobs:
           node tests/proposals/submission-modal-contract.mjs
           node tests/proposals/preview-display-fields.mjs
           node tests/proposals/share-eligibility-parity.mjs
+          node tests/proposals/change-order-modifiers.mjs
       - run: npm run typecheck
       - run: npm run build
       - name: Check Deno edge function
