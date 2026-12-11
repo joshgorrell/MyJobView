@@ -125,14 +125,38 @@ export default function SecurityAccountStats() {
   const { profile } = useAuth();
   const organizationId = profile?.organization_id;
   if (!organizationId) return null;
-  return <DealerSecurityAccountStats key={organizationId} organizationId={organizationId} />;
+  return <DealerSecurityAccountStats key={organizationId} organizationId={organizationId} canEditCosts={profile?.role === 'admin'} />;
 }
 
-function DealerSecurityAccountStats({ organizationId }: { organizationId: string }) {
+function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organizationId: string; canEditCosts: boolean }) {
   const [contractError, setContractError] = useState(false);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [monitoringAccounts, setMonitoringAccounts] = useState<MonitoringReportRow[]>([]);
+  const [edit, setEdit] = useState<{kind: string; id: string; label: string; cost: string; financing: string} | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [costError, setCostError] = useState('');
+  function openCost(kind: string, id: string, label: string, cost: number | null, financing: number | null = null) {
+    setCostError('');
+    setEdit({kind,id,label,cost:cost == null ? '' : String(cost/100),financing:financing == null ? '' : String(financing/100)});
+  }
+  async function saveCost() {
+    if (!edit || saving || !canEditCosts) return;
+    const parse = (v: string) => {
+      if (!v.trim()) return null;
+      if (!/^\d+(\.\d{1,2})?$/.test(v.trim())) throw new Error('Enter a nonnegative dollar amount.');
+      const n = Math.round(Number(v)*100);
+      if (!Number.isSafeInteger(n) || n > 2147483647) throw new Error('Amount too large.');
+      return n;
+    };
+    setSaving(true); setCostError('');
+    try {
+      const {error} = await supabase.rpc('update_monitoring_cost',{p_organization_id:organizationId,p_kind:edit.kind,p_id:edit.id,p_cost:parse(edit.cost),p_financing:edit.kind==='contract'?parse(edit.financing):null});
+      if (error) throw new Error(error.message);
+      setEdit(null); await load();
+    } catch(e) {setCostError(e instanceof Error ? e.message : 'Unable to save costs.');}
+    finally {setSaving(false);}
+  }
   const [profitFilter, setProfitFilter] = useState('all');
   const [providerFilter, setProviderFilter] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
@@ -353,6 +377,16 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
 
       <section className="rounded-xl border border-gray-200 bg-white p-5">
         <h3 className="font-semibold text-gray-900">Monitoring profitability</h3>
+        {edit && <form className="my-3 border rounded p-3 space-y-2" onSubmit={e=>{e.preventDefault();void saveCost();}}>
+          <h4 className="font-medium">Monthly costs: {edit.label}</h4>
+          <p className="text-sm">Blank means {edit.kind==='account'?'use provider default':'unknown'}. Enter 0 for confirmed zero.</p>
+          <label className="block">Monthly cost ($)<input className="block border rounded p-2" inputMode="decimal" value={edit.cost} disabled={saving} onChange={e=>setEdit({...edit,cost:e.target.value})}/></label>
+          {edit.kind==='contract' && <label className="block">Equipment financing ($)<input className="block border rounded p-2" inputMode="decimal" value={edit.financing} disabled={saving} onChange={e=>setEdit({...edit,financing:e.target.value})}/></label>}
+          {costError && <p role="alert" className="text-red-700">{costError}</p>}
+          <button disabled={saving} type="submit" className="bg-blue-600 text-white rounded px-3 py-2">Save costs</button>
+          <button disabled={saving} type="button" onClick={()=>setEdit(null)} className="px-3 py-2">Cancel</button>
+        </form>}
+        {canEditCosts && <div className="flex flex-wrap gap-2 my-3">{providers.map(p=><button key={p.id} disabled={saving} className="border rounded p-2 text-sm" onClick={()=>openCost('provider',p.id,p.name,p.monthly_default_cost_cents)}>Default: {p.name}</button>)}</div>}
         {reportError ? <p role="alert">Provider costs unavailable. Profitability cannot be calculated.</p> : <>
           <p className="text-sm text-gray-600 my-2">{completeProfit.length} of {profitRows.length} active agreements have complete revenue and cost information.</p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 my-3">
@@ -366,7 +400,9 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
           <div className="overflow-x-auto mt-3"><table className="w-full text-sm text-left">
             <thead><tr>{['Customer / agreement','Monthly RMR','Known costs','Monthly profit','Margin'].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
             <tbody>{filteredProfit.map(row => <tr key={row.contract.id} className="border-t">
-              <td className="p-2">{row.accounts[0]?.contract.contact?.full_name || row.contract.id}</td>
+              <td className="p-2">{row.accounts[0]?.contract.contact?.full_name || row.contract.id}
+          {canEditCosts && <div className="flex flex-wrap gap-2"><button disabled={saving} className="text-blue-700 underline" onClick={()=>openCost('contract',row.contract.id,'Other direct costs',row.contract.other_monthly_cost_cents,row.contract.financing_monthly_cost_cents)}>Other costs / financing</button>
+          {row.accounts.map(a=><button key={a.id} disabled={saving} className="text-blue-700 underline" onClick={()=>openCost('account',a.id,a.provider.name+' '+a.account_number,a.monthly_override_cost_cents)}>Override {a.provider.name}</button>)}</div>}</td>
               <td className="p-2">{row.revenue === null ? '—' : formatCurrency(row.revenue / 100)}</td>
               <td className="p-2">{formatCurrency(row.knownCostCents / 100)}{row.missingCosts ? ' (partial)' : ''}</td>
               <td className="p-2">{row.grossProfitCents === null ? 'Incomplete' : formatCurrency(row.grossProfitCents / 100)}</td>
