@@ -15,7 +15,7 @@ CREATE FUNCTION private.can_access_page(p_user uuid,p_key text) RETURNS boolean 
 CREATE TABLE proposals(id uuid PRIMARY KEY,organization_id uuid,status text,is_portal_visible boolean,is_active_revision boolean,title text,total numeric,grand_total numeric,updated_at timestamptz);
 CREATE TABLE proposal_rooms(id uuid PRIMARY KEY,proposal_id uuid,organization_id uuid,name text,sort_order integer);
 CREATE TABLE proposal_line_items(id uuid PRIMARY KEY,proposal_id uuid,organization_id uuid,room_id uuid,sort_order integer,cost numeric,description text);
-CREATE TABLE proposal_settings(proposal_id uuid,organization_id uuid);
+CREATE TABLE proposal_settings(proposal_id uuid,organization_id uuid,id uuid DEFAULT gen_random_uuid());
 INSERT INTO organizations VALUES('${org}'),('${other}');
 INSERT INTO profiles VALUES
 ('${staff}','${org}','sales',true,true),('${customer}','${org}','customer',true,true),
@@ -73,7 +73,7 @@ await denied('SELECT save_portal_version_snapshot($1)',[proposal]);
 // API shape. Existing template authorization is exercised by database.mjs.
 await db.exec(`
 RESET ROLE;
-ALTER TABLE proposals ADD COLUMN contact_id uuid, ADD COLUMN report_template_id uuid, ADD COLUMN report_display_overrides jsonb DEFAULT '{}'::jsonb, ADD COLUMN is_locked boolean DEFAULT false;
+ALTER TABLE proposals ADD COLUMN locked_at timestamptz, ADD COLUMN locked_by uuid, ADD COLUMN sent_at timestamptz, ADD COLUMN contact_id uuid, ADD COLUMN report_template_id uuid, ADD COLUMN report_display_overrides jsonb DEFAULT '{}'::jsonb, ADD COLUMN is_locked boolean DEFAULT false;
 ALTER TABLE proposal_settings ADD COLUMN contract_id uuid;
 ALTER TABLE proposal_line_items ADD COLUMN product_id uuid, ADD COLUMN class_id uuid, ADD COLUMN is_hidden boolean DEFAULT false;
 ALTER TABLE organizations ADD COLUMN name text, ADD COLUMN primary_contact_email text, ADD COLUMN phone text, ADD COLUMN address text, ADD COLUMN header_logo_url text, ADD COLUMN logo_url text;
@@ -89,6 +89,7 @@ INSERT INTO products VALUES('${id(23)}','${org}','https://example.test/original.
 CREATE TABLE proposal_report_templates(id uuid PRIMARY KEY, organization_id uuid, name text, is_default boolean, is_personal boolean, show_sku boolean, show_quantity boolean);
 CREATE TABLE contracts(id uuid PRIMARY KEY,organization_id uuid,name text,content text);
 CREATE TABLE sales_orders(proposal_id uuid,organization_id uuid,contact_id uuid);
+CREATE FUNCTION public.calculate_proposal_totals(p_id uuid) RETURNS void LANGUAGE sql AS $$ UPDATE public.proposals SET total=99 WHERE id=p_id $$;
 CREATE FUNCTION public.get_proposal_display_template(p_proposal_id uuid,p_template_id uuid DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 DECLARE result jsonb; p proposals;
@@ -104,7 +105,7 @@ INSERT INTO proposal_report_templates VALUES('${id(20)}','${org}','Residential',
 INSERT INTO contracts VALUES('${id(21)}','${org}','Contract','Original terms');
 INSERT INTO proposals(id,organization_id,status,is_portal_visible,is_active_revision,title,total,grand_total,report_template_id,report_display_overrides)
  VALUES('${id(22)}','${org}','designing',false,true,'Presentation',99,99,'${id(20)}','{"show_quantity":false}');
-INSERT INTO proposal_settings VALUES('${id(22)}','${org}','${id(21)}');
+INSERT INTO proposal_settings(proposal_id,organization_id,contract_id) VALUES('${id(22)}','${org}','${id(21)}');
 INSERT INTO proposal_line_items(id,proposal_id,organization_id,sort_order,cost,description,product_id,class_id) VALUES('${id(24)}','${id(22)}','${org}',0,19,'Equipment','${id(23)}','${id(25)}');
 `);
 await db.exec(await readFile('supabase/migrations/20261211092000_freeze_proposal_publication_presentation.sql','utf8'));
@@ -128,6 +129,42 @@ assert.equal((await scalar('select get_proposal_display_template($1)',[id(22)]))
 await as(customer);await assert.rejects(()=>scalar('select get_proposal_display_template($1)',[id(22)]),/not currently available/);await as(staff);
 await db.query("UPDATE proposals SET status='sent',is_portal_visible=true,is_locked=true WHERE id=$1",[id(22)]);
 assert.equal((await scalar('select get_proposal_display_template($1)',[id(22)])).contract.content,'Changed master terms');
+// Modern restore updates existing rows but never deletes or rekeys them.
+await db.exec('RESET ROLE');
+await db.exec(await readFile('supabase/migrations/20261211101000_restore_proposal_publication_safely.sql','utf8'));
+await as(staff);
+const original=await scalar("SELECT id FROM proposal_portal_versions WHERE proposal_id=$1 AND portal_version_number=1",[id(22)]);
+await assert.rejects(()=>scalar('SELECT restore_portal_version($1)',[first]),/cannot be restored|incomplete/);
+await db.query("UPDATE proposals SET status='designing',is_portal_visible=false,is_locked=false,title='Changed' WHERE id=$1",[id(22)]);
+await db.exec("RESET ROLE; UPDATE proposal_line_items SET cost=55,description='New description' WHERE proposal_id='"+id(22)+"'; UPDATE proposal_billing_phases SET amount=25 WHERE proposal_id='"+id(22)+"'");
+await as(staff);
+assert.equal((await scalar('SELECT restore_portal_version($1)',[original])).success,true);
+assert.equal(await scalar('SELECT title FROM proposals WHERE id=$1',[id(22)]),'Presentation');
+assert.equal(await scalar('SELECT status FROM proposals WHERE id=$1',[id(22)]),'designing');
+assert.equal(await scalar('SELECT is_portal_visible FROM proposals WHERE id=$1',[id(22)]),false);
+assert.equal(await scalar('SELECT current_portal_version FROM proposals WHERE id=$1',[id(22)]),2);
+await db.exec('RESET ROLE');
+assert.equal(await scalar('SELECT description FROM proposal_line_items WHERE id=$1',[id(24)]),'Equipment');
+assert.equal(await scalar('SELECT cost::int FROM proposal_line_items WHERE id=$1',[id(24)]),55);
+await db.query("UPDATE proposals SET title='Before rollback' WHERE id=$1",[id(22)]);
+await db.exec("CREATE OR REPLACE FUNCTION public.calculate_proposal_totals(p_id uuid) RETURNS void LANGUAGE sql AS $$ UPDATE public.proposals SET total=100 WHERE id=p_id $$;");
+await as(staff);
+await assert.rejects(()=>scalar('SELECT restore_portal_version($1)',[original]),/no changes saved/);
+assert.equal(await scalar('SELECT title FROM proposals WHERE id=$1',[id(22)]),'Before rollback');
+await db.exec('RESET ROLE');
+await db.query("UPDATE proposal_portal_versions SET capture_format='legacy_partial' WHERE id=$1",[original]);
+await as(staff);
+await assert.rejects(()=>scalar('SELECT restore_portal_version($1)',[original]),/Historical snapshot is incomplete/);
+await db.exec('RESET ROLE');
+await db.query("UPDATE proposal_portal_versions SET capture_format='publication_presentation_v1' WHERE id=$1",[original]);
+await db.query("INSERT INTO proposal_line_items(id,proposal_id,organization_id) VALUES($1,$2,$3)",[id(28),id(22),org]);
+await as(staff);
+await assert.rejects(()=>scalar('SELECT restore_portal_version($1)',[original]),/Items have changed/);
+await db.exec('RESET ROLE');
+assert.equal(await scalar('SELECT count(*)::int FROM proposal_line_items WHERE proposal_id=$1',[id(22)]),2);
+await as(customer);await denied('SELECT restore_portal_version($1)',[original]);
+await as(foreign);await denied('SELECT restore_portal_version($1)',[original]);
+console.log('Safe restoration: stable IDs, internal costs preserved, legacy refused, structural changes refused and tenant authorization pass.');
 console.log('Published display flags and terms are frozen; draft and resubmission use current master values.');
 await db.close();
 console.log('Publication history: atomic version capture, no duplicate captures, staff entitlement, tenant isolation, immutable archive, legacy RPC authorization and accepted-state restore guard passed.');

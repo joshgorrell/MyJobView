@@ -62,6 +62,7 @@ for (const file of [
   '20261201201200_expand_proposal_display_overrides.sql',
   '20261208163000_align_proposal_validity_and_presentation.sql',
   '20261209235500_defer_manual_proposal_billing.sql',
+  '20261211102000_guard_customer_decision_publication_race.sql',
 ]) await db.exec(await read('supabase/migrations/' + file));
 const scalar=async(q,p=[])=>Object.values((await db.query(q,p)).rows[0])[0];
 const as=async actor=>db.exec(`RESET ROLE;SELECT set_config('test.uid','${actor??''}',false);SET ROLE authenticated`);
@@ -161,6 +162,6 @@ assert.equal(await scalar("select count(*)::int from notifications where related
 await db.exec('RESET ROLE');
 
 // Leave a clean sent proposal for separate PostgreSQL concurrency sessions.
-await seed(107);await db.exec('RESET ROLE');
+await seed(107);await seed(111);await db.exec('RESET ROLE');
 await db.exec(await read('supabase/tests/customer_assignment_invariants.sql'));
 await db.close();console.log('Actual SQL: customer authorization, immutable evidence, one approval/order/invoice, unpaid deposit, PO restrictions, canonical declines, owner notifications, change requests, retries, stale/expired/inactive denial and strict existing/new customer assignment enforcement passed.');

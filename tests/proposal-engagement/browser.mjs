@@ -22,8 +22,8 @@ import {useProposalEngagement} from './src/hooks/useProposalEngagement';
 import {ProposalActivityPanel} from './src/components/Proposals/ProposalActivityPanel';
 let now=0,focused=true,visible='visible';Object.defineProperty(performance,'now',{value:()=>now});
 Object.defineProperty(document,'hasFocus',{value:()=>focused});Object.defineProperty(document,'visibilityState',{get:()=>visible});
-const timers=new Map();let timerId=0;window.setInterval=(callback,ms)=>{timers.set(++timerId,{callback,ms});return timerId;};window.clearInterval=id=>timers.delete(id);
-window.advance=seconds=>{for(let i=0;i<seconds;i++){now+=1000;for(const {callback,ms} of [...timers.values()])if(now%ms===0)callback();}};
+const timers=new Map();let timerId=0;window.setInterval=(callback,ms)=>{timers.set(++timerId,{callback,ms,next:now+ms});return timerId;};window.clearInterval=id=>timers.delete(id);
+window.advance=async seconds=>{for(let i=0;i<seconds;i++){now+=1000;for(const timer of [...timers.values()])if(now>=timer.next){timer.next+=timer.ms;timer.callback();}await Promise.resolve();await Promise.resolve();}};
 window.presence=(v,f)=>{visible=v;focused=f;document.dispatchEvent(new Event('visibilitychange'));};
 function App(){const [id,setId]=useState('p1');const [enabled,setEnabled]=useState(!location.search.includes('preview'));window.navigate=setId;window.setEnabled=setEnabled;
 const root=useProposalEngagement(id,enabled);return <><div ref={root}><div data-engagement-section="room:room1" style={{height:300,paddingTop:90}}><h1>Proposal {id}</h1><button data-engagement-action="approval_clicked">Approve</button><input aria-label="Private comment" /></div><div data-engagement-section="pricing" style={{height:60}}>Pricing</div></div><ProposalActivityPanel proposalId={id}/></>;}
@@ -49,12 +49,15 @@ try{
  await page.waitForFunction(()=>window.calls.some(c=>c.args.p_clicks?.approval_clicked===1));
  await page.getByRole('textbox',{name:'Private comment'}).fill('PRIVATE DO NOT COLLECT');
  assert.equal((await page.evaluate(()=>JSON.stringify(window.calls))).includes('PRIVATE DO NOT COLLECT'),false);
- await page.evaluate(()=>{window.presence('hidden',false);window.advance(60);window.presence('visible',true);window.advance(15);});
+ await page.evaluate(async()=>{window.presence('hidden',false);await window.advance(60);window.presence('visible',true);await window.advance(15);});
  await page.waitForFunction(()=>window.calls.some(c=>c.args.p_seconds===45));
- await page.evaluate(()=>window.advance(90));await page.waitForFunction(()=>window.calls.some(c=>c.args.p_seconds===90));
- assert.equal(await page.evaluate(()=>Math.max(...window.calls.filter(c=>c.name==='report_proposal_engagement').map(c=>c.args.p_seconds))),90,'Idle and hidden time excluded');
+ // After returning, the idle timer is reset; 15s of the new 60s window
+ // already elapsed. Advance 45s to its limit, then 45 more idle seconds.
+ await page.evaluate(()=>window.advance(45));await page.waitForFunction(()=>window.calls.some(c=>c.args.p_seconds===90));
+ await page.evaluate(()=>window.advance(45));
+ assert.equal(await page.evaluate(()=>Math.max(...window.calls.filter(c=>c.name==='report_proposal_engagement').map(c=>c.args.p_seconds))),90,'30 initial + 60 after returning; hidden and idle time excluded');
  const oldIds=await page.evaluate(()=>window.calls.filter(c=>c.name==='report_proposal_engagement').map(c=>c.args.p_activity_id));
- await page.evaluate(()=>window.navigate('p2'));await page.getByRole('heading',{name:'Proposal p2'}).waitFor();await page.evaluate(()=>window.advance(15));
+ await page.evaluate(()=>window.navigate('p2'));await page.getByRole('heading',{name:'Proposal p2'}).waitFor();await page.waitForFunction(()=>window.calls.some(c=>c.name==='start_proposal_engagement'&&c.args.p_proposal_id==='p2'));await page.evaluate(()=>window.advance(15));
  await page.waitForFunction(()=>window.calls.some(c=>c.name==='report_proposal_engagement'&&c.args.p_activity_id.startsWith('p2-')));
  const second=await page.evaluate(()=>window.calls.find(c=>c.name==='start_proposal_engagement'&&c.args.p_proposal_id==='p2').args.p_visit_id);
  assert.ok(!visits.includes(second));assert.ok(oldIds.every(id=>id.startsWith('p1-')));
