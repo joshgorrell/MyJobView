@@ -21,14 +21,16 @@ interface TypeStats {
   avgSubscriptionValue: number;
 }
 
-export default function RecurringDashboard() {
+type DashboardTab = 'vip' | 'security' | 'history' | 'cancellations';
+
+export default function RecurringDashboard({ onNavigate }: { onNavigate?: (tab: DashboardTab) => void }) {
   const { profile } = useAuth();
   const organizationId = profile?.organization_id;
   if (!organizationId) return null;
-  return <DealerRecurringDashboard key={organizationId} organizationId={organizationId} />;
+  return <DealerRecurringDashboard key={organizationId} organizationId={organizationId} onNavigate={onNavigate} />;
 }
 
-function DealerRecurringDashboard({ organizationId }: { organizationId: string }) {
+function DealerRecurringDashboard({ organizationId, onNavigate }: { organizationId: string; onNavigate?: (tab: DashboardTab) => void }) {
   const [error, setError] = useState(false);
   const [contracted, setContracted] = useState({ cents: 0, count: 0, unknownCount: 0 });
   const [stats, setStats] = useState<DashboardStats>({
@@ -301,6 +303,13 @@ function DealerRecurringDashboard({ organizationId }: { organizationId: string }
         </div>
       </div>
 
+      {onNavigate && <section className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+        <h3 className="text-lg font-semibold text-white mb-3">Manage recurring billing</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {([['security', 'Security subscriptions'], ['vip', 'VIP plans'], ['history', 'Billing history'], ['cancellations', 'Cancellations']] as const).map(([tab, label]) =>
+            <button key={tab} type="button" onClick={() => onNavigate(tab)} className="rounded-lg border border-gray-600 px-4 py-3 text-white hover:bg-gray-700">{label}</button>)}
+        </div>
+      </section>}
       <p className="text-sm text-gray-400">Contracted monitoring RMR and estimated subscription MRR overlap and must not be added together. Neither represents collected revenue.</p>
     </div>
   );
