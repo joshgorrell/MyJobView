@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
+import MonitoringProviderReconciliation from './MonitoringProviderReconciliation';
 import { useAuth } from '../../contexts/AuthContext';
 import { isMonitoringAgreement, summarizeMonitoringRates } from '../../lib/monitoringPortfolio';
 import { Shield, Home, Building2, DollarSign, Clock, TrendingUp, RefreshCw, XCircle, Calendar } from 'lucide-react';
 
 interface ContractRow {
   id: string;
+  contract_number: string | null;
+  contact: { full_name: string | null } | null;
   account_type: 'residential' | 'commercial' | null;
   account_services: string[] | null;
   monthly_price: number | null;
@@ -24,7 +27,7 @@ type MonitoringReportRow = {
   account_number: string;
   services: string[];
   provider: { id: string; name: string };
-  contract: { status: string; agreement_type: string | null; contact: { full_name: string | null } | null };
+  contract: { id: string; status: string; agreement_type: string | null; contact: { full_name: string | null } | null };
 };
 
 const SERVICE_LABELS: Record<string, string> = {
@@ -130,7 +133,10 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
   const [monitoringAccounts, setMonitoringAccounts] = useState<MonitoringReportRow[]>([]);
   const [providerFilter, setProviderFilter] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
+  const [accountSearch, setAccountSearch] = useState('');
   const [reportError, setReportError] = useState(false);
+  const [providerDirectory, setProviderDirectory] = useState<{id:string;name:string}[]>([]);
+  const [directoryError, setDirectoryError] = useState(false);
 
   useEffect(() => {
     void load();
@@ -139,6 +145,8 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
   async function load() {
     setLoading(true);
     setReportError(false);
+    setDirectoryError(false);
+    setProviderDirectory([]);
     setContractError(false);
     setContracts([]);
     setMonitoringAccounts([]);
@@ -148,10 +156,10 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
       const rows: ContractRow[] = [];
       for (let offset = 0; ; offset += 500) {
         const { data, error } = await supabase.from('security_contracts')
-          .select('id, account_type, account_services, monthly_price, mail_invoice_fee, agreement_type, term_months, renewal_term_months, status, activated_at, cancelled_at')
+          .select('id, contract_number, contact:contacts(full_name), account_type, account_services, monthly_price, mail_invoice_fee, agreement_type, term_months, renewal_term_months, status, activated_at, cancelled_at')
           .eq('organization_id', organizationId)
           .in('status', ['active', 'pending_approval', 'approved', 'cancelled', 'pending_customer', 'draft'])
-          .order('id').range(offset, offset + 499);
+          .order('id').range(offset, offset + 499).returns<ContractRow[]>();
         if (error) throw error;
         rows.push(...(data ?? []));
         if (!data || data.length < 500) return rows.filter(isMonitoringAgreement);
@@ -161,7 +169,7 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
       const rows: MonitoringReportRow[] = [];
       for (let offset = 0; ; offset += 500) {
         const { data, error } = await supabase.from('security_monitoring_accounts')
-          .select('id,account_number,services,provider:security_monitoring_providers!inner(id,name),contract:security_contracts!inner(status,agreement_type,contact:contacts(full_name))')
+          .select('id,account_number,services,provider:security_monitoring_providers!inner(id,name),contract:security_contracts!inner(id,status,agreement_type,contact:contacts(full_name))')
           .eq('organization_id', organizationId)
           .order('account_number').order('id').range(offset, offset + 499)
           .returns<MonitoringReportRow[]>();
@@ -170,7 +178,12 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
         if (!data || data.length < 500) return rows.filter(row => (row.contract.agreement_type ?? 'monitoring') === 'monitoring');
       }
     }
-    const [contractsResult, providersResult] = await Promise.allSettled([loadContracts(), loadProviderAccounts()]);
+    const [contractsResult, providersResult, directoryResult] = await Promise.allSettled([
+      loadContracts(), loadProviderAccounts(),
+      supabase.from('security_monitoring_providers').select('id,name').eq('organization_id', organizationId).order('name'),
+    ]);
+    if (directoryResult.status === 'fulfilled' && !directoryResult.value.error) setProviderDirectory(directoryResult.value.data ?? []);
+    else setDirectoryError(true);
     if (contractsResult.status === 'fulfilled') setContracts(contractsResult.value);
     else setContractError(true);
     if (providersResult.status === 'fulfilled') setMonitoringAccounts(providersResult.value);
@@ -181,7 +194,8 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
   const providers = [...new Map(monitoringAccounts.map(account => [account.provider.id, account.provider])).values()]
     .sort((a, b) => a.name.localeCompare(b.name));
   const filteredAccounts = monitoringAccounts.filter(account =>
-    (!providerFilter || account.provider.id === providerFilter) && (!serviceFilter || account.services.includes(serviceFilter)));
+    (!providerFilter || account.provider.id === providerFilter) && (!serviceFilter || account.services.includes(serviceFilter)) &&
+    (!accountSearch.trim() || [account.account_number, account.contract.contact?.full_name ?? ''].some(value => value.toLowerCase().includes(accountSearch.trim().toLowerCase()))));
 
   const cancelled = contracts.filter(c => c.status === 'cancelled');
   const now = new Date();
@@ -258,6 +272,8 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
         </button>
       </div>
 
+      {!contractError && !reportError && !directoryError && <MonitoringProviderReconciliation providers={providerDirectory} links={monitoringAccounts} contracts={contracts} />}
+      {directoryError && <p role="alert" className="text-sm text-red-700">Provider reconciliation is unavailable: the provider directory could not be loaded.</p>}
       <section className="rounded-lg border border-gray-200 bg-white p-4">
         <h3 className="font-semibold text-gray-900">Monitoring Accounts by Provider and Service</h3>
         <div className="my-3 flex flex-wrap gap-3 text-sm">
@@ -273,10 +289,14 @@ function DealerSecurityAccountStats({ organizationId }: { organizationId: string
               {Object.entries(SERVICE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>
+          <label className="flex items-center gap-2">Search
+            <input type="search" placeholder="Account or customer" value={accountSearch} onChange={e => setAccountSearch(e.target.value)} className="rounded border p-1.5" />
+          </label>
         </div>
         {reportError ? <p role="alert" className="text-sm text-red-700">Could not load the monitoring account report.</p> :
           filteredAccounts.length ? (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-96">
+              <p className="text-xs text-gray-500 p-2">{filteredAccounts.length} matching provider records</p>
               <table className="w-full text-left text-sm">
                 <thead className="bg-gray-50"><tr>
                   {['Customer', 'Provider', 'Account Number', 'Services', 'Agreement Status'].map(label => <th key={label} className="p-2">{label}</th>)}
