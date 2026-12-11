@@ -250,7 +250,9 @@ Deno.serve(async (req: Request) => {
 
     // Flatten product data into line items
     const flattenedLineItems = (lineItems || []).map(item => {
-      const product = Array.isArray(item.products) ? item.products[0] : item.products;
+      const product = resolved.published_product_details != null
+        ? resolved.published_product_details[item.product_id] ?? null
+        : Array.isArray(item.products) ? item.products[0] : item.products;
       return {
         ...item,
         sku: escapeProposalText(product?.sku),

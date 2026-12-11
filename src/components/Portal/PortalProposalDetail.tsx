@@ -497,6 +497,12 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           }
           setContract(resolved?.contract ?? null);
           const templateData = resolved?.template;
+          if (resolved?.published_product_details != null) {
+            const frozen = resolved.published_product_details;
+            setLineItems(((itemsRes.data || []) as LineItem[]).map(item => ({
+              ...item, products: item.product_id ? frozen[item.product_id] ?? null : null,
+            })));
+          }
           setTemplate({
             show_quantity: true,
             show_unit_price: true,

@@ -31,7 +31,7 @@ USING(false) WITH CHECK(false);
 -- column is added later. No caller-supplied organization or contact identity.
 CREATE FUNCTION public.get_customer_proposal_lines(p_proposal_id uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
-DECLARE p public.proposals;
+DECLARE p public.proposals; frozen_products jsonb;
 BEGIN
   SELECT * INTO p FROM public.proposals WHERE id=p_proposal_id;
   IF NOT FOUND OR auth.uid() IS NULL OR NOT EXISTS(
@@ -53,6 +53,9 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'This proposal is not currently available' USING ERRCODE='42501';
   END IF;
+  SELECT snapshot_data->'presentation'->'product_details' INTO frozen_products
+    FROM public.proposal_portal_versions WHERE proposal_id=p.id AND organization_id=p.organization_id
+      AND portal_version_number=p.current_portal_version AND capture_format='publication_presentation_v1';
   RETURN coalesce((
     SELECT jsonb_agg(jsonb_build_object(
       'id',i.id,'room_id',i.room_id,'class_id',i.class_id,'description',i.description,
@@ -60,7 +63,7 @@ BEGIN
       'labor_hours',i.labor_hours,'labor_rate',i.labor_rate,'labor_total',i.labor_total,
       'is_hidden',false,'parent_item_id',i.parent_item_id,'item_type',i.item_type,
       'is_customer_supplied',i.is_customer_supplied,'product_id',i.product_id,
-      'products',CASE WHEN pr.id IS NULL THEN NULL ELSE jsonb_build_object(
+      'products',CASE WHEN frozen_products IS NOT NULL THEN frozen_products->i.product_id::text WHEN pr.id IS NULL THEN NULL ELSE jsonb_build_object(
         'image_url',pr.image_url,'item_color',pr.item_color,'sku',pr.sku,
         'manufacturer_model_number',pr.manufacturer_model_number,'manufacturer',pr.manufacturer) END
     ) ORDER BY i.sort_order,i.id)

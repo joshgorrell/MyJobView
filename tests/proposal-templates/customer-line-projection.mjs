@@ -9,7 +9,8 @@ CREATE ROLE authenticated;CREATE ROLE anon;CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE SQL STABLE AS $$SELECT nullif(current_setting('test.uid',true),'')::uuid$$;
 CREATE TABLE profiles(id uuid,organization_id uuid,role text,is_active boolean);
 CREATE TABLE contacts(id uuid,organization_id uuid,portal_user_id uuid);
-CREATE TABLE proposals(id uuid,organization_id uuid,contact_id uuid,status text,is_portal_visible boolean,is_active_revision boolean);
+CREATE TABLE proposals(id uuid,organization_id uuid,contact_id uuid,status text,is_portal_visible boolean,is_active_revision boolean,current_portal_version int DEFAULT 1);
+CREATE TABLE proposal_portal_versions(proposal_id uuid,organization_id uuid,portal_version_number int,capture_format text,snapshot_data jsonb);
 CREATE TABLE sales_orders(id uuid,proposal_id uuid,organization_id uuid,contact_id uuid);
 CREATE TABLE products(id uuid,organization_id uuid,image_url text,item_color text,sku text,manufacturer_model_number text,manufacturer text,cost numeric);
 CREATE TABLE proposal_line_items(id uuid,organization_id uuid,proposal_id uuid,room_id uuid,class_id uuid,description text,
@@ -38,6 +39,8 @@ assert.equal((await db.query('update proposal_line_items set cost=0 returning id
 const rows=await read();assert.equal(rows.length,1);assert.equal(rows[0].description,'Speaker');assert.equal(rows[0].products.sku,'SKU');
 assert.ok(!/cost|margin|SECRET|install_notes/.test(JSON.stringify(rows)));
 for (const who of [foreign,inactive,staff,null]) {await as(who);await assert.rejects(read,/access denied/);}
+await db.exec(`RESET ROLE;INSERT INTO proposal_portal_versions VALUES('${proposal}','${org}',1,'publication_presentation_v1','{"presentation":{"product_details":{"${product}":{"sku":"Frozen SKU","image_url":"https://test.example/old.png"}}}}');UPDATE products SET sku='New SKU'`);
+await as(customer);assert.equal((await read())[0].products.sku,'Frozen SKU');
 await as(staff);assert.equal(await scalar('select count(*)::int from proposal_line_items'),2);assert.equal(await scalar('select count(*)::int from products'),1);
 await db.exec("RESET ROLE;UPDATE proposals SET is_portal_visible=false,status='designing'");await as(customer);await assert.rejects(read,/not currently available/);
 await db.exec("RESET ROLE;UPDATE proposals SET status='approved'");await as(customer);await assert.rejects(read,/not currently available/);

@@ -7,6 +7,7 @@ DECLARE
   chosen uuid := nullif(p->>'report_template_id','')::uuid;
   t jsonb;
   terms jsonb;
+  product_details jsonb;
 BEGIN
   IF NEW.capture_format <> 'publication_rows_v1' THEN RETURN NEW; END IF;
   IF chosen IS NULL THEN
@@ -27,7 +28,16 @@ BEGIN
       ON c.id=s.contract_id AND c.organization_id=s.organization_id
     WHERE s.proposal_id=NEW.proposal_id AND s.organization_id=NEW.organization_id
     LIMIT 1;
-  NEW.snapshot_data := NEW.snapshot_data || jsonb_build_object('presentation',jsonb_build_object('template',t,'contract',terms));
+  -- Only public catalog attributes; no cost, margin, supplier or internal notes.
+  SELECT coalesce(jsonb_object_agg(pr.id::text,jsonb_build_object(
+      'image_url',pr.image_url,'item_color',pr.item_color,'sku',pr.sku,
+      'manufacturer_model_number',pr.manufacturer_model_number,'manufacturer',pr.manufacturer)),'{}'::jsonb)
+    INTO product_details FROM public.products pr
+    WHERE pr.organization_id=NEW.organization_id AND EXISTS(
+      SELECT 1 FROM public.proposal_line_items i WHERE i.proposal_id=NEW.proposal_id
+        AND i.organization_id=NEW.organization_id AND i.product_id=pr.id AND i.is_hidden IS NOT TRUE);
+  NEW.snapshot_data := NEW.snapshot_data || jsonb_build_object('presentation',jsonb_build_object(
+    'template',t,'contract',terms,'product_details',product_details));
   NEW.capture_format := 'publication_presentation_v1';
   RETURN NEW;
 END $$;
@@ -73,6 +83,9 @@ BEGIN
         result := jsonb_set(result,'{template}',coalesce(v->'template','null'::jsonb));
       END IF;
       result := jsonb_set(result,'{contract}',coalesce(v->'contract','null'::jsonb));
+      IF v ? 'product_details' THEN
+        result := result || jsonb_build_object('published_product_details',v->'product_details');
+      END IF;
     END IF;
   END IF;
   RETURN result;

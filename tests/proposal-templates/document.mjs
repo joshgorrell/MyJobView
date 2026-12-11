@@ -54,3 +54,10 @@ assert.equal(isProposalExpired({status:'sent'}), false);
 const r=await build({entryPoints:['supabase/functions/_shared/proposalLineAmounts.ts'],bundle:true,format:'esm',platform:'node',write:false});const{proposalLineAmounts}=await import('data:text/javascript;base64,'+Buffer.from(r.outputFiles[0].text).toString('base64'));
 assert.deepEqual(proposalLineAmounts({line_total:300,labor_total:0,labor_hours:1,labor_rate:75,quantity:3}),{parts:300,labor:0,installed:300});assert.equal(proposalLineAmounts({line_total:300,labor_total:null,labor_hours:1,labor_rate:75,quantity:3}).installed,525);assert.equal(proposalLineAmounts({line_total:125,item_type:'labor'}).installed,125);assert.equal(proposalLineAmounts({line_total:999,labor_total:45,is_customer_supplied:true}).installed,45);assert.throws(()=>proposalLineAmounts({line_total:NaN}));
 console.log('Actual document generator: authentication, selected-template authorization, model/SKU combinations, portal override denial, signed amount definitions/zero/quantity, escaping, hidden items and load-failure safety passed.');
+
+f=resetFixture();f.rows.proposal_line_items[0].product_id='product';
+f.publishedProductDetails={product:{sku:'Frozen catalog SKU',manufacturer_model_number:'Frozen model',image_url:'https://example.test/frozen.png'}};
+html=await (await requestDocument()).text();assert.ok(html.includes('Frozen catalog SKU'));assert.ok(html.includes('frozen.png'));assert.ok(!html.includes('MFR-X-009'));
+f.publishedProductDetails={};
+html=await (await requestDocument()).text();assert.ok(!html.includes('MFR-X-009'),'Missing frozen catalog entry never falls back to mutable master');
+console.log('Published PDF uses frozen public product metadata rather than mutable catalog.');
