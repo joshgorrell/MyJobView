@@ -519,7 +519,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           });
         }
 
-        setCustomerName(proposalCustomerName(proposalRes.data.contacts));
+        setCustomerName(proposalCustomerName(Array.isArray(proposalRes.data.contacts) ? proposalRes.data.contacts[0] : proposalRes.data.contacts));
 
         // Load visible recordings
         const { data: recordingsData } = await supabase
