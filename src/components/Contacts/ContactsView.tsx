@@ -64,6 +64,7 @@ const LOAD_TIMEOUT_MS = 15000;
 export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: ContactsViewProps) {
   const { profile, loading: authLoading } = useAuth();
   const canEdit = profile?.can_edit_contacts ?? true;
+  const [monitoringIds,setMonitoringIds]=useState<string[]>([]);
   const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -190,6 +191,11 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
 
       const data = contactsResult.data as { contacts: ContactRow[]; total: number } | null;
       setContacts(data?.contacts ?? []);
+      setMonitoringIds([]);
+      const ids=(data?.contacts??[]).map(c=>c.id);
+      if(ids.length) void Promise.resolve(supabase.rpc('contact_monitoring_indicators',{p_contact_ids:ids})).then(({data,error})=>{
+        if(!error && requestId===currentRequestId.current) setMonitoringIds((data??[]) as string[]);
+      }).catch(()=>{});
       setTotalCount(data?.total ?? 0);
 
       void Promise.resolve(countsPromise).then(({ data: counts, error }) => {
@@ -732,6 +738,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
                                 }
                                 return null;
                               })()}
+                              {monitoringIds.includes(contact.id) && <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium bg-green-100 text-green-800 rounded-full whitespace-nowrap"><Shield className="w-3 h-3"/>Monitoring</span>}
                               {contact.portal_access_enabled && (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-xs font-medium bg-teal-100 text-teal-700 rounded-full whitespace-nowrap">
                                   <Shield className="w-2.5 h-2.5" />
@@ -834,6 +841,7 @@ export function ContactsView({ onNavigateToProposal, onNavigateToInvoices }: Con
                               <span className="font-semibold text-sm text-primary hover:text-accent truncate max-w-[190px] transition-colors" title={getDisplayName(contact) ?? undefined}>
                                 {getDisplayName(contact)}
                               </span>
+                              {monitoringIds.includes(contact.id) && <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium bg-green-100 text-green-800 rounded-full whitespace-nowrap"><Shield className="w-3 h-3"/>Monitoring</span>}
                               {contact.portal_access_enabled && (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-xs font-medium bg-teal-100 text-teal-700 rounded-full whitespace-nowrap">
                                   <Shield className="w-2.5 h-2.5" />
