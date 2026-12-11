@@ -5,7 +5,7 @@ import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { monitoringProfitability } from '../../lib/monitoringProfitability';
-import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, type AppliedMonitoringRate } from '../../lib/monitoringPortfolio';
+import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, loadMonitoringProjection, type AppliedMonitoringRate } from '../../lib/monitoringPortfolio';
 import { Shield, Home, Building2, DollarSign, Clock, TrendingUp, RefreshCw, XCircle, Calendar } from 'lucide-react';
 
 interface ContractRow {
@@ -133,6 +133,7 @@ export default function SecurityAccountStats() {
 
 function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organizationId: string; canEditCosts: boolean }) {
   const [contractError, setContractError] = useState(false);
+  const [costSchemaAvailable,setCostSchemaAvailable]=useState(false);
   const [rateError, setRateError] = useState(false);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -145,7 +146,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
     setEdit({kind,id,label,cost:cost == null ? '' : String(cost/100),financing:financing == null ? '' : String(financing/100)});
   }
   async function saveCost() {
-    if (!edit || saving || !canEditCosts) return;
+    if (!edit || saving || !canEditCosts || !costSchemaAvailable) return;
     const parse = (v: string) => {
       if (!v.trim()) return null;
       if (!/^\d+(\.\d{1,2})?$/.test(v.trim())) throw new Error('Enter a nonnegative dollar amount.');
@@ -174,36 +175,31 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
     setLoading(true);
     setReportError(false);
     setContractError(false);
-    setRateError(false);
+    setRateError(false); setCostSchemaAvailable(false); setEdit(null);
     setContracts([]);
     setMonitoringAccounts([]);
     // Explicit dealer scope, stable ordering and pagination prevent silently
     // dropping contracts when the portfolio exceeds the API row limit.
     async function loadContracts() {
-      const rows: ContractRow[] = [];
-      for (let offset = 0; ; offset += 500) {
-        const { data, error } = await supabase.from('security_contracts')
-          .select('id, other_monthly_cost_cents, financing_monthly_cost_cents, account_type, account_services, monthly_price, mail_invoice_fee, agreement_type, monitoring_start_date, term_months, renewal_term_months, status, activated_at, cancelled_at')
-          .eq('organization_id', organizationId)
-          .in('status', ['active', 'pending_approval', 'approved', 'cancelled', 'pending_customer', 'draft'])
-          .order('id').range(offset, offset + 499);
-        if (error) throw error;
-        rows.push(...(data ?? []));
-        if (!data || data.length < 500) return rows.filter(isMonitoringAgreement);
-      }
+      const base='id,account_type,account_services,monthly_price,mail_invoice_fee,agreement_type,term_months,renewal_term_months,status,activated_at,cancelled_at';
+      const result=await loadMonitoringProjection<ContractRow>((extended,offset)=>supabase.from('security_contracts')
+        .select(extended?base+',other_monthly_cost_cents,financing_monthly_cost_cents,monitoring_start_date':base)
+        .eq('organization_id',organizationId)
+        .in('status',['active','pending_approval','approved','cancelled','pending_customer','draft'])
+        .order('id').range(offset,offset+499).returns<ContractRow[]>(),
+        ['other_monthly_cost_cents','financing_monthly_cost_cents','monitoring_start_date'],
+        row=>({...row,other_monthly_cost_cents:null,financing_monthly_cost_cents:null,monitoring_start_date:null}));
+      return {...result,rows:result.rows.filter(isMonitoringAgreement)};
     }
     async function loadProviderAccounts() {
-      const rows: MonitoringReportRow[] = [];
-      for (let offset = 0; ; offset += 500) {
-        const { data, error } = await supabase.from('security_monitoring_accounts')
-          .select('id,contract_id,monthly_override_cost_cents,account_number,services,provider:security_monitoring_providers!inner(id,name,monthly_default_cost_cents),contract:security_contracts!inner(status,agreement_type,contact:contacts(full_name))')
-          .eq('organization_id', organizationId)
-          .order('account_number').order('id').range(offset, offset + 499)
-          .returns<MonitoringReportRow[]>();
-        if (error) throw error;
-        rows.push(...(data ?? []));
-        if (!data || data.length < 500) return rows.filter(row => (row.contract.agreement_type ?? 'monitoring') === 'monitoring');
-      }
+      const base='id,contract_id,account_number,services,provider:security_monitoring_providers!inner(id,name),contract:security_contracts!inner(status,agreement_type,contact:contacts(full_name))';
+      const extended='id,contract_id,monthly_override_cost_cents,account_number,services,provider:security_monitoring_providers!inner(id,name,monthly_default_cost_cents),contract:security_contracts!inner(status,agreement_type,contact:contacts(full_name))';
+      const result=await loadMonitoringProjection<MonitoringReportRow>((full,offset)=>supabase.from('security_monitoring_accounts')
+        .select(full?extended:base).eq('organization_id',organizationId)
+        .order('account_number').order('id').range(offset,offset+499).returns<MonitoringReportRow[]>(),
+        ['monthly_override_cost_cents','monthly_default_cost_cents'],
+        row=>({...row,monthly_override_cost_cents:null,provider:{...row.provider,monthly_default_cost_cents:null}}));
+      return {...result,rows:result.rows.filter(row=>(row.contract.agreement_type??'monitoring')==='monitoring')};
     }
     async function loadApplications() {
       const rows: AppliedMonitoringRate[] = [];
@@ -218,10 +214,11 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
     }
     const [contractsResult, providersResult, applicationsResult] = await Promise.allSettled([loadContracts(), loadProviderAccounts(), loadApplications()]);
     if (applicationsResult.status === 'rejected') setRateError(true);
-    if (contractsResult.status === 'fulfilled') setContracts(withAppliedMonitoringRates(contractsResult.value, applicationsResult.status==='fulfilled'?applicationsResult.value:null));
+    if (contractsResult.status === 'fulfilled') setContracts(withAppliedMonitoringRates(contractsResult.value.rows, applicationsResult.status==='fulfilled'?applicationsResult.value:null));
     else setContractError(true);
-    if (providersResult.status === 'fulfilled') setMonitoringAccounts(providersResult.value);
+    if (providersResult.status === 'fulfilled') setMonitoringAccounts(providersResult.value.rows);
     else setReportError(true);
+    setCostSchemaAvailable(contractsResult.status==='fulfilled' && providersResult.status==='fulfilled' && contractsResult.value.extended && providersResult.value.extended);
     setLoading(false);
   }
 
@@ -404,8 +401,8 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
           <button disabled={saving} type="submit" className="bg-blue-600 text-white rounded px-3 py-2">Save costs</button>
           <button disabled={saving} type="button" onClick={()=>setEdit(null)} className="px-3 py-2">Cancel</button>
         </form>}
-        {canEditCosts && <div className="flex flex-wrap gap-2 my-3">{providers.map(p=><button key={p.id} disabled={saving} className="border rounded p-2 text-sm" onClick={()=>openCost('provider',p.id,p.name,p.monthly_default_cost_cents)}>Default: {p.name}</button>)}</div>}
-        {reportError ? <p role="alert">Provider costs unavailable. Profitability cannot be calculated.</p> : <>
+        {costSchemaAvailable && canEditCosts && <div className="flex flex-wrap gap-2 my-3">{providers.map(p=><button key={p.id} disabled={saving} className="border rounded p-2 text-sm" onClick={()=>openCost('provider',p.id,p.name,p.monthly_default_cost_cents)}>Default: {p.name}</button>)}</div>}
+        {!costSchemaAvailable ? <p role="status" className="text-sm text-amber-700">Detailed cost data is unavailable. Core account statistics remain available; profitability and cost editing require the current monitoring database schema.</p> : reportError ? <p role="alert">Provider costs unavailable. Profitability cannot be calculated.</p> : <>
           <p className="text-sm text-gray-600 my-2">{completeProfit.length} of {profitRows.length} active agreements have complete revenue and cost information.</p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 my-3">
             <StatCard icon={DollarSign} label="Known monthly gross profit" value={completeProfit.length ? formatCurrency(knownProfit / 100) : '—'} />
@@ -429,7 +426,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
           </table></div>
         </>}
       </section>
-      {!reportError && <MonitoringRatePreview organizationId={organizationId} canEditCosts={canEditCosts} accounts={profitRows.map(row=>({
+      {!reportError && !rateError && <MonitoringRatePreview organizationId={organizationId} canEditCosts={canEditCosts} accounts={profitRows.map(row=>({
         id:row.contract.id, label:row.accounts[0]?.contract.contact?.full_name || row.contract.id,
         monthlyRateCents:row.revenue,status:row.contract.status,initialTermEnd:estimateInitialTermEnd(row.contract.monitoring_start_date,row.contract.term_months),
         eligibility:'unknown',earliestAllowedDate:null,paidThrough:null,excluded:false,
