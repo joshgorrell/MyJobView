@@ -20,6 +20,6 @@ export function subscriptionEstimate(sub: DashboardSubscription) {
   }
   const frequency = sub.recurring_plans?.billing_frequency;
   const factors: Record<string, number> = { monthly: 1, quarterly: 1/3, yearly: 1/12, weekly: 52/12, daily: 365/12 };
-  if (!frequency || !Object.hasOwn(factors, frequency)) return null;
+  if (!frequency || !Object.prototype.hasOwnProperty.call(factors, frequency)) return null;
   return { frequency, amount, mrr: amount * factors[frequency] };
 }
