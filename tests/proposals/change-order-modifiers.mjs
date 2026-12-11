@@ -46,6 +46,33 @@ assert.match(create, /disabled=\{loading \|\| !title \|\| !orderReady\}/);
 assert.match(create, /setModifiers\(\{ \.\.\.originalModifiers \}\)/);
 assert.match(create, /excludeChangeOrderModifiers\(current\)/);
 const builder = read('src/components/Proposals/ProposalBuilderCompact.tsx');
+// The same dialog serves proposals and COs, but proposal_settings has no
+// apply_* columns. Exercise its actual save handler in both modes.
+const modalSave = builder.match(/  const handleSave = (async \(\) => \{[\s\S]*?\n  \});\n\n  return \(/);
+assert.ok(modalSave, 'Expected the pricing modifier modal save handler');
+const modalState = {
+  discountPercent: 1, pmPercent: 2, designPercent: 3, systemDesignPercent: 4,
+  miscPartsPercent: 5, custom1Label: 'Handling', custom1Percent: 6,
+  custom2Label: '', custom2Percent: 0, applyDiscount: true, applyPm: true,
+  applyDesign: true, applySystemDesign: true, applyMiscParts: false,
+  applyCustom1: true, applyCustom2: false,
+};
+const runModalSave = new Function('showApplyToggles', 'onSave', 'setSaving',
+  ...Object.keys(modalState), `return (${modalSave[1]})();`);
+const expectedProposal = {
+  discount_percent: 1, project_management_percent: 2, project_design_percent: 3,
+  system_design_percent: 4, misc_parts_percent: 5, custom_modifier_1_label: 'Handling',
+  custom_modifier_1_percent: 6, custom_modifier_2_label: null, custom_modifier_2_percent: 0,
+};
+for (const isCO of [false, true]) {
+  let saved;
+  await runModalSave(isCO, async payload => { saved = payload; }, () => {}, ...Object.values(modalState));
+  assert.deepEqual(saved, isCO ? {
+    ...expectedProposal, apply_discount: true, apply_project_management: true,
+    apply_project_design: true, apply_system_design: true, apply_misc_parts: false,
+    apply_custom_modifier_1: true, apply_custom_modifier_2: false,
+  } : expectedProposal);
+}
 assert.match(builder, /proposal=\{isCoMode \? coRecord :/);
 assert.match(builder, /\.eq\('id', changeOrderId\)\s*\.eq\('status', 'draft'\)\s*\.eq\('is_locked', false\)/);
 assert.match(builder, /await updateCOTotals\(changeOrderId, onCORefresh\)/);
