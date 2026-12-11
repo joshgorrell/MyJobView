@@ -2,8 +2,12 @@
 -- pricing triggers to recompute the contractual amounts.
 CREATE FUNCTION private.is_proposal_internal_line_edit(old_line jsonb,new_line jsonb)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path='' AS $$
- SELECT (old_line - ARRAY['cost','notes','internal_notes','install_notes','tech_notes','updated_at'])
-    = (new_line - ARRAY['cost','notes','internal_notes','install_notes','tech_notes','updated_at']);
+ SELECT (old_line - ARRAY['cost','notes','internal_notes','install_notes','tech_notes','updated_at','task_completed','tasks_seeded_at','task_notes','programming_notes'])
+    = (new_line - ARRAY['cost','notes','internal_notes','install_notes','tech_notes','updated_at','task_completed','tasks_seeded_at','task_notes','programming_notes'])
+ AND ((old_line->'task_notes') IS NOT DISTINCT FROM (new_line->'task_notes')
+      OR (coalesce(old_line->>'show_task_notes','false') <> 'true' AND coalesce(new_line->>'show_task_notes','false') <> 'true'))
+ AND ((old_line->'programming_notes') IS NOT DISTINCT FROM (new_line->'programming_notes')
+      OR (coalesce(old_line->>'show_programming_notes','false') <> 'true' AND coalesce(new_line->>'show_programming_notes','false') <> 'true'));
 $$;
 REVOKE ALL ON FUNCTION private.is_proposal_internal_line_edit(jsonb,jsonb) FROM PUBLIC,anon,authenticated;
 
@@ -103,7 +107,7 @@ BEGIN
        changed := false;
        FOREACH k IN ARRAY ARRAY['proposal_id','organization_id','scope_of_work','contract_id','class_display_mode',
          'deposit_type','deposit_amount','deposit_percent','require_deposit','acceptance_methods','progress_invoice_terms',
-         'balance_payment_terms','cover_page_image_url']
+         'balance_payment_terms','cover_page_image_url','payment_terms_type','payment_schedule','project_management_percent','system_design_percent','credit_card_fee_percent','misc_parts_percent','discount_percent','project_design_percent','show_classes_in_pdf','class_summary_page','progress_billing_type','payment_methods_allowed','selected_areas']
        LOOP
          IF (to_jsonb(OLD)->k) IS DISTINCT FROM (to_jsonb(NEW)->k) THEN changed := true; END IF;
        END LOOP;
@@ -136,7 +140,7 @@ BEGIN
     AND NOT (NEW.status='designing' AND NEW.is_portal_visible IS NOT TRUE) THEN
    FOREACH k IN ARRAY ARRAY['title','customer_notes','scope_of_work','total','subtotal','parts_total','labor_total',
       'tax_amount','discount_amount','discount_percent','project_management_amount','deposit_amount_due',
-      'deposit_percent','require_deposit','acceptance_methods','report_template_id','report_display_overrides','include_promise_page']
+      'deposit_percent','deposit_amount','tax_rate','project_design_amount','payment_terms','customer_id','contact_id','bill_to_contact_id','jobsite_id','require_deposit','acceptance_methods','report_template_id','report_display_overrides','include_promise_page']
    LOOP
      IF (to_jsonb(OLD)->k) IS DISTINCT FROM (to_jsonb(NEW)->k) THEN
        RAISE EXCEPTION 'Return the proposal to Designing before changing the published offer' USING ERRCODE='23514';
