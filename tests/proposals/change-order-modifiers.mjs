@@ -51,4 +51,10 @@ assert.match(builder, /\.eq\('id', changeOrderId\)\s*\.eq\('status', 'draft'\)\s
 assert.match(builder, /await updateCOTotals\(changeOrderId, onCORefresh\)/);
 assert.match(builder, /onClick=\{excludeAll\}/);
 assert.match(builder, /onClick=\{resetOriginal\}/);
+assert.match(builder, /CO total:.*coRecord\.change_amount/);
+assert.match(builder, /Promise\.all\(\[loadCOLineItems\(changeOrderId\), loadCORecord\(\)\]\)/);
+assert.doesNotMatch(builder, /ccFeeAmount|ccFeePercent/);
+const settings = read('src/components/Proposals/ProposalSettings.tsx');
+assert.doesNotMatch(settings, /Credit Card Fee %/);
+assert.match(settings, /credit_card_fee_percent: 0,/);
 console.log('Change order modifier inheritance, independent overrides, pricing and draft-only save contracts passed');
