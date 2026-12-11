@@ -46,3 +46,36 @@ assert.deepEqual(await loadMonitoringProjection(async(full)=>full?{data:null,err
 const baseError={code:'42501',message:'base permission denied'};
 await assert.rejects(loadMonitoringProjection(async(full)=>({data:null,error:full?missing:baseError}),optional,normalize),e=>e===baseError);
 console.log('Monitoring optional-schema compatibility tests passed');
+
+const {summarizeMonitoringMovement}=await import('../../src/lib/monitoringMovement.ts');
+const active=(id,start,agreement_type='monitoring')=>({id,status:'active',agreement_type,activated_at:start,cancelled_at:null});
+const cancelled=(id,start,end)=>({...active(id,start),status:'cancelled',cancelled_at:end});
+const now=new Date('2026-12-11T16:00:00Z');
+const records=[
+  active('old','2024-11-01'),cancelled('old-lost','2024-11-01','2026-06-15'),
+  cancelled('before','2024-11-01','2025-11-30'),active('new','2026-04-01'),
+  cancelled('new-lost','2026-07-01','2026-10-01'),active('current','2026-12-01'),
+  cancelled('current-lost','2024-11-01','2026-12-01'),active('maintenance','2026-02-01','maintenance'),
+  {...active('pending','2026-02-01'),status:'approved'},
+];
+const movement=summarizeMonitoringMovement(records,now);
+assert.deepEqual(movement.totals,{activated:2,cancelled:2});
+assert.equal(movement.opening,3);
+assert.equal(movement.openingCohortLost,1);
+assert.ok(Math.abs(movement.openingCohortLossPercent-100/3)<1e-8);
+assert.equal(movement.net,0);
+assert.equal(movement.months.length,12);
+assert.deepEqual(movement.months[0],{month:'2025-12',activated:0,cancelled:0});
+assert.deepEqual(movement.current,{month:'2026-12',activated:1,cancelled:1});
+const incomplete=summarizeMonitoringMovement([...records,active('missing',null),cancelled('reversed','2026-06-01','2026-05-01'),cancelled('future','2026-06-01','2027-01-01'),{...active('inconsistent','2024-01-01'),cancelled_at:'2026-05-01'}],now);
+assert.equal(incomplete.unverified,4);
+assert.equal(incomplete.openingCohortLossPercent,null);
+assert.deepEqual(incomplete.totals,movement.totals);
+assert.equal(summarizeMonitoringMovement([],now).openingCohortLossPercent,null);
+// 02:00 UTC on Dec 1 is still Nov 30 in the reporting timezone.
+const boundary=summarizeMonitoringMovement([active('boundary','2026-12-01T02:00:00Z')],now);
+assert.equal(boundary.months.at(-1).activated,1);
+assert.equal(boundary.current.activated,0);
+assert.equal(summarizeMonitoringMovement([active('bad','2026-02-30')],now).unverified,1);
+assert.equal(summarizeMonitoringMovement([active('future','2026-12-20')],now).unverified,1);
+console.log('Monitoring growth and attrition regression passed');
