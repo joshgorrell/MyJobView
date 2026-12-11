@@ -1,10 +1,11 @@
+import { proposalStyles, resolveProposalPresentation, type ProposalPresentationStyle } from '../../../supabase/functions/_shared/proposalPresentation';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { Save, Plus, Copy, Trash2, Star, X, Eye, EyeOff, FileText, Settings, CheckCircle, LayoutGrid } from 'lucide-react';
 import ConfirmModal from '../ui/ConfirmModal';
-import { loadProposalDocument } from '../../lib/proposalDocument';
+import { loadProposalDocument, prepareProposalPdf } from '../../lib/proposalDocument';
 
 interface ReportTemplate {
   created_at?: string;
@@ -86,6 +87,7 @@ interface ReportTemplate {
   show_acceptance_section: boolean;
 
   // Styling & Layout Options
+  presentation_style?: ProposalPresentationStyle;
   page_size: string;
   color_scheme: string;
   font_family: string;
@@ -144,8 +146,6 @@ const templateSections: TemplateSection[] = [
       { key: 'show_installed_price', label: 'Installed Price (Equipment + Labor)' },
       { key: 'show_item_color', label: 'Product Color' },
       { key: 'show_line_item_total', label: 'Line Total' },
-      { key: 'show_item_cost', label: 'Item Cost', description: '⚠️ Internal only - shows your cost' },
-      { key: 'show_markup_percentage', label: 'Markup %', description: '⚠️ Internal only - shows your margin' },
     ]
   },
   {
@@ -215,10 +215,10 @@ const templateSections: TemplateSection[] = [
     title: 'Additional Content',
     description: 'Supporting documents and sections',
     fields: [
+      { key: 'include_cover_page', label: 'Include cover page' },
       { key: 'show_scope_of_work', label: 'Show Scope of Work' },
       { key: 'show_contract_terms', label: 'Show Contract Terms' },
-      { key: 'show_notes', label: 'Show Proposal Notes' },
-      { key: 'show_internal_notes', label: 'Show Internal Notes', description: '⚠️ Internal only' },
+      { key: 'show_notes', label: 'Show customer-facing proposal notes' },
       { key: 'show_signature_section', label: 'Show Signature Section' },
       { key: 'show_acceptance_section', label: 'Show Acceptance Section' },
     ]
@@ -295,7 +295,7 @@ export default function ProposalTemplateManager() {
     setPreviewingId(template.id);
     setPreviewError('');
     try {
-      const document = await loadProposalDocument(proposal.id, proposal.proposal_number, true, template.id);
+      const document = await prepareProposalPdf(await loadProposalDocument(proposal.id, proposal.proposal_number, true, template.id));
       const bytes = Uint8Array.from(atob(document.content), c => c.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: document.mimeType }));
       tab.location.replace(url);
@@ -510,6 +510,20 @@ export default function ProposalTemplateManager() {
           </select>
         </label>
         {previewError && <p role="alert" className="text-sm text-red-700">{previewError}</p>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {(['residential_signature', 'commercial_professional'] as const).map(style => {
+            const design = proposalStyles[style];
+            return <article key={style} className="rounded-xl border border-gray-200 overflow-hidden">
+              <div className="p-6 text-white" style={{background: design.background}}>
+                <p className="text-xs uppercase tracking-widest opacity-80">{design.eyebrow}</p>
+                <h4 className="mt-3 text-2xl font-semibold" style={{fontFamily: design.headingFont}}>{design.name}</h4>
+                <div className="mt-4 h-1 w-12" style={{background: design.accent}} />
+              </div>
+              <div className="p-4"><p className="text-sm text-gray-600 mb-3">{style === 'residential_signature' ? 'Personalized cover and elevated typography.' : 'Compact equipment schedules and structured project presentation.'} Pricing visibility remains independently configurable.</p>
+              <button disabled={saving} type="button" className="w-full rounded-lg border border-gray-300 py-2 text-sm font-semibold" onClick={() => void handleCreate({ name: design.name, presentation_style: style, include_cover_page: true, is_personal: !canManageCompanyTemplates, is_default: false, show_product_images: style === 'residential_signature', show_item_cost: false, show_markup_percentage: false, show_internal_notes: false })}>Create {design.name}</button></div>
+            </article>;
+          })}
+        </div>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {templates.map(template => (
             <article key={template.id} className="overflow-hidden rounded-xl border border-gray-200 bg-gray-50 shadow-sm">
@@ -796,6 +810,15 @@ export default function ProposalTemplateManager() {
                 )}
               </div>
 
+              <div className="mb-6 rounded-lg border border-gray-200 p-4">
+                <label className="text-sm font-semibold text-gray-900 block" htmlFor="presentation-style">Presentation style</label>
+                <select id="presentation-style" disabled={!isEditing} value={resolveProposalPresentation(selectedTemplate.presentation_style).key}
+                  onChange={e => setSelectedTemplate({ ...selectedTemplate, presentation_style: resolveProposalPresentation(e.target.value).key })}
+                  className="mt-2 w-full rounded border border-gray-300 bg-white px-3 py-2 text-sm">
+                  {Object.entries(proposalStyles).map(([value, design]) => <option key={value} value={value}>{design.name}</option>)}
+                </select>
+                <p className="mt-2 text-xs text-gray-600">Style is independent of your pricing and content settings.</p>
+              </div>
               {/* Template Options */}
               {isEditing ? (
                 <div className="space-y-8">

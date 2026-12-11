@@ -55,6 +55,22 @@ const r=await build({entryPoints:['supabase/functions/_shared/proposalLineAmount
 assert.deepEqual(proposalLineAmounts({line_total:300,labor_total:0,labor_hours:1,labor_rate:75,quantity:3}),{parts:300,labor:0,installed:300});assert.equal(proposalLineAmounts({line_total:300,labor_total:null,labor_hours:1,labor_rate:75,quantity:3}).installed,525);assert.equal(proposalLineAmounts({line_total:125,item_type:'labor'}).installed,125);assert.equal(proposalLineAmounts({line_total:999,labor_total:45,is_customer_supplied:true}).installed,45);assert.throws(()=>proposalLineAmounts({line_total:NaN}));
 console.log('Actual document generator: authentication, selected-template authorization, model/SKU combinations, portal override denial, signed amount definitions/zero/quantity, escaping, hidden items and load-failure safety passed.');
 
+// Presentation layouts use the same financial model, not separate pricing defaults.
+for (const [style, label] of [['residential_signature','Custom technology proposal'],['commercial_professional','Project proposal']]) {
+  f=resetFixture(); f.template.presentation_style=style; f.template.include_cover_page=true;
+  response=await requestDocument(); assert.equal(response.status,200); html=await response.text();
+  assert.ok(html.includes('data-presentation="'+style+'"'));
+  assert.ok(html.includes('<section class="styled-cover">') && html.includes(label));
+  assert.ok(itemRow(html).includes('$525.00'));
+  f.template.include_cover_page=false;
+  html=await (await requestDocument()).text(); assert.ok(!html.includes('<section class="styled-cover">'));
+  f.canCustomize=false; f.template.show_unit_price=false;f.template.show_installed_price=false;f.template.show_line_item_total=false;
+  html=await (await requestDocument({displayOptions:{presentationStyle:'classic',showInstalledPrice:true}})).text();
+  assert.ok(html.includes('data-presentation="'+style+'"'));assert.ok(!itemRow(html).includes('$525.00'));
+}
+f=resetFixture();f.template.presentation_style='<script>alert(1)</script>';
+html=await (await requestDocument()).text();assert.ok(html.includes('data-presentation="classic"'));assert.ok(!html.includes('<script>alert(1)</script>'));
+console.log('Presentation styles: independent pricing, missing-image cover, cover opt-out, caller override denial and safe classic fallback passed.');
 f=resetFixture();f.rows.proposal_line_items[0].product_id='product';
 f.publishedProductDetails={product:{sku:'Frozen catalog SKU',manufacturer_model_number:'Frozen model',image_url:'https://example.test/frozen.png'}};
 html=await (await requestDocument()).text();assert.ok(html.includes('Frozen catalog SKU'));assert.ok(html.includes('frozen.png'));assert.ok(!html.includes('MFR-X-009'));

@@ -1,7 +1,7 @@
-import assert from'node:assert/strict';import{build}from'esbuild';import{mkdtemp,readFile,readdir,writeFile,rm}from'node:fs/promises';import{tmpdir}from'node:os';import{join}from'node:path';import{createServer}from'node:http';import{chromium}from'playwright';import{resetFixture,loadGenerator,requestDocument}from'./document-fixture.mjs';
+import assert from'node:assert/strict';import{build}from'esbuild';import{mkdtemp,readFile,readdir,writeFile,rm,mkdir}from'node:fs/promises';import{tmpdir}from'node:os';import{join}from'node:path';import{createServer}from'node:http';import{chromium}from'playwright';import{resetFixture,loadGenerator,requestDocument}from'./document-fixture.mjs';
 const dir=await mkdtemp(join(tmpdir(),'model-sku-browser-'));
 const fixture=`window.calls=[];const params=new URLSearchParams(location.search);export const useAuth=()=>({user:{id:'rep'},profile:{id:'rep',organization_id:'org',role:params.get('role')||'sales'},companySettings:{id:'company'}});export const notify=()=>{};export const requestConfirmation=async()=>false;
-const flags={show_model_number:params.get('model')!=='0',show_sku:params.get('sku')!=='0',show_item_color:true,show_quantity:true,show_unit_price:true,show_line_item_total:true,show_installed_price:true,show_labor_total:true,show_area_descriptions:true,show_area_subtotals:true};
+const flags={presentation_style:params.get('style')||'classic',include_cover_page:true,show_model_number:params.get('model')!=='0',show_sku:params.get('sku')!=='0',show_item_color:true,show_quantity:true,show_unit_price:true,show_line_item_total:true,show_installed_price:true,show_labor_total:true,show_area_descriptions:true,show_area_subtotals:true};
 const product={id:'product',manufacturer_model_number:'Existing alias',sku:'FACTORY-9',manufacturer_id:'maker',is_active:true,item_type:'material',item_color:'White',sales_description:'Ceiling speaker',cost:100,our_price:150};
 const proposal={id:'proposal',organization_id:'org',proposal_number:'P-1',title:'Home cinema',report_template_id:'company-template',status:'sent',contacts:{full_name:'Customer'},total:525,subtotal:525,expires_at:'2099-01-01'};
 const tables={manufacturers:[{id:'maker',name:'Maker'}],products:[product],profiles:[{}],proposal_report_templates:[{id:'company-template',name:'Company locked',is_default:true,is_personal:false,created_by:'admin',...flags},{id:'personal-template',name:'My template',is_default:false,is_personal:true,created_by:'rep',...flags}],proposals:[proposal],proposal_rooms:[{id:'room',name:'Media room',show_scope:true}],proposal_line_items:[{id:'item',room_id:'room',description:'Ceiling speaker',quantity:3,unit_price:100,line_total:300,labor_total:225,labor_hours:1,labor_rate:75,is_hidden:false,products:{sku:'MFR-X-009',manufacturer_model_number:'Theater alias',item_color:'White'}}]};
@@ -26,5 +26,30 @@ try{
  for(const role of['sales','manager','admin']){await page.goto(url+'?view=templates&role='+role);await page.getByText('Company locked',{exact:true}).first().waitFor();assert.equal(await page.locator('button[title=Edit]').count(),role==='admin'?1:0,'Company edit is administrator-only');await page.getByRole('button',{name:'New Template',exact:true}).click();assert.equal(await page.locator('input[name=is_personal][value=false]').isDisabled(),role!=='admin');assert.ok(await page.locator('input[name=is_personal][value=true]').isEnabled());}
  // Print the actual edge generator output, then inspect the resulting PDF separately.
  resetFixture();await loadGenerator();const response=await requestDocument();assert.equal(response.status,200);await page.setContent(await response.text());await page.pdf({path:process.env.PROPOSAL_TEST_PDF||'/tmp/mjv-248-proposal.pdf',format:'Letter',printBackground:true,preferCSSPageSize:true});await page.screenshot({path:'/tmp/mjv-248-proposal-screen.png',fullPage:true});
+ // Render both existing-engine designs with representative fixture data.
+ const evidence=process.env.PROPOSAL_EVIDENCE_DIR||'/tmp/mjv-proposal-evidence';await mkdir(evidence,{recursive:true});
+ for(const style of ['residential_signature','commercial_professional']){
+  for(const width of [390,1440]){
+   await page.setViewportSize({width,height:1000});await page.goto(url+'?view=portal&style='+style);
+   await page.locator('[data-presentation="'+style+'"]').waitFor();
+   await page.getByText('Ceiling speaker',{exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+   assert.ok((await page.getByRole('row').filter({hasText:'Ceiling speaker'}).innerText()).includes('$525.00'));
+   await page.screenshot({path:join(evidence,style+'-portal-'+width+'.png'),fullPage:true});
+  }
+  const f=resetFixture();f.template.presentation_style=style;f.template.include_cover_page=true;f.rows.organizations[0].name='Electronic Life';
+  // Fictional representative multi-room schedule with coherent amounts.
+  const base=f.rows.proposal_line_items[0];
+  const count=style==='commercial_professional'?36:12;
+  f.rows.proposals[0].title=style==='commercial_professional'?'Office Technology & Conference Systems':'Whole Home Media & Smart Living';
+  f.rows.proposal_rooms=Array.from({length:4},(_,i)=>({id:'room-'+i,organization_id:'org',proposal_id:'proposal',name:(style==='commercial_professional'?['Reception','Conference Room','Training Room','Network Closet']:['Living Room','Home Theater','Patio','Primary Suite'])[i],sort_order:i}));
+  f.rows.proposal_line_items=Array.from({length:count},(_,i)=>({...base,id:'line-'+i,room_id:'room-'+(i%4),description:'Ceiling speaker — installed and commissioned, including mounting and system verification.',sort_order:i}));
+  Object.assign(f.rows.proposals[0],{parts_total:300*count,labor_total:225*count,subtotal:525*count,total:525*count});
+  const result=await requestDocument();assert.equal(result.status,200);
+  await page.setViewportSize({width:816,height:1056});await page.setContent(await result.text());
+  await page.locator('.styled-cover').waitFor();await page.screenshot({path:join(evidence,style+'-document.png'),fullPage:true});
+  const bytes=await page.pdf({path:join(evidence,style+'.pdf'),format:'Letter',printBackground:true,preferCSSPageSize:true});
+  assert.ok(bytes.toString('latin1').startsWith('%PDF-'));assert.ok((bytes.toString('latin1').match(/\/Type \/Page\b/g)||[]).length>=2);
+ }
  assert.deepEqual(errors,[]);console.log('Template/model/SKU browser tests passed: both product forms, edited-SKU preservation, portal flags and failures at 320/390/768/1440 in both themes, administrator/personal creation controls, actual document print.');
 }finally{await browser?.close();await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});}
