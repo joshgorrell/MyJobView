@@ -176,7 +176,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
 
         </div>
         <footer className="flex items-center justify-between gap-2 border-t border-subtle px-5 py-4">
-          <button type="button" onClick={() => { setStatusFilter('all'); setVisibilityFilter('all'); setCustomerFilter('all'); setProjectFilter('all'); setSourceFilter('all'); setDateFilter('all'); }} className="min-h-11 px-3 text-sm text-info">Clear all</button>
+          <button type="button" onClick={() => { setStatusFilter('all'); setVisibilityFilter('all'); setCustomerFilter('all'); setProjectFilter('all'); setSourceFilter('all'); setDateFilter('all'); setSearch(''); setSelected([]); const url = new URL(window.location.href); for (const key of ['projectId', 'contactId', 'taskId', 'serviceRequestId', 'tuneStatus', 'history']) url.searchParams.delete(key); window.history.replaceState(window.history.state, '', url); setContext(new URLSearchParams(url.search)); }} className="min-h-11 px-3 text-sm text-info">Clear all</button>
           <button type="button" onClick={() => setShowAdvancedFilters(false)} className="min-h-11 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white">Show results</button>
         </footer>
       </section>
@@ -193,7 +193,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
     {lastRequestId && canViewServiceRequests && <a href={`/service-requests?serviceRequestId=${encodeURIComponent(lastRequestId)}`} className="inline-flex min-h-11 items-center text-sm text-info">View service request →</a>}
     {selected.length > 0 && <div className="flex flex-wrap items-center gap-2 text-sm"><span>{selected.length} selected · {selectedProject?.customer}</span><button disabled={busy || !selectedProject?.can_submit} onClick={() => void submit()} className="min-h-11 rounded-lg bg-blue-600 px-3 text-white disabled:opacity-50">{busy ? 'Submitting…' : 'Request service'}</button><button disabled={busy} onClick={() => setSelected([])} className="min-h-11 px-3 text-info">Clear selection</button></div>}
     {!loading && !error && !rows.length && <div className="rounded-xl border border-subtle bg-surface px-4 py-4 sm:px-5 sm:py-10 text-center"><h2 className="text-base font-semibold text-primary">{hasTasks ? 'No matching Test & Tune tasks' : 'No Test & Tune tasks yet'}</h2><p className="mt-2 text-sm text-secondary">{hasTasks ? 'Try adjusting your search or filters.' : 'Tasks created by customers or your team during Test & Tune will appear here.'}</p></div>}
-    <div className="space-y-2 md:hidden" aria-label="Mobile Test and Tune tasks">
+    <div className="space-y-2 xl:hidden" aria-label="Mobile Test and Tune tasks">
       {rows.map(({ p, t }) => {
         const description = t.customer_description || t.title;
         const requested = Boolean(t.request_id);
@@ -212,7 +212,7 @@ export function TestTuneProjectAdjustments({ canViewServiceRequests = false }: {
         </article>;
       })}
     </div>
-    {rows.length > 0 && <div className="hidden max-w-full overflow-x-auto rounded-xl border border-subtle bg-surface md:block">
+    {rows.length > 0 && <div className="hidden max-w-full overflow-x-auto rounded-xl border border-subtle bg-surface xl:block">
       <table className="w-full min-w-[680px] text-left text-sm">
         <thead className="bg-surface text-xs text-muted"><tr><th className="p-3">Select</th><th className="p-3">Updated</th><th className="p-3">Customer / Sales order</th><th className="p-3">Task</th><th className="p-3" title="Source">Source</th><th className="p-3" title="Visibility">👁</th><th className="p-3" title="Service status">Status</th></tr></thead>
         <tbody className="divide-y divide-subtle">
