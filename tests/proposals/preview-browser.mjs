@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 const dir = await mkdtemp(join(tmpdir(), 'preview-'));
 const fixture = `export const useAuth=()=>({profile:{id:'rep',organization_id:'org',role:'sales'},user:{id:'rep'}});window.writes=[];window.opens=[];window.open=(...args)=>window.opens.push(args);
-const proposal={id:'p',title:'Customer Preview Test',proposal_number:'P-100',status:new URLSearchParams(location.search).get('status')||'sent',contacts:{full_name:'Bruce Willis'},total:1500,subtotal:1500,tax:0,deposit_amount_due:500,deposit_invoice_id:'inv',expires_at:'2099-01-01',valid_until:location.search.includes('expired')?'2020-10-07':null};
+const proposal={id:'p',title:'Customer Preview Test',proposal_number:'P-100',is_portal_visible:!location.search.includes('offline'),is_active_revision:!location.search.includes('superseded'),current_portal_version:1,status:new URLSearchParams(location.search).get('status')||'sent',contacts:{full_name:'Bruce Willis'},total:1500,subtotal:1500,tax:0,deposit_amount_due:500,deposit_invoice_id:'inv',expires_at:'2099-01-01',valid_until:location.search.includes('expired')?'2020-10-07':null};
 export const supabase={async rpc(name,args){if(name==='get_customer_proposal_representative')return {data:{name:'Test Rep',email:'rep@example.test',phone:'785-555-0100',phone_kind:'office',office_phone:'785-555-0100',rep_phone:location.search.includes('no-rep-phone')?null:'785-555-0101'},error:null};if(name==='get_proposal_display_template')return {data:{template:null,can_customize:true},error:null};window.writes.push(['rpc',name,args]);return {data:name==='start_proposal_engagement'?'visit-1':true,error:null}},from(table){let single=false;const result=()=>Promise.resolve({error:null,data:table==='proposals'?proposal:table==='proposal_rooms'?Array.from({length:8},(_,i)=>({id:'room'+i,name:'Room '+i,show_scope:true,description:'Installation scope and system details. '.repeat(30)})):table==='invoices'?[{id:'inv',invoice_number:'DEP-100',invoice_type:'deposit',status:'submitted',qbo_invoice_id:'qbo',total:500,amount_due:500,amount_paid:0}]:single?null:[]});const q=new Proxy({},{get(_,key){if(key==='then')return(a,b)=>result().then(a,b);if(key==='single'||key==='maybeSingle')return()=>{single=true;return result()};if(['insert','update','delete','upsert','rpc'].includes(key))return(...args)=>{window.writes.push([table,key,args]);return q};return()=>q}});return q}};`;
 const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {PortalProposalDetail} from './src/components/Portal/PortalProposalDetail';createRoot(document.getElementById('root')).render(<div id="preview-scroll" style={location.search.includes("overlay")?{height:"calc(100vh - 64px)",overflowY:"auto",marginTop:64}:undefined}><PortalProposalDetail proposalId="p" onBack={()=>{}} previewMode={!location.search.includes("live")} hideExpiration={location.search.includes("order")}/></div>);`;
 await build({stdin:{contents:entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'iife',jsx:'automatic',outfile:join(dir,'app.js'),plugins:[{name:'fixture',setup(b){b.onResolve({filter:/(?:^|\/)supabase(?:\.ts)?$|contexts\/AuthContext$/},()=>({path:'fixture',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:fixture}));}}]});
@@ -53,6 +53,12 @@ try {
  await page.getByRole('link',{name:'Call my Rep'}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Pay Now',exact:true}).count(),0);
  assert.deepEqual(await page.evaluate(()=>window.writes),[]);assert.deepEqual(errors,[]);console.log('Expired preview: reactivation blocked; no browser errors');
+ for(const query of ['live&offline','live&superseded']){
+  await page.goto('http://127.0.0.1:'+server.address().port+'?'+query);
+  await page.getByText('Your proposal is currently unavailable.',{exact:false}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Approve Proposal',exact:true}).count(),0);
+  assert.ok(!(await page.evaluate(()=>window.writes)).some(row=>row[1]==='start_proposal_engagement'));
+ }
  await page.goto('http://127.0.0.1:'+server.address().port+'?live&status=portal');
  await page.bringToFront();
  await page.getByRole('button',{name:'Approve Proposal',exact:true}).waitFor();
