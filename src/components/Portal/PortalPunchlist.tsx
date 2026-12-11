@@ -227,13 +227,13 @@ export function PortalPunchlist({
       setMessage(
         view === "projects"
           ? "Item added. Select items and request service when ready."
-          : "Service request submitted. Our team will contact you to arrange service.",
+          : "Service request submitted. This is not a confirmed appointment. Our team will contact you to arrange service.",
       );
       await load();
     } catch (failure) {
       setError(
         (failure as { message?: string }).message ||
-          "Your submission could not be saved. Please retry.",
+          "Your submission could not be saved. Your draft is still here; please retry.",
       );
     } finally {
       writing.current = false;
@@ -313,7 +313,7 @@ export function PortalPunchlist({
       if (failure) throw failure;
       setSelected([]);
       visitSubmission.current = crypto.randomUUID();
-      setMessage("Service requested. Our team will arrange scheduling.");
+      setMessage("Visit request submitted. This is not a confirmed appointment. Our team will contact you to arrange a date.");
       await load();
     } catch (failure) {
       setError(
@@ -381,7 +381,7 @@ export function PortalPunchlist({
         </button>
       </div>
       {showProjects && data?.submission_updates_enabled !== undefined && <label className="flex min-h-11 items-center gap-2 text-sm text-gray-600"><input type="checkbox" checked={data.submission_updates_enabled} disabled={preview || busy} onChange={e => void updateSubmissionPreference(e.target.checked)} />Show Test &amp; Tune submission updates in my portal</label>}
-      {showProjects && !!data?.submission_updates?.length && <details className="rounded-xl border p-3"><summary>Service request updates ({data.submission_updates.length})</summary><ul className="space-y-2 pt-2">{data.submission_updates.map(update => <li key={update.request_id} className="text-sm">Your service request for {update.item_count} punchlist item{update.item_count === 1 ? '' : 's'} was submitted on {new Date(update.submitted_at).toLocaleDateString()}. Our team will arrange scheduling.</li>)}</ul></details>}
+      {showProjects && !!data?.submission_updates?.length && <details className="rounded-xl border p-3"><summary>Service request updates ({data.submission_updates.length})</summary><ul className="space-y-2 pt-2">{data.submission_updates.map(update => <li key={update.request_id} className="text-sm">Your service request for {update.item_count} punchlist item{update.item_count === 1 ? '' : 's'} was submitted on {new Date(update.submitted_at).toLocaleDateString()}. Our team will contact you to arrange a date. This is not a confirmed appointment.</li>)}</ul></details>}
       {loading && <p>Loading your items…</p>}
       {error && (
         <p role="alert" className="rounded-xl bg-red-50 text-red-700 p-3">
@@ -443,6 +443,7 @@ export function PortalPunchlist({
                   ? `Your included project punchlist access is active through ${dateLabel(project.end_date)}. Add items and request a visit while this period is active.`
                   : project.days_remaining > 0 ? 'View-only. New submissions are paused. You can still track your shared items.'
                   : `View-only. Your included Test & Tune period ended ${dateLabel(project.end_date)}.`}</p>
+                <p><strong>Test &amp; Tune expiration:</strong> {dateLabel(project.end_date)}</p>
                 <ProjectScopeNotice />
                 <p><strong>What happens afterward?</strong> This project punchlist becomes view-only. Unfinished items remain for our team to resolve.</p>
                 {showServiceRequests && <p>{data.vip_service_access
@@ -539,7 +540,7 @@ export function PortalPunchlist({
                   onClick={() => void requestVisit()}
                   className="min-h-11 rounded-xl bg-blue-600 text-white px-4 disabled:opacity-50"
                 >
-                  Request Service ({selected.length})
+                  Request a technician visit ({selected.length})
                 </button>
               )}
             </>
@@ -611,7 +612,7 @@ export function PortalPunchlist({
           (view === "service" && data.vip_service_access)) && (
           <form
             onSubmit={submit}
-            className="rounded-xl border bg-white p-4 space-y-3"
+            className="min-w-0 rounded-xl border bg-white p-3 sm:p-4 space-y-3"
           >
             <h2 className="font-semibold">
               {view === "projects" ? "Add Punchlist Item" : "Request Service"}
@@ -668,9 +669,10 @@ export function PortalPunchlist({
                     );
                     return;
                   }
+                  setError("");
                   setFiles(next);
                 }}
-                className="block w-full mt-2 text-base"
+                className="block w-full min-w-0 max-w-full mt-2 text-base"
               />
             </label>
             {!!files.length && (
@@ -681,7 +683,7 @@ export function PortalPunchlist({
             <button
               disabled={busy || !description.trim()}
               type="submit"
-              className="min-h-11 rounded-xl bg-blue-600 text-white px-5 disabled:opacity-50"
+              className="min-h-11 w-full sm:w-auto rounded-xl bg-blue-600 text-white px-5 disabled:opacity-50"
             >
               {busy
                 ? "Saving…"
