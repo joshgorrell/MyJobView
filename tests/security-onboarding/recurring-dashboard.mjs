@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { subscriptionEstimate } from '../../src/lib/recurringDashboardMetrics.ts';
+const plan = { amount: 120, billing_frequency: 'monthly' };
+const sub = (extra = {}) => ({ custom_amount: null, recurring_plans: plan, ...extra });
+assert.equal(subscriptionEstimate(sub({custom_amount: 0})).mrr, 0);
+assert.equal(subscriptionEstimate(sub({calendar_billing_months: 3})).mrr, 40);
+assert.equal(subscriptionEstimate(sub({calendar_billing_months: 12})).mrr, 10);
+assert.equal(subscriptionEstimate(sub({calendar_billing_months: 2})), null);
+assert.equal(subscriptionEstimate(sub({custom_amount: -1})), null);
+assert.equal(subscriptionEstimate(sub({recurring_plans: null})), null);
+assert.equal(subscriptionEstimate(sub({billing_interval_days: 0})), null);
+assert.equal(Array.from({length: 1201}, () => subscriptionEstimate(sub()).mrr).reduce((a,b)=>a+b,0),144120);
+console.log('Recurring dashboard estimate tests passed');
