@@ -145,6 +145,27 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // A customer's linked contact is not permission to read an offline draft.
+    // Finalized projects may still expose their contractual scope through an
+    // actual sales order, even if the proposal itself was taken off the portal.
+    if (!resolved.can_customize) {
+      const finalized = ['approved', 'accepted', 'approved_pending_action'].includes(proposal.status);
+      const published = proposal.is_portal_visible === true && proposal.is_active_revision === true &&
+        ['sent', 'viewed', 'portal', 'expired', 'approved', 'accepted', 'approved_pending_action'].includes(proposal.status);
+      let linkedOrder = false;
+      if (!published && finalized) {
+        const { data: order, error: orderError } = await supabaseClient.from('sales_orders')
+          .select('id').eq('proposal_id', proposalId).eq('organization_id', proposal.organization_id)
+          .eq('contact_id', proposal.contact_id).limit(1).maybeSingle();
+        linkedOrder = !orderError && !!order;
+      }
+      if (!published && !linkedOrder) {
+        return new Response(JSON.stringify({ error: 'This proposal is not currently available' }), {
+          status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+    }
+
     // Saved promise preference is authoritative for customers and for staff without an explicit preview override.
     if (!resolved.can_customize || typeof displayOptions?.includePromisePage !== 'boolean') {
       options.includePromisePage = proposal.include_promise_page ?? true;
