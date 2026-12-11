@@ -4,6 +4,21 @@ import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { previewRateAdjustment, type RateCandidate } from '../../lib/monitoringRateAdjustments';
 
+type ScheduleReadiness = {proposal_id:string;next_billing_date:string|null;calendar_months:number|null;readiness:string};
+const readinessLabels: Record<string,string> = {
+  inactive_agreement:'Agreement inactive',
+  rate_changed:'Rate changed — review again',
+  review_superseded:'Newer review — reauthorization required',
+  notice_changed:'Notice wording changed — review again',
+  review_required:'Review evidence incomplete',
+  schedule_unverified:'Billing schedule not verified',
+  awaiting_billing_boundary:'Waiting for eligible billing period',
+  prepaid_period:'Prepaid period protected',
+  issued_period_overlap:'Existing issued period overlaps — review required',
+  awaiting_billing_date:'Waiting for billing date',
+  boundary_due_review_required:'Billing boundary due — execution not enabled',
+};
+
 export default function MonitoringRatePreview({ accounts, organizationId, canEditCosts }: { accounts: (RateCandidate & { label: string })[]; organizationId: string; canEditCosts: boolean }) {
   const [history,setHistory] = useState<{id:string;request_id:string;contract_id:string;effective_date:string;original_monthly_cents:number;proposed_monthly_cents:number;created_at:string}[]>([]);
   const [approvedIds,setApprovedIds] = useState<string[]>([]);
@@ -37,10 +52,15 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
     } catch(e) {setApprovalMessage(e instanceof Error?e.message:'Approval failed. No partial batch approved.');}
     finally {setApprovalBusy(false);}
   }
+  const [schedule,setSchedule] = useState<Record<string,ScheduleReadiness>>({});
+  const [scheduleError,setScheduleError] = useState(false);
+  const historyRequest=useRef(0);
   const [historyError,setHistoryError] = useState(false);
   const [historyLoading,setHistoryLoading] = useState(true);
   async function loadHistory() {
-    setHistoryLoading(true); setHistoryError(false);
+    const requestId=++historyRequest.current;
+    setHistoryLoading(true); setHistoryError(false); setScheduleError(false); setSchedule({});
+    setCancelId(''); setApprovalSelection([]);
     try {
       const rows: typeof history = [];
       const approved: string[] = [];
@@ -58,14 +78,28 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
         }
         if(page.length<500) break;
       }
+      if(requestId!==historyRequest.current) return;
       setApprovedIds(approved);
       setCancelledIds(cancelled);
       setApprovalSelection([]);
       setHistory(rows);
-    } catch {setHistory([]);setHistoryError(true);}
-    finally {setHistoryLoading(false);}
+      if(approved.length) {
+        try {
+          const readiness:Record<string,ScheduleReadiness>={};
+          for(let offset=0;;offset+=500) {
+            const {data,error}=await supabase.rpc('monitoring_rate_schedule_readiness',{p_organization_id:organizationId}).order('effective_date').order('proposal_id').range(offset,offset+499);
+            if(error) throw error;
+            const page=(data??[]) as ScheduleReadiness[];
+            for(const row of page) readiness[row.proposal_id]=row;
+            if(page.length<500) break;
+          }
+          if(requestId===historyRequest.current) setSchedule(readiness);
+        } catch {if(requestId===historyRequest.current) setScheduleError(true);}
+      }
+    } catch {if(requestId===historyRequest.current) {setHistory([]);setHistoryError(true);}}
+    finally {if(requestId===historyRequest.current) setHistoryLoading(false);}
   }
-  useEffect(()=>{void loadHistory();},[organizationId]);
+  useEffect(()=>{void loadHistory();return ()=>{historyRequest.current++;};},[organizationId]);
   const [noticeSubject,setNoticeSubject] = useState('Proposed monitoring service rate adjustment');
   const [noticeIntro,setNoticeIntro] = useState('Thank you for trusting us with your security needs.');
   const [noticeClosing,setNoticeClosing] = useState('Please contact our office with any questions.');
@@ -216,8 +250,9 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
     <div className="border-t pt-4">
       <h4 className="font-semibold">Saved rate increase campaigns</h4>
       <p className="text-sm text-gray-600">All saved rate changes. Administrative authorization does not schedule billing.</p>
+      {scheduleError && <p role="status" className="text-sm text-amber-700">Billing readiness could not be loaded. Authorizations are not proof that billing is scheduled.</p>}
       <button type="button" onClick={()=>void loadHistory()} disabled={historyLoading} className="text-blue-700 underline">Refresh history</button>
-      {historyLoading ? <p>Loading history…</p> : historyError ? <p role="alert">Proposal history unavailable.</p> : !history.length ? <p>No saved proposals.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Agreement','Requested date','Original rate','Proposed rate','Created','Approval'].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{history.map(row=><tr key={row.id} className="border-t"><td className="p-2">{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id}</td><td className="p-2">{row.effective_date}</td><td className="p-2">{formatCurrency(row.original_monthly_cents/100)}</td><td className="p-2">{formatCurrency(row.proposed_monthly_cents/100)}</td><td className="p-2">{row.created_at.slice(0,10)}</td><td className="p-2">{cancelledIds.includes(row.id)?'Cancelled':approvedIds.includes(row.id)?(canEditCosts?<button type="button" disabled={approvalBusy} className="text-blue-700 underline" onClick={()=>{setCancelId(row.id);setCancelReason('');}}>Authorized · cancel</button>:'Authorized'):canEditCosts?<label className="flex gap-2 items-center"><input type="checkbox" disabled={approvalBusy} checked={approvalSelection.includes(row.id)} onChange={e=>setApprovalSelection(old=>e.target.checked?[...old,row.id]:old.filter(id=>id!==row.id))}/>Select</label>:'Pending'}</td></tr>)}</tbody></table></div>}
+      {historyLoading ? <p>Loading history…</p> : historyError ? <p role="alert">Proposal history unavailable.</p> : !history.length ? <p>No saved proposals.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Agreement','Requested date','Original rate','Proposed rate','Created','Approval','Billing readiness'].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{history.map(row=><tr key={row.id} className="border-t"><td className="p-2">{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id}</td><td className="p-2">{row.effective_date}</td><td className="p-2">{formatCurrency(row.original_monthly_cents/100)}</td><td className="p-2">{formatCurrency(row.proposed_monthly_cents/100)}</td><td className="p-2">{row.created_at.slice(0,10)}</td><td className="p-2">{cancelledIds.includes(row.id)?'Cancelled':approvedIds.includes(row.id)?(canEditCosts?<button type="button" disabled={approvalBusy} className="text-blue-700 underline" onClick={()=>{setCancelId(row.id);setCancelReason('');}}>Authorized · cancel</button>:'Authorized'):canEditCosts?<label className="flex gap-2 items-center"><input type="checkbox" disabled={approvalBusy} checked={approvalSelection.includes(row.id)} onChange={e=>setApprovalSelection(old=>e.target.checked?[...old,row.id]:old.filter(id=>id!==row.id))}/>Select</label>:'Pending'}</td><td className="p-2 min-w-[12rem]">{approvedIds.includes(row.id) ? scheduleError || !schedule[row.id] ? 'Readiness unavailable' : <><div className="font-medium">{readinessLabels[schedule[row.id].readiness] ?? 'Review required'}</div><div className="text-xs text-gray-500">Next billing: {schedule[row.id].next_billing_date ?? 'Unknown'}{schedule[row.id].calendar_months ? ' · '+schedule[row.id].calendar_months+' month cycle' : ''}</div></> : '—'}</td></tr>)}</tbody></table></div>}
       {canEditCosts && !historyLoading && !historyError && <div className="border rounded p-4 space-y-2">
         <h4 className="font-semibold">Campaign authorization</h4>
         <p className="text-sm text-gray-600">Select reviewed rate changes above. The entire batch is rejected if any proposal fails server-side eligibility checks. Approval does not send notices or change billing.</p>
