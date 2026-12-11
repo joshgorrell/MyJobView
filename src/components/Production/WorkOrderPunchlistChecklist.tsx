@@ -65,7 +65,7 @@ export default function WorkOrderPunchlistChecklist({ workOrderId, contactId, re
       <h2 className="font-semibold text-primary flex items-center gap-2"><ClipboardList className="w-5 h-5" />Customer Punchlist</h2>
       {!!items.length && <span className="text-sm text-secondary">{items.filter(item => item.status === 'completed').length} of {items.length} complete</span>}
     </div>
-    <p className="text-sm text-secondary">Original customer items for this visit. Updates are shared with the other assigned technicians.</p>
+    <p className="text-sm text-secondary">Review customer items for this visit. Individual completion and notes are optional. Completing the work order resolves eligible items automatically; mark anything needing follow-up as unfinished.</p>
     {loading && <p className="text-sm text-muted">Loading Customer Punchlist…</p>}
     {error && <div role="alert" className="text-sm text-red-600"><p>{error}</p><button type="button" onClick={() => void load()} className="min-h-11 underline">Refresh items</button></div>}
     {items.map((item, index) => <article key={item.id} className="border border-subtle bg-surface rounded-xl p-3 sm:p-4 space-y-3 min-w-0">
