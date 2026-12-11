@@ -5,7 +5,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { Save, Plus, Copy, Trash2, Star, X, Eye, EyeOff, FileText, Settings, CheckCircle, LayoutGrid } from 'lucide-react';
 import ConfirmModal from '../ui/ConfirmModal';
-import { loadProposalDocument } from '../../lib/proposalDocument';
+import { loadProposalDocument, prepareProposalPdf } from '../../lib/proposalDocument';
 
 interface ReportTemplate {
   created_at?: string;
@@ -295,7 +295,7 @@ export default function ProposalTemplateManager() {
     setPreviewingId(template.id);
     setPreviewError('');
     try {
-      const document = await loadProposalDocument(proposal.id, proposal.proposal_number, true, template.id);
+      const document = await prepareProposalPdf(await loadProposalDocument(proposal.id, proposal.proposal_number, true, template.id));
       const bytes = Uint8Array.from(atob(document.content), c => c.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: document.mimeType }));
       tab.location.replace(url);

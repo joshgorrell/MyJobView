@@ -63,6 +63,14 @@ jobs:
           npx playwright install --only-shell chromium
           node --input-type=module -e 'import { chromium } from "playwright"; const browser = await chromium.launch(); await browser.close();'
       - run: npm run test:proposal-templates:browser
+        env:
+          PROPOSAL_EVIDENCE_DIR: proposal-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proposal-presentation-evidence
+          path: proposal-evidence/
+          if-no-files-found: ignore
       - run: node tests/proposals/preview-browser.mjs
 
       - run: node tests/proposals/live-preview-browser.mjs
