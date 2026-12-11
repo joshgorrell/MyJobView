@@ -7,6 +7,21 @@ import { previewRateAdjustment, type RateCandidate } from '../../lib/monitoringR
 export default function MonitoringRatePreview({ accounts, organizationId, canEditCosts }: { accounts: (RateCandidate & { label: string })[]; organizationId: string; canEditCosts: boolean }) {
   const [history,setHistory] = useState<{id:string;request_id:string;contract_id:string;effective_date:string;original_monthly_cents:number;proposed_monthly_cents:number;created_at:string}[]>([]);
   const [approvedIds,setApprovedIds] = useState<string[]>([]);
+  const [cancelledIds,setCancelledIds] = useState<string[]>([]);
+  const [cancelId,setCancelId] = useState('');
+  const [cancelReason,setCancelReason] = useState('');
+  async function cancelAuthorization() {
+    if (!canEditCosts || approvalBusy || !cancelId || !cancelReason.trim()) return;
+    setApprovalBusy(true); setApprovalMessage('');
+    try {
+      const {error}=await supabase.rpc('cancel_monitoring_rate_approval',{p_organization_id:organizationId,p_proposal_id:cancelId,p_reason:cancelReason.trim()});
+      if(error) throw new Error(error.message);
+      setCancelId(''); setCancelReason('');
+      setApprovalMessage('Authorization cancelled. Original history retained.');
+      await loadHistory();
+    } catch(e) {setApprovalMessage(e instanceof Error?e.message:'Cancellation failed.');}
+    finally {setApprovalBusy(false);}
+  }
   const [approvalSelection,setApprovalSelection] = useState<string[]>([]);
   const [approvalBusy,setApprovalBusy] = useState(false);
   const [approvalMessage,setApprovalMessage] = useState('');
@@ -29,19 +44,22 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
     try {
       const rows: typeof history = [];
       const approved: string[] = [];
+      const cancelled: string[] = [];
       for(let offset=0;;offset+=500) {
         const {data,error}=await supabase.from('security_monitoring_rate_proposals').select('id,request_id,contract_id,effective_date,original_monthly_cents,proposed_monthly_cents,created_at').eq('organization_id',organizationId).order('created_at',{ascending:false}).order('id').range(offset,offset+499);
         if(error) throw error;
         const page=data??[];
         rows.push(...page);
         for(let i=0;i<page.length;i+=100) {
-          const {data:approvals,error:approvalError}=await supabase.from('security_monitoring_rate_approvals').select('proposal_id').eq('organization_id',organizationId).in('proposal_id',page.slice(i,i+100).map(row=>row.id));
+          const {data:approvals,error:approvalError}=await supabase.from('security_monitoring_rate_approvals').select('proposal_id,cancelled_at').eq('organization_id',organizationId).in('proposal_id',page.slice(i,i+100).map(row=>row.id));
           if(approvalError) throw approvalError;
-          approved.push(...(approvals??[]).map(row=>row.proposal_id));
+          approved.push(...(approvals??[]).filter(row=>!row.cancelled_at).map(row=>row.proposal_id));
+          cancelled.push(...(approvals??[]).filter(row=>row.cancelled_at).map(row=>row.proposal_id));
         }
         if(page.length<500) break;
       }
       setApprovedIds(approved);
+      setCancelledIds(cancelled);
       setApprovalSelection([]);
       setHistory(rows);
     } catch {setHistory([]);setHistoryError(true);}
@@ -199,11 +217,12 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
       <h4 className="font-semibold">Saved rate increase campaigns</h4>
       <p className="text-sm text-gray-600">All saved rate changes. Administrative authorization does not schedule billing.</p>
       <button type="button" onClick={()=>void loadHistory()} disabled={historyLoading} className="text-blue-700 underline">Refresh history</button>
-      {historyLoading ? <p>Loading history…</p> : historyError ? <p role="alert">Proposal history unavailable.</p> : !history.length ? <p>No saved proposals.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Agreement','Requested date','Original rate','Proposed rate','Created','Approval'].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{history.map(row=><tr key={row.id} className="border-t"><td className="p-2">{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id}</td><td className="p-2">{row.effective_date}</td><td className="p-2">{formatCurrency(row.original_monthly_cents/100)}</td><td className="p-2">{formatCurrency(row.proposed_monthly_cents/100)}</td><td className="p-2">{row.created_at.slice(0,10)}</td><td className="p-2">{approvedIds.includes(row.id)?'Approved':canEditCosts?<label className="flex gap-2 items-center"><input type="checkbox" disabled={approvalBusy} checked={approvalSelection.includes(row.id)} onChange={e=>setApprovalSelection(old=>e.target.checked?[...old,row.id]:old.filter(id=>id!==row.id))}/>Select</label>:'Pending'}</td></tr>)}</tbody></table></div>}
+      {historyLoading ? <p>Loading history…</p> : historyError ? <p role="alert">Proposal history unavailable.</p> : !history.length ? <p>No saved proposals.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Agreement','Requested date','Original rate','Proposed rate','Created','Approval'].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{history.map(row=><tr key={row.id} className="border-t"><td className="p-2">{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id}</td><td className="p-2">{row.effective_date}</td><td className="p-2">{formatCurrency(row.original_monthly_cents/100)}</td><td className="p-2">{formatCurrency(row.proposed_monthly_cents/100)}</td><td className="p-2">{row.created_at.slice(0,10)}</td><td className="p-2">{cancelledIds.includes(row.id)?'Cancelled':approvedIds.includes(row.id)?(canEditCosts?<button type="button" disabled={approvalBusy} className="text-blue-700 underline" onClick={()=>{setCancelId(row.id);setCancelReason('');}}>Authorized · cancel</button>:'Authorized'):canEditCosts?<label className="flex gap-2 items-center"><input type="checkbox" disabled={approvalBusy} checked={approvalSelection.includes(row.id)} onChange={e=>setApprovalSelection(old=>e.target.checked?[...old,row.id]:old.filter(id=>id!==row.id))}/>Select</label>:'Pending'}</td></tr>)}</tbody></table></div>}
       {canEditCosts && !historyLoading && !historyError && <div className="border rounded p-4 space-y-2">
         <h4 className="font-semibold">Campaign authorization</h4>
         <p className="text-sm text-gray-600">Select reviewed rate changes above. The entire batch is rejected if any proposal fails server-side eligibility checks. Approval does not send notices or change billing.</p>
         <button type="button" disabled={approvalBusy||!approvalSelection.length} onClick={()=>void approveSelected()} className="bg-blue-600 text-white rounded px-3 py-2 disabled:opacity-50">Authorize {approvalSelection.length} selected rate changes</button>
+        {cancelId && <div className="border rounded p-3 space-y-2"><label className="block">Cancellation reason<textarea className="block border rounded p-2 w-full" maxLength={4000} value={cancelReason} onChange={e=>setCancelReason(e.target.value)}/></label><button type="button" disabled={approvalBusy||!cancelReason.trim()} onClick={()=>void cancelAuthorization()} className="border rounded px-3 py-2">Confirm cancellation</button> <button type="button" disabled={approvalBusy} onClick={()=>setCancelId('')}>Keep authorization</button></div>}
         {approvalMessage && <p role="status">{approvalMessage}</p>}
       </div>}
       {canEditCosts && <section className="border rounded p-4 space-y-3">
