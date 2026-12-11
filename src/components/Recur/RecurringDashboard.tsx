@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { summarizeMonitoringRates } from '../../lib/monitoringPortfolio';
+import { subscriptionEstimate } from '../../lib/recurringDashboardMetrics';
 import { formatCurrency } from '../../lib/utils';
 import { DollarSign, Users, TrendingUp, Calendar, Shield, Award, Receipt } from 'lucide-react';
 
@@ -31,6 +32,8 @@ export default function RecurringDashboard({ onNavigate }: { onNavigate?: (tab: 
 }
 
 function DealerRecurringDashboard({ organizationId, onNavigate }: { organizationId: string; onNavigate?: (tab: DashboardTab) => void }) {
+  const [breakdown, setBreakdown] = useState<{ frequency: string; count: number; amount: number; mrr: number }[]>([]);
+  const [unknown, setUnknown] = useState(0);
   const [error, setError] = useState(false);
   const [contracted, setContracted] = useState({ cents: 0, count: 0, unknownCount: 0 });
   const [stats, setStats] = useState<DashboardStats>({
@@ -86,15 +89,8 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
 
       const totalActive = subscriptions?.length || 0;
 
-      const calculateMRR = (amount: number, frequency: string) => {
-        if (frequency === 'monthly') return amount;
-        if (frequency === 'yearly') return amount / 12;
-        if (frequency === 'quarterly') return amount / 3;
-        if (frequency === 'weekly') return amount * 4.33;
-        if (frequency === 'daily') return amount * 30;
-        return 0;
-      };
-
+      const buckets = new Map<string, { frequency: string; count: number; amount: number; mrr: number }>();
+      let missing = 0;
       let mrr = 0;
       let securityMRR = 0;
       let vipMRR = 0;
@@ -102,10 +98,15 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
       let vipCount = 0;
 
       subscriptions?.forEach((sub: any) => {
-        const amount = sub.custom_amount ?? sub.recurring_plans?.amount ?? 0;
-        const frequency = sub.recurring_plans?.billing_frequency || 'monthly';
         const planType = sub.recurring_plans?.plan_type;
-        const subMRR = calculateMRR(amount, frequency);
+        const estimate = subscriptionEstimate(sub);
+        if (!estimate) { missing++; return; }
+        const subMRR = estimate.mrr;
+        const bucket = buckets.get(estimate.frequency) ?? { frequency: estimate.frequency, count: 0, amount: 0, mrr: 0 };
+        bucket.count++;
+        bucket.amount += estimate.amount;
+        bucket.mrr += estimate.mrr;
+        buckets.set(estimate.frequency, bucket);
 
         mrr += subMRR;
 
@@ -118,7 +119,9 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
         }
       });
 
-      const avgValue = totalActive > 0 ? mrr / totalActive : 0;
+      setBreakdown([...buckets.values()]);
+      setUnknown(missing);
+      const avgValue = totalActive > missing ? mrr / (totalActive - missing) : 0;
 
       setSecurityStats({
         activeSubscriptions: securityCount,
@@ -303,6 +306,18 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
         </div>
       </div>
 
+      <section className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+        <h3 className="text-lg font-semibold text-white mb-2">Subscription billing cadence</h3>
+        <p className="text-sm text-gray-400 mb-3">Nominal scheduled amounts before discounts, taxes and collection adjustments.</p>
+        {unknown > 0 && <p role="status" className="text-amber-300 mb-3">{unknown} subscriptions have unknown rates or cadence. Estimates are partial.</p>}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {breakdown.map(bucket => <div key={bucket.frequency} className="rounded border border-gray-600 p-3">
+            <p className="capitalize text-white">{bucket.frequency} · {bucket.count}</p>
+            <p className="text-gray-300">{formatCurrency(bucket.amount)} per cycle</p>
+            <p className="text-gray-400">{formatCurrency(bucket.mrr)} monthly equivalent</p>
+          </div>)}
+        </div>
+      </section>
       {onNavigate && <section className="bg-gray-800 rounded-lg p-4 border border-gray-700">
         <h3 className="text-lg font-semibold text-white mb-3">Manage recurring billing</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
