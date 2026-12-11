@@ -30,7 +30,7 @@ BEGIN
     OR extract(day FROM p_period_start)<>1 OR p_period_start>today THEN RETURN s.custom_amount; END IF;
  IF (SELECT count(*) FROM public.security_contracts x WHERE x.subscription_id=s.id AND x.organization_id=s.organization_id)<>1 THEN RETURN s.custom_amount; END IF;
  SELECT * INTO c FROM public.security_contracts WHERE subscription_id=s.id AND organization_id=s.organization_id FOR UPDATE;
- IF c.status IS DISTINCT FROM 'active' OR c.contact_id IS DISTINCT FROM s.contact_id
+ IF c.status IS DISTINCT FROM 'active' OR c.contact_id IS NULL OR c.contact_id IS DISTINCT FROM s.contact_id
     OR coalesce(c.agreement_type,'monitoring')<>'monitoring' THEN RETURN s.custom_amount; END IF;
  -- Only one approved, unapplied change may be considered, and never an earlier period.
  SELECT q.* INTO p FROM public.security_monitoring_rate_proposals q
@@ -45,8 +45,8 @@ BEGIN
  SELECT * INTO r FROM public.security_monitoring_rate_reviews WHERE id=a.review_id AND proposal_id=p.id AND organization_id=c.organization_id;
  IF NOT FOUND OR r.decision IS DISTINCT FROM 'reviewed' OR r.notice_required IS NULL
     OR r.earliest_allowed_date IS NULL OR r.earliest_allowed_date>p.effective_date
-    OR r.prepaid_through IS NULL OR r.prepaid_through>=p_period_start
-    OR (r.notice_required AND (r.notice_delivered_on IS NULL OR r.notice_delivered_on>today OR a.notice_snapshot IS NULL))
+    OR r.prepaid_through IS NULL OR r.prepaid_through>=p.effective_date
+    OR (r.notice_required AND (r.notice_delivered_on IS NULL OR r.notice_delivered_on>today OR r.notice_delivered_on>r.earliest_allowed_date OR a.notice_snapshot IS NULL))
     OR EXISTS (SELECT 1 FROM public.security_monitoring_rate_reviews newer WHERE newer.organization_id=c.organization_id AND newer.proposal_id=p.id AND (newer.created_at,newer.id)>(r.created_at,r.id))
     OR (r.notice_required AND EXISTS (SELECT 1 FROM public.security_monitoring_rate_notice_drafts d WHERE d.organization_id=c.organization_id AND d.proposal_id=p.id AND d.updated_at>r.created_at))
  THEN RETURN s.custom_amount; END IF;
