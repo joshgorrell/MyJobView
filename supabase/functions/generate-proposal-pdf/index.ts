@@ -497,16 +497,16 @@ function generateProposalHTML(
     if (options.showColor) cells.push(`<td style="padding: 14px 16px; font-size: 12px; color: #718096;">${item.color || '-'}</td>`);
     if (options.showQuantity) cells.push(`<td style="text-align: center; padding: 14px 16px; font-size: 13px; color: #2d3748; font-weight: 600;">${item.quantity}</td>`);
     if (!options.hideAllPrices) {
-      if (options.showUnitPrice) cells.push(`<td style="text-align: right; padding: 14px 16px; font-size: 13px; color: #2d3748;">$${item.unit_price.toFixed(2)}</td>`);
+      if (options.showUnitPrice) cells.push(`<td class="proposal-money" style="text-align: right; padding: 14px 16px; font-size: 13px; color: #2d3748;">$${item.unit_price.toFixed(2)}</td>`);
       if (options.showLaborPerLine) {
         const laborCost = proposalLineAmounts(item).labor;
-        cells.push(`<td style="text-align: right; padding: 14px 16px; font-size: 13px; color: #2d3748;">$${laborCost.toFixed(2)}</td>`);
+        cells.push(`<td class="proposal-money" style="text-align: right; padding: 14px 16px; font-size: 13px; color: #2d3748;">$${laborCost.toFixed(2)}</td>`);
       }
       if (options.showInstalledPrice) {
         const installedPrice = proposalLineAmounts(item).installed;
-        cells.push(`<td style="text-align: right; padding: 14px 16px; font-size: 13px; color: #1a202c; font-weight: 700;">$${installedPrice.toFixed(2)}</td>`);
+        cells.push(`<td class="proposal-money" style="text-align: right; padding: 14px 16px; font-size: 13px; color: #1a202c; font-weight: 700;">$${installedPrice.toFixed(2)}</td>`);
       }
-      if (options.showLinePrice) cells.push(`<td style="text-align: right; padding: 14px 16px; font-size: 13px; color: #1a202c; font-weight: 700;">$${(item.line_total || 0).toFixed(2)}</td>`);
+      if (options.showLinePrice) cells.push(`<td class="proposal-money" style="text-align: right; padding: 14px 16px; font-size: 13px; color: #1a202c; font-weight: 700;">$${(item.line_total || 0).toFixed(2)}</td>`);
     }
     return `<tr style="border-bottom: 1px solid #e2e8f0; transition: background-color 0.15s ease;">${cells.join('')}</tr>`;
   };
@@ -591,7 +591,7 @@ function generateProposalHTML(
           </div>
         ` : ''}
 
-        <table style="width: 100%; border-collapse: separate; border-spacing: 0; margin-bottom: 20px; background: white; box-shadow: 0 1px 3px rgba(0,0,0,0.06); border-radius: 6px; overflow: hidden; border: 1px solid #e5e7eb;">
+        <table class="proposal-item-table" style="width: 100%; border-collapse: separate; border-spacing: 0; margin-bottom: 20px; background: white; box-shadow: 0 1px 3px rgba(0,0,0,0.06); border-radius: 6px; overflow: hidden; border: 1px solid #e5e7eb;">
           <thead>
             <tr>
               ${buildTableHeaders()}
@@ -662,7 +662,7 @@ function generateProposalHTML(
           </div>
         ` : ''}
 
-        <table style="width: 100%; border-collapse: separate; border-spacing: 0; margin-bottom: 20px; background: white; box-shadow: 0 1px 3px rgba(0,0,0,0.06); border-radius: 6px; overflow: hidden; border: 1px solid #e5e7eb;">
+        <table class="proposal-item-table" style="width: 100%; border-collapse: separate; border-spacing: 0; margin-bottom: 20px; background: white; box-shadow: 0 1px 3px rgba(0,0,0,0.06); border-radius: 6px; overflow: hidden; border: 1px solid #e5e7eb;">
           <thead>
             <tr>
               ${buildTableHeaders()}
@@ -923,6 +923,28 @@ function generateProposalHTML(
           .container {
             padding: 12px !important;
             overflow-wrap: anywhere;
+          }
+        }
+
+        /* Dense item tables must keep monetary values intact on printed letters.
+           Allow descriptive text to wrap, rather than splitting prices or headings. */
+        @media print {
+          .proposal-item-table th,
+          .proposal-item-table td {
+            padding: 5px 3px !important;
+          }
+
+          .proposal-item-table thead th {
+            font-size: 9px !important;
+            letter-spacing: 0;
+            overflow-wrap: normal;
+            word-break: normal;
+          }
+
+          .proposal-item-table td.proposal-money {
+            white-space: nowrap;
+            overflow-wrap: normal;
+            font-variant-numeric: tabular-nums;
           }
         }
 
