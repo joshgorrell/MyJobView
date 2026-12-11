@@ -8,6 +8,7 @@ import { useState, useEffect, useRef, Fragment } from 'react';
 import { ArrowLeft, CheckCircle, XCircle, MessageSquare, Download, AlertCircle, Clock, DollarSign, Package, FileText, Layers, Video, Play, ChevronUp, CreditCard, Printer, RotateCcw } from 'lucide-react';
 import { useProposalEngagement } from '../../hooks/useProposalEngagement';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
 import { formatCurrency } from '../../lib/utils';
 import { downloadProposalPdf, loadProposalDocument } from '../../lib/proposalDocument';
 import { ProposalApprovalModal } from './ProposalApprovalModal';
@@ -226,6 +227,8 @@ interface PortalProposalDetailProps {
 }
 
 export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMode = false, templateOverrideId, displayOverrides, includePromiseOverride, hideExpiration = false, overrideDisplayNumber, hideCostsOverride = false }: PortalProposalDetailProps) {
+  const { profile, isPortalUser } = useAuth();
+  const customerAccount = isPortalUser || ['portal_user', 'customer'].includes(profile?.role || '');
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [rooms, setRooms] = useState<ProposalRoom[]>([]);
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
@@ -269,7 +272,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
   useEffect(() => {
     loadProposalDetails();
     setTimeout(() => setAnimate(true), 100);
-  }, [proposalId, templateOverrideId]);
+  }, [proposalId, templateOverrideId, customerAccount]);
 
   useEffect(() => {
     if (previewMode || hideExpiration) return;
@@ -431,7 +434,7 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
           .select('id,name,sort_order,description,show_scope')
           .eq('proposal_id', proposalId)
           .order('sort_order'),
-        supabase
+        customerAccount ? supabase.rpc('get_customer_proposal_lines', { p_proposal_id: proposalId }) : supabase
           .from('proposal_line_items')
           .select('id,room_id,class_id,description,quantity,unit_price,line_total,labor_hours,labor_rate,labor_total,is_hidden,parent_item_id,item_type,is_customer_supplied,product_id,products(image_url,item_color,sku,manufacturer_model_number,manufacturer)')
           .eq('proposal_id', proposalId)
@@ -440,13 +443,13 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
 
       if (proposalRes.error) throw proposalRes.error;
       if (roomsRes.error) throw roomsRes.error;
-      if (itemsRes.error) throw itemsRes.error;
 
       if (proposalRes.data && !previewMode && !hideExpiration &&
           (!proposalRes.data.is_portal_visible || !proposalRes.data.is_active_revision || ['designing', 'ready_to_submit'].includes(proposalRes.data.status))) {
         setPublicationUnavailable(true);
         return;
       }
+      if (itemsRes.error) throw itemsRes.error;
       if (proposalRes.data) {
         setProposal(proposalRes.data);
         setRepContact(null);
