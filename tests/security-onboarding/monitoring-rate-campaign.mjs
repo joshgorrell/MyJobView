@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+const sql=read('supabase/migrations/20261211160000_monitoring_rate_campaign_drafts.sql');
+assert.match(sql,/p.organization_id=p_organization_id AND p.role='admin'/);
+assert.match(sql,/count\(DISTINCT id\)/);
+assert.match(sql,/affected <> cardinality\(p_proposal_ids\)/);
+const update=sql.split('ON CONFLICT(proposal_id) DO UPDATE SET')[1].split('WHERE')[0];
+assert.doesNotMatch(update,/individual_message/);
+const ui=read('src/components/Finance/MonitoringRatePreview.tsx');
+assert.match(ui,/eq\('request_id',campaignId\)/);
+assert.match(ui,/range\(offset,offset\+499\)/);
+assert.match(ui,/save_monitoring_rate_campaign_drafts/);
+console.log('Campaign draft source safeguards passed; database execution requires separate tests');
