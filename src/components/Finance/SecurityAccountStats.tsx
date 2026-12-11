@@ -1,3 +1,4 @@
+import { summarizeMonitoringMovement } from '../../lib/monitoringMovement';
 import { estimateInitialTermEnd } from '../../lib/monitoringRateAdjustments';
 import MonitoringRatePreview from './MonitoringRatePreview';
 import React, { useState, useEffect } from 'react';
@@ -228,9 +229,8 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
     (!providerFilter || account.provider.id === providerFilter) && (!serviceFilter || account.services.includes(serviceFilter)));
 
   const cancelled = contracts.filter(c => c.status === 'cancelled');
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const cancelledThisMonth = cancelled.filter(c => c.cancelled_at && new Date(c.cancelled_at) >= monthStart).length;
+  const movement = summarizeMonitoringMovement(contracts);
+  const cancelledThisMonth = movement.current.cancelled;
   const durations = cancelled.flatMap(c => c.activated_at && c.cancelled_at
     ? [(new Date(c.cancelled_at).getTime() - new Date(c.activated_at).getTime()) / (1000 * 60 * 60 * 24 * 30)]
     : []);
@@ -385,10 +385,33 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard icon={XCircle} label="Total Cancelled" value={cancelled.length} color="rose" />
-        <StatCard icon={Calendar} label="Cancelled This Month" value={cancelledThisMonth} color="amber" />
+        <StatCard icon={Calendar} label="Recorded Cancellations This Month" value={cancelledThisMonth} color="amber" />
         <StatCard icon={Clock} label="Avg Contract Duration" value={averageDuration === null ? '—' : `${averageDuration} mo`}
           sub="Activated to cancelled" color="blue" />
       </div>
+
+      <section className="rounded-xl border border-gray-200 bg-white p-5 space-y-3">
+        <div>
+          <h3 className="font-semibold text-gray-900">Monitoring growth and attrition</h3>
+          <p className="text-sm text-gray-600">Recorded agreement activations and cancellations over the last 12 complete calendar months (Central time).</p>
+        </div>
+        {movement.unverified>0 && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{movement.unverified} agreements have missing or inconsistent lifecycle dates. Movement counts are partial; the opening-cohort loss rate is unavailable.</p>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <StatCard icon={Shield} label="Recorded activations" value={movement.totals.activated} color="emerald" />
+          <StatCard icon={XCircle} label="Recorded cancellations" value={movement.totals.cancelled} color="rose" />
+          <StatCard icon={TrendingUp} label="Net recorded additions" value={movement.net>0?'+'+movement.net:movement.net} color={movement.net<0?'rose':'blue'} />
+          <StatCard icon={TrendingUp} label="Opening-cohort loss" value={movement.openingCohortLossPercent===null?'—':movement.openingCohortLossPercent.toFixed(1)+'%'} sub={movement.unverified?'Incomplete history':movement.opening?movement.openingCohortLost+' of '+movement.opening+' opening agreements':'No recorded opening cohort'} color="amber" />
+        </div>
+        <p className="text-sm"><strong>This month to date:</strong> {movement.current.activated} activated · {movement.current.cancelled} cancelled · {movement.current.activated-movement.current.cancelled} net</p>
+        <details className="text-sm">
+          <summary className="cursor-pointer font-medium text-primary">View monthly movement</summary>
+          <div className="overflow-x-auto mt-2"><table className="w-full text-left">
+            <thead><tr>{['Month','Activated','Cancelled','Net'].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead>
+            <tbody>{movement.months.map(row=><tr key={row.month} className="border-t"><td className="p-2">{row.month}</td><td className="p-2">{row.activated}</td><td className="p-2">{row.cancelled}</td><td className="p-2">{row.activated-row.cancelled}</td></tr>)}</tbody>
+          </table></div>
+        </details>
+        <p className="text-xs text-gray-500">Historical view is reconstructed from retained agreement records, not a complete event ledger. Scheduled requests do not count as completed cancellations. Opening-cohort loss counts only recorded agreements active before the 12-month window. Deleted agreements, reactivation history, and payment-related losses are not inferred.</p>
+      </section>
 
       <section className="rounded-xl border border-gray-200 bg-white p-5">
         <h3 className="font-semibold text-gray-900">Monitoring profitability</h3>
