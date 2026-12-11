@@ -1,3 +1,4 @@
+import { estimateInitialTermEnd } from '../../lib/monitoringRateAdjustments';
 import MonitoringRatePreview from './MonitoringRatePreview';
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -16,6 +17,7 @@ interface ContractRow {
   monthly_price: number | null;
   mail_invoice_fee: number | null;
   agreement_type: string | null;
+  monitoring_start_date: string | null;
   term_months: number | null;
   renewal_term_months: number | null;
   status: string;
@@ -179,7 +181,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
       const rows: ContractRow[] = [];
       for (let offset = 0; ; offset += 500) {
         const { data, error } = await supabase.from('security_contracts')
-          .select('id, other_monthly_cost_cents, financing_monthly_cost_cents, account_type, account_services, monthly_price, mail_invoice_fee, agreement_type, term_months, renewal_term_months, status, activated_at, cancelled_at')
+          .select('id, other_monthly_cost_cents, financing_monthly_cost_cents, account_type, account_services, monthly_price, mail_invoice_fee, agreement_type, monitoring_start_date, term_months, renewal_term_months, status, activated_at, cancelled_at')
           .eq('organization_id', organizationId)
           .in('status', ['active', 'pending_approval', 'approved', 'cancelled', 'pending_customer', 'draft'])
           .order('id').range(offset, offset + 499);
@@ -414,7 +416,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
       </section>
       {!reportError && <MonitoringRatePreview accounts={profitRows.map(row=>({
         id:row.contract.id, label:row.accounts[0]?.contract.contact?.full_name || row.contract.id,
-        monthlyRateCents:row.revenue,status:row.contract.status,initialTermEnd:null,
+        monthlyRateCents:row.revenue,status:row.contract.status,initialTermEnd:estimateInitialTermEnd(row.contract.monitoring_start_date,row.contract.term_months),
         eligibility:'unknown',earliestAllowedDate:null,paidThrough:null,excluded:false,
       }))}/>}
       {/* Residential vs Commercial breakdown */}
