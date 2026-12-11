@@ -125,7 +125,6 @@ interface Proposal {
   created_at: string;
   valid_until: string | null;
   expires_at: string | null;
-  notes: string | null;
   revision_notes: string | null;
   renewal_count: number;
   discount_amount: number;
@@ -417,19 +416,24 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
         supabase
           .from('proposals')
           .select(`
-            *,
+            id, contact_id, organization_id, proposal_number, title, status, total, subtotal,
+            customer_notes, acceptance_methods, tax_amount, deposit_amount_due, deposit_percent,
+            require_deposit, deposit_paid, deposit_request_sent, deposit_invoice_id, created_at,
+            valid_until, expires_at, revision_notes, renewal_count, discount_amount,
+            project_management_amount, current_portal_version, include_promise_page,
+            is_portal_visible, is_active_revision, report_template_id,
             contacts:contacts!proposals_contact_id_fkey(full_name, contact_name, first_name, last_name, company_name)
           `)
           .eq('id', proposalId)
           .maybeSingle(),
         supabase
           .from('proposal_rooms')
-          .select('*')
+          .select('id,name,sort_order,description,show_scope')
           .eq('proposal_id', proposalId)
           .order('sort_order'),
         supabase
           .from('proposal_line_items')
-          .select('*, products(image_url,item_color,sku,manufacturer_model_number,manufacturer)')
+          .select('id,room_id,class_id,description,quantity,unit_price,line_total,labor_hours,labor_rate,labor_total,is_hidden,parent_item_id,item_type,is_customer_supplied,product_id,products(image_url,item_color,sku,manufacturer_model_number,manufacturer)')
           .eq('proposal_id', proposalId)
           .order('sort_order'),
       ]);
@@ -1173,20 +1177,6 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
               );
             })()}
 
-            {/* Additional Notes */}
-            {proposal.notes && (
-              <div data-engagement-section="notes" className="bg-gradient-to-br from-blue-50 to-cyan-50 border border-blue-200 rounded-2xl p-4 sm:p-6 shadow-md">
-                <div className="flex items-start gap-3">
-                  <div className="bg-blue-500/10 p-2 rounded-lg">
-                    <FileText className="w-5 h-5 text-blue-600" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-blue-900 mb-2">Additional Notes</h3>
-                    <p className="text-sm text-blue-800 whitespace-pre-wrap leading-relaxed">{proposal.notes}</p>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Sidebar */}
