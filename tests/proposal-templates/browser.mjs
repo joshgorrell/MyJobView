@@ -71,6 +71,11 @@ try{
   await page.locator('.styled-cover').waitFor();await page.screenshot({path:join(evidence,style+'-document.png'),fullPage:true});
   // Letter page with half-inch margins: 7.5in (720 CSS px) of printable width.
   await page.setViewportSize({width:720,height:960});await page.emulateMedia({media:'print'});
+  const headings=await page.locator('.proposal-area-heading').evaluateAll(nodes=>nodes.map(node=>({after:getComputedStyle(node).breakAfter,inside:getComputedStyle(node).breakInside})));
+  assert.equal(headings.length,4,style+' has four area headings');
+  assert.ok(headings.every(h=>h.after==='avoid'&&h.inside==='avoid'),style+' keeps each area heading with its following content');
+  const tableHeaderBreaks=await page.locator('.proposal-item-table thead').evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).breakAfter));
+  assert.ok(tableHeaderBreaks.every(value=>value==='avoid'),style+' keeps column headings with the first table row');
   const layout=await page.locator('.proposal-item-table').evaluateAll(tables=>tables.map(table=>{
    const amounts=Array.from(table.querySelectorAll('td.proposal-money'));
    const split=amounts.filter(cell=>{const range=document.createRange();range.selectNodeContents(cell);return range.getClientRects().length!==1;});
