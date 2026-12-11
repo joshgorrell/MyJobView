@@ -1,5 +1,6 @@
 import { proposalPresentation } from '../../lib/proposalPresentation';
 import { isProposalExpired, proposalValidityDate } from '../../../supabase/functions/_shared/proposalValidity';
+import { resolveProposalPresentation, type ProposalPresentationStyle } from '../../../supabase/functions/_shared/proposalPresentation';
 import { proposalLineAmounts } from '../../../supabase/functions/_shared/proposalLineAmounts';
 import { proposalCustomerName } from '../../../supabase/functions/_shared/proposalCustomerName';
 import { ProposalPromise } from './ProposalPromise';
@@ -162,6 +163,8 @@ interface LineItem {
 }
 
 interface ReportTemplate {
+  presentation_style?: ProposalPresentationStyle;
+  include_cover_page?: boolean;
   show_line_item_description?: boolean;
   show_deposit_amount?: boolean;
   show_notes?: boolean;
@@ -792,9 +795,10 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
     (['sent', 'viewed', 'portal'].includes(proposal.status) ||
       (previewMode && ['designing', 'ready_to_submit'].includes(proposal.status)));
 
+  const presentation = resolveProposalPresentation(template?.presentation_style);
   return (
-    <div ref={engagementRoot} className="min-h-screen bg-gray-50">
-      <header className="bg-[#0f2347] text-white shadow-lg sticky top-0 z-40">
+    <div data-presentation={presentation.key} ref={engagementRoot} className="min-h-screen bg-gray-50">
+      <header style={{backgroundColor: presentation.background}} className="text-white shadow-lg sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16 sm:h-20 gap-4">
             <div className="flex items-center gap-3 min-w-0">
@@ -843,8 +847,18 @@ export function PortalProposalDetail({ proposalId, onBack, backLabel, previewMod
         </div>
       </header>
 
+      {presentation.compact && <style>{'[data-presentation="commercial_professional"] main td { padding-top: .5rem; padding-bottom: .5rem; }'}</style>}
       <main className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 ${animate ? 'opacity-100' : 'opacity-0'} transition-opacity duration-500`}>
         {!previewMode && !hideExpiration && <p className="mb-4 text-xs text-gray-500">Proposal visits, approximate active viewing time, and selected interactions are shared with your provider to help with follow-up.</p>}
+        {presentation.key !== 'classic' && template?.include_cover_page !== false && <section className="mb-6 overflow-hidden rounded-2xl p-6 sm:p-10 text-white" style={{background: presentation.background}}>
+          <p className="text-xs uppercase tracking-widest opacity-85">{presentation.eyebrow}</p>
+          <div className="my-5 h-1 w-14" style={{background: presentation.accent}} />
+          <h1 className="text-3xl sm:text-5xl font-semibold break-words" style={{fontFamily: presentation.headingFont}}>{proposal.title}</h1>
+          <p className="mt-4 text-sm opacity-85">{overrideDisplayNumber ?? proposal.proposal_number}</p>
+          <p className="mt-8 text-xs uppercase tracking-widest opacity-75">Prepared for</p>
+          <p className="mt-1 text-xl font-semibold">{customerName}</p>
+          {validityDate && <p className="mt-4 text-sm opacity-85">{expired ? 'Expired on' : 'Valid until'} {validityDate}</p>}
+        </section>}
         {(previewMode ? includePromiseOverride ?? proposal.include_promise_page : proposal.include_promise_page) !== false && <ProposalPromise companyName={promiseCompanyName} logoUrl={orgLogoUrl} />}
         {expired && <section className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-red-900">
           <h2 className="text-lg font-bold">Proposal Expired</h2>

@@ -1,3 +1,4 @@
+import { resolveProposalPresentation } from '../_shared/proposalPresentation.ts';
 import { isProposalExpired, proposalValidityDate } from '../_shared/proposalValidity.ts';
 import { proposalLineAmounts } from '../_shared/proposalLineAmounts.ts';
 import { hasElectronicLifePromise, proposalPromiseStyles, renderProposalPromise } from '../_shared/proposalPromise.ts';
@@ -64,6 +65,7 @@ Deno.serve(async (req: Request) => {
     if (template) {
         // Map template settings to display options
         templateOptions = {
+          presentationStyle: template.presentation_style,
           showRoomScope: template.show_area_descriptions,
           showProposalNotes: template.show_notes,
           showDeposit: template.show_deposit_amount ?? template.show_deposit_percentage,
@@ -94,6 +96,7 @@ Deno.serve(async (req: Request) => {
 
     // Default display options (all true)
     const options = {
+      presentationStyle: 'classic',
       showRoomScope: true,
       showProposalNotes: true,
       showDeposit: true,
@@ -124,6 +127,8 @@ Deno.serve(async (req: Request) => {
       ...Object.fromEntries(Object.entries(templateOptions).filter(([, value]) => value != null)),
       ...(resolved.can_customize ? displayOptions : {}) // Only authorized staff may customize a document
     };
+
+    options.presentationStyle = resolveProposalPresentation(template?.presentation_style).key;
 
     // Fetch proposal first
     const { data: proposal, error: proposalError } = await supabaseClient
@@ -355,6 +360,7 @@ function generateProposalHTML(
   salesRep: any = null,
   billingPhases: any[] = []
 ): string {
+  const presentation = resolveProposalPresentation(options.presentationStyle);
   const contact = proposal.contacts;
   const billToContact = proposal.bill_to_contact || null;
 
@@ -1148,9 +1154,20 @@ function generateProposalHTML(
           font-weight: 700;
           color: #2563eb;
         }
+        body[data-presentation="residential_signature"] h1,
+        body[data-presentation="residential_signature"] h2 { font-family: Georgia, serif; letter-spacing: -.02em; }
+        body[data-presentation="residential_signature"] .styled-cover h1 { font: 600 40px/1.2 Georgia, serif; }
+        body[data-presentation="commercial_professional"] { font-size: 12px; line-height: 1.45; }
+        body[data-presentation="commercial_professional"] td { padding: 7px 9px; }
+        body[data-presentation="commercial_professional"] th { padding: 8px 9px; }
+        body[data-presentation="commercial_professional"] .info-box { padding: 12px; }
+        .styled-cover { background: ${presentation.background}; color: white; min-height: 80vh; padding: 48px; display: flex; flex-direction: column; justify-content: space-between; break-after: page; page-break-after: always; }
+        .styled-cover h1 { color: white; font-family: ${presentation.headingFont}; font-size: 40px; line-height: 1.2; overflow-wrap: anywhere; }
+        .styled-cover .style-accent { width: 60px; height: 4px; background: ${presentation.accent}; margin: 24px 0; }
+        @media print { .styled-cover { min-height: 8in; print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
       </style>
     </head>
-    <body>
+    <body data-presentation="${presentation.key}">
       <!-- Print/Save Action Buttons -->
       <div class="print-actions">
         <h1>Proposal ${proposal.proposal_number} - ${customerName}</h1>
@@ -1166,6 +1183,12 @@ function generateProposalHTML(
         </div>
       </div>
 
+      ${!coverPageImage && options.includeCoverPage !== false && presentation.key !== 'classic' ? `
+        <section class="styled-cover">
+          <div>${companyLogoUrl ? `<img src="${companyLogoUrl}" alt="" style="max-width:200px;max-height:70px;background:white;padding:8px;border-radius:4px" />` : escapeProposalText(companyName)}</div>
+          <div><p style="text-transform:uppercase;letter-spacing:2px;font-size:12px">${presentation.eyebrow}</p><div class="style-accent"></div><h1>${escapeProposalText(proposal.title || proposal.proposal_number)}</h1><p style="margin-top:20px">${escapeProposalText(proposal.proposal_number)}</p></div>
+          <div><p style="font-size:12px;opacity:.8">Prepared for</p><strong style="font-size:22px">${customerName}</strong>${validityDate ? `<p style="margin-top:12px">${expired ? 'Expired on' : 'Valid until'} ${validityDate}</p>` : ''}</div>
+        </section>` : ''}
       ${coverPageImage ? `
       <!-- Cover Page -->
       <div class="cover-page" style="position: relative; width: 100%; min-height: 100vh; display: flex; flex-direction: column; overflow: hidden; page-break-after: always; break-after: page;">
