@@ -49,7 +49,12 @@ try{
  await page.waitForFunction(()=>window.calls.some(c=>c.args.p_clicks?.approval_clicked===1));
  await page.getByRole('textbox',{name:'Private comment'}).fill('PRIVATE DO NOT COLLECT');
  assert.equal((await page.evaluate(()=>JSON.stringify(window.calls))).includes('PRIVATE DO NOT COLLECT'),false);
- await page.evaluate(async()=>{window.presence('hidden',false);await window.advance(60);window.presence('visible',true);await window.advance(15);});
+ // Move the pointer outside the tracked proposal before simulating inactivity.
+ // Chromium can deliver a deferred pointermove after Playwright clicks/fills.
+ await page.mouse.move(1, 1);
+ await page.evaluate(async()=>{window.presence('hidden',false);await window.advance(60);});
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ await page.evaluate(async()=>{window.presence('visible',true);await window.advance(15);});
  await page.waitForFunction(()=>window.calls.some(c=>c.args.p_seconds===45));
  // After returning, the idle timer is reset; 15s of the new 60s window
  // already elapsed. Advance 45s to its limit, then 45 more idle seconds.
