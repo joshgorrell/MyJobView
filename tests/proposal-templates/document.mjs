@@ -3,6 +3,16 @@ resetFixture();await loadGenerator();
 let f=resetFixture();let response=await requestDocument({},{});assert.equal(response.status,401);assert.equal(f.reads.length,0);
 f=resetFixture();f.authenticated=false;response=await requestDocument();assert.equal(response.status,401);assert.equal(f.reads.length,0);
 f=resetFixture();f.allowed=false;response=await requestDocument({templateId:'foreign-or-private'});assert.equal(response.status,403);assert.equal(f.reads.length,0,'No privileged reads before proposal/template authorization');
+// A contact binding alone cannot authorize a draft or superseded PDF.
+for (const patch of [{status:'designing',is_portal_visible:false},{is_active_revision:false},{is_portal_visible:false}]) {
+  f=resetFixture();f.canCustomize=false;Object.assign(f.rows.proposals[0],patch);
+  response=await requestDocument();assert.equal(response.status,403);
+  assert.ok(!f.reads.some(r=>r.table==='proposal_line_items'),'No equipment read for an unavailable customer document');
+}
+f=resetFixture();f.canCustomize=false;Object.assign(f.rows.proposals[0],{status:'approved',is_portal_visible:false});
+response=await requestDocument();assert.equal(response.status,403);
+f.rows.sales_orders=[{id:'order',proposal_id:'proposal',organization_id:'org',contact_id:'contact'}];
+response=await requestDocument();assert.equal(response.status,200,'Existing linked customer project scope remains available');
 for(const model of[false,true])for(const sku of[false,true]){f=resetFixture();Object.assign(f.template,{show_model_number:model,show_sku:sku});response=await requestDocument({templateId:'template'});assert.equal(response.status,200);const html=await response.text(),row=itemRow(html);assert.equal(row.includes('Theater alias'),model);assert.equal(row.includes('MFR-X-009'),sku);assert.ok(row.includes('$525.00'));assert.ok(row.includes('$225.00'));assert.ok(f.reads.filter(r=>['contacts','proposal_rooms','proposal_line_items','proposal_settings','proposal_classes'].includes(r.table)).every(r=>r.filters.some(([k,v])=>k==='organization_id'&&v==='org')));}
 f=resetFixture();f.canCustomize=false;Object.assign(f.template,{show_model_number:false,show_sku:false,show_quantity:false,show_unit_price:false,show_line_item_total:false,show_installed_price:false,show_labor_total:false});response=await requestDocument({displayOptions:{showModelNumber:true,showSKU:true,showQuantity:true,showInstalledPrice:true,showUnitPrice:true}});let html=await response.text(),row=itemRow(html);assert.ok(!row.includes('Theater alias')&&!row.includes('MFR-X-009'));assert.ok(!row.includes('$100.00')&&!row.includes('$525.00'));assert.ok(!html.includes('>Qty</th>'));
 f=resetFixture();f.rows.proposal_line_items[0].labor_total=0;response=await requestDocument();row=itemRow(await response.text());assert.ok(row.includes('$300.00'));assert.ok(!row.includes('$525.00'),'Zero labor is not replaced with a fallback');
