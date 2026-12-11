@@ -16,10 +16,13 @@ try {
  CREATE TABLE security_monitoring_rate_notice_drafts(proposal_id uuid,organization_id uuid,subject text,introduction text,closing text,individual_message text,updated_at timestamptz);
  `);
  await db.exec(readFileSync(new URL('../../supabase/migrations/20261211162000_monitoring_rate_approvals.sql',import.meta.url),'utf8'));
+ await db.exec(`ALTER TABLE security_contracts ADD COLUMN subscription_id uuid;
+ CREATE TABLE recurring_subscriptions(id uuid,organization_id uuid,next_billing_date date,calendar_billing_months smallint);`);
+ await db.exec(readFileSync(new URL('../../supabase/migrations/20261211200000_monitoring_rate_schedule_readiness.sql',import.meta.url),'utf8'));
  const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
  const org=id(1),admin=id(2),contract=id(3),first=id(4),second=id(5);
  await db.exec(`INSERT INTO organizations VALUES ('${org}'); INSERT INTO profiles VALUES ('${admin}','${org}','admin',true);
- INSERT INTO security_contracts VALUES ('${contract}','${org}','active','monitoring',30,0);`);
+ INSERT INTO security_contracts(id,organization_id,status,agreement_type,monthly_price,mail_invoice_fee) VALUES ('${contract}','${org}','active','monitoring',30,0);`);
  for(const [p,r] of [[first,id(6)],[second,id(7)]]) {
  await db.query("INSERT INTO security_monitoring_rate_proposals VALUES ($1,$2,$3,CURRENT_DATE+30,3000)",[p,org,contract]);
  await db.query("INSERT INTO security_monitoring_rate_reviews VALUES ($1,$2,$3,'reviewed',false,CURRENT_DATE+1,CURRENT_DATE,NULL,now())",[r,p,org]);
@@ -33,6 +36,16 @@ try {
  await db.query('SELECT public.cancel_monitoring_rate_approval($1,$2,$3)',[org,first,'Customer requested delay']);
  assert.equal((await approve([second])).rows[0].count,1);
  assert.equal((await db.query('SELECT count(*)::int AS n FROM security_monitoring_rate_approvals WHERE cancelled_at IS NOT NULL')).rows[0].n,1);
+ const readiness=async()=>(await db.query('SELECT * FROM public.monitoring_rate_schedule_readiness($1)',[org])).rows;
+ assert.equal((await readiness())[0].readiness,'schedule_unverified');
+ await db.query("INSERT INTO recurring_subscriptions VALUES ($1,$2,CURRENT_DATE+10,3)",[id(8),org]);
+ await db.query("UPDATE security_contracts SET subscription_id=$1 WHERE id=$2",[id(8),contract]);
+ assert.equal((await readiness())[0].readiness,'awaiting_billing_boundary');
+ await db.exec("UPDATE recurring_subscriptions SET next_billing_date=CURRENT_DATE+40");
+ assert.equal((await readiness())[0].readiness,'awaiting_billing_date');
+ await db.exec("UPDATE security_contracts SET monthly_price=31");
+ assert.equal((await readiness())[0].readiness,'rate_changed');
+ await db.exec("UPDATE security_contracts SET monthly_price=30");
  await db.query("UPDATE profiles SET role='employee' WHERE id=$1",[admin]);
  await assert.rejects(db.query('SELECT public.cancel_monitoring_rate_approval($1,$2,$3)',[org,second,'Unauthorized']),/admin access required/);
  assert.equal((await db.query('SELECT monthly_price::int AS price FROM security_contracts')).rows[0].price,30);
