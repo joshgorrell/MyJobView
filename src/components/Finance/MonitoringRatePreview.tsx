@@ -5,13 +5,13 @@ import { formatCurrency } from '../../lib/utils';
 import { previewRateAdjustment, type RateCandidate } from '../../lib/monitoringRateAdjustments';
 
 export default function MonitoringRatePreview({ accounts, organizationId, canEditCosts }: { accounts: (RateCandidate & { label: string })[]; organizationId: string; canEditCosts: boolean }) {
-  const [history,setHistory] = useState<{id:string;contract_id:string;effective_date:string;original_monthly_cents:number;proposed_monthly_cents:number;created_at:string}[]>([]);
+  const [history,setHistory] = useState<{id:string;request_id:string;contract_id:string;effective_date:string;original_monthly_cents:number;proposed_monthly_cents:number;created_at:string}[]>([]);
   const [historyError,setHistoryError] = useState(false);
   const [historyLoading,setHistoryLoading] = useState(true);
   async function loadHistory() {
     setHistoryLoading(true); setHistoryError(false);
     try {
-      const {data,error}=await supabase.from('security_monitoring_rate_proposals').select('id,contract_id,effective_date,original_monthly_cents,proposed_monthly_cents,created_at').eq('organization_id',organizationId).order('created_at',{ascending:false}).order('id').limit(100);
+      const {data,error}=await supabase.from('security_monitoring_rate_proposals').select('id,request_id,contract_id,effective_date,original_monthly_cents,proposed_monthly_cents,created_at').eq('organization_id',organizationId).order('created_at',{ascending:false}).order('id').limit(100);
       if(error) throw error;
       setHistory(data ?? []);
     } catch {setHistory([]);setHistoryError(true);}
@@ -22,6 +22,32 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
   const [noticeIntro,setNoticeIntro] = useState('Thank you for trusting us with your security needs.');
   const [noticeClosing,setNoticeClosing] = useState('Please contact our office with any questions.');
   const [noticeOverrides,setNoticeOverrides] = useState<Record<string,string>>({});
+  const [campaignId,setCampaignId] = useState('');
+  const [campaignMessage,setCampaignMessage] = useState('');
+  const [campaignBusy,setCampaignBusy] = useState(false);
+  const [campaignSubject,setCampaignSubject] = useState('Proposed monitoring service rate adjustment');
+  const [campaignIntro,setCampaignIntro] = useState('Thank you for trusting us with your security needs.');
+  const [campaignClosing,setCampaignClosing] = useState('Please contact our office with any questions.');
+  async function saveCampaign() {
+    if (!campaignId || campaignBusy || !canEditCosts || !campaignSubject.trim()) return;
+    setCampaignBusy(true); setCampaignMessage('');
+    try {
+      const ids:string[]=[];
+      for(let offset=0;;offset+=500) {
+        const {data,error}=await supabase.from('security_monitoring_rate_proposals').select('id').eq('organization_id',organizationId).eq('request_id',campaignId).order('id').range(offset,offset+499);
+        if(error) throw new Error(error.message);
+        ids.push(...(data??[]).map(row=>row.id));
+        if(ids.length>5000) throw new Error('Campaign exceeds 5000 proposals');
+        if(!data || data.length<500) break;
+      }
+      if(!ids.length) throw new Error('Campaign unavailable');
+      const {data,error}=await supabase.rpc('save_monitoring_rate_campaign_drafts',{p_organization_id:organizationId,p_proposal_ids:ids,p_subject:campaignSubject.trim(),p_introduction:campaignIntro,p_closing:campaignClosing});
+      if(error) throw new Error(error.message);
+      setCampaignMessage(String(data)+' drafts saved. Individual messages preserved. Nothing sent.');
+      setReviewId('');
+    } catch(e) {setCampaignMessage(e instanceof Error?e.message:'Unable to save campaign');}
+    finally {setCampaignBusy(false);}
+  }
   const [draftBusy,setDraftBusy] = useState(false);
   const [draftMessage,setDraftMessage] = useState('');
   const [reviewId,setReviewId] = useState('');
@@ -144,6 +170,18 @@ export default function MonitoringRatePreview({ accounts, organizationId, canEdi
       <p className="text-sm text-gray-600">Latest 100 records. These are not approved or scheduled increases.</p>
       <button type="button" onClick={()=>void loadHistory()} disabled={historyLoading} className="text-blue-700 underline">Refresh history</button>
       {historyLoading ? <p>Loading history…</p> : historyError ? <p role="alert">Proposal history unavailable.</p> : !history.length ? <p>No saved proposals.</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Agreement','Requested date','Original rate','Proposed rate','Created'].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{history.map(row=><tr key={row.id} className="border-t"><td className="p-2">{accounts.find(a=>a.id===row.contract_id)?.label ?? row.contract_id}</td><td className="p-2">{row.effective_date}</td><td className="p-2">{formatCurrency(row.original_monthly_cents/100)}</td><td className="p-2">{formatCurrency(row.proposed_monthly_cents/100)}</td><td className="p-2">{row.created_at.slice(0,10)}</td></tr>)}</tbody></table></div>}
+      {canEditCosts && <section className="border rounded p-4 space-y-3">
+        <h4 className="font-semibold">Bulk campaign notice wording</h4>
+        <p className="text-sm text-gray-600">Applies shared wording to every proposal in the selected saved request, including records outside the recent history list. Individual additional messages are preserved. No notices are sent.</p>
+        <fieldset disabled={campaignBusy||draftBusy} className="space-y-3">
+          <label className="block">Recent campaign<select className="block border rounded p-2 w-full" value={campaignId} onChange={e=>setCampaignId(e.target.value)}><option value="">Select campaign</option>{[...new Map(history.map(row=>[row.request_id,row])).values()].map(row=><option key={row.request_id} value={row.request_id}>{row.created_at.slice(0,10)} · effective {row.effective_date} · {row.request_id.slice(0,8)}</option>)}</select></label>
+          <label className="block">Subject<input className="block border rounded p-2 w-full" maxLength={250} value={campaignSubject} onChange={e=>setCampaignSubject(e.target.value)}/></label>
+          <label className="block">Introduction<textarea className="block border rounded p-2 w-full" maxLength={4000} value={campaignIntro} onChange={e=>setCampaignIntro(e.target.value)}/></label>
+          <label className="block">Closing<textarea className="block border rounded p-2 w-full" maxLength={4000} value={campaignClosing} onChange={e=>setCampaignClosing(e.target.value)}/></label>
+          <button type="button" disabled={!campaignId||!campaignSubject.trim()||campaignBusy} onClick={()=>void saveCampaign()} className="bg-blue-600 text-white rounded px-3 py-2 disabled:opacity-50">Save shared wording for entire campaign</button>
+        </fieldset>
+        {campaignMessage && <p role="status">{campaignMessage}</p>}
+      </section>}
       <div className="border-t pt-4 space-y-3">
         <h4 className="font-semibold">Contract and notice review</h4>
         <p className="text-sm text-gray-600">Record verified evidence for one saved proposal. This does not approve, send notices or schedule billing.</p>
