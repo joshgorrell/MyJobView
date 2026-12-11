@@ -4,7 +4,7 @@ import {PGlite} from '@electric-sql/pglite';
 const db=new PGlite();
 try {
  await db.exec(`
- CREATE ROLE anon; CREATE ROLE authenticated;
+ CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
  CREATE SCHEMA auth; CREATE SCHEMA private;
  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT '00000000-0000-0000-0000-000000000002'::uuid $$;
  CREATE FUNCTION private.security_staff_access(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
@@ -24,12 +24,16 @@ try {
  CREATE TABLE recurring_invoices(company_id uuid,subscription_id uuid,invoice_id uuid,billing_period_end date);
  CREATE TABLE security_billing_cycles(organization_id uuid,contract_id uuid,invoice_id uuid,period_end date);`);
  await db.exec(readFileSync(new URL('../../supabase/migrations/20261211203000_monitoring_rate_readiness_revalidation.sql',import.meta.url),'utf8'));
+ await db.exec(`ALTER TABLE recurring_subscriptions ADD PRIMARY KEY(id), ADD COLUMN contact_id uuid, ADD COLUMN status text, ADD COLUMN auto_invoice boolean, ADD COLUMN custom_amount numeric(10,2);
+ ALTER TABLE security_monitoring_rate_proposals ADD COLUMN proposed_monthly_cents integer;
+ CREATE TABLE subscription_line_items(subscription_id uuid);`);
+ await db.exec(readFileSync(new URL('../../supabase/migrations/20261211210000_monitoring_rate_atomic_application.sql',import.meta.url),'utf8'));
  const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
  const org=id(1),admin=id(2),contract=id(3),first=id(4),second=id(5);
  await db.exec(`INSERT INTO organizations VALUES ('${org}'); INSERT INTO profiles VALUES ('${admin}','${org}','admin',true);
  INSERT INTO security_contracts(id,organization_id,status,agreement_type,monthly_price,mail_invoice_fee) VALUES ('${contract}','${org}','active','monitoring',30,0);`);
  for(const [p,r] of [[first,id(6)],[second,id(7)]]) {
- await db.query("INSERT INTO security_monitoring_rate_proposals VALUES ($1,$2,$3,CURRENT_DATE+30,3000)",[p,org,contract]);
+ await db.query("INSERT INTO security_monitoring_rate_proposals(id,organization_id,contract_id,effective_date,original_monthly_cents) VALUES ($1,$2,$3,CURRENT_DATE+30,3000)",[p,org,contract]);
  await db.query("INSERT INTO security_monitoring_rate_reviews VALUES ($1,$2,$3,'reviewed',false,CURRENT_DATE+1,CURRENT_DATE,NULL,now())",[r,p,org]);
  }
  const approve=ids=>db.query('SELECT public.approve_monitoring_rate_proposals($1,$2::uuid[]) AS count',[org,ids]);
@@ -43,7 +47,7 @@ try {
  assert.equal((await db.query('SELECT count(*)::int AS n FROM security_monitoring_rate_approvals WHERE cancelled_at IS NOT NULL')).rows[0].n,1);
  const readiness=async()=>(await db.query('SELECT * FROM public.monitoring_rate_schedule_readiness($1)',[org])).rows;
  assert.equal((await readiness())[0].readiness,'schedule_unverified');
- await db.query("INSERT INTO recurring_subscriptions VALUES ($1,$2,CURRENT_DATE+10,3)",[id(8),org]);
+ await db.query("INSERT INTO recurring_subscriptions(id,organization_id,next_billing_date,calendar_billing_months) VALUES ($1,$2,CURRENT_DATE+10,3)",[id(8),org]);
  await db.query("UPDATE security_contracts SET subscription_id=$1 WHERE id=$2",[id(8),contract]);
  assert.equal((await readiness())[0].readiness,'awaiting_billing_boundary');
  await db.exec("UPDATE recurring_subscriptions SET next_billing_date=CURRENT_DATE+40");
@@ -75,5 +79,30 @@ try {
  await db.query("UPDATE profiles SET role='employee' WHERE id=$1",[admin]);
  await assert.rejects(db.query('SELECT public.cancel_monitoring_rate_approval($1,$2,$3)',[org,second,'Unauthorized']),/admin access required/);
  assert.equal((await db.query('SELECT monthly_price::int AS price FROM security_contracts')).rows[0].price,30);
+ // Separate approved contracts exercise actual subscription updates without touching signed prices.
+ const apply=async (sub,period)=>(await db.query('SELECT private.apply_monitoring_rate_for_subscription($1,$2) AS amount',[sub,period])).rows[0].amount;
+ const period=(await db.query("SELECT date_trunc('month',now() AT TIME ZONE 'America/Chicago')::date::text AS date")).rows[0].date;
+ for(const months of [1,3,12]) {
+   const sub=id(20+months), agreement=id(40+months), proposal=id(60+months), review=id(80+months);
+   const original=30*months+5, revised=32*months+5;
+   await db.query("INSERT INTO recurring_subscriptions(id,organization_id,next_billing_date,calendar_billing_months,contact_id,status,auto_invoice,custom_amount) VALUES ($1,$2,$3,$4,$5,'active',true,$6)",[sub,org,period,months,id(9),original]);
+   await db.query("INSERT INTO security_contracts(id,organization_id,status,agreement_type,monthly_price,mail_invoice_fee,subscription_id,contact_id) VALUES ($1,$2,'active','monitoring',35,5,$3,$4)",[agreement,org,sub,id(9)]);
+   await db.query("INSERT INTO security_monitoring_rate_proposals(id,organization_id,contract_id,effective_date,original_monthly_cents,proposed_monthly_cents) VALUES ($1,$2,$3,$4,3000,3200)",[proposal,org,agreement,period]);
+   await db.query("INSERT INTO security_monitoring_rate_reviews VALUES ($1,$2,$3,'reviewed',false,$4::date-1,$4::date-1,NULL,now())",[review,proposal,org,period]);
+   await db.query("INSERT INTO security_monitoring_rate_approvals(proposal_id,organization_id,review_id,approved_by) VALUES ($1,$2,$3,$4)",[proposal,org,review,admin]);
+   // An already generated period (even draft) must block changes.
+   await db.query("INSERT INTO recurring_invoices VALUES ($1,$2,$3,$4)",[org,sub,id(10),period]);
+   assert.equal(Number(await apply(sub,period)),original);
+   await db.query("DELETE FROM recurring_invoices WHERE subscription_id=$1",[sub]);
+   await db.exec('BEGIN');
+   assert.equal(Number(await apply(sub,period)),revised);
+   await db.exec('ROLLBACK');
+   assert.equal(Number((await db.query('SELECT custom_amount FROM recurring_subscriptions WHERE id=$1',[sub])).rows[0].custom_amount),original);
+   assert.equal(Number(await apply(sub,period)),revised);
+   assert.equal(Number(await apply(sub,period)),revised);
+   assert.equal((await db.query('SELECT count(*)::int AS n FROM private.monitoring_rate_applications WHERE proposal_id=$1',[proposal])).rows[0].n,1);
+   assert.equal(Number((await db.query('SELECT monthly_price FROM security_contracts WHERE id=$1',[agreement])).rows[0].monthly_price),35);
+ }
+ assert.equal((await db.query("SELECT has_function_privilege('authenticated','private.apply_monitoring_rate_for_subscription(uuid,date)','EXECUTE') AS allowed")).rows[0].allowed,false);
  console.log('Monitoring rate authorization database regression passed');
 } finally { await db.close(); }
