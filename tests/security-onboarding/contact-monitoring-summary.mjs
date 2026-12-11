@@ -24,6 +24,7 @@ try {
  CREATE TABLE security_monitoring_rate_proposals(id uuid,organization_id uuid,contract_id uuid,effective_date date,proposed_monthly_cents integer);
  CREATE TABLE security_monitoring_rate_approvals(proposal_id uuid,organization_id uuid,cancelled_at timestamptz);`);
  await db.exec(readFileSync(new URL('../../supabase/migrations/20261211190000_contact_monitoring_portfolio_details.sql',import.meta.url),'utf8'));
+ await db.exec(readFileSync(new URL('../../supabase/migrations/20261211193000_contact_monitoring_unified_balance.sql',import.meta.url),'utf8'));
  const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
  await db.query("INSERT INTO profiles VALUES ($1,$2,true,'technician')",[id(1),id(2)]);
  await db.query("INSERT INTO contacts VALUES ($1,$2),($3,$4)",[id(3),id(2),id(4),id(5)]);
@@ -45,6 +46,12 @@ try {
  assert.equal(rows[0].approved_rate_change.monthly_cents,5000);
  assert.equal(rows[0].linked_invoices.length,1);
  assert.equal(rows[0].linked_invoices[0].id,id(8));
+ const balance=async contact=>(await db.query('SELECT public.contact_monitoring_balance($1) AS balance',[contact])).rows[0].balance;
+ assert.deepEqual(await balance(id(3)),{outstanding_balance:20,invoice_count:1,unknown_balance_count:0});
+ await db.query("INSERT INTO invoices(id,organization_id,contact_id,amount_due,status) VALUES ($1,$2,$3,99,'draft'),($4,$2,$3,500,'partial'),($5,$2,$3,15,'sent')",[id(11),id(2),id(3),id(12),id(13)]);
+ await db.query("INSERT INTO recurring_invoices VALUES ($1,$2,$3),($1,$2,$4)",[id(2),id(6),id(11),id(13)]);
+ assert.deepEqual(await balance(id(3)),{outstanding_balance:35,invoice_count:2,unknown_balance_count:0});
+ await assert.rejects(balance(id(4)),/Contact unavailable/);
  await db.exec("UPDATE security_monitoring_rate_approvals SET cancelled_at=now()");
  assert.equal((await get(id(3)))[0].approved_rate_change,null);
  assert.equal(rows[0].autopay_paused,true);
@@ -59,6 +66,7 @@ try {
  await db.exec("UPDATE profiles SET role='portal_user'");
  await assert.rejects(get(id(3)),/Contact unavailable/);
  await assert.rejects(indicators([id(3)]),/Contact unavailable/);
+ await assert.rejects(balance(id(3)),/Contact unavailable/);
  await db.exec("UPDATE profiles SET role='technician',is_active=false");
  await assert.rejects(get(id(3)),/Contact unavailable/);
  console.log('Contact monitoring summary database regression passed');
