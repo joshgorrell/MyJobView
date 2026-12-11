@@ -84,4 +84,13 @@ assert.doesNotMatch(builder, /ccFeeAmount|ccFeePercent/);
 const settings = read('src/components/Proposals/ProposalSettings.tsx');
 assert.doesNotMatch(settings, /Credit Card Fee %/);
 assert.match(settings, /credit_card_fee_percent: 0,/);
+// The existing tax breakdown must not treat a legacy payment-method rate as
+// an additional project modifier. Exercise the real report calculation.
+const taxReport = read('src/components/Proposals/ProposalTaxReport.tsx');
+const reportModifierCalculation = taxReport.match(/let discountPercent = [\s\S]*?const netModifierPercent\s*=[\s\S]*?;/);
+assert.ok(reportModifierCalculation);
+const reportModifierPercent = new Function('settingsData', 'proposalData',
+  `${reportModifierCalculation[0]}\nreturn netModifierPercent;`);
+assert.equal(reportModifierPercent({ misc_parts_percent: 5, credit_card_fee_percent: 3 }, {}), 5);
+assert.equal(reportModifierPercent({ credit_card_fee_percent: 3 }, {}), 0);
 console.log('Change order modifier inheritance, independent overrides, pricing and draft-only save contracts passed');
