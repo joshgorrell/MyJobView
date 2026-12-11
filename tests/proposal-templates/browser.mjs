@@ -54,7 +54,9 @@ try{
    await page.getByText('Ceiling speaker',{exact:true}).waitFor();
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
    assert.ok((await page.getByRole('row').filter({hasText:'Ceiling speaker'}).innerText()).includes('$525.00'));
-   await page.screenshot({path:join(evidence,style+'-portal-'+width+'.png'),fullPage:true});
+   // DOM visibility alone does not guarantee the entrance fade has finished.
+   await page.waitForFunction(()=>getComputedStyle(document.querySelector('main')).opacity==='1');
+   await page.screenshot({path:join(evidence,style+'-portal-'+width+'.png'),fullPage:true,animations:'disabled'});
   }
   const f=resetFixture();f.template.presentation_style=style;f.template.include_cover_page=true;f.rows.organizations[0].name='Electronic Life';
   // Fictional representative multi-room schedule with coherent amounts.
