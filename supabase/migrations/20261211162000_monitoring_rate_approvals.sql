@@ -29,7 +29,7 @@ BEGIN
  SELECT * INTO review FROM public.security_monitoring_rate_reviews WHERE proposal_id=pid AND organization_id=p_organization_id ORDER BY created_at DESC,id DESC LIMIT 1;
  IF NOT FOUND OR review.decision<>'reviewed' OR review.notice_required IS NULL OR review.earliest_allowed_date IS NULL OR review.earliest_allowed_date>proposal.effective_date OR review.prepaid_through IS NULL OR review.prepaid_through>=proposal.effective_date OR (review.notice_required AND review.notice_delivered_on IS NULL) THEN RAISE EXCEPTION 'Completed review evidence required'; END IF;
  SELECT jsonb_build_object('subject',d.subject,'introduction',d.introduction,'closing',d.closing,'individual_message',d.individual_message,'updated_at',d.updated_at) INTO snapshot FROM public.security_monitoring_rate_notice_drafts d WHERE d.proposal_id=pid AND d.organization_id=p_organization_id;
- IF review.notice_required AND snapshot IS NULL THEN RAISE EXCEPTION 'Notice draft required'; END IF;
+ IF review.notice_required AND (snapshot IS NULL OR (snapshot->>'updated_at')::timestamptz > review.created_at) THEN RAISE EXCEPTION 'Notice draft missing or changed since review; verify delivered version again'; END IF;
  INSERT INTO public.security_monitoring_rate_approvals(proposal_id,organization_id,review_id,approved_by,notice_snapshot)
  VALUES(pid,p_organization_id,review.id,auth.uid(),snapshot) ON CONFLICT(proposal_id) DO NOTHING;
  IF NOT FOUND THEN RAISE EXCEPTION 'Proposal already approved'; END IF;
