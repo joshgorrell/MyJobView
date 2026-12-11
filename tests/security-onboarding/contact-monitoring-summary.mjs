@@ -4,7 +4,7 @@ import {PGlite} from '@electric-sql/pglite';
 const db=new PGlite();
 try {
  await db.exec(`
- CREATE ROLE anon; CREATE ROLE authenticated;
+ CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
  CREATE SCHEMA auth; CREATE SCHEMA private;
  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT '00000000-0000-0000-0000-000000000001'::uuid $$;
  CREATE FUNCTION private.security_period_date(date,integer,integer) RETURNS date LANGUAGE sql AS $$ SELECT ($1+make_interval(months=>$2*$3))::date $$;
@@ -25,6 +25,11 @@ try {
  CREATE TABLE security_monitoring_rate_approvals(proposal_id uuid,organization_id uuid,cancelled_at timestamptz);`);
  await db.exec(readFileSync(new URL('../../supabase/migrations/20261211190000_contact_monitoring_portfolio_details.sql',import.meta.url),'utf8'));
  await db.exec(readFileSync(new URL('../../supabase/migrations/20261211193000_contact_monitoring_unified_balance.sql',import.meta.url),'utf8'));
+ await db.exec(`ALTER TABLE security_monitoring_rate_proposals ADD COLUMN original_monthly_cents integer;
+ CREATE TABLE private.monitoring_rate_applications(proposal_id uuid PRIMARY KEY,organization_id uuid,subscription_id uuid,period_start date,previous_amount numeric,applied_amount numeric,applied_at timestamptz DEFAULT now());`);
+ const baseline=readFileSync(new URL('../../supabase/migrations/20261211213000_monitoring_rate_application_history.sql',import.meta.url),'utf8').split('CREATE FUNCTION public.monitoring_rate_application_history')[0];
+ await db.exec(baseline);
+ await db.exec(readFileSync(new URL('../../supabase/migrations/20261211220000_contact_monitoring_effective_rate.sql',import.meta.url),'utf8'));
  const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
  await db.query("INSERT INTO profiles VALUES ($1,$2,true,'technician')",[id(1),id(2)]);
  await db.query("INSERT INTO contacts VALUES ($1,$2),($3,$4)",[id(3),id(2),id(4),id(5)]);
@@ -39,11 +44,13 @@ try {
  await db.query("UPDATE invoices SET contact_id=$1,invoice_date='2026-12-01' WHERE id=$2",[id(3),id(8)]);
  await db.query("UPDATE security_contracts SET property_address='123 Test Street',activation_invoice_id=$1 WHERE id=$2",[id(8),id(7)]);
  await db.query("INSERT INTO recurring_invoices VALUES ($1,$2,$3)",[id(2),id(6),id(8)]);
- await db.query("INSERT INTO security_monitoring_rate_proposals VALUES ($1,$2,$3,'2027-02-01',5000)",[id(10),id(2),id(7)]);
+ await db.query("INSERT INTO security_monitoring_rate_proposals(id,organization_id,contract_id,effective_date,proposed_monthly_cents,original_monthly_cents) VALUES ($1,$2,$3,'2027-02-01',5000,4000)",[id(10),id(2),id(7)]);
  await db.query("INSERT INTO security_monitoring_rate_approvals VALUES ($1,$2,NULL)",[id(10),id(2)]);
  const rows=await get(id(3));
  assert.equal(rows[0].property_address,'123 Test Street');
  assert.equal(rows[0].approved_rate_change.monthly_cents,5000);
+ assert.equal(rows[0].current_monthly_cents,4000);
+ assert.equal(rows[0].latest_applied_rate_change,null);
  assert.equal(rows[0].linked_invoices.length,1);
  assert.equal(rows[0].linked_invoices[0].id,id(8));
  const balance=async contact=>(await db.query('SELECT public.contact_monitoring_balance($1) AS balance',[contact])).rows[0].balance;
@@ -54,6 +61,24 @@ try {
  await assert.rejects(balance(id(4)),/Contact unavailable/);
  await db.exec("UPDATE security_monitoring_rate_approvals SET cancelled_at=now()");
  assert.equal((await get(id(3)))[0].approved_rate_change,null);
+ // The historical authorization is not pending once its billing period is applied.
+ await db.exec("UPDATE security_monitoring_rate_approvals SET cancelled_at=NULL");
+ await db.query("INSERT INTO private.monitoring_rate_applications(proposal_id,organization_id,subscription_id,period_start,previous_amount,applied_amount) VALUES ($1,$2,$3,'2027-02-01',125,155)",[id(10),id(2),id(6)]);
+ let applied=(await get(id(3)))[0];
+ assert.equal(applied.current_monthly_cents,5000);
+ assert.equal(applied.monthly_price,45);
+ assert.deepEqual(applied.latest_applied_rate_change,{period_start:'2027-02-01',monthly_cents:5000});
+ assert.equal(applied.approved_rate_change,null);
+ // Later pending approval is separate and does not change the applied revenue.
+ await db.query("INSERT INTO security_monitoring_rate_proposals(id,organization_id,contract_id,effective_date,proposed_monthly_cents,original_monthly_cents) VALUES ($1,$2,$3,'2027-08-01',5500,5000)",[id(14),id(2),id(7)]);
+ await db.query("INSERT INTO security_monitoring_rate_approvals VALUES ($1,$2,NULL)",[id(14),id(2)]);
+ applied=(await get(id(3)))[0];
+ assert.equal(applied.current_monthly_cents,5000);
+ assert.equal(applied.approved_rate_change.monthly_cents,5500);
+ // A replaced subscription must not silently fall back to the signed price.
+ await db.query("UPDATE security_contracts SET subscription_id=NULL WHERE id=$1",[id(7)]);
+ assert.equal((await get(id(3)))[0].current_monthly_cents,null);
+ await db.query("UPDATE security_contracts SET subscription_id=$1 WHERE id=$2",[id(6),id(7)]);
  assert.equal(rows[0].autopay_paused,true);
  assert.equal(rows[0].legacy_cycle_balance,20);
  assert.equal(rows.length,1);
