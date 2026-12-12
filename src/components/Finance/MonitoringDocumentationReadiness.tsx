@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 
 import { formatCurrency } from '../../lib/utils';
+import MonitoringValuationScenario from './MonitoringValuationScenario';
 import { EVIDENCE_LABELS, DOCUMENTATION_FIELDS as FIELDS, hasDocument, missingFields, buildAcquisitionReport,
   acquisitionAgreementCsv, acquisitionSummaryCsv, HOLDER_LABELS, ASSIGNMENT_LABELS, EQUIPMENT_LABELS, REVIEW_LABELS, reconcileAcquisitionReviews,
   type AcquisitionReviewRow, type AcquisitionAgreement, type AcquisitionHistory, type ReadinessRow } from '../../lib/monitoringAcquisition';
@@ -161,6 +162,7 @@ export default function MonitoringDocumentationReadiness({organizationId,activeI
             <span>Known provider-linked RMR: <strong>{currency(report.providerKnownRmr)}</strong> ({report.providerKnownRates} of {report.providerCount} linked rates known)</span>
             <span>Known RMR with documentation gaps: <strong>{currency(report.gapKnownRmr)}</strong> ({report.gapKnownRates} of {report.gapCount} affected rates known)</span>
           </div>
+          {canExport && !reviewLoading && !saving && <MonitoringValuationScenario report={report} history={history} />}
           <div className="rounded-lg border p-3 space-y-2">
             <h5 className="font-medium">Contract ownership and transfer evidence</h5>
             <p className="text-sm text-gray-600">Optional internal evidence review. No changes to contract signing, onboarding, billing, or activation.</p>
