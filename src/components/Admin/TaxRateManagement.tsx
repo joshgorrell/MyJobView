@@ -5,6 +5,7 @@ import { Plus, Search, CreditCard as Edit2, Trash2, Star, MapPin, Key, Save, Ext
 import {
   TaxJurisdiction,
   lookupTaxRateByZip,
+  testTaxJarConnection,
   formatTaxRate,
   STATE_TAX_RULES,
 } from '../../lib/taxCalculations';
@@ -28,6 +29,7 @@ export default function TaxRateManagement() {
   const [showApiKeySettings, setShowApiKeySettings] = useState(false);
   const [showNexusSettings, setShowNexusSettings] = useState(false);
   const [taxjarApiKey, setTaxjarApiKey] = useState('');
+  const [hasTaxjarApiKey, setHasTaxjarApiKey] = useState(false);
   const [savingApiKey, setSavingApiKey] = useState(false);
   const [testingApiKey, setTestingApiKey] = useState(false);
   const [apiKeyUpdatedAt, setApiKeyUpdatedAt] = useState<string | null>(null);
@@ -103,6 +105,7 @@ export default function TaxRateManagement() {
       if (settingsError) throw settingsError;
       // The stored key is never sent to the browser; leaving the field blank keeps it.
       setTaxjarApiKey('');
+      setHasTaxjarApiKey(settingsData?.has_taxjar_api_key === true);
       setApiKeyUpdatedAt(settingsData?.taxjar_api_key_updated_at || null);
       if (settingsData?.tax_origin_method) setTaxOriginMethod(settingsData.tax_origin_method);
 
@@ -153,6 +156,8 @@ export default function TaxRateManagement() {
 
       if (error) throw error;
       setApiKeyUpdatedAt(nowIso);
+      setHasTaxjarApiKey(true);
+      setTaxjarApiKey('');
       notify('TaxJar API key saved successfully!', { theme: 'blue', tone: 'success' });
       setShowApiKeySettings(false);
     } catch (error) {
@@ -225,26 +230,13 @@ export default function TaxRateManagement() {
   }
 
   async function testApiKey() {
+    if (!hasTaxjarApiKey || taxjarApiKey || savingApiKey || testingApiKey) return;
     setTestingApiKey(true);
     try {
-      const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/taxjar-lookup`;
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ action: 'test' }),
-      });
-      const data = await response.json();
-      if (!response.ok || data.error) {
-        notify(`TaxJar connection failed: ${data.error || response.statusText}`, { theme: 'blue', tone: 'error' });
-      } else {
-        notify('TaxJar connection successful!', { theme: 'blue', tone: 'success' });
-      }
-    } catch (error: any) {
-      console.error('Error testing TaxJar API:', error);
-      notify(`Failed to test TaxJar connection: ${error?.message || 'Unknown error'}`, { theme: 'blue', tone: 'error' });
+      await testTaxJarConnection();
+      notify('TaxJar calculation service verified!', { theme: 'blue', tone: 'success' });
+    } catch (error: unknown) {
+      notify(`TaxJar connection failed: ${error instanceof Error ? error.message : 'Unknown error'}`, { theme: 'blue', tone: 'error' });
     } finally {
       setTestingApiKey(false);
     }
@@ -670,11 +662,11 @@ export default function TaxRateManagement() {
             </p>
           </div>
           <button
-            onClick={() => setShowApiKeySettings(!showApiKeySettings)}
+            onClick={() => { setTaxjarApiKey(''); setShowApiKeySettings(!showApiKeySettings); }}
             className="text-blue-600 hover:text-blue-800 flex items-center gap-1 text-sm"
           >
             <Key className="w-4 h-4" />
-            {taxjarApiKey ? (
+            {hasTaxjarApiKey ? (
               <span className="flex items-center gap-1">
                 <CheckCircle className="w-3.5 h-3.5 text-green-600" />
                 API Key Configured
@@ -708,12 +700,17 @@ export default function TaxRateManagement() {
                 TaxJar API Key
               </label>
               <input
-                type="text"
+                type="password"
+                autoComplete="off"
+                disabled={savingApiKey || testingApiKey}
                 value={taxjarApiKey}
                 onChange={(e) => setTaxjarApiKey(e.target.value)}
-                placeholder="Enter your TaxJar API key..."
+                placeholder={hasTaxjarApiKey ? 'Enter a replacement API key...' : 'Enter your TaxJar API key...'}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
               />
+              <p className="text-xs text-gray-500">
+                Test Connection uses your saved key. Save any replacement key before testing.
+              </p>
               {apiKeyUpdatedAt && (
                 <p className="text-xs text-gray-500">
                   Last updated: {new Date(apiKeyUpdatedAt).toLocaleString()}
@@ -722,7 +719,7 @@ export default function TaxRateManagement() {
               <div className="flex gap-2">
                 <button
                   onClick={saveApiKey}
-                  disabled={savingApiKey}
+                  disabled={savingApiKey || testingApiKey || !taxjarApiKey.trim()}
                   className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2 text-sm"
                 >
                   <Save className="w-4 h-4" />
@@ -730,13 +727,13 @@ export default function TaxRateManagement() {
                 </button>
                 <button
                   onClick={testApiKey}
-                  disabled={testingApiKey || !taxjarApiKey}
+                  disabled={testingApiKey || savingApiKey || !hasTaxjarApiKey || !!taxjarApiKey}
                   className="px-4 py-2 border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 disabled:opacity-50 text-sm"
                 >
                   {testingApiKey ? 'Testing...' : 'Test Connection'}
                 </button>
                 <button
-                  onClick={() => setShowApiKeySettings(false)}
+                  onClick={() => { setTaxjarApiKey(''); setShowApiKeySettings(false); }}
                   className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 text-sm"
                 >
                   Cancel
