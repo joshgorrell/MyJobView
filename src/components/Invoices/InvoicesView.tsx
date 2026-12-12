@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
-import { DollarSign, Plus, Search, CheckCircle, AlertCircle, Clock, Download, RefreshCw, Mail, Wrench, X, Send, Loader2, Eye, BarChart2 } from 'lucide-react';
+import { DollarSign, Plus, Search, CheckCircle, AlertCircle, Clock, Download, RefreshCw, Mail, Wrench, X, Send, Loader2, Eye, BarChart2, Copy } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
-import { CreateInvoiceModal } from './CreateInvoiceModal';
+import { CreateInvoiceModal, buildInvoiceDuplicateSeed, canDuplicateInvoice, type InvoiceDuplicateSeed } from './CreateInvoiceModal';
+import { notify } from '../../lib/feedback';
 import { CreateInvoiceFromWorkOrderModal } from './CreateInvoiceFromWorkOrderModal';
 import ConvertToRecurringModal from './ConvertToRecurringModal';
 import { RecordPaymentModal } from './RecordPaymentModal';
@@ -55,6 +56,8 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [duplicateSeed, setDuplicateSeed] = useState<InvoiceDuplicateSeed | null>(null);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [showCreateFromWorkOrderModal, setShowCreateFromWorkOrderModal] = useState(false);
   const [convertingInvoice, setConvertingInvoice] = useState<Invoice | null>(null);
   const [recordingPaymentInvoice, setRecordingPaymentInvoice] = useState<Invoice | null>(null);
@@ -173,6 +176,26 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
 
     return matchesSearch && matchesStatus && matchesContact;
   });
+
+  async function duplicateInvoice(invoiceId: string) {
+    if (duplicatingId || !profile?.organization_id) return;
+    setDuplicatingId(invoiceId);
+    try {
+      // The source is fetched through existing invoice and line-item RLS.
+      // Select only the reusable fields; never clone a persisted invoice row.
+      const { data, error } = await supabase.from('invoices')
+        .select('contact_id, invoice_list_category, tax_environment, tax_project_type, invoice_line_items(product_id, sku, description, quantity, unit_price, cost, is_taxable, item_type, sort_order, tax_classifications(code), products(is_discontinued,cost))')
+        .eq('id', invoiceId).eq('organization_id', profile.organization_id).single();
+      if (error || !data) throw new Error('Could not load the invoice for duplication.');
+      const seed = buildInvoiceDuplicateSeed(data as unknown as Parameters<typeof buildInvoiceDuplicateSeed>[0]);
+      setViewingInvoiceId(null);
+      setDuplicateSeed(seed);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not duplicate invoice.', { theme: 'emerald', tone: 'error' });
+    } finally {
+      setDuplicatingId(null);
+    }
+  }
 
   function handleSendInvoice(invoice: Invoice) {
     setConfirmSendInvoice(invoice);
@@ -399,6 +422,11 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       )}
+                      {canDuplicateInvoice(invoice.invoice_list_category, invoice.contact_id) && (
+                        <button type="button" onClick={() => void duplicateInvoice(invoice.id)} disabled={!!duplicatingId} className="p-2 text-secondary hover:bg-surface rounded-lg disabled:opacity-50 touch-manipulation" aria-label="Duplicate Invoice">
+                          {duplicatingId === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />}
+                        </button>
+                      )}
                       <button onClick={(e) => e.stopPropagation()} className="p-2 text-secondary hover:bg-surface rounded-lg touch-manipulation" aria-label="Download PDF">
                         <Download className="w-4 h-4" />
                       </button>
@@ -504,6 +532,12 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
                                   <RefreshCw className="w-4 h-4 sm:w-5 sm:h-5" />
                                 </button>
                               )}
+                              {canDuplicateInvoice(invoice.invoice_list_category, invoice.contact_id) && (
+                                <button type="button" onClick={() => void duplicateInvoice(invoice.id)} disabled={!!duplicatingId} title="Duplicate Invoice" aria-label="Duplicate Invoice"
+                                  className="p-2 sm:p-2.5 text-secondary hover:text-primary hover:bg-surface rounded-lg disabled:opacity-50 touch-manipulation">
+                                  {duplicatingId === invoice.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4 sm:w-5 sm:h-5" />}
+                                </button>
+                              )}
                               <button
                                 onClick={(e) => e.stopPropagation()}
                                 className="p-2 sm:p-2.5 text-secondary hover:text-primary hover:bg-surface active:bg-elevated rounded-lg transition-colors touch-manipulation"
@@ -529,6 +563,17 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
           onClose={() => setShowCreateModal(false)}
           onSuccess={(invoiceId: string) => {
             setShowCreateModal(false);
+            loadInvoices();
+            setViewingInvoiceId(invoiceId);
+          }}
+        />
+      )}
+
+      {duplicateSeed && (
+        <CreateInvoiceModal duplicateSeed={duplicateSeed}
+          onClose={() => setDuplicateSeed(null)}
+          onSuccess={(invoiceId) => {
+            setDuplicateSeed(null);
             loadInvoices();
             setViewingInvoiceId(invoiceId);
           }}
@@ -649,6 +694,8 @@ export function InvoicesView({ onNavigateToContact, contactIdFilter, onClearCont
       {viewingInvoiceId && (
         <InvoiceDetailModal
           invoiceId={viewingInvoiceId}
+          onDuplicate={invoices.some(i => i.id === viewingInvoiceId && canDuplicateInvoice(i.invoice_list_category, i.contact_id)) ? () => void duplicateInvoice(viewingInvoiceId) : undefined}
+          duplicating={duplicatingId === viewingInvoiceId}
           onClose={() => setViewingInvoiceId(null)}
           onPaymentRecorded={() => { setViewingInvoiceId(null); loadInvoices(); }}
         />

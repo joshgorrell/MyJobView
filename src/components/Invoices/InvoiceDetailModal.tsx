@@ -13,7 +13,7 @@ import {
   X, Printer, Download, Mail, DollarSign, CheckCircle,
   Clock, AlertCircle, Send, CreditCard, Loader2,
   Pencil, Check, ChevronDown,
-  Ban, Trash2, BarChart2, ArrowLeftRight, Receipt, Eye
+  Ban, Trash2, BarChart2, ArrowLeftRight, Receipt, Eye, Copy
 } from 'lucide-react';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import ConfirmModal from '../ui/ConfirmModal';
@@ -143,6 +143,8 @@ interface InvoiceDetailModalProps {
   invoiceId: string;
   onClose: () => void;
   onPaymentRecorded?: () => void;
+  onDuplicate?: () => void;
+  duplicating?: boolean;
   onVoided?: () => void;
   onDeleted?: () => void;
   readonly?: boolean;
@@ -236,7 +238,7 @@ function InvoiceTaxVerification({ invoiceId, snapshotId, billedTax }: {
   );
 }
 
-export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVoided, onDeleted, readonly = false, customerView = false }: InvoiceDetailModalProps) {
+export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVoided, onDeleted, onDuplicate, duplicating = false, readonly = false, customerView = false }: InvoiceDetailModalProps) {
   const { profile } = useAuth();
   const [editWorkOrderId,setEditWorkOrderId]=useState<string|null>(null);
   const [portalDelivery,setPortalDelivery]=useState<{status:string;error:string|null;sent_at:string|null}|null>(null);
@@ -860,6 +862,13 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
               if(!reason?.trim())return;
               const {error}=await supabase.rpc('unlock_invoice_for_changes',{p_invoice_id:invoice.id,p_reason:reason});if(error)notify(error.message, { theme: 'emerald', tone: 'error' });else loadInvoice();
             }}>Unlock for Changes</button>}
+            {!readonly && !customerView && onDuplicate && (
+              <button type="button" onClick={onDuplicate} disabled={duplicating}
+                className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-lg text-sm font-medium transition-colors disabled:opacity-50">
+                {duplicating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />}
+                Duplicate Invoice
+              </button>
+            )}
             {!readonly && canPay && (
               <button
                 onClick={() => setShowPaymentModal(true)}

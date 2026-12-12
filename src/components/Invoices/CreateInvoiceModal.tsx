@@ -69,7 +69,64 @@ interface BillingAddress {
   billing_zip: string;
 }
 
+export interface InvoiceDuplicateSeed {
+  customerId: string;
+  designation: 'retail' | 'service' | '';
+  taxEnvironment: 'residential' | 'commercial';
+  taxProjectType: string;
+  lineItems: Omit<LineItem, 'id'>[];
+}
+
+// Only ordinary itemized invoices are safe to reuse as independent sales.
+// In particular, progress billing and recurring contract invoices must retain
+// their own source workflows rather than be detached from service agreements.
+export function canDuplicateInvoice(category: string | null | undefined, contactId: string | null | undefined): boolean {
+  return Boolean(contactId && ['Retail', 'Service', 'Standard'].includes(category ?? ''));
+}
+
+export function buildInvoiceDuplicateSeed(source: {
+  contact_id: string | null;
+  invoice_list_category: string | null;
+  tax_environment: string | null;
+  tax_project_type: string | null;
+  invoice_line_items: Array<{
+    product_id: string | null; sku: string | null; description: string;
+    quantity: number; unit_price: number; cost: number | null; is_taxable: boolean | null;
+    item_type: ItemType | null;
+    sort_order: number | null;
+    tax_classifications?: { code: string } | null;
+    products?: { is_discontinued: boolean; cost?: number | null } | null;
+  }>;
+}): InvoiceDuplicateSeed {
+  if (!canDuplicateInvoice(source.invoice_list_category, source.contact_id) || !source.invoice_line_items.length) {
+    throw new Error('Only ordinary itemized Retail, Service or Standard invoices can be duplicated.');
+  }
+  return {
+    customerId: source.contact_id!,
+    designation: source.invoice_list_category === 'Retail' ? 'retail' : source.invoice_list_category === 'Service' ? 'service' : '',
+    taxEnvironment: source.tax_environment === 'commercial' ? 'commercial' : 'residential',
+    taxProjectType: ['original_construction', 'remodel', 'general_installation_repair', 'design_services', 'maintenance_agreement', 'membership'].includes(source.tax_project_type ?? '')
+      ? source.tax_project_type! : 'general_installation_repair',
+    lineItems: [...source.invoice_line_items].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)).map(item => ({
+      product_id: item.product_id,
+      sku: item.sku ?? undefined,
+      description: item.description,
+      quantity: item.quantity,
+      unit_price: item.unit_price,
+      cost: item.products?.cost ?? item.cost ?? undefined,
+      amount: item.quantity * item.unit_price,
+      is_taxable: item.is_taxable !== false,
+      item_type: item.item_type ?? 'material',
+      tax_classification_code: item.tax_classifications?.code ?? (item.item_type === 'labor' ? 'labor' : 'material'),
+      source_type: item.product_id ? 'catalog' : 'manual',
+      is_discontinued: item.products?.is_discontinued,
+      // Do not reuse customer-specific line notes or document metadata.
+    })),
+  };
+}
+
 interface CreateInvoiceModalProps {
+  duplicateSeed?: InvoiceDuplicateSeed;
   projectId?: string;
   contactId?: string;
   salesOrderId?: string;
@@ -159,12 +216,13 @@ function formatBillingOneLine(b: BillingAddress): string {
   return parts.join(' · ');
 }
 
-export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposalId, onClose, onSuccess }: CreateInvoiceModalProps) {
+export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposalId, duplicateSeed, onClose, onSuccess }: CreateInvoiceModalProps) {
   const { profile: _profile, companySettings } = useAuth();
-  const [selectedContactId, setSelectedContactId] = useState(contactId || '');
+  const [selectedContactId, setSelectedContactId] = useState(duplicateSeed?.customerId || contactId || '');
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
+  const selectedContactRef = useRef(selectedContactId);
   const [selectedProjectId, setSelectedProjectId] = useState(projectId || '');
-  const [invoiceDesignation, setInvoiceDesignation] = useState('');
+  const [invoiceDesignation, setInvoiceDesignation] = useState(duplicateSeed?.designation || '');
   const standaloneInvoice = !selectedProjectId && !salesOrderId;
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const [dueDate, setDueDate] = useState('');
@@ -179,9 +237,11 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
     setShowTaxExplanation(false);
     taxHelpButton.current?.focus();
   }
-  const [taxEnvironment, setTaxEnvironment] = useState<'residential' | 'commercial'>('residential');
-  const [taxProjectType, setTaxProjectType] = useState('general_installation_repair');
-  const [lineItems, setLineItems] = useState<LineItem[]>(() => [blankLineItem()]);
+  const [taxEnvironment, setTaxEnvironment] = useState<'residential' | 'commercial'>(duplicateSeed?.taxEnvironment || 'residential');
+  const [taxProjectType, setTaxProjectType] = useState(duplicateSeed?.taxProjectType || 'general_installation_repair');
+  const [lineItems, setLineItems] = useState<LineItem[]>(() => duplicateSeed
+    ? [...duplicateSeed.lineItems.map(item => ({ ...item, id: crypto.randomUUID() })), blankLineItem()]
+    : [blankLineItem()]);
   const [billToContact, setBillToContact] = useState<Contact | null>(null);
   const [billing, setBilling] = useState<BillingAddress>({ ...EMPTY_BILLING });
   const [billingSource, setBillingSource] = useState<'customer' | 'bill_to'>('customer');
@@ -244,6 +304,28 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   useEffect(() => {
     if (_profile?.organization_id) void loadOffices();
   }, [_profile?.organization_id]);
+
+  function changeCustomer(id: string) {
+    if (id === selectedContactId || (duplicateSeed && submitting)) return;
+    selectedContactRef.current = id;
+    if (duplicateSeed) {
+      // Never leave the source customer's address, tax, billing, or project
+      // selections in a copy that is being reassigned to another customer.
+      setSelectedContact(null);
+      setSelectedProjectId('');
+      setProjects([]);
+      setBillToContact(null);
+      setBillingSource('customer');
+      setBilling(EMPTY_BILLING);
+      setEditingBilling(false);
+      setDueDate('');
+      setDueDateAutoSet(false);
+      setCustomLocation({ address: '', city: '', state: '', zip: '' });
+      setLocationRate(null);
+      setTransactionLocation('customer');
+    }
+    setSelectedContactId(id);
+  }
 
   useEffect(() => {
     setTransactionLocation('customer');
@@ -414,6 +496,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
         .single();
 
       if (error) throw error;
+      if (duplicateSeed && selectedContactRef.current !== cid) return;
       setSelectedContact(data);
       if (!preserveBilling) {
         if (billingSource === 'customer') applyContactToBilling(data);
@@ -433,6 +516,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
         .order('created_at', { ascending: false });
 
       if (error) throw error;
+      if (duplicateSeed && selectedContactRef.current !== cid) return;
       setProjects(data || []);
     } catch (error) {
       console.error('Error loading projects:', error);
@@ -651,6 +735,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   }
 
   async function handleSubmit(e: React.FormEvent, action: 'draft' | 'submit' | 'submit_email' = 'draft') {
+    if (duplicateSeed && action !== 'draft') { e.preventDefault(); return; }
     e.preventDefault();
 
     if (!selectedContactId || selectedContact?.id !== selectedContactId) {
@@ -944,7 +1029,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
           {/* Header */}
           <div className="flex items-center justify-between shrink-0 px-4 py-2 border-b border-gray-700">
-            <h2 className="text-lg sm:text-xl font-bold text-white">New Invoice</h2>
+            <h2 className="text-lg sm:text-xl font-bold text-white">{duplicateSeed ? 'Duplicate Invoice' : 'New Invoice'}</h2>
             <button
               onClick={onClose}
               className="p-2 hover:bg-gray-700 rounded-lg transition-colors text-gray-400 hover:text-white"
@@ -955,6 +1040,10 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
 
           <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
             <div className="min-h-0 overflow-y-auto p-3 sm:px-4 space-y-2.5 max-lg:[&_input]:text-base max-lg:[&_select]:text-base max-lg:[&_textarea]:text-base">
+
+            {duplicateSeed && <p role="status" className="rounded-lg bg-blue-900/40 px-3 py-2 text-sm text-blue-200">
+              A new independent draft. Change the customer if needed, then review the copied items, tax treatment and billing details before saving. Customer-specific notes, project links and payments are not copied.
+            </p>}
 
             {/* All header fields on one desktop row, 2-col grid on mobile */}
             <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 sm:gap-3 md:grid-cols-4 lg:flex lg:flex-wrap lg:items-end">
@@ -985,7 +1074,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                     return list;
                   })()}
                   value={selectedContactId}
-                  onChange={setSelectedContactId}
+                  onChange={changeCustomer}
                   placeholder="Search customers..."
                   required
                   disabled={!!contactId}
@@ -1736,6 +1825,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                 <Save className="w-4 h-4" />
                 {submitting ? 'Creating...' : 'Save Draft'}
               </button>
+              {!duplicateSeed && <>
               <button
                 type="button"
                 disabled={submitting || awaitingLocationRate}
@@ -1754,6 +1844,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                 <Send className="w-4 h-4" />
                 {submitting ? 'Submitting...' : 'Submit & Email'}
               </button>
+              </>}
             </div>
           </form>
         </div>

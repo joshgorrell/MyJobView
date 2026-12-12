@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 function harness(path, imports) {
-  let cursor = 0;
+  let cursor = 0, uuidSequence = 0;
   const values = [], deps = [], effects = [], errors = [];
   const react = {
     useState(initial) { const i = cursor++; if (!(i in values)) values[i] = typeof initial === 'function' ? initial() : initial; return [values[i], value => { values[i] = typeof value === 'function' ? value(values[i]) : value; }]; },
@@ -16,7 +16,7 @@ function harness(path, imports) {
   const module = { exports: {} };
   vm.runInNewContext(ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
     window: { setTimeout, clearTimeout },
-    module, exports: module.exports, crypto: { randomUUID: () => 'fixture-line' },
+    module, exports: module.exports, crypto: { randomUUID: () => 'fixture-line-' + (++uuidSequence) },
     console: { error(...args) { errors.push(args); } },
     require(name) {
       if (name === 'react') return react;
@@ -138,6 +138,98 @@ assert.equal(retailSaves[0].payload.p_designation, 'retail');
 assert.equal(retailSaves[0].payload.p_invoice.billing_zip, null);
 assert.equal(retailSaves[0].payload.p_invoice.jobsite_zip, '66603');
 assert.equal(retailSaves[0].payload.p_invoice.tax_rate, 0.0935);
+
+// Invoice duplication uses the normal draft writer and never copies financial,
+ // customer-specific, or source-workflow metadata from the original invoice.
+const copyWrites = [];
+const target = { ...contact, id: 'target', full_name: 'Second Customer', street_address: '987 Second Ave', city: 'Wichita', zip_code: '67202', tax_rate: 0.075, default_payment_terms: 'net_30' };
+const original = { ...contact, tax_rate: 0.0915, default_payment_terms: 'net_10' };
+const copy = harness('src/components/Invoices/CreateInvoiceModal.tsx', {
+  ...invoiceImports,
+  '../../lib/feedback': { notify(message, options) { assert.notEqual(options.tone, 'error', message); } },
+  '../../lib/taxCalculations': {
+    computeInvoiceTax: ({lineItems, taxRate}) => ({taxAmount: Math.round(lineItems.reduce((total, item) => total + item.amount, 0) * taxRate * 100) / 100}),
+    lookupTaxRateByZip: async () => ({combined_rate: 0.075}),
+    verifyAndSubmitInvoice: async () => { throw new Error('Duplicated invoices must never auto-submit'); },
+  },
+  '../../lib/supabase': {supabase: {
+    from(table) {
+      if (table === 'contacts') {
+        let id;
+        const query = {select: () => query, eq: (_key, value) => {id = value; return query;}, single: async () => ({data: id === 'target' ? target : original})};
+        return query;
+      }
+      if (table === 'tax_classifications') return {select: async () => ({data: [{id: 'material-tax',code:'material'},{id:'labor-tax',code:'labor'}]})};
+      return supabase.from(table);
+    },
+    async rpc(name,payload) {copyWrites.push({name,payload}); return {data:'new-invoice-id'};},
+    functions: {invoke() {throw new Error('Duplicated invoices must never send communications');}},
+  }},
+});
+const source = {
+  contact_id: 'customer', invoice_list_category: 'Retail', tax_environment: 'commercial', tax_project_type: 'exempt_project',
+  id: 'original-invoice-id', invoice_number: 'INV-123', amount_paid: 100, project_id: 'old-project', billing_address_line1: 'Old address', tax_snapshot_id: 'old-snapshot',
+  invoice_line_items: [
+    {id:'old-labor', description:'Install televisions', quantity:2, unit_price:40, cost:10, sort_order:2, item_type:'labor', is_taxable:true, tax_classifications:{code:'labor'}, notes:'Private customer note'},
+    {id:'old-product', description:'Television', product_id:'tv-product', sku:'TV', quantity:2, unit_price:100, cost:45, products:{cost:50,is_discontinued:false}, item_type:'material', is_taxable:true, sort_order:1, tax_classifications:{code:'material'}},
+  ],
+};
+const seed = copy.render(source, 'buildInvoiceDuplicateSeed');
+assert.equal(seed.customerId,'customer');
+assert.equal(seed.designation,'retail');
+assert.equal(seed.taxEnvironment,'commercial');
+assert.equal(seed.taxProjectType,'general_installation_repair','Customer-specific exemption is not inherited');
+assert.equal(seed.lineItems[0].description,'Television');
+assert.equal(seed.lineItems[0].unit_price,100);
+assert.equal(seed.lineItems[0].cost,50);
+assert.equal(seed.lineItems[1].description,'Install televisions');
+assert.equal(seed.lineItems[1].notes,undefined);
+assert.equal(seed.lineItems[0].id,undefined);
+for (const invoice_list_category of ['Monitoring','Contract Buyout','VIP','Recurring','Project']) {
+  assert.throws(() => copy.render({...source, invoice_list_category},'buildInvoiceDuplicateSeed'), /Only ordinary itemized/);
+}
+let newInvoiceId;
+const copyProps = {duplicateSeed:seed,onClose(){},onSuccess(id){newInvoiceId=id;}};
+let copyTree = await copy.settle(copyProps,'CreateInvoiceModal');
+assert.ok(text(copyTree).includes('Duplicate Invoice'));
+assert.equal(nodes(copyTree).find(node => node.type === 'ContactSearchSelect').props.value,'customer');
+assert.equal(nodes(copyTree).find(node => node.type === 'ContactSearchSelect').props.disabled,false);
+assert.ok(text(copyTree).includes('123 Main St'));
+assert.equal(copyWrites.length,0);
+assert.equal(nodes(copyTree).some(node=>node.type==='button'&&['Submit','Submit & Email'].includes(text(node))),false);
+nodes(copyTree).find(node => node.type === 'ContactSearchSelect').props.onChange('target');
+copyTree = await copy.settle(copyProps,'CreateInvoiceModal');
+assert.equal(nodes(copyTree).find(node=>node.type==='ContactSearchSelect').props.value,'target');
+assert.ok(text(copyTree).includes('987 Second Ave'));
+assert.ok(!text(copyTree).includes('123 Main St'));
+assert.equal(copyWrites.length,0);
+nodes(copyTree).find(node=>node.type==='button'&&text(node)==='Save Draft').props.onClick({preventDefault(){}});
+await copy.settle(copyProps,'CreateInvoiceModal');
+assert.equal(copyWrites.length,1);
+assert.equal(copyWrites[0].name,'create_designated_manual_invoice');
+assert.equal(newInvoiceId,'new-invoice-id');
+const copiedInvoice = copyWrites[0].payload.p_invoice;
+assert.equal(copiedInvoice.contact_id,'target');
+assert.equal(copiedInvoice.billing_address_line1,'987 Second Ave');
+assert.equal(copiedInvoice.jobsite_zip,'67202');
+assert.equal(copiedInvoice.tax_rate,0.075);
+assert.equal(copiedInvoice.tax_amount,21);
+assert.equal(copiedInvoice.project_id,null);
+assert.equal(copiedInvoice.sales_order_id,null);
+assert.equal(copiedInvoice.bill_to_contact_id,null);
+assert.equal(copiedInvoice.notes,null);
+assert.equal(copiedInvoice.invoice_number,undefined);
+assert.equal(copiedInvoice.amount_paid,undefined);
+assert.equal(copiedInvoice.tax_snapshot_id,undefined);
+const copiedLines = copyWrites[0].payload.p_line_items;
+assert.equal(copiedLines.length,2);
+assert.equal(copiedLines[0].product_id,'tv-product');
+assert.equal(copiedLines[0].quantity,2);
+assert.equal(copiedLines[0].unit_price,100);
+assert.equal(copiedLines[0].tax_classification_id,'material-tax');
+assert.equal(copiedLines[1].item_type,'labor');
+assert.equal(copiedLines[1].tax_classification_id,'labor-tax');
+assert.equal(copiedLines[1].notes,null);
 
 let deleted = 0;
 const attachments = harness('src/components/FileUpload/FileAttachmentsList.tsx', {
