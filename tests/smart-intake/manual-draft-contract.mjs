@@ -21,9 +21,10 @@ console.log('Manual intake validation contract passed');
 
 const autocomplete = readFileSync('src/components/Shared/AddressAutocomplete.tsx', 'utf8');
 assert.match(form, /<AddressAutocomplete value=\{jobAddress\}/);
-assert.match(form, /setJobAddress\(value\)/);
+assert.match(form, /setJobAddress\(value\);\s*if \(components\) \{/);
+assert.match(form, /mapAddress=\{\{ city: jobCity, state: jobState, zip: jobZip \}\}/);
 for (const [field, setter] of [['city','City'],['state','State'],['zip','Zip']]) {
-  assert.ok(form.includes('if (components?.'+field+') setJob'+setter+'(components.'+field+')'));
+  assert.ok(form.includes("setJob"+setter+"(components."+field+" || '');"), 'A new selection without '+field+' must clear the previous value');
   assert.ok(form.includes('onChange={e => setJob'+setter+'(e.target.value)}'));
 }
 assert.match(form, /maxLength=\{300\}/);

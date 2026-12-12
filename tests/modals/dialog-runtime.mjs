@@ -96,6 +96,42 @@ assert.equal(updatedAddress.props.mapAddress.state, 'KS');
 assert.equal(updatedAddress.props.mapAddress.zip, '67202-1600');
 assert.equal(mutations.length, 0, 'Editing billing details must not create or submit an invoice');
 
+// The jobsite editor must remain separate from billing, and location choices cannot
+// save or submit an invoice just by picking a Google suggestion.
+const editLocation = () => nodes(tree).find(node => node.props?.['aria-label'] === 'Edit invoice location address');
+const street = () => nodes(tree).find(node => node.type === 'AddressAutocomplete' && node.props.id === 'invoice-location-street');
+editLocation().props.onClick();
+tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
+assert.equal(editLocation().props['aria-expanded'], true);
+assert.equal(street().props.value, '123 Main St');
+assert.equal(street().props.mapAddress.zip, '66603');
+assert.equal(nodes(tree).find(node => node.type === 'button' && text(node) === 'Save Draft').props.disabled, true);
+street().props.onChange('Manual street');
+tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
+assert.equal(street().props.mapAddress.zip, '66603', 'Manual street editing retains manually editable city/state/ZIP');
+street().props.onChange('New construction', { city: 'Wichita', state: 'KS' });
+tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
+assert.equal(street().props.mapAddress.zip, '', 'A new Google selection without ZIP must clear the old ZIP');
+await nodes(tree).find(node => node.type === 'button' && text(node) === 'Use for This Invoice').props.onClick();
+tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
+assert.ok(text(tree).includes('Enter a street address, city, two-letter state, and valid ZIP.'));
+street().props.onChange('789 Fixture Ave', { city: 'Wichita', state: 'KS', zip: '67202-1600' });
+tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
+await nodes(tree).find(node => node.type === 'button' && text(node) === 'Use for This Invoice').props.onClick();
+tree = await invoice.settle(invoiceProps, 'CreateInvoiceModal');
+assert.equal(editLocation().props['aria-expanded'], false);
+assert.equal(street(), undefined);
+assert.ok(text(tree).includes('789 Fixture Ave, Wichita, KS, 67202-1600'));
+assert.equal(nodes(tree).find(node => node.type === 'AddressMapLink' && node.props.address === '789 Fixture Ave').props.zip, '67202-1600');
+assert.equal(mutations.length, 0, 'Invoice-only location does not update a customer or create an invoice');
+editLocation().props.onClick();
+tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
+street().props.onChange('Discard this edit');
+tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
+editLocation().props.onClick();
+tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
+assert.ok(text(tree).includes('789 Fixture Ave, Wichita, KS, 67202-1600'), 'Cancel retains the saved invoice-only address');
+
 const retailSaves = [];
 const warnings = [];
 const walkInCustomer = { id: 'walk-in', first_name: 'Walk-in', last_name: 'Customer', full_name: 'Walk-in Customer' };

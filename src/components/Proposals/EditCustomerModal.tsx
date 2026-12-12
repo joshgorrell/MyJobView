@@ -462,14 +462,14 @@ export default function EditCustomerModal({ contactId, proposalId, onSave, onClo
                   Street Address
                 </label>
                 <AddressAutocomplete
-                  value={formData.street_address}
+                  value={formData.street_address} mapAddress={{ city: formData.city, state: formData.state, zip: formData.zip_code }}
                   onChange={(value, addressComponents) => {
                     setFormData(prev => ({
                       ...prev,
                       street_address: value,
-                      city: addressComponents?.city || prev.city,
-                      state: addressComponents?.state || prev.state,
-                      zip_code: addressComponents?.zip || prev.zip_code
+                      city: addressComponents ? addressComponents.city || '' : prev.city,
+                      state: addressComponents ? addressComponents.state || '' : prev.state,
+                      zip_code: addressComponents ? addressComponents.zip || '' : prev.zip_code
                     }));
                   }}
                   className="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white"

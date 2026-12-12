@@ -2017,8 +2017,8 @@ export function ContactDetail({ contact, initialHistoryFilter, canEdit = true, o
                     <MapPin className="w-4 h-4 text-gray-400 mt-0.5" />
                     <div className="flex-1 space-y-2">
                       <AddressAutocomplete
-                        value={editData.street_address}
-                        onChange={(address, components) => setEditData(prev => ({ ...prev, street_address: address, ...(components ? { city: components.city ?? prev.city, state: components.state ?? prev.state, zip_code: components.zip ?? prev.zip_code } : {}) }))}
+                        value={editData.street_address} mapAddress={{ city: editData.city, state: editData.state, zip: editData.zip_code }}
+                        onChange={(address, components) => setEditData(prev => ({ ...prev, street_address: address, ...(components ? { city: components.city || '', state: components.state || '', zip_code: components.zip || '' } : {}) }))}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg"
                         placeholder="Street Address"
                       />

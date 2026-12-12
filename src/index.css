@@ -471,3 +471,9 @@ html {
 .phone-workspace-content {
   padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
 }
+
+/* Places autocomplete is appended to the document body. Keep its suggestions above
+   the customer-address correction overlay (z-index 10000), not behind it. */
+.pac-container {
+  z-index: 10001 !important;
+}

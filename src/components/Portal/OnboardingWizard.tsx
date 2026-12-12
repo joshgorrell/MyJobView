@@ -437,8 +437,8 @@ export default function OnboardingWizard({ contract, token, onComplete }: Onboar
                   )}
                 </label>
                 <AddressAutocomplete
-                  value={formData.propertyInfo.address_line1}
-                  onChange={(address, components) => setFormData(prev => ({ ...prev, propertyInfo: { ...prev.propertyInfo, address_line1: address, ...(components ? { city: components.city ?? prev.propertyInfo.city, state: components.state ?? prev.propertyInfo.state, zip_code: components.zip ?? prev.propertyInfo.zip_code } : {}) } }))}
+                  value={formData.propertyInfo.address_line1} mapAddress={{ city: formData.propertyInfo.city, state: formData.propertyInfo.state, zip: formData.propertyInfo.zip_code }}
+                  onChange={(address, components) => setFormData(prev => ({ ...prev, propertyInfo: { ...prev.propertyInfo, address_line1: address, ...(components ? { city: components.city || '', state: components.state || '', zip_code: components.zip || '' } : {}) } }))}
                   placeholder="Street address"
                   className={`${inputClass} ${!contract.contact?.address_line1 ? 'border-amber-300 bg-amber-50 focus:border-amber-400' : ''}`}
                 />

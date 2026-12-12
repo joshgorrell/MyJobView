@@ -662,7 +662,7 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
 
   function handleAddressChange(officeId: string, field: keyof CompanyOffice, value: string, components?: { city?: string; state?: string; zip?: string }) {
     const updated = offices.map(o =>
-      o.id === officeId ? { ...o, [field]: value, ...(components ? { city: components.city ?? o.city, state: components.state ?? o.state, zip: components.zip ?? o.zip } : {}) } : o
+      o.id === officeId ? { ...o, [field]: value, ...(components ? { city: components.city || '', state: components.state || '', zip: components.zip || '' } : {}) } : o
     );
     setOffices(updated);
 
@@ -1806,7 +1806,7 @@ export function CompanySettings({ section = 'company' }: { section?: 'company' |
                   </label>
                   <AddressAutocomplete
                     
-                    value={office.address_line1 || ''}
+                    value={office.address_line1 || ''} mapAddress={{ city: office.city, state: office.state, zip: office.zip }}
                     onChange={(address, components) => handleAddressChange(office.id, 'address_line1', address, components)}
                     placeholder="123 Main Street"
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"

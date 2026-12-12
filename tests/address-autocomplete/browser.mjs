@@ -1,6 +1,7 @@
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 const bundle=async platformKey=>build({stdin:{contents:`
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -11,6 +12,13 @@ createRoot(document.getElementById('root')).render(<App/>);
 `,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,format:'iife',jsx:'automatic',define:{'import.meta.env.VITE_GOOGLE_MAPS_BROWSER_KEY':JSON.stringify(platformKey)},plugins:[{name:'mock',setup(b){b.onResolve({filter:/supabase$/},()=>({path:'mock',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:"export const supabase={from:()=>{window.dealerKeyReads=(window.dealerKeyReads||0)+1;return {select:()=>({maybeSingle:async()=>({data:window.google?{google_maps_api_key:'test'}:null,error:null})})}}}"}));}}]});
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
 try{
+ // Google appends its predictions to body with z-index 1000; the address
+ // correction overlay sits at 10000. The app stylesheet must raise predictions.
+ const layerPage=await browser.newPage();
+ await layerPage.setContent('<div style="position:fixed;inset:0;z-index:10000;background:black"></div><div class="pac-container" style="position:absolute;z-index:1000;top:20px;left:20px;width:200px;height:80px;background:white">Google prediction</div>');
+ await layerPage.addStyleTag({content:readFileSync('src/index.css','utf8')});
+ assert.equal(await layerPage.evaluate(()=>document.elementFromPoint(40,40)?.className),'pac-container','Google predictions must be clickable above address correction overlay');
+ await layerPage.close();
  for(const {enabled,platformKey} of [{enabled:false,platformKey:''},{enabled:true,platformKey:''},{enabled:true,platformKey:'platform-test'},{enabled:false,platformKey:'platform-test'}]){
  const result=await bundle(platformKey);
  const page=await browser.newPage({viewport:{width:375,height:812}});

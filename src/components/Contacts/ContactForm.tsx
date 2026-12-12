@@ -793,14 +793,14 @@ export function ContactForm({ onClose, onSuccess, onUseExisting, initialSalesSta
               Street Address
             </label>
             <AddressAutocomplete
-              value={formData.street_address}
+              value={formData.street_address} mapAddress={{ city: formData.city, state: formData.state, zip: formData.zip_code }}
               onChange={(address, components) => {
                 setFormData(prev => ({
                   ...prev,
                   street_address: address,
-                  city: components?.city || prev.city,
-                  state: components?.state || prev.state,
-                  zip_code: components?.zip || prev.zip_code
+                  city: components ? components.city || '' : prev.city,
+                  state: components ? components.state || '' : prev.state,
+                  zip_code: components ? components.zip || '' : prev.zip_code
                 }));
               }}
               placeholder="123 Main St"
