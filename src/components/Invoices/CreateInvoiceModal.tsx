@@ -194,7 +194,19 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   const [locationError, setLocationError] = useState('');
   const [locationRate, setLocationRate] = useState<{ key: string; rate: number | null } | null>(null);
   const [savingLocation, setSavingLocation] = useState(false);
-  const locationDialog = useRef<HTMLDialogElement>(null);
+  const [locationEditorOpen, setLocationEditorOpen] = useState(false);
+  const locationEditButton = useRef<HTMLButtonElement>(null);
+  const locationEditorHeading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (locationEditorOpen) locationEditorHeading.current?.focus();
+  }, [locationEditorOpen]);
+
+  function closeLocationEditor() {
+    setLocationEditorOpen(false);
+    setLocationError('');
+    locationEditButton.current?.focus();
+  }
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -653,6 +665,11 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
   async function handleSubmit(e: React.FormEvent, action: 'draft' | 'submit' | 'submit_email' = 'draft') {
     e.preventDefault();
 
+    if (locationEditorOpen || savingLocation) {
+      notify('Finish or cancel the invoice location edit before saving.', { theme: 'emerald', tone: 'warning' });
+      return;
+    }
+
     if (!selectedContactId || selectedContact?.id !== selectedContactId) {
       notify('Please select a customer', { theme: 'emerald', tone: 'warning' });
       return;
@@ -807,7 +824,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
     if (!updateCustomer) {
       setCustomLocation(address);
       setTransactionLocation('custom');
-      locationDialog.current?.close();
+      closeLocationEditor();
       return;
     }
     setSavingLocation(true);
@@ -853,7 +870,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
       const updatedContact = { ...contact, ...data };
       setSelectedContact(updatedContact);
       setTransactionLocation('customer');
-      locationDialog.current?.close();
+      closeLocationEditor();
       notify('Customer address updated.', { theme: 'emerald', tone: 'success' });
     } catch (error) {
       console.error('Could not update customer address:', error);
@@ -947,6 +964,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
             <h2 className="text-lg sm:text-xl font-bold text-white">New Invoice</h2>
             <button
               onClick={onClose}
+              disabled={savingLocation}
               className="p-2 hover:bg-gray-700 rounded-lg transition-colors text-gray-400 hover:text-white"
             >
               <X className="w-5 h-5" />
@@ -988,7 +1006,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                   onChange={setSelectedContactId}
                   placeholder="Search customers..."
                   required
-                  disabled={!!contactId}
+                  disabled={!!contactId || locationEditorOpen}
                   darkMode={true}
                   onSearch={searchContacts}
                   searching={contactSearching}
@@ -1238,9 +1256,16 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                 <span className="text-xs font-semibold uppercase tracking-wider text-gray-400">Location</span>
                 <button
                   type="button"
-                  disabled={!selectedContact || selectedContact.id !== selectedContactId}
+                  ref={locationEditButton}
+                  disabled={savingLocation || !selectedContact || selectedContact.id !== selectedContactId}
                   aria-label={transactionLocation === 'dealer' ? 'Use Customer Address' : 'Edit invoice location address'}
+                  aria-expanded={locationEditorOpen}
+                  aria-controls={locationEditorOpen ? 'invoice-location-editor' : undefined}
                   onClick={() => {
+                    if (locationEditorOpen) {
+                      closeLocationEditor();
+                      return;
+                    }
                     if (transactionLocation === 'dealer') {
                       setTransactionLocation('customer');
                       return;
@@ -1250,7 +1275,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                       address: selectedContact?.street_address || '', city: selectedContact?.city || '',
                       state: selectedContact?.state || '', zip: selectedContact?.zip_code || '',
                     });
-                    locationDialog.current?.showModal();
+                    setLocationEditorOpen(true);
                   }}
                   className="inline-flex min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
@@ -1263,7 +1288,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                 <button
                   type="button"
                   aria-pressed={transactionLocation === 'dealer'}
-                  disabled={offices.length === 0}
+                  disabled={offices.length === 0 || locationEditorOpen}
                   onClick={() => {
                     if (transactionLocation === 'dealer') {
                       setTransactionLocation('customer');
@@ -1294,6 +1319,58 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                     )}
                     <span>{[jobsiteAddress, jobsiteCity, jobsiteState, jobsiteZip].filter(Boolean).join(', ')}</span>
                   </div>
+                )}
+                {locationEditorOpen && (
+                  <section
+                    id="invoice-location-editor"
+                    aria-labelledby="invoice-location-title"
+                    className="mt-2 w-full rounded-lg border border-gray-600 bg-gray-900 p-3"
+                    onKeyDown={event => {
+                      // Do not let Enter in a location input submit the surrounding invoice form.
+                      if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') event.preventDefault();
+                      if (event.key === 'Escape' && !savingLocation) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        closeLocationEditor();
+                      }
+                    }}
+                  >
+                    <h3 id="invoice-location-title" ref={locationEditorHeading} tabIndex={-1} className="mb-3 text-sm font-semibold text-white">Edit Location</h3>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="col-span-2 text-xs">
+                        <label htmlFor="invoice-location-street">Street address</label>
+                        <AddressAutocomplete
+                          id="invoice-location-street"
+                          value={locationDraft.address}
+                          disabled={savingLocation}
+                          mapAddress={{ city: locationDraft.city, state: locationDraft.state, zip: locationDraft.zip }}
+                          onChange={(address, parts) => setLocationDraft(prev => ({
+                            ...prev, address,
+                            ...(parts ? { city: parts.city || '', state: parts.state || '', zip: parts.zip || '' } : {}),
+                          }))}
+                          className="mt-1 w-full rounded border border-gray-700 bg-gray-800 px-2 py-1.5 text-base text-white lg:text-sm"
+                        />
+                      </div>
+                      {(['city', 'state', 'zip'] as const).map(field => (
+                        <label key={field} className={field === 'city' ? 'col-span-2 text-xs' : 'text-xs'}>
+                          {{ city: 'City', state: 'State', zip: 'ZIP' }[field]}
+                          <input
+                            value={locationDraft[field]}
+                            disabled={savingLocation}
+                            onChange={event => setLocationDraft(prev => ({ ...prev, [field]: event.target.value }))}
+                            maxLength={field === 'state' ? 2 : undefined}
+                            className="mt-1 w-full rounded border border-gray-700 bg-gray-800 px-2 py-1.5 text-base text-white lg:text-sm"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    {locationError && <p role="alert" className="mt-3 text-sm text-red-300">{locationError}</p>}
+                    <div className="mt-4 flex flex-wrap justify-end gap-2 text-sm">
+                      <button type="button" disabled={savingLocation} onClick={closeLocationEditor} className="rounded border border-gray-600 px-2 py-1.5">Cancel</button>
+                      <button type="button" disabled={savingLocation} onClick={() => void saveLocation(false)} className="rounded bg-gray-700 px-2 py-1.5">Use for This Invoice</button>
+                      <button type="button" disabled={savingLocation} onClick={() => void saveLocation(true)} className="rounded bg-blue-600 px-2 py-1.5 text-white">{savingLocation ? 'Updating…' : 'Update Customer Record'}</button>
+                    </div>
+                  </section>
                 )}
               </div>
             )}
@@ -1722,6 +1799,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
               <button
                 type="button"
                 onClick={onClose}
+                disabled={savingLocation}
                 className="px-4 py-2 border border-gray-600 text-gray-300 rounded-lg hover:bg-gray-700 text-sm font-medium transition-colors"
               >
                 Cancel
@@ -1729,7 +1807,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={customerVisible} onChange={e=>setCustomerVisible(e.target.checked)} />Visible to customer</label>
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || locationEditorOpen || savingLocation}
                 onClick={(e) => { e.preventDefault(); handleSubmit(e as any, 'draft'); }}
                 className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2 text-sm font-medium transition-colors"
               >
@@ -1738,7 +1816,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
               </button>
               <button
                 type="button"
-                disabled={submitting || awaitingLocationRate}
+                disabled={submitting || awaitingLocationRate || locationEditorOpen || savingLocation}
                 onClick={(e) => { e.preventDefault(); handleSubmit(e as any, 'submit'); }}
                 className="px-5 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2 text-sm font-medium transition-colors"
               >
@@ -1747,7 +1825,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
               </button>
               <button
                 type="button"
-                disabled={submitting || awaitingLocationRate || !customerVisible}
+                disabled={submitting || awaitingLocationRate || !customerVisible || locationEditorOpen || savingLocation}
                 onClick={(e) => { e.preventDefault(); handleSubmit(e as any, 'submit_email'); }}
                 className="px-5 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 flex items-center gap-2 text-sm font-medium transition-colors"
               >
@@ -1758,35 +1836,6 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
           </form>
         </div>
       </div>
-
-      <dialog
-        ref={locationDialog}
-        aria-labelledby="invoice-location-title"
-        onCancel={event => { if (savingLocation) event.preventDefault(); }}
-        className="m-auto w-11/12 max-w-lg rounded-xl border border-gray-600 bg-gray-900 p-4 text-gray-200 shadow-xl backdrop:bg-black/70"
-      >
-        <h2 id="invoice-location-title" className="mb-3 font-semibold text-white">Edit Location</h2>
-        <div className="grid grid-cols-2 gap-2">
-          {(['address', 'city', 'state', 'zip'] as const).map(field => (
-            <label key={field} className={field === 'address' || field === 'city' ? 'col-span-2 text-xs' : 'text-xs'}>
-              {{ address: 'Street address', city: 'City', state: 'State', zip: 'ZIP' }[field]}
-              <input
-                value={locationDraft[field]}
-                disabled={savingLocation}
-                onChange={event => setLocationDraft(prev => ({ ...prev, [field]: event.target.value }))}
-                maxLength={field === 'state' ? 2 : undefined}
-                className="mt-1 w-full rounded border border-gray-700 bg-gray-800 px-2 py-1.5 text-base text-white lg:text-sm"
-              />
-            </label>
-          ))}
-        </div>
-        {locationError && <p role="alert" className="mt-3 text-sm text-red-300">{locationError}</p>}
-        <div className="mt-4 flex flex-wrap justify-end gap-2 text-sm">
-          <button type="button" disabled={savingLocation} onClick={() => locationDialog.current?.close()} className="rounded border border-gray-600 px-2 py-1.5">Cancel</button>
-          <button type="button" disabled={savingLocation} onClick={() => void saveLocation(false)} className="rounded bg-gray-700 px-2 py-1.5">Use for This Invoice</button>
-          <button type="button" disabled={savingLocation} onClick={() => void saveLocation(true)} className="rounded bg-blue-600 px-2 py-1.5 text-white">{savingLocation ? 'Updating…' : 'Update Customer Record'}</button>
-        </div>
-      </dialog>
 
       <dialog
         ref={taxRulesDialog}

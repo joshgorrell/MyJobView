@@ -572,16 +572,16 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                             <label className="block text-sm font-medium text-gray-700 mb-1">
                               Street Address <span className="text-red-500">*</span> <SecurityFieldVisibility /></label>
                             <AddressAutocomplete
-                              value={newContact.street_address}
+                              value={newContact.street_address} mapAddress={{ city: newContact.city, state: newContact.state, zip: newContact.zip_code }}
                               onChange={(address, components) => {
                                 try {
                                   if (components) {
                                     setNewContact(prev => ({
                                       ...prev,
                                       street_address: address,
-                                      city: components.city || prev.city,
-                                      state: components.state || prev.state,
-                                      zip_code: components.zip || prev.zip_code
+                                      city: components.city || '',
+                                      state: components.state || '',
+                                      zip_code: components.zip || ''
                                     }));
                                   } else {
                                     setNewContact(prev => ({ ...prev, street_address: address }));
@@ -692,16 +692,16 @@ export default function CreateSecurityContractModal({ onClose, onSuccess, onPape
                           <div className="[&>div]:border-none [&>div]:p-0">
                             <label className="block text-sm font-medium text-gray-700 mb-1">Street Address <SecurityFieldVisibility /></label>
                             <AddressAutocomplete
-                              value={contactEdits.street_address}
+                              value={contactEdits.street_address} mapAddress={{ city: contactEdits.city, state: contactEdits.state, zip: contactEdits.zip_code }}
                               onChange={(address, components) => {
                                 try {
                                   if (components) {
                                     setContactEdits(prev => ({
                                       ...prev,
                                       street_address: address,
-                                      city: components.city || prev.city,
-                                      state: components.state || prev.state,
-                                      zip_code: components.zip || prev.zip_code
+                                      city: components.city || '',
+                                      state: components.state || '',
+                                      zip_code: components.zip || ''
                                     }));
                                   } else {
                                     setContactEdits(prev => ({ ...prev, street_address: address }));

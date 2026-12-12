@@ -1380,14 +1380,14 @@ export function CreateWorkOrderModal({ onClose, onSuccess, projectId, contactId,
                     Address (Optional)
                   </label>
                   <AddressAutocomplete
-                    value={formData.customer_address}
+                    value={formData.customer_address} mapAddress={{ city: formData.customer_city, state: formData.customer_state, zip: formData.customer_zip }}
                     onChange={(address, components) => {
                       setFormData(prev => ({
                         ...prev,
                         customer_address: address,
-                        customer_city: components?.city || '',
-                        customer_state: components?.state || '',
-                        customer_zip: components?.zip || ''
+                        customer_city: components ? components.city || '' : prev.customer_city,
+                        customer_state: components ? components.state || '' : prev.customer_state,
+                        customer_zip: components ? components.zip || '' : prev.customer_zip
                       }));
                     }}
                     placeholder="Street Address"

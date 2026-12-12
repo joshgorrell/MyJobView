@@ -55,11 +55,11 @@ function CustomerInformationForm({ request }: { request: NonNullable<ReturnType<
           : `${request.fallback ? 'Primary dealer location tax rate' : 'Applicable tax rate'}: ${(request.rate * 100).toFixed(3)}%`}</p>
       </>}
       {editing && <fieldset disabled={busy} className="mt-4 space-y-2">
-        <label className="block text-sm">Street address
-          <AddressAutocomplete value={address.street_address ?? ''} className={inputClass}
+        <div className="block text-sm"><label htmlFor="customer-zip-street">Street address</label>
+          <AddressAutocomplete id="customer-zip-street" value={address.street_address ?? ''} mapAddress={{ city: address.city, state: address.state, zip: address.zip_code }} className={inputClass}
             onChange={(street, parts) => setAddress(previous => ({ ...previous, street_address: street,
-              city: parts?.city ?? previous.city, state: parts?.state ?? previous.state, zip_code: parts?.zip ?? previous.zip_code }))} />
-        </label>
+              city: parts ? parts.city || '' : previous.city, state: parts ? parts.state || '' : previous.state, zip_code: parts ? parts.zip || '' : previous.zip_code }))} />
+        </div>
         {([['city', 'City'], ['state', 'State'], ['zip_code', 'ZIP code']] as const).map(([field, label]) =>
           <label key={field} className="block text-sm">{label}<input className={inputClass} value={address[field] ?? ''}
             onChange={event => setAddress(previous => ({ ...previous, [field]: event.target.value }))} /></label>)}

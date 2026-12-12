@@ -185,14 +185,16 @@ export function ManualIntake({ onClose, onCreated, serviceOnly = false }: { onCl
       </label>
       {type === 'service' && <div className="space-y-3 rounded-lg border border-gray-700 p-3" aria-label="Service request details">
         <h4 className="font-medium text-white">Service location & billing</h4>
-        <label className="block space-y-1 text-sm text-gray-300">Job address
-          <AddressAutocomplete value={jobAddress} onChange={(value, components) => {
+        <div className="block space-y-1 text-sm text-gray-300"><label htmlFor="manual-intake-job-address">Job address</label>
+          <AddressAutocomplete id="manual-intake-job-address" value={jobAddress} mapAddress={{ city: jobCity, state: jobState, zip: jobZip }} onChange={(value, components) => {
             setJobAddress(value);
-            if (components?.city) setJobCity(components.city);
-            if (components?.state) setJobState(components.state);
-            if (components?.zip) setJobZip(components.zip);
+            if (components) {
+              setJobCity(components.city || '');
+              setJobState(components.state || '');
+              setJobZip(components.zip || '');
+            }
           }} maxLength={300} className="w-full min-h-11 rounded-lg border border-gray-700 bg-gray-800 px-3 text-white" />
-        </label>
+        </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="space-y-1 text-sm text-gray-300">City<input value={jobCity} onChange={e => setJobCity(e.target.value)} maxLength={100} className="w-full min-h-11 rounded-lg border border-gray-700 bg-gray-800 px-3 text-white" /></label>
           <label className="space-y-1 text-sm text-gray-300">State<input value={jobState} onChange={e => setJobState(e.target.value)} maxLength={50} className="w-full min-h-11 rounded-lg border border-gray-700 bg-gray-800 px-3 text-white" /></label>

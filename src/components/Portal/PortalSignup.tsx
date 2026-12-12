@@ -563,14 +563,14 @@ export function PortalSignup() {
                 Service Address (Optional)
               </label>
               <AddressAutocomplete
-                value={formData.address}
+                id="address" value={formData.address} mapAddress={{ city: formData.city, state: formData.state, zip: formData.zip }}
                 onChange={(value, components) => {
                   setFormData(prev => ({
                     ...prev,
                     address: value,
-                    city: components?.city || prev.city,
-                    state: components?.state || prev.state,
-                    zip: components?.zip || prev.zip,
+                    city: components ? components.city || '' : prev.city,
+                    state: components ? components.state || '' : prev.state,
+                    zip: components ? components.zip || '' : prev.zip,
                   }));
                 }}
                 placeholder="123 Main St (can be added later)"

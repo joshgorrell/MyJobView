@@ -1110,16 +1110,16 @@ export function ServiceRequestForm({ onClose, onSuccess, prefilledContactId, edi
             {(!formData.contact_id || showAddressFields || !formData.job_location_address) && <div className="space-y-3 lg:space-y-2">
             <div className="relative">
               <AddressAutocomplete
-                value={formData.job_location_address}
+                value={formData.job_location_address} mapAddress={{ city: formData.job_location_city, state: formData.job_location_state, zip: formData.job_location_zip }}
                 onChange={(address, components) => {
                   locationTouched.current = true;
                   setFormData(prev => ({
                     ...prev,
                     customer_location_id: null,
                     job_location_address: address,
-                    job_location_city: components?.city || prev.job_location_city,
-                    job_location_state: components?.state || prev.job_location_state,
-                    job_location_zip: components?.zip || prev.job_location_zip
+                    job_location_city: components ? components.city || '' : prev.job_location_city,
+                    job_location_state: components ? components.state || '' : prev.job_location_state,
+                    job_location_zip: components ? components.zip || '' : prev.job_location_zip
                   }));
                 }}
                 placeholder="Street Address (optional)"
