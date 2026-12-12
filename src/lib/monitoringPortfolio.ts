@@ -63,6 +63,26 @@ export function withAppliedMonitoringRates<T extends MonitoringContractRate & {i
 
 type ProjectionPage<T> = {data:T[] | null; error:unknown};
 
+/** Read the authorized history in stable pages. A failed page invalidates the entire lookup. */
+export async function loadMonitoringApplications<T extends AppliedMonitoringRate>(
+  readPage: (offset: number) => PromiseLike<ProjectionPage<T>>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await readPage(offset);
+    if (error) throw error;
+    if (data === null) throw new Error('Monitoring rate history unavailable');
+    rows.push(...data);
+    if (data.length < 500) return rows;
+  }
+}
+
+/** Unknown or unauthorized revenue is not zero; an empty verified portfolio is zero. */
+export function knownMonitoringRmr(summary: ReturnType<typeof summarizeMonitoringRates> | null): number | null {
+  if (summary === null || (summary.count > 0 && summary.count === summary.unknownCount)) return null;
+  return summary.cents;
+}
+
 /** Retry only missing optional schema columns, never authorization or transport errors. */
 export async function loadMonitoringProjection<T>(
   readPage:(extended:boolean,offset:number)=>PromiseLike<ProjectionPage<T>>,

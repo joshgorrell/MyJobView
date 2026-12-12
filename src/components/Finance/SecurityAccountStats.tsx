@@ -7,7 +7,7 @@ import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { monitoringProfitability } from '../../lib/monitoringProfitability';
-import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, loadMonitoringProjection } from '../../lib/monitoringPortfolio';
+import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, loadMonitoringApplications, loadMonitoringProjection } from '../../lib/monitoringPortfolio';
 import MonitoringDocumentationReadiness from './MonitoringDocumentationReadiness';
 import { summarizeRevenueMovement, type RevenueApplication, type RevenueProposal } from '../../lib/monitoringRevenueMovement';
 import { summarizeCancellationRetention, CANCELLATION_REASON_LABELS, type CancellationDetails, type CancellationForm } from '../../lib/monitoringCancellationRetention';
@@ -213,16 +213,10 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
         row=>({...row,monthly_override_cost_cents:null,provider:{...row.provider,monthly_default_cost_cents:null}}));
       return {...result,rows:result.rows.filter(row=>(row.contract.agreement_type??'monitoring')==='monitoring')};
     }
-    async function loadApplications() {
-      const rows: RevenueApplication[] = [];
-      for (let offset=0;;offset+=500) {
-        const {data,error}=await supabase.rpc('monitoring_rate_application_history',{p_organization_id:organizationId})
-          .order('period_start').order('proposal_id').range(offset,offset+499);
-        if(error) throw error;
-        const page=(data??[]) as RevenueApplication[];
-        rows.push(...page);
-        if(page.length<500) return rows;
-      }
+    function loadApplications() {
+      return loadMonitoringApplications<RevenueApplication>(offset =>
+        supabase.rpc('monitoring_rate_application_history',{p_organization_id:organizationId})
+          .order('period_start').order('proposal_id').range(offset,offset+499).returns<RevenueApplication[]>());
     }
     async function loadCancellationDetails() {
       const access=await supabase.rpc('security_staff_access',{p_org:organizationId,p_manage:true});
