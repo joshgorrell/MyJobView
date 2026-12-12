@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { useAuth } from '../../contexts/AuthContext';
 import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
@@ -996,10 +997,10 @@ export function CreateInvoiceFromWorkOrderModal({ onClose, onSuccess, preSelecte
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-gray-600 mb-1">Address Line 1</label>
-                  <input
-                    type="text"
+                  <AddressAutocomplete
                     value={billing.billing_address_line1}
-                    onChange={(e) => setBilling(b => ({ ...b, billing_address_line1: e.target.value }))}
+                    onChange={(address, parts) => setBilling(b => ({ ...b, billing_address_line1: address, ...(parts ? { billing_city: parts.city || '', billing_state: parts.state || '', billing_zip: parts.zip || '' } : {}) }))}
+                    mapAddress={{ city: billing.billing_city, state: billing.billing_state, zip: billing.billing_zip }}
                     placeholder="Street address"
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                   />
