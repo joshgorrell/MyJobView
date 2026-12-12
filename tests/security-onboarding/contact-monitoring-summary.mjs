@@ -96,3 +96,5 @@ try {
  await assert.rejects(get(id(3)),/Contact unavailable/);
  console.log('Contact monitoring summary database regression passed');
 } finally {await db.close();}
+
+await import('./monitoring-documentation-readiness.mjs');
