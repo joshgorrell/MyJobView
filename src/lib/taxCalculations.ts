@@ -201,6 +201,24 @@ export interface LineItemTaxCalculation {
 /**
  * Look up tax rate from TaxJar API
  */
+/** Verify the dealer's saved TaxJar token with an authenticated, read-only calculation. */
+export async function testTaxJarConnection(): Promise<void> {
+  const { data: { session }, error } = await supabase.auth.getSession();
+  if (error || !session) throw new Error('Sign in to test the TaxJar connection.');
+  const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/taxjar-lookup`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ action: 'test' }),
+  });
+  const data = await response.json();
+  if (!response.ok || data?.error || data?.ok !== true) {
+    throw new Error(data?.error || 'TaxJar did not confirm a test calculation.');
+  }
+}
+
 export async function lookupTaxRateByZip(
   zipCode: string,
   address?: { street: string; city: string; state: string }

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { readFileSync } from 'node:fs';
+
+globalThis.taxTestSession = { access_token: 'synthetic-user-session' };
 
 const { outputFiles: [bundle] } = await build({
   entryPoints: ['src/lib/taxCalculations.ts'],
@@ -12,13 +15,13 @@ const { outputFiles: [bundle] } = await build({
     setup(builder) {
       builder.onResolve({ filter: /^\.\/supabase$/ }, () => ({ path: 'supabase', namespace: 'fixture' }));
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
-        contents: "export const supabase = { auth: { getSession: async () => ({ data: { session: { access_token: 'test' } } }) } };",
+        contents: "export const supabase = { auth: { getSession: async () => ({ data: { session: globalThis.taxTestSession } }) } };",
       }));
     },
   }],
 });
 
-const { computeTaxTotals, computeInvoiceTax, verifyAndSubmitInvoice } = await import(
+const { computeTaxTotals, computeInvoiceTax, verifyAndSubmitInvoice, testTaxJarConnection } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.text).toString('base64')}`
 );
 const rate = 0.0935;
@@ -49,6 +52,23 @@ assert.equal(computeInvoiceTax({
 
 const realFetch = globalThis.fetch;
 try {
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, 'http://tax-fixture.test/functions/v1/taxjar-lookup');
+    assert.equal(init.headers.Authorization, 'Bearer synthetic-user-session');
+    assert.deepEqual(JSON.parse(init.body), { action: 'test' });
+    return Response.json({ ok: true });
+  };
+  await testTaxJarConnection();
+  globalThis.taxTestSession = null;
+  globalThis.fetch = async () => assert.fail('No provider request without a user session');
+  await assert.rejects(testTaxJarConnection(), /Sign in/);
+  globalThis.taxTestSession = { access_token: 'synthetic-user-session' };
+  globalThis.fetch = async () => Response.json({ error: 'TaxJar authentication failed' }, { status: 401 });
+  await assert.rejects(testTaxJarConnection(), /TaxJar authentication failed/);
+  globalThis.fetch = async () => Response.json({ message: 'Unexpected success payload' });
+  await assert.rejects(testTaxJarConnection(), /did not confirm/);
+  globalThis.fetch = async () => Response.json({ ok: false });
+  await assert.rejects(testTaxJarConnection(), /did not confirm/);
   globalThis.fetch = async () => Response.json({ error: 'TaxJar unavailable' }, { status: 502 });
   await assert.rejects(verifyAndSubmitInvoice('invoice', 18.7), /TaxJar unavailable/);
   globalThis.fetch = async () => Response.json({
@@ -58,5 +78,15 @@ try {
 } finally {
   globalThis.fetch = realFetch;
 }
+
+const admin = readFileSync('src/components/Admin/TaxRateManagement.tsx', 'utf8');
+assert.match(admin, /setHasTaxjarApiKey\(settingsData\?\.has_taxjar_api_key === true\)/);
+assert.match(admin, /\{hasTaxjarApiKey \? \(/);
+assert.match(admin, /setHasTaxjarApiKey\(true\);\s*setTaxjarApiKey\(''\)/);
+assert.match(admin, /disabled=\{testingApiKey \|\| savingApiKey \|\| !hasTaxjarApiKey \|\| !!taxjarApiKey\}/);
+assert.match(admin, /await testTaxJarConnection\(\)/);
+assert.match(admin, /type="password"\s+autoComplete="off"/);
+delete globalThis.taxTestSession;
+console.log('Saved TaxJar token status and authenticated connection test passed.');
 
 console.log('Kansas and Missouri rules, exemptions, product and labor taxability, modifiers, and TaxJar submission guards passed.');
