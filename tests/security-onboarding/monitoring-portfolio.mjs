@@ -128,3 +128,69 @@ assert.equal(boundary.current.activated,0);
 assert.equal(summarizeMonitoringMovement([active('bad','2026-02-30')],now).unverified,1);
 assert.equal(summarizeMonitoringMovement([active('future','2026-12-20')],now).unverified,1);
 console.log('Monitoring growth and attrition regression passed');
+
+
+const {summarizeCancellationRetention}=await import('../../src/lib/monitoringCancellationRetention.ts');
+const tNow=new Date('2026-12-11T16:00:00Z');
+const tc=(id,start='2024-01-01',end=null,monthly_price=55)=>({id,status:end?'cancelled':'active',activated_at:start,cancelled_at:end,agreement_type:'monitoring',monthly_price,mail_invoice_fee:5});
+const td=(id,status='active',final_billing_date=null,cancellation_reason=null)=>({id,status,final_billing_date,cancellation_reason});
+const tf=(id,contract_id,status,requested_end_date,cancellation_reason='moving',contract_end_date=null)=>({id,contract_id,status,requested_end_date,cancellation_reason,contract_end_date});
+const tContracts=[
+  tc('pending'),{...tc('approved'),current_monthly_cents:7500},tc('scheduled'),tc('past-due'),tc('later'),
+  {...tc('unknown-rate'),current_monthly_cents:null},tc('clean'),tc('rejected'),
+  tc('early','2024-01-01','2026-04-15'),tc('late','2024-01-01','2026-08-01'),
+  tc('legacy','2024-01-01','2026-11-30'),tc('mtd','2023-01-01','2026-12-01'),
+  tc('old','2023-01-01','2025-11-30'),{...tc('other'),agreement_type:'maintenance'},{...tc('draft'),status:'approved'},
+];
+const tDetails=[
+  ...['pending','approved','unknown-rate','clean','rejected'].map(id=>td(id)),
+  td('scheduled','active','2026-12-25'),td('past-due','active','2026-12-10'),td('later','active','2027-02-01'),
+  td('early','cancelled','2026-04-15','some custom reason'),td('late','cancelled','2026-08-01','other'),
+  td('legacy','cancelled',null,'found_better_price'),td('mtd','cancelled',null,'free text'),
+  td('old','cancelled',null,'moving'),td('other'),td('draft','approved'),
+];
+const tForms=[
+  tf('p','pending','pending','2027-01-01'),tf('a','approved','approved','2027-01-01'),
+  tf('s','scheduled','completed','2026-12-25'),tf('past','past-due','completed','2026-12-10'),
+  tf('later','later','completed','2027-02-01'),tf('unknown','unknown-rate','pending','2027-01-01'),
+  tf('reject','rejected','rejected','2027-01-01'),tf('e','early','completed','2026-04-15','moving','2027-01-01'),
+  tf('l','late','completed','2026-08-01','other','2025-08-01'),tf('n','other','pending','2027-01-01'),
+];
+const retention=summarizeCancellationRetention(tContracts,tDetails,tForms,tNow);
+assert.deepEqual(retention.stages,{pending:2,approved:1,scheduled:3,review:0});
+assert.equal(retention.atRisk,6);
+assert.equal(retention.knownRiskRmr,27500);
+assert.equal(retention.unknownRiskRates,1);
+assert.equal(retention.dueNext30,1);
+assert.equal(retention.pastDue,1);
+assert.equal(retention.completed,3);
+assert.equal(retention.currentCompleted,1);
+assert.deepEqual(retention.breakdown.moving,{last12:1,mtd:0});
+assert.deepEqual(retention.breakdown.other,{last12:1,mtd:1});
+assert.equal(retention.breakdown.found_better_price.last12,1);
+assert.deepEqual(retention.term,{early:1,atOrAfter:1,unknown:1});
+assert.equal(retention.unverified,0);
+assert.equal(retention.through,'2027-01-10');
+const ambiguous=summarizeCancellationRetention(
+  [tc('dup'),tc('dup'),tc('missing-detail'),tc('review'),tc('bad-schedule'),tc('multiple'),tc('bad-date','2026-02-30T14:00:00Z'),tc('bad-reason','2024-01-01','2026-11-01')],
+  [td('dup'),td('review'),td('bad-schedule','active','2026-02-30'),td('multiple'),td('bad-date'),td('bad-reason','cancelled','2026-11-01','moving')],
+  [tf('completed','review','completed','2026-12-25'),tf('1','multiple','pending','2026-12-25'),tf('2','multiple','approved','2026-12-25'),tf('3','bad-reason','completed','2026-11-01','moving'),tf('4','bad-reason','completed','2026-11-01','other')],
+  tNow);
+assert.equal(ambiguous.atRisk,3);
+assert.equal(ambiguous.stages.review,3);
+assert.equal(ambiguous.unverified,7);
+assert.equal(ambiguous.breakdown.unknown.last12,1);
+assert.equal(ambiguous.term.unknown,1);
+const boundaryRetention=summarizeCancellationRetention(
+  [tc('boundary','2024-01-01','2026-12-01T02:00:00Z'),tc('today'),tc('horizon'),tc('beyond')],
+  [td('boundary','cancelled',null,'moving'),td('today','active','2026-12-11'),td('horizon','active','2027-01-10'),td('beyond','active','2027-01-11')],[],tNow);
+assert.equal(boundaryRetention.completed,1);
+assert.equal(boundaryRetention.currentCompleted,0);
+assert.equal(boundaryRetention.dueNext30,2);
+assert.equal(boundaryRetention.pastDue,0);
+assert.equal(boundaryRetention.atRisk,3);
+const duplicateForm=summarizeCancellationRetention([tc('x')],[td('x')],[tf('same','x','pending','2027-01-01'),tf('same','x','pending','2027-01-01')],tNow);
+assert.equal(duplicateForm.atRisk,1);assert.equal(duplicateForm.stages.review,1);assert.equal(duplicateForm.unverified,1);
+assert.equal(summarizeCancellationRetention([tc('x')],[td('x','cancelled')],[],tNow).unverified,1);
+assert.equal(summarizeCancellationRetention([],[],[],tNow).atRisk,0);
+console.log('Monitoring cancellation retention regression passed');
