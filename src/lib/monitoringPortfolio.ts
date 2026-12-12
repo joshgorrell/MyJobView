@@ -63,6 +63,22 @@ export function withAppliedMonitoringRates<T extends MonitoringContractRate & {i
 
 type ProjectionPage<T> = {data:T[] | null; error:unknown};
 
+/** Load every page, or fail the entire lookup so no signed-rate fallback is
+ * inferred from a truncated history. The caller supplies dealer scope and order. */
+export async function loadAppliedMonitoringRates<T extends AppliedMonitoringRate>(
+  readPage: (offset:number)=>PromiseLike<ProjectionPage<T>>,
+):Promise<T[]> {
+  const rows:T[]=[];
+  for(let offset=0;;offset+=500) {
+    const {data,error}=await readPage(offset);
+    if(error) throw error;
+    const page=data??[];
+    rows.push(...page);
+    if(page.length<500) return rows;
+  }
+}
+
+
 /** Retry only missing optional schema columns, never authorization or transport errors. */
 export async function loadMonitoringProjection<T>(
   readPage:(extended:boolean,offset:number)=>PromiseLike<ProjectionPage<T>>,
