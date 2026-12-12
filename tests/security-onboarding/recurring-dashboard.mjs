@@ -11,3 +11,26 @@ assert.equal(subscriptionEstimate(sub({recurring_plans: null})), null);
 assert.equal(subscriptionEstimate(sub({billing_interval_days: 0})), null);
 assert.equal(Array.from({length: 1201}, () => subscriptionEstimate(sub()).mrr).reduce((a,b)=>a+b,0),144120);
 console.log('Recurring dashboard estimate tests passed');
+
+import { knownMonitoringRmr, loadMonitoringApplications, summarizeMonitoringRates, withAppliedMonitoringRates } from '../../src/lib/monitoringPortfolio.ts';
+const contract = (id, monthly_price, agreement_type = 'monitoring') => ({id, monthly_price, agreement_type, mail_invoice_fee: 5});
+const agreements = [contract('a',45),contract('b',35),contract('c',90,'warranty')];
+const current = applications => summarizeMonitoringRates(withAppliedMonitoringRates(agreements, applications));
+// Applied rate replaces the signed RMR; warranty is excluded, and paper fees are not revenue.
+assert.deepEqual(current([{contract_id:'a',current_monthly_cents:5000}]),{cents:8000,unknownCount:0,count:2});
+assert.equal(knownMonitoringRmr(current([])),7000);
+assert.equal(knownMonitoringRmr(current(null)),null);
+assert.equal(knownMonitoringRmr(null),null);
+assert.equal(knownMonitoringRmr(summarizeMonitoringRates([])),0);
+assert.equal(knownMonitoringRmr(summarizeMonitoringRates([contract('zero',5)])),0);
+const conflict = current([{contract_id:'a',current_monthly_cents:5000},{contract_id:'a',current_monthly_cents:5100}]);
+assert.deepEqual(conflict,{cents:3000,unknownCount:1,count:2});
+assert.equal(knownMonitoringRmr(conflict),3000);
+const history=Array.from({length:1201},(_,i)=>({contract_id:String(i),current_monthly_cents:i}));
+const offsets=[];
+assert.deepEqual(await loadMonitoringApplications(offset=>{offsets.push(offset);return Promise.resolve({data:history.slice(offset,offset+500),error:null});}),history);
+assert.deepEqual(offsets,[0,500,1000]);
+await assert.rejects(loadMonitoringApplications(offset=>Promise.resolve(offset===0?{data:history.slice(0,500),error:null}:{data:null,error:new Error('denied')})),/denied/);
+await assert.rejects(loadMonitoringApplications(()=>Promise.resolve({data:null,error:null})),/unavailable/);
+await assert.rejects(loadMonitoringApplications(()=>Promise.resolve({data:{unexpected:true},error:null})),/unavailable/);
+console.log('Current monitoring RMR and paginated history tests passed');
