@@ -186,7 +186,7 @@ export function ManualIntake({ onClose, onCreated, serviceOnly = false }: { onCl
       {type === 'service' && <div className="space-y-3 rounded-lg border border-gray-700 p-3" aria-label="Service request details">
         <h4 className="font-medium text-white">Service location & billing</h4>
         <div className="block space-y-1 text-sm text-gray-300"><label htmlFor="manual-intake-job-address">Job address</label>
-          <AddressAutocomplete id="manual-intake-job-address" value={jobAddress} mapAddress={{ city: jobCity, state: jobState, zip: jobZip }} onChange={(value, components) => {
+          <AddressAutocomplete value={jobAddress} id="manual-intake-job-address" mapAddress={{ city: jobCity, state: jobState, zip: jobZip }} onChange={(value, components) => {
             setJobAddress(value);
             if (components) {
               setJobCity(components.city || '');
