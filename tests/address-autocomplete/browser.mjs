@@ -6,7 +6,7 @@ import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {AddressAutocomplete} from './src/components/Shared/AddressAutocomplete';
 function App(){const [address,setAddress]=useState('');const [parts,setParts]=useState({city:'',state:'',zip:''});const [full,setFull]=useState(false);
-return <><AddressAutocomplete id="street" value={address} fullAddress={full} mapAddress={full?{}:parts} onChange={(a,c)=>{setAddress(a);if(c)setParts({city:c.city||'',state:c.state||'',zip:c.zip||''})}}/><input aria-label="City" value={parts.city} onChange={e=>setParts(p=>({...p,city:e.target.value}))}/><input aria-label="State" value={parts.state} readOnly/><input aria-label="ZIP" value={parts.zip} readOnly/><button onClick={()=>setAddress('Other property')}>Switch</button><button onClick={()=>setFull(true)}>Full address</button><button onClick={()=>window.saved={address,...parts}}>Save</button></>}
+return <><AddressAutocomplete id="street" value={address} fullAddress={full} mapAddress={full?{}:parts} onChange={(a,c)=>{setAddress(a);if(c)setParts({city:c.city||'',state:c.state||'',zip:c.zip||''})}}/><input aria-label="City" value={parts.city} onChange={e=>setParts(p=>({...p,city:e.target.value}))}/><input aria-label="State" value={parts.state} readOnly/><input aria-label="ZIP" value={parts.zip} readOnly/><button onClick={()=>setAddress('Other property')}>Switch</button><button aria-pressed={full} onClick={()=>setFull(true)}>Full address</button><button onClick={()=>window.saved={address,...parts}}>Save</button></>}
 createRoot(document.getElementById('root')).render(<App/>);
 `,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,format:'iife',jsx:'automatic',define:{'import.meta.env.VITE_GOOGLE_MAPS_BROWSER_KEY':JSON.stringify(platformKey)},plugins:[{name:'mock',setup(b){b.onResolve({filter:/supabase$/},()=>({path:'mock',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:"export const supabase={from:()=>{window.dealerKeyReads=(window.dealerKeyReads||0)+1;return {select:()=>({maybeSingle:async()=>({data:window.google?{google_maps_api_key:'test'}:null,error:null})})}}}"}));}}]});
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
@@ -28,7 +28,10 @@ try{
    assert.equal(await page.getByLabel('State').inputValue(),'KS');assert.equal(await page.getByLabel('ZIP').inputValue(),'66603-1234');
    assert.equal(new URL(await map.getAttribute('href')).searchParams.get('query'),'123 Main St, Topeka, KS, 66603-1234');
    await page.getByRole('button',{name:'Full address'}).click();
+   await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]') !== null);
    await page.evaluate(()=>window.selectAddress());
+   await page.waitForFunction(()=>document.getElementById('street').value==='123 Main St, Topeka, KS 66603-1234, USA');
+   await page.waitForFunction(()=>new URL(document.querySelector('a[aria-label="Open address in Google Maps"]').href).searchParams.get('query')==='123 Main St, Topeka, KS 66603-1234, USA');
    assert.equal(await input.inputValue(),'123 Main St, Topeka, KS 66603-1234, USA');
    assert.equal(new URL(await map.getAttribute('href')).searchParams.get('query'),'123 Main St, Topeka, KS 66603-1234, USA');
  }
