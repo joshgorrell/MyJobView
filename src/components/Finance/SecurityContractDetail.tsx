@@ -351,8 +351,11 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
     }
   }
 
+  // Prefer the archived signed original when one exists, as the acquisition
+  // documentation report does. Older records retain their existing paper view.
+  const signedPaperPath = contractData?.onboarding_original_snapshot?.document?.signed_agreement_path ?? contractData?.onboarding_agreement_snapshot?.signed_agreement_path;
   async function handleViewSignedPaper() {
-    const path = contractData?.onboarding_agreement_snapshot?.signed_agreement_path;
+    const path = signedPaperPath;
     if (!path || !canManage) return;
     const { data, error } = await supabase.storage.from('security-signed-agreements').createSignedUrl(path, 60);
     if (error || !data?.signedUrl) {
@@ -537,7 +540,7 @@ export default function SecurityContractDetail({ contract, contractId, onClose, 
                   <Printer className="w-4 h-4" />
                   Print Contract
                 </button>
-                {canManage && contractData.onboarding_agreement_snapshot?.signed_agreement_path && (
+                {canManage && signedPaperPath && (
                   <button type="button" onClick={handleViewSignedPaper} className="flex items-center gap-2 px-4 py-2 bg-white text-blue-600 rounded-lg hover:bg-blue-50 font-medium">
                     View Signed Paper Original
                   </button>

@@ -3,7 +3,6 @@ import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { staffSecurityOnboarding } from '../../lib/securityOnboarding';
 import { supabase } from '../../lib/supabase';
-import { useAuth } from '../../contexts/AuthContext';
 import { Search, CheckCircle, AlertCircle, FileText, Calendar, User, DollarSign, XCircle, MessageSquare, BarChart2, List, Upload, Shield, ArrowRight } from 'lucide-react';
 import SecurityContractDetail from './SecurityContractDetail';
 import SecurityAccountStats from './SecurityAccountStats';
@@ -41,13 +40,11 @@ interface StatusColumn {
 }
 
 export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnboarding }: { onNavigateToImport?: () => void; onNavigateToOnboarding?: () => void }) {
-  const {profile}=useAuth();
-  const [openingAgreement,setOpeningAgreement]=useState(false);
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [showUnclassifiedOnly, setShowUnclassifiedOnly] = useState(false);
-  const [selectedContract, setSelectedContract] = useState<Contract | null>(null);
+  const [selectedContractId, setSelectedContractId] = useState<string | null>(null);
   const [confirmApproveContract, setConfirmApproveContract] = useState<Contract | null>(null);
   const [activeTab, setActiveTab] = useState<'contracts' | 'stats' | 'cancellations'>('contracts');
   const statusColumns: StatusColumn[] = [
@@ -92,22 +89,6 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
     } finally {
       setLoading(false);
     }
-  }
-
-  // Open the same existing detail view from the acquisition exception list.
-  // Fetch by tenant and ID so older agreements outside the list's page still work.
-  async function openAgreement(id: string) {
-    if(openingAgreement||!profile?.organization_id) return;
-    setOpeningAgreement(true);
-    try {
-      const {data,error}=await supabase.from('security_contracts')
-        .select('*,contact:contacts(*),template:security_contract_templates(*),cancelled_by_profile:profiles!cancelled_by_user_id(full_name, first_name, last_name)')
-        .eq('organization_id',profile.organization_id).eq('id',id).maybeSingle();
-      if(error||!data) throw new Error('Agreement unavailable');
-      setSelectedContract(data);
-    } catch {
-      notify('Could not open the agreement. Refresh and retry.',{theme:'emerald',tone:'error'});
-    } finally {setOpeningAgreement(false);}
   }
 
   function getContractsByStatus(status: string) {
@@ -191,13 +172,13 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
     );
   }
 
-  if (selectedContract) {
+  if (selectedContractId) {
     return (
       <SecurityContractDetail
-        contract={selectedContract}
-        onClose={() => setSelectedContract(null)}
+        contractId={selectedContractId}
+        onClose={() => setSelectedContractId(null)}
         onUpdate={() => {
-          setSelectedContract(null);
+          setSelectedContractId(null);
           loadContracts();
         }}
       />
@@ -263,7 +244,7 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
         </button>
       </div>
 
-      {activeTab === 'stats' && <SecurityAccountStats onReviewCancellations={() => setActiveTab('cancellations')} onOpenAgreement={openingAgreement?undefined:openAgreement} />}
+      {activeTab === 'stats' && <SecurityAccountStats onReviewCancellations={() => setActiveTab('cancellations')} onOpenAgreement={setSelectedContractId} />}
       {activeTab === 'cancellations' && <ContractCancellationQueue />}
 
       {activeTab === 'contracts' && <>
@@ -455,7 +436,7 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
                           )}
 
                           <button
-                            onClick={() => setSelectedContract(contract)}
+                            onClick={() => setSelectedContractId(contract.id)}
                             className="w-full px-4 py-2 bg-gray-100 text-gray-700 text-sm font-semibold rounded-lg hover:bg-gray-200 transition-colors flex items-center justify-center gap-2"
                           >
                             <FileText className="w-4 h-4" />
