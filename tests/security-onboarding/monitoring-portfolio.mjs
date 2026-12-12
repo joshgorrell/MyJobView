@@ -194,3 +194,58 @@ assert.equal(duplicateForm.atRisk,1);assert.equal(duplicateForm.stages.review,1)
 assert.equal(summarizeCancellationRetention([tc('x')],[td('x','cancelled')],[],tNow).unverified,1);
 assert.equal(summarizeCancellationRetention([],[],[],tNow).atRisk,0);
 console.log('Monitoring cancellation retention regression passed');
+
+
+const {buildAcquisitionReport,acquisitionSummaryCsv,acquisitionAgreementCsv}=await import('../../src/lib/monitoringAcquisition.ts');
+const expNow=new Date('2026-12-11T16:00:00Z');
+const expAgreement=(id,revenueCents,grossProfitCents,accountType='residential')=>({id,revenueCents,grossProfitCents,accountType,account_number:'SECRET_PROVIDER_ID',signature:'SECRET_SIGNATURE',customer:'PRIVATE_NAME'});
+const expDoc=(contract_id,signature_evidence='electronic_document_recorded',overrides={})=>({contract_id,contract_number:'=PRIVATE_CONTRACT_'+contract_id,signature_evidence,customer_linked:true,property_recorded:true,term_recorded:true,activation_recorded:true,provider_linked:true,financing_recorded:true,signed_agreement_path:'PRIVATE_PATH',...overrides});
+const expInput=[expAgreement('SECRET-A',5000,3200),expAgreement('SECRET-B',7500,null,'commercial'),expAgreement('SECRET-C',null,null,'=PRIVATE_FORMULA'),expAgreement('SECRET-D',0,-100)];
+const expEvidence=[expDoc('SECRET-A'),expDoc('SECRET-B','paper_attachment_recorded',{provider_linked:false}),expDoc('SECRET-C','signature_only'),expDoc('SECRET-D','paper_original_recorded',{financing_recorded:false})];
+const expReport=buildAcquisitionReport(expInput,expEvidence,expNow);
+assert.equal(expReport.knownRmr,12500);
+assert.equal(expReport.knownRates,3);
+assert.equal(expReport.documentCount,2);
+assert.equal(expReport.documentKnownRmr,12500);
+assert.equal(expReport.documentKnownRates,2);
+assert.equal(expReport.providerCount,3);
+assert.equal(expReport.providerKnownRmr,5000);
+assert.equal(expReport.gapCount,3);
+assert.equal(expReport.gapKnownRmr,7500);
+assert.equal(expReport.completeCostCount,2);
+assert.equal(expReport.grossProfit,3100);
+assert.equal(expReport.costCoveredRevenue,5000);
+assert.equal(expReport.grossMargin,62);
+assert.equal(expReport.top10Share,null);
+assert.equal(expReport.rows[2].accountType,'unclassified');
+assert.equal(expReport.rows[2].revenueCents,null);
+assert.equal(expReport.rows[3].grossProfitCents,-100);
+const many=Array.from({length:12},(_,i)=>expAgreement('many-'+i,1000*(i+1),0));
+const manyReport=buildAcquisitionReport(many,many.map(x=>expDoc(x.id)),expNow);
+assert.ok(Math.abs(manyReport.top10Share-(78000-3000)/78000*100)<1e-9);
+assert.equal(buildAcquisitionReport([],[],expNow).knownRmr,0);
+assert.equal(buildAcquisitionReport([expAgreement('x',null,100)],[expDoc('x')],expNow).knownRmr,null);
+assert.equal(buildAcquisitionReport([expAgreement('x',null,100)],[expDoc('x')],expNow).grossProfit,null);
+assert.equal(buildAcquisitionReport([expAgreement('x',1000,1200)],[expDoc('x')],expNow).grossProfit,null);
+assert.equal(buildAcquisitionReport([expAgreement('x',1000,-50)],[expDoc('x')],expNow).grossProfit,-50);
+assert.throws(()=>buildAcquisitionReport(expInput,expEvidence.slice(1),expNow),/do not match/);
+assert.throws(()=>buildAcquisitionReport([expInput[0],expInput[0]],[expEvidence[0],expEvidence[0]],expNow),/do not match/);
+assert.throws(()=>buildAcquisitionReport([expAgreement('x',1000,10)],[expDoc('x','unexpected')],expNow),/Unknown documentation evidence/);
+const expHistory={movement:summarizeMonitoringMovement([],expNow),revenue:summarizeRevenueMovement([],[],[],expNow),retention:summarizeCancellationRetention([],[],[],expNow)};
+const expDetailCsv=acquisitionAgreementCsv(expReport);
+const expSummaryCsv=acquisitionSummaryCsv(expReport,expHistory);
+for(const csv of [expDetailCsv,expSummaryCsv,JSON.stringify(expReport)]) {
+  for(const secret of ['SECRET-','SECRET_PROVIDER_ID','SECRET_SIGNATURE','PRIVATE_NAME','PRIVATE_CONTRACT','PRIVATE_FORMULA','PRIVATE_PATH']) assert.ok(!csv.includes(secret));
+}
+assert.ok(expDetailCsv.includes('"Agreement 0001"'));
+assert.ok(expDetailCsv.includes('"not verified","not verified"'));
+assert.ok(expDetailCsv.includes('"-1.00"'));
+assert.ok(expDetailCsv.includes('"unclassified",,'));
+assert.ok(expSummaryCsv.includes('"Known monitoring RMR","125.00","USD/month"'));
+assert.ok(expSummaryCsv.includes('"Gross margin on complete agreements","62.00","percent"'));
+assert.ok(expSummaryCsv.includes('"Top 10 agreement RMR share",,"percent"'));
+assert.ok(expSummaryCsv.includes('"2026-12 MTD","Recorded activations"'));
+assert.ok(expSummaryCsv.includes('"2026-12 MTD","Closing RMR"'));
+assert.ok(acquisitionSummaryCsv(expReport,{...expHistory,revenue:null,retention:null}).includes('"Recurring revenue history",,"","Unavailable"'));
+assert.throws(()=>acquisitionSummaryCsv(expReport,{...expHistory,movement:{...expHistory.movement,months:[{...expHistory.movement.months[0],month:'=PRIVATE_FORMULA'}]}}),/Invalid reporting month/);
+console.log('Monitoring acquisition snapshot and redacted export regression passed');

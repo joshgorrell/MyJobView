@@ -597,7 +597,10 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
           <p className="text-xs text-gray-500">Based on {revenueMovement.verified} reconciled retained agreements. Only recorded applications count as rate increases, at their effective billing period. Unapplied proposals, unrecorded rate changes, deleted agreements, reactivations and collections are not inferred.</p>
         </>}
       </section>
-      <MonitoringDocumentationReadiness organizationId={organizationId} activeIds={active.map(c=>c.id).sort().join(',')} />
+      <MonitoringDocumentationReadiness organizationId={organizationId} activeIds={active.map(c=>c.id).sort().join(',')}
+        agreements={profitRows.map(row=>({id:row.contract.id,accountType:row.contract.account_type,
+          revenueCents:rateError?null:row.revenue,grossProfitCents:costSchemaAvailable&&!reportError&&!rateError&&!reconciliationStale?row.grossProfitCents:null}))}
+        history={{movement,revenue:revenueMovement,retention}} canExport={canEditCosts} />
       {/* Residential vs Commercial breakdown */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h3 className="text-base font-semibold text-gray-900 mb-4">Residential vs. Commercial</h3>
