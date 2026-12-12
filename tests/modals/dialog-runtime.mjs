@@ -62,6 +62,7 @@ const supabase = {
 const feedback = { notify() { throw new Error('Unexpected error feedback'); } };
 const invoiceImports = {
   '../Shared/SalesTaxLabel': { SalesTaxLabel: 'SalesTaxLabel' },
+  '../Shared/AddressAutocomplete': { AddressAutocomplete: 'AddressAutocomplete', AddressMapLink: 'AddressMapLink' },
   '../../lib/documentPriceSnapshot': { snapshotDocumentLine: line => ({ ...line, amount: Math.round(line.unit_price * line.quantity * 100) / 100 }) },
   '../../lib/feedback': feedback, '../../lib/supabase': { supabase },
   '../../contexts/AuthContext': { useAuth: () => ({ companySettings: { id: 'company' } }) },
@@ -86,6 +87,13 @@ tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
 nodes(tree).find(node => node.type === 'input' && node.props.placeholder === 'Billing name...').props.onChange({ target: { value: 'Customer Accounts' } });
 tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
 assert.equal(nodes(tree).find(node => node.type === 'input' && node.props.placeholder === 'Billing name...').props.value, 'Customer Accounts');
+nodes(tree).find(node => node.type === 'AddressAutocomplete' && node.props.placeholder === 'Street address...').props.onChange('456 Fixture Ave', { city: 'Wichita', state: 'KS', zip: '67202-1600' });
+tree = invoice.render(invoiceProps, 'CreateInvoiceModal');
+const updatedAddress = nodes(tree).find(node => node.type === 'AddressAutocomplete' && node.props.placeholder === 'Street address...');
+assert.equal(updatedAddress.props.value, '456 Fixture Ave');
+assert.equal(updatedAddress.props.mapAddress.city, 'Wichita');
+assert.equal(updatedAddress.props.mapAddress.state, 'KS');
+assert.equal(updatedAddress.props.mapAddress.zip, '67202-1600');
 assert.equal(mutations.length, 0, 'Editing billing details must not create or submit an invoice');
 
 const retailSaves = [];
