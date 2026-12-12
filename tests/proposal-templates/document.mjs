@@ -95,3 +95,14 @@ for (const style of ['residential_signature','commercial_professional']) {
  assert.match(html,/Total Investment<\/span>\s*<span class="grand-total-amount">\$487\.19/);
 }
 console.log('Authoritative investment and deposit unchanged across styles and hidden price modifiers; scope toggle and escaping pass.');
+// Rates are stored as decimal fractions, but both document layouts must print
+ // a percent label without changing the recorded tax amount or total.
+for (const style of ['residential_signature','commercial_professional']) {
+  f=resetFixture(); f.template.presentation_style=style; f.template.show_tax_breakdown=true;
+  Object.assign(f.rows.proposals[0], {tax_rate:0.0935,tax_amount:18.70,subtotal:200,total:228.70});
+  html=await (await requestDocument()).text();
+  assert.match(html,/Sales Tax \(9\.35%\)<\/span>\s*<span class="total-amount">\$18\.70<\/span>/);
+  assert.match(html,/Total Investment<\/span>\s*<span class="grand-total-amount">\$228\.70/);
+}
+console.log('Printed tax percent and recorded amounts agree in both presentation styles.');
+

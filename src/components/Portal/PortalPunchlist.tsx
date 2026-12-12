@@ -110,6 +110,7 @@ export function PortalPunchlist({
   const submission = useRef(crypto.randomUUID());
   const visitSubmission = useRef(crypto.randomUUID());
   const uploaded = useRef<string[]>([]);
+  const [pendingPhotos, setPendingPhotos] = useState<{ projectId: string; itemId: string; files: File[]; batch: string; paths: string[] } | null>(null);
   const load = useCallback(async () => {
     const version = ++generation.current;
     if (!contactId) {
@@ -152,14 +153,14 @@ export function PortalPunchlist({
     };
   }, [load]);
   useEffect(() => {
-    if (!description && !files.length) return;
+    if (!description && !files.length && !pendingPhotos && !editingId) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [description, files.length]);
+  }, [description, files.length, pendingPhotos, editingId]);
   const project = data?.projects.find((p) => p.id === projectId);
   useEffect(() => {
     setSelected([]);
@@ -227,13 +228,13 @@ export function PortalPunchlist({
       setMessage(
         view === "projects"
           ? "Item added. Select items and request service when ready."
-          : "Service request submitted. Our team will contact you to arrange service.",
+          : "Service request submitted. This is not a confirmed appointment. Our team will contact you to arrange service.",
       );
       await load();
     } catch (failure) {
       setError(
         (failure as { message?: string }).message ||
-          "Your submission could not be saved. Please retry.",
+          "Your submission could not be saved. Your draft is still here; please retry.",
       );
     } finally {
       writing.current = false;
@@ -262,22 +263,25 @@ export function PortalPunchlist({
       setError('Use up to 10 total JPG, PNG or WebP photos, each under 10 MB.');
       return;
     }
+    const retry = pendingPhotos?.projectId === projectId && pendingPhotos.itemId === itemId && pendingPhotos.files === newFiles;
+    const packet = retry && pendingPhotos ? pendingPhotos : { projectId, itemId, files: newFiles, batch: crypto.randomUUID(), paths: [] as string[] };
+    setPendingPhotos(packet);
     writing.current = true; setBusy(true); setError('');
     try {
-      const batch = crypto.randomUUID();
-      const paths: string[] = [];
-      for (let index = 0; index < newFiles.length; index++) {
+      const { batch, paths } = packet;
+      for (let index = paths.length; index < newFiles.length; index++) {
         const file = newFiles[index];
         const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
         const path = `${data.organization_id}/${contactId}/${batch}/${index}.${ext}`;
         const { error: uploadError } = await supabase.storage.from('portal-support').upload(path, file, { upsert: false });
-        if (uploadError) throw uploadError;
+        if (uploadError && !/already exists|duplicate/i.test(uploadError.message)) throw uploadError;
         paths.push(path);
       }
       const { error: failure } = await supabase.rpc('add_customer_punchlist_draft_photos', {
         p_project_id: projectId, p_task_id: itemId, p_photos: paths,
       });
       if (failure) throw failure;
+      setPendingPhotos(null);
       setMessage('Photos added to your punchlist item.');
       await load();
     } catch (failure) { setError((failure as Error).message || 'Unable to add photos.'); }
@@ -313,7 +317,7 @@ export function PortalPunchlist({
       if (failure) throw failure;
       setSelected([]);
       visitSubmission.current = crypto.randomUUID();
-      setMessage("Service requested. Our team will arrange scheduling.");
+      setMessage("Visit request submitted. This is not a confirmed appointment. Our team will contact you to arrange a date.");
       await load();
     } catch (failure) {
       setError(
@@ -381,7 +385,7 @@ export function PortalPunchlist({
         </button>
       </div>
       {showProjects && data?.submission_updates_enabled !== undefined && <label className="flex min-h-11 items-center gap-2 text-sm text-gray-600"><input type="checkbox" checked={data.submission_updates_enabled} disabled={preview || busy} onChange={e => void updateSubmissionPreference(e.target.checked)} />Show Test &amp; Tune submission updates in my portal</label>}
-      {showProjects && !!data?.submission_updates?.length && <details className="rounded-xl border p-3"><summary>Service request updates ({data.submission_updates.length})</summary><ul className="space-y-2 pt-2">{data.submission_updates.map(update => <li key={update.request_id} className="text-sm">Your service request for {update.item_count} punchlist item{update.item_count === 1 ? '' : 's'} was submitted on {new Date(update.submitted_at).toLocaleDateString()}. Our team will arrange scheduling.</li>)}</ul></details>}
+      {showProjects && !!data?.submission_updates?.length && <details className="rounded-xl border p-3"><summary>Service request updates ({data.submission_updates.length})</summary><ul className="space-y-2 pt-2">{data.submission_updates.map(update => <li key={update.request_id} className="text-sm">Your service request for {update.item_count} punchlist item{update.item_count === 1 ? '' : 's'} was submitted on {new Date(update.submitted_at).toLocaleDateString()}. Our team will contact you to arrange a date. This is not a confirmed appointment.</li>)}</ul></details>}
       {loading && <p>Loading your items…</p>}
       {error && (
         <p role="alert" className="rounded-xl bg-red-50 text-red-700 p-3">
@@ -443,12 +447,13 @@ export function PortalPunchlist({
                   ? `Your included project punchlist access is active through ${dateLabel(project.end_date)}. Add items and request a visit while this period is active.`
                   : project.days_remaining > 0 ? 'View-only. New submissions are paused. You can still track your shared items.'
                   : `View-only. Your included Test & Tune period ended ${dateLabel(project.end_date)}.`}</p>
+                <p><strong>Test &amp; Tune expiration:</strong> {dateLabel(project.end_date)}</p>
                 <ProjectScopeNotice />
                 <p><strong>What happens afterward?</strong> This project punchlist becomes view-only. Unfinished items remain for our team to resolve.</p>
                 {showServiceRequests && <p>{data.vip_service_access
                   ? 'Your active VIP plan lets you submit new general service requests online. Plan benefits determine any service charges.'
-                  : 'An active paid or complimentary VIP plan enables new general service requests online. Your shared project items remain viewable either way.'}</p>}
-                {showServiceRequests && <button type="button" disabled={busy} onClick={() => changeView('service')} className="min-h-11 text-blue-700 underline">{data.vip_service_access ? 'Open VIP Service Requests' : 'View Service Request Access'}</button>}
+                  : 'For ongoing support after Test & Tune, ask our team about VIP service. You can still view your project history without a VIP plan.'}</p>}
+                {showServiceRequests && <button type="button" disabled={busy} onClick={() => changeView('service')} className="min-h-11 text-blue-700 underline">{data.vip_service_access ? 'Open VIP Service Requests' : 'Explore VIP Service Access'}</button>}
               </aside>
               <div className="space-y-3">
                 {project.tasks.map((item) => (
@@ -492,7 +497,7 @@ export function PortalPunchlist({
                     </p>
                     {item.source === "customer" && item.status === "open" && !item.requested && project.can_submit && !preview && (
                       editingId === item.id ? <div className="space-y-2">
-                        <textarea aria-label="Edit punchlist description" value={editingText} onChange={e => setEditingText(e.target.value)} maxLength={10000} className="w-full min-h-24 rounded-lg border p-2" />
+                        <textarea aria-label="Edit punchlist description" value={editingText} onChange={e => setEditingText(e.target.value)} maxLength={10000} className="w-full min-w-0 min-h-24 rounded-lg border p-3 text-base" />
                         <div className="flex gap-2"><button type="button" disabled={busy || !editingText.trim()} onClick={() => void saveDraftEdit()} className="min-h-11 rounded-lg bg-blue-600 px-3 text-white">Save</button><button type="button" disabled={busy} onClick={() => setEditingId(null)} className="min-h-11 px-3">Cancel</button></div>
                       </div> : <button type="button" disabled={busy} onClick={() => { setEditingId(item.id); setEditingText(item.description); }} className="min-h-11 text-sm text-blue-700 underline">Edit item</button>
                     )}
@@ -500,14 +505,15 @@ export function PortalPunchlist({
                     {item.source === "customer" && item.status === "open" && !item.requested && project.can_submit && !preview && (
                       <label className="block text-sm text-blue-700">
                         Add photos (up to 10 total)
-                        <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy || (item.photos?.length || 0) >= 10}
-                          className="mt-1 block w-full text-sm" onChange={event => {
+                        <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy || Boolean(pendingPhotos) || (item.photos?.length || 0) >= 10}
+                          className="mt-1 block w-full min-w-0 max-w-full text-base" onChange={event => {
                             const chosen = Array.from(event.currentTarget.files || []);
                             event.currentTarget.value = '';
                             void addDraftPhotos(item.id, chosen);
                           }} />
                       </label>
                     )}
+                    {pendingPhotos?.projectId === projectId && pendingPhotos.itemId === item.id && <div className="flex flex-wrap items-center gap-2 text-sm" role="status"><span>{pendingPhotos.files.length} photos waiting to be saved.</span><button type="button" disabled={busy} onClick={() => void addDraftPhotos(item.id, pendingPhotos.files)} className="min-h-11 text-blue-700 underline">Retry photos</button><button type="button" disabled={busy} onClick={() => setPendingPhotos(null)} className="min-h-11 underline">Discard pending photos</button></div>}
                     <SupportPhotos paths={item.photos} />
                     {item.legacy_photos
                       ?.filter((url) => /^https:\/\//i.test(url))
@@ -539,7 +545,7 @@ export function PortalPunchlist({
                   onClick={() => void requestVisit()}
                   className="min-h-11 rounded-xl bg-blue-600 text-white px-4 disabled:opacity-50"
                 >
-                  Request Service ({selected.length})
+                  Request a technician visit ({selected.length})
                 </button>
               )}
             </>
@@ -611,7 +617,7 @@ export function PortalPunchlist({
           (view === "service" && data.vip_service_access)) && (
           <form
             onSubmit={submit}
-            className="rounded-xl border bg-white p-4 space-y-3"
+            className="min-w-0 rounded-xl border bg-white p-3 sm:p-4 space-y-3"
           >
             <h2 className="font-semibold">
               {view === "projects" ? "Add Punchlist Item" : "Request Service"}
@@ -668,9 +674,10 @@ export function PortalPunchlist({
                     );
                     return;
                   }
+                  setError("");
                   setFiles(next);
                 }}
-                className="block w-full mt-2 text-base"
+                className="block w-full min-w-0 max-w-full mt-2 text-base"
               />
             </label>
             {!!files.length && (
@@ -681,7 +688,7 @@ export function PortalPunchlist({
             <button
               disabled={busy || !description.trim()}
               type="submit"
-              className="min-h-11 rounded-xl bg-blue-600 text-white px-5 disabled:opacity-50"
+              className="min-h-11 w-full sm:w-auto rounded-xl bg-blue-600 text-white px-5 disabled:opacity-50"
             >
               {busy
                 ? "Saving…"

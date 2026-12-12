@@ -124,7 +124,7 @@ function CustomerDetailModal({
         role="dialog"
         aria-modal="true"
         aria-label={`Customer access: ${customer.contact_name}`}
-        className="bg-gray-900 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden border-t border-gray-700/60 sm:border"
+        className="bg-surface w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden border-t border-gray-700/60 sm:border"
         style={{ animation: 'slideUpSheet 0.22s ease-out', maxHeight: '92dvh' }}
         onClick={e => e.stopPropagation()}
       >
@@ -143,7 +143,7 @@ function CustomerDetailModal({
                 {initials}
               </div>
               <div className="min-w-0">
-                <h2 className="text-base font-bold text-white leading-tight truncate">{customer.contact_name}</h2>
+                <h2 className="text-base font-bold text-primary leading-tight truncate">{customer.contact_name}</h2>
                 <div className={`mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold border ${accessColor}`}>
                   {accessIcon}
                   <span>{accessLabel}</span>
@@ -153,7 +153,7 @@ function CustomerDetailModal({
             <button
               onClick={onClose}
               aria-label="Close customer access"
-              className="w-8 h-8 flex items-center justify-center rounded-full bg-gray-800 text-gray-400 hover:text-white hover:bg-gray-700 transition-colors flex-shrink-0 mt-0.5"
+              className="min-w-11 min-h-11 flex items-center justify-center rounded-full bg-surface text-secondary hover:text-primary hover:bg-surface-hover transition-colors flex-shrink-0 mt-0.5"
             >
               <X className="w-4 h-4" />
             </button>
@@ -179,12 +179,12 @@ function CustomerDetailModal({
                 </div>
                 <div className="min-w-0">
                   <div className="text-[10px] text-gray-500 uppercase tracking-wide">Email</div>
-                  <div className="text-sm text-gray-200 group-hover:text-blue-400 transition-colors truncate">{customer.contact_email}</div>
+                  <div className="text-sm text-secondary group-hover:text-blue-400 transition-colors truncate">{customer.contact_email}</div>
                 </div>
               </a>
             ) : (
               <div className="flex items-center gap-3 py-2">
-                <div className="w-9 h-9 rounded-xl bg-gray-800 flex items-center justify-center flex-shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-surface flex items-center justify-center flex-shrink-0">
                   <Mail className="w-4 h-4 text-gray-600" />
                 </div>
                 <span className="text-sm text-gray-600 italic">No email on file</span>
@@ -197,25 +197,25 @@ function CustomerDetailModal({
                 </div>
                 <div className="min-w-0">
                   <div className="text-[10px] text-gray-500 uppercase tracking-wide">Phone</div>
-                  <div className="text-sm text-gray-200 group-hover:text-green-400 transition-colors">{customer.contact_phone}</div>
+                  <div className="text-sm text-secondary group-hover:text-green-400 transition-colors">{customer.contact_phone}</div>
                 </div>
               </a>
             )}
             {customer.project_name && (
               <div className="flex items-center gap-3 py-2">
                 <div className="w-9 h-9 rounded-xl bg-gray-700/60 flex items-center justify-center flex-shrink-0">
-                  <Building className="w-4 h-4 text-gray-400" />
+                  <Building className="w-4 h-4 text-secondary" />
                 </div>
                 <div className="min-w-0">
                   <div className="text-[10px] text-gray-500 uppercase tracking-wide">Project</div>
-                  <div className="text-sm text-gray-200 truncate">{customer.project_name}</div>
+                  <div className="text-sm text-secondary truncate">{customer.project_name}</div>
                 </div>
               </div>
             )}
             {daysRemaining !== null && !isSuspended && !isExpired && (
               <div className="flex items-center gap-3 py-2">
                 <div className="w-9 h-9 rounded-xl bg-gray-700/60 flex items-center justify-center flex-shrink-0">
-                  <Clock className="w-4 h-4 text-gray-400" />
+                  <Clock className="w-4 h-4 text-secondary" />
                 </div>
                 <div>
                   <div className="text-[10px] text-gray-500 uppercase tracking-wide">Access Remaining</div>
@@ -234,21 +234,21 @@ function CustomerDetailModal({
               <div className="grid grid-cols-3 gap-2">
                 <button
                   onClick={() => { onViewTasks('all'); onClose(); }}
-                  className="flex flex-col items-center py-3 bg-gray-800 hover:bg-gray-750 active:bg-gray-700 rounded-xl border border-gray-700 hover:border-blue-600 transition-colors"
+                  className="flex flex-col items-center py-3 bg-surface hover:bg-gray-750 active:bg-surface-hover rounded-xl border border-subtle hover:border-blue-600 transition-colors"
                 >
                   <span className="text-xl font-bold text-blue-400 truncate">{customer.taskStats.total}</span>
                   <span className="text-[10px] text-gray-500 mt-0.5">Total</span>
                 </button>
                 <button
                   onClick={() => { onViewTasks('requested'); onClose(); }}
-                  className="flex flex-col items-center py-3 bg-gray-800 hover:bg-gray-750 active:bg-gray-700 rounded-xl border border-gray-700 hover:border-yellow-600 transition-colors"
+                  className="flex flex-col items-center py-3 bg-surface hover:bg-gray-750 active:bg-surface-hover rounded-xl border border-subtle hover:border-yellow-600 transition-colors"
                 >
                   <span className="text-xl font-bold text-yellow-400 truncate">{customer.taskStats.submitted}</span>
                   <span className="text-[10px] text-gray-500 mt-0.5">Pending</span>
                 </button>
                 <button
                   onClick={() => { onViewTasks('completed'); onClose(); }}
-                  className="flex flex-col items-center py-3 bg-gray-800 hover:bg-gray-750 active:bg-gray-700 rounded-xl border border-gray-700 hover:border-green-600 transition-colors"
+                  className="flex flex-col items-center py-3 bg-surface hover:bg-gray-750 active:bg-surface-hover rounded-xl border border-subtle hover:border-green-600 transition-colors"
                 >
                   <span className="text-xl font-bold text-green-400 truncate">{customer.taskStats.completed}</span>
                   <span className="text-[10px] text-gray-500 mt-0.5">Done</span>
@@ -274,11 +274,11 @@ function CustomerDetailModal({
             <button
               onClick={onResendEmail}
               disabled={resendingEmail}
-              className="w-full flex items-center gap-3 px-4 py-3.5 bg-gray-800 hover:bg-gray-700 active:bg-gray-600 text-gray-200 hover:text-white rounded-2xl transition-colors font-medium text-sm border border-gray-700 disabled:opacity-50"
+              className="w-full flex items-center gap-3 px-4 py-3.5 bg-surface hover:bg-surface-hover active:bg-gray-600 text-secondary hover:text-primary rounded-2xl transition-colors font-medium text-sm border border-subtle disabled:opacity-50"
             >
               {resendingEmail
                 ? <div className="w-5 h-5 border-2 border-gray-400 border-t-transparent rounded-full animate-spin flex-shrink-0" />
-                : <Mail className="w-5 h-5 flex-shrink-0 text-gray-400" />}
+                : <Mail className="w-5 h-5 flex-shrink-0 text-secondary" />}
               Resend Welcome Email
             </button>
 
@@ -286,11 +286,11 @@ function CustomerDetailModal({
             <button
               onClick={onResendMagicLink}
               disabled={resendingMagicLink}
-              className="w-full flex items-center gap-3 px-4 py-3.5 bg-gray-800 hover:bg-gray-700 active:bg-gray-600 text-gray-200 hover:text-white rounded-2xl transition-colors font-medium text-sm border border-gray-700 disabled:opacity-50"
+              className="w-full flex items-center gap-3 px-4 py-3.5 bg-surface hover:bg-surface-hover active:bg-gray-600 text-secondary hover:text-primary rounded-2xl transition-colors font-medium text-sm border border-subtle disabled:opacity-50"
             >
               {resendingMagicLink
                 ? <div className="w-5 h-5 border-2 border-gray-400 border-t-transparent rounded-full animate-spin flex-shrink-0" />
-                : <Link className="w-5 h-5 flex-shrink-0 text-gray-400" />}
+                : <Link className="w-5 h-5 flex-shrink-0 text-secondary" />}
               Resend Magic Link
             </button>
 
@@ -359,7 +359,7 @@ function ResendConfirmModal({
     >
       <style>{`@keyframes fadeInBg{from{opacity:0}to{opacity:1}} @keyframes slideUpModal{from{opacity:0;transform:translateY(12px) scale(0.97)}to{opacity:1;transform:translateY(0) scale(1)}}`}</style>
       <div
-        className="bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden"
+        className="bg-surface border border-subtle rounded-2xl shadow-2xl w-full max-w-sm max-h-[90dvh] overflow-y-auto"
         style={{ animation: 'slideUpModal 0.18s ease-out' }}
         onClick={e => e.stopPropagation()}
       >
@@ -373,10 +373,10 @@ function ResendConfirmModal({
               {isEmail ? <Mail className="w-5 h-5" /> : <Link className="w-5 h-5" />}
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-bold text-white leading-tight">
+              <h3 className="text-sm font-bold text-primary leading-tight">
                 {isEmail ? 'Resend Welcome Email' : 'Resend Magic Link'}
               </h3>
-              <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">
+              <p className="text-xs text-secondary mt-0.5 leading-relaxed">
                 {isEmail
                   ? `Send the full invite email to ${customer.contact_name}. They'll receive their portal link and access instructions.`
                   : `Send a fresh login link to ${customer.contact_name}. The previous link will still work until it expires.`}
@@ -386,9 +386,9 @@ function ResendConfirmModal({
 
           {/* Recipient chip */}
           {customer.contact_email && (
-            <div className="flex items-center gap-2 px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg mb-4">
+            <div className="flex items-center gap-2 px-3 py-2 bg-surface border border-subtle rounded-lg mb-4">
               <Mail className="w-3.5 h-3.5 text-gray-500 flex-shrink-0" />
-              <span className="text-xs text-gray-300 truncate">{customer.contact_email}</span>
+              <span className="text-xs text-secondary truncate">{customer.contact_email}</span>
             </div>
           )}
 
@@ -398,7 +398,7 @@ function ResendConfirmModal({
               type="button"
               onClick={onCancel}
               disabled={isSending}
-              className="flex-1 py-2 text-sm font-medium text-gray-400 hover:text-white border border-gray-700 hover:border-gray-500 rounded-xl transition-colors disabled:opacity-50"
+              className="flex-1 py-2 text-sm font-medium text-secondary hover:text-primary border border-subtle hover:border-gray-500 rounded-xl transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
@@ -1328,7 +1328,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <div className="text-gray-400">Loading invites...</div>
+        <div className="text-secondary">Loading invites...</div>
       </div>
     );
   }
@@ -1337,7 +1337,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
     <div className="min-w-0 space-y-3 sm:space-y-6">
 
       {/* ── Upcoming Projects Section ──────────────────────────────────────── */}
-      <div className="bg-gray-800/60 border border-gray-700 rounded-2xl overflow-hidden">
+      <div className="bg-gray-800/60 border border-subtle rounded-2xl overflow-hidden">
         <button
           type="button"
           onClick={() => setUpcomingExpanded(v => !v)}
@@ -1349,14 +1349,14 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             </div>
             <div className="text-left">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-white">Upcoming T&amp;T Customers</span>
+                <span className="text-sm font-bold text-primary">Upcoming T&amp;T Customers</span>
                 {upcomingCustomers.length > 0 && (
                   <span className="text-xs px-2 py-0.5 bg-emerald-500/20 border border-emerald-600/40 text-emerald-300 rounded-full font-semibold">
                     {upcomingCustomers.length}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-gray-400">In-progress projects — mark complete to trigger T&amp;T invite</p>
+              <p className="text-xs text-secondary">In-progress projects — mark complete to trigger T&amp;T invite</p>
             </div>
           </div>
           <div className="flex-shrink-0 text-gray-500">
@@ -1369,7 +1369,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             {upcomingCustomers.length === 0 ? (
               <div className="px-4 py-8 text-center">
                 <CheckCircle2 className="w-10 h-10 mx-auto mb-2 text-gray-600" />
-                <p className="text-sm text-gray-400">No in-progress projects awaiting T&amp;T</p>
+                <p className="text-sm text-secondary">No in-progress projects awaiting T&amp;T</p>
                 <p className="text-xs text-gray-600 mt-1">Customers will appear here once a project is active and they don't have an existing invite</p>
               </div>
             ) : (
@@ -1405,7 +1405,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                         {/* Left: customer + project info */}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 mb-1 flex-wrap">
-                            <span className="text-sm font-semibold text-white truncate max-w-[160px]">
+                            <span className="text-sm font-semibold text-primary truncate max-w-[160px]">
                               {customer.contact_name}
                             </span>
                             <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold border flex-shrink-0 ${statusColor}`}>
@@ -1456,7 +1456,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                                   {(customer.total_actual_hours ?? 0).toFixed(1)} / {(customer.total_estimated_hours ?? 0).toFixed(1)} hrs &mdash; {progressPct.toFixed(0)}%
                                 </span>
                               </div>
-                              <div className="h-1.5 bg-gray-700 rounded-full overflow-hidden">
+                              <div className="h-1.5 bg-surface-hover rounded-full overflow-hidden">
                                 <div
                                   className={`h-full rounded-full transition-all ${progressPct >= 80 ? 'bg-green-500' : 'bg-amber-500'}`}
                                   style={{ width: `${Math.min(100, progressPct)}%` }}
@@ -1488,7 +1488,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
       <div>
         <div className="flex min-w-0 flex-col gap-2 mb-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:mb-3">
-          <h3 className="text-xl font-bold text-white flex items-center gap-2">
+          <h3 className="text-xl font-bold text-primary flex items-center gap-2">
             <Mail className="w-5 h-5" />
             Customers
           </h3>
@@ -1504,7 +1504,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   setAccessTypeFilter(type);
                   if (type !== 'all' && (selectedTab === 'pending' || selectedTab === 'declined')) setSelectedTab('all');
                 }}
-                className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
+                className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-surface border border-subtle rounded-lg text-xs text-secondary focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
               >
                 <option value="all">All Types</option>
                 <option value="vip_membership">VIP ({allCustomers.filter(c => c.access_type === 'vip_membership').length})</option>
@@ -1512,7 +1512,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 <option value="test_and_tune">T&amp;T ({allCustomers.filter(c => c.access_type === 'test_and_tune').length})</option>
                 <option value="test_and_tune_no_portal">No Portal ({allCustomers.filter(c => c.access_type === 'test_and_tune_no_portal').length})</option>
               </select>
-              <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-400 pointer-events-none" />
+              <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-secondary pointer-events-none" />
             </div>
             {/* Status dropdown */}
             <div className="relative">
@@ -1520,7 +1520,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 aria-label="Customer access status"
                 value={selectedTab}
                 onChange={e => setSelectedTab(e.target.value as typeof selectedTab)}
-                className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-gray-800 border border-gray-600 rounded-lg text-xs text-gray-200 focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
+                className="appearance-none min-h-11 sm:min-h-0 max-w-full pl-3 pr-7 py-1.5 bg-surface border border-subtle rounded-lg text-xs text-secondary focus:outline-none focus:border-gray-400 cursor-pointer hover:border-gray-500 transition-colors"
               >
                 <option value="all">All Statuses ({visibleCustomers.length})</option>
                 <option value="pending" disabled={accessTypeFilter !== 'all'}>Pending Review ({pendingInvites.length})</option>
@@ -1530,14 +1530,14 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 <option value="expired">Expired ({visibleExpired.length})</option>
                 <option value="declined" disabled={accessTypeFilter !== 'all'}>Rejected ({declinedInvites.length})</option>
               </select>
-              <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-400 pointer-events-none" />
+              <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-secondary pointer-events-none" />
             </div>
             {/* Clear filters */}
             {(accessTypeFilter !== 'all' || selectedTab !== 'all') && (
               <button
                 type="button"
                 onClick={() => { setAccessTypeFilter('all'); setSelectedTab('all'); }}
-                className="flex min-h-11 sm:min-h-0 items-center gap-1 px-2 py-1.5 text-xs text-gray-400 hover:text-white bg-gray-800 border border-gray-700 rounded-lg transition-colors"
+                className="flex min-h-11 sm:min-h-0 items-center gap-1 px-2 py-1.5 text-xs text-secondary hover:text-primary bg-surface border border-subtle rounded-lg transition-colors"
               >
                 <X className="w-3 h-3" />
                 Clear
@@ -1548,11 +1548,11 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       </div>
 
       {showCreateInvite && (
-        <div className="bg-gray-800 border border-gray-700 rounded-lg overflow-hidden">
-          <div className="p-4 sm:p-6 flex items-center justify-between bg-gray-750 border-b border-gray-700">
+        <div className="bg-surface border border-subtle rounded-lg overflow-hidden">
+          <div className="p-4 sm:p-6 flex items-center justify-between bg-gray-750 border-b border-subtle">
             <div className="flex items-center gap-2">
               <Send className="w-5 h-5 text-blue-400" />
-              <h4 className="text-lg font-semibold text-white">Send Customer Invite</h4>
+              <h4 className="text-lg font-semibold text-primary">Send Customer Invite</h4>
             </div>
             <button
               onClick={() => {
@@ -1564,7 +1564,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 setManualInviteEmail('');
                 setInviteNotes('');
               }}
-              className="p-1 text-gray-400 hover:text-white rounded transition-colors"
+              className="p-1 text-secondary hover:text-primary rounded transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
@@ -1572,11 +1572,11 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
           <div className="p-4 sm:p-6 space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-secondary mb-2">
                 Search Contact
               </label>
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-secondary" />
                 <input
                   type="text"
                   value={contactSearch}
@@ -1585,7 +1585,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     searchContacts(e.target.value);
                   }}
                   placeholder="Search by name, email, or phone..."
-                  className="w-full pl-10 pr-4 py-3 bg-gray-900 border border-gray-700 rounded-lg text-white text-base"
+                  className="w-full pl-10 pr-4 py-3 bg-surface border border-subtle rounded-lg text-primary text-base"
                   disabled={!!selectedContact}
                 />
               </div>
@@ -1594,9 +1594,9 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 <div className="mt-3 p-3 bg-green-900/30 border border-green-700 rounded-lg">
                   <div className="flex items-center justify-between mb-3">
                     <div>
-                      <div className="font-medium text-white">{selectedContact.full_name}</div>
+                      <div className="font-medium text-primary">{selectedContact.full_name}</div>
                       {selectedContact.phone && (
-                        <div className="text-sm text-gray-400">{selectedContact.phone}</div>
+                        <div className="text-sm text-secondary">{selectedContact.phone}</div>
                       )}
                     </div>
                     <button
@@ -1605,13 +1605,13 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                         setContactSearch('');
                         setSearchResults([]);
                       }}
-                      className="p-1 text-gray-400 hover:text-white rounded"
+                      className="p-1 text-secondary hover:text-primary rounded"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-1.5">
+                    <label className="block text-sm font-medium text-secondary mb-1.5">
                       Email Address <span className="text-red-400">*</span>
                     </label>
                     <input
@@ -1619,9 +1619,9 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                       value={manualInviteEmail}
                       onChange={(e) => setManualInviteEmail(e.target.value)}
                       placeholder="customer@example.com"
-                      className="w-full px-3 py-2 bg-gray-800 border border-gray-600 rounded-lg text-white"
+                      className="w-full px-3 py-2 bg-surface border border-subtle rounded-lg text-primary"
                     />
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-secondary mt-1">
                       Review and update the email address if needed before sending.
                     </p>
                   </div>
@@ -1629,7 +1629,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               )}
 
               {searchResults.length > 0 && !selectedContact && (
-                <div className="mt-2 bg-gray-900 border border-gray-700 rounded-lg max-h-60 overflow-y-auto">
+                <div className="mt-2 bg-surface border border-subtle rounded-lg max-h-60 overflow-y-auto">
                   {searchResults.map((contact) => (
                     <button
                       key={contact.id}
@@ -1639,10 +1639,10 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                         setContactSearch('');
                         setSearchResults([]);
                       }}
-                      className="w-full p-3 text-left hover:bg-gray-800 border-b border-gray-700 last:border-0"
+                      className="w-full p-3 text-left hover:bg-surface border-b border-subtle last:border-0"
                     >
-                      <div className="font-medium text-white">{contact.full_name}</div>
-                      <div className="text-sm text-gray-400 flex items-center gap-3">
+                      <div className="font-medium text-primary">{contact.full_name}</div>
+                      <div className="text-sm text-secondary flex items-center gap-3">
                         <span>{contact.email}</span>
                         {contact.phone && <span>{contact.phone}</span>}
                       </div>
@@ -1652,8 +1652,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               )}
 
               {contactSearch && searchResults.length === 0 && !selectedContact && (
-                <div className="mt-2 p-4 bg-gray-900 border border-gray-700 rounded-lg text-center">
-                  <p className="text-gray-400 text-sm mb-3">No contacts found</p>
+                <div className="mt-2 p-4 bg-surface border border-subtle rounded-lg text-center">
+                  <p className="text-secondary text-sm mb-3">No contacts found</p>
                   <button
                     onClick={() => setShowNewContactForm(true)}
                     className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm flex items-center gap-2 mx-auto"
@@ -1666,22 +1666,22 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             </div>
 
             {showNewContactForm && (
-              <div className="p-4 bg-gray-900 border border-green-700 rounded-lg space-y-3">
+              <div className="p-4 bg-surface border border-green-700 rounded-lg space-y-3">
                 <div className="flex items-center justify-between mb-2">
-                  <h5 className="font-semibold text-white">New Contact Details</h5>
+                  <h5 className="font-semibold text-primary">New Contact Details</h5>
                   <button
                     onClick={() => {
                       setShowNewContactForm(false);
                       setNewContactData({ full_name: '', email: '', phone: '', company_name: '' });
                     }}
-                    className="p-1 text-gray-400 hover:text-white rounded"
+                    className="p-1 text-secondary hover:text-primary rounded"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-secondary mb-1">
                     Full Name <span className="text-red-400">*</span>
                   </label>
                   <input
@@ -1689,12 +1689,12 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     value={newContactData.full_name}
                     onChange={(e) => setNewContactData({ ...newContactData, full_name: e.target.value })}
                     placeholder="John Doe"
-                    className="w-full px-3 py-2.5 bg-gray-800 border border-gray-700 rounded-lg text-white text-base"
+                    className="w-full px-3 py-2.5 bg-surface border border-subtle rounded-lg text-primary text-base"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-secondary mb-1">
                     Email <span className="text-red-400">*</span>
                   </label>
                   <input
@@ -1702,12 +1702,12 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     value={newContactData.email}
                     onChange={(e) => setNewContactData({ ...newContactData, email: e.target.value })}
                     placeholder="john@example.com"
-                    className="w-full px-3 py-2.5 bg-gray-800 border border-gray-700 rounded-lg text-white text-base"
+                    className="w-full px-3 py-2.5 bg-surface border border-subtle rounded-lg text-primary text-base"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-secondary mb-1">
                     Phone
                   </label>
                   <input
@@ -1715,12 +1715,12 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     value={newContactData.phone}
                     onChange={(e) => setNewContactData({ ...newContactData, phone: e.target.value })}
                     placeholder="(555) 123-4567"
-                    className="w-full px-3 py-2.5 bg-gray-800 border border-gray-700 rounded-lg text-white text-base"
+                    className="w-full px-3 py-2.5 bg-surface border border-subtle rounded-lg text-primary text-base"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <label className="block text-sm font-medium text-secondary mb-1">
                     Company Name
                   </label>
                   <input
@@ -1728,7 +1728,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     value={newContactData.company_name}
                     onChange={(e) => setNewContactData({ ...newContactData, company_name: e.target.value })}
                     placeholder="Acme Corp"
-                    className="w-full px-3 py-2.5 bg-gray-800 border border-gray-700 rounded-lg text-white text-base"
+                    className="w-full px-3 py-2.5 bg-surface border border-subtle rounded-lg text-primary text-base"
                   />
                 </div>
 
@@ -1743,20 +1743,20 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
             )}
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-secondary mb-2">
                 Invite Type <span className="text-red-400">*</span>
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {(['test_and_tune', 'vip_signup'] as const).map(type => (
                   <button key={type} type="button" onClick={() => setManualInviteType(type)} aria-pressed={manualInviteType === type}
                     className={`min-h-20 p-3 text-left rounded-xl border-2 ${manualInviteType === type ? 'border-blue-500 bg-blue-900/20' : 'border-gray-700 bg-gray-900'}`}>
-                    <span className="block font-semibold text-white">{type === 'test_and_tune' ? 'Test & Tune' : 'VIP'}</span>
-                    <span className="block text-xs text-gray-300 mt-1">{type === 'test_and_tune' ? '90 Days Included' : 'Membership Plan'}</span>
+                    <span className="block font-semibold text-primary">{type === 'test_and_tune' ? 'Test & Tune' : 'VIP'}</span>
+                    <span className="block text-xs text-secondary mt-1">{type === 'test_and_tune' ? '90 Days Included' : 'Membership Plan'}</span>
                   </button>
                 ))}
               </div>
-              {manualInviteType === 'test_and_tune' && <label className="block text-sm text-gray-300 mt-3">Project
-                <select value={manualProjectId} onChange={e => setManualProjectId(e.target.value)} className="block w-full min-h-11 mt-1 bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-base">
+              {manualInviteType === 'test_and_tune' && <label className="block text-sm text-secondary mt-3">Project
+                <select value={manualProjectId} onChange={e => setManualProjectId(e.target.value)} className="block w-full min-h-11 mt-1 bg-surface text-primary border border-subtle rounded-lg p-2 text-base">
                   <option value="">Select a substantially completed project…</option>
                   {manualProjects.map(project => <option key={project.id} value={project.id}>{project.name} · {project.substantial_completion_date}</option>)}
                 </select>
@@ -1767,21 +1767,21 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   onClick={() => { setManualVIPFunding(funding); setManualVIPPlanId(''); }}
                   className={`flex-1 min-h-11 rounded-lg border text-sm ${manualVIPFunding === funding ? 'border-blue-500 bg-blue-900/30 text-white' : 'border-gray-600 text-gray-300'}`}>
                   {funding === 'paid' ? 'Paid' : 'Comped'}</button>)}</div>
-                <label className="block text-sm text-gray-300">VIP Plan
-                  <select value={manualVIPPlanId} onChange={e => setManualVIPPlanId(e.target.value)} className="block w-full min-h-11 mt-1 bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-base">
+                <label className="block text-sm text-secondary">VIP Plan
+                  <select value={manualVIPPlanId} onChange={e => setManualVIPPlanId(e.target.value)} className="block w-full min-h-11 mt-1 bg-surface text-primary border border-subtle rounded-lg p-2 text-base">
                     <option value="">Select a VIP plan…</option>
                     {manualVIPPlans.filter(plan => manualVIPFunding === 'comped' || plan.show_on_portal).map(plan => <option key={plan.id} value={plan.id}>{plan.plan_name}</option>)}
                   </select>
                 </label>
-                {manualVIPFunding === 'comped' ? <label className="block text-sm text-gray-300">Comped Through
-                  <input type="date" value={manualVIPEndDate} onChange={e => setManualVIPEndDate(e.target.value)} className="block w-full min-h-11 mt-1 bg-gray-900 border border-gray-700 rounded-lg p-2 text-base text-white" />
+                {manualVIPFunding === 'comped' ? <label className="block text-sm text-secondary">Comped Through
+                  <input type="date" value={manualVIPEndDate} onChange={e => setManualVIPEndDate(e.target.value)} className="block w-full min-h-11 mt-1 bg-surface border border-subtle rounded-lg p-2 text-base text-primary" />
                   <span className="block text-xs mt-2">Activate the selected plan at no charge. No automatic billing or renewal.</span>
-                </label> : <p className="text-xs text-gray-300">Send the selected plan’s signup and payment link. Access activates after signup.</p>}
+                </label> : <p className="text-xs text-secondary">Send the selected plan’s signup and payment link. Access activates after signup.</p>}
               </div>}
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-secondary mb-2">
                 Notes (Optional)
               </label>
               <textarea
@@ -1789,7 +1789,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 onChange={(e) => setInviteNotes(e.target.value)}
                 placeholder="Add notes about why this invite is being created..."
                 rows={3}
-                className="w-full px-4 py-3 bg-gray-900 border border-gray-700 rounded-lg text-white text-base"
+                className="w-full px-4 py-3 bg-surface border border-subtle rounded-lg text-primary text-base"
               />
             </div>
 
@@ -1929,7 +1929,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           })}
 
           {visibleCustomers.length === 0 && (
-            <div className="text-center py-12 text-gray-400">
+            <div className="text-center py-12 text-secondary">
               <Users className="w-12 h-12 mx-auto mb-3 opacity-50" />
               {accessTypeFilter !== 'all' ? (
                 <>
@@ -1954,15 +1954,15 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           {pendingInvites.map(invite => (
             <div
               key={invite.id}
-              className="bg-gray-800 border border-gray-700 rounded-lg p-4 hover:border-blue-700 transition-colors"
+              className="bg-surface border border-subtle rounded-lg p-4 hover:border-blue-700 transition-colors"
             >
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3">
                 <div className="flex-1 min-w-0">
-                  <h4 className="text-base font-bold text-white mb-1 flex items-center gap-2">
+                  <h4 className="text-base font-bold text-primary mb-1 flex items-center gap-2">
                     <User className="w-4 h-4 flex-shrink-0" />
                     <span className="truncate">{invite.contact_name}</span>
                   </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-gray-400">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-secondary">
                     <div className="flex items-center gap-1 truncate">
                       <Mail className="w-3 h-3 flex-shrink-0" />
                       <span className="truncate">{invite.contact_email}</span>
@@ -1987,9 +1987,9 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     </div>
                   </div>
                   {invite.notes && (
-                    <div className="mt-2 p-2 bg-gray-900 rounded border border-gray-700">
-                      <div className="text-xs text-gray-400 mb-0.5">Notes:</div>
-                      <div className="text-xs text-gray-300 line-clamp-2">{invite.notes}</div>
+                    <div className="mt-2 p-2 bg-surface rounded border border-subtle">
+                      <div className="text-xs text-secondary mb-0.5">Notes:</div>
+                      <div className="text-xs text-secondary line-clamp-2">{invite.notes}</div>
                     </div>
                   )}
                 </div>
@@ -2001,18 +2001,18 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   }`}>
                     {invite.days_pending}
                   </div>
-                  <div className="text-xs text-gray-400">days pending</div>
+                  <div className="text-xs text-secondary">days pending</div>
                 </div>
               </div>
 
               {decliningId === invite.id ? (
-                <div className="space-y-2 bg-gray-900 p-3 rounded">
+                <div className="space-y-2 bg-surface p-3 rounded">
                   <textarea
                     value={declineReason}
                     onChange={e => setDeclineReason(e.target.value)}
                     placeholder="Why is this invite being rejected? (e.g., dispute, wrong customer, etc.)"
                     rows={2}
-                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-white text-xs"
+                    className="w-full px-2 py-1.5 bg-surface border border-subtle rounded text-primary text-xs"
                     autoFocus
                   />
                   <div className="flex gap-2">
@@ -2028,7 +2028,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                         setDecliningId(null);
                         setDeclineReason('');
                       }}
-                      className="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 text-white rounded text-xs"
+                      className="px-3 py-1.5 bg-surface-hover hover:bg-gray-600 text-primary rounded text-xs"
                     >
                       Cancel
                     </button>
@@ -2046,14 +2046,14 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   <div className="flex gap-2">
                     <button
                       onClick={() => setDecliningId(invite.id)}
-                      className="flex-1 sm:flex-none px-4 py-2.5 bg-gray-700 hover:bg-gray-600 text-white rounded-lg flex items-center justify-center gap-2 text-sm font-medium"
+                      className="flex-1 sm:flex-none px-4 py-2.5 bg-surface-hover hover:bg-gray-600 text-primary rounded-lg flex items-center justify-center gap-2 text-sm font-medium"
                     >
                       <X className="w-4 h-4" />
                       <span>Reject</span>
                     </button>
                     <button
                       onClick={() => handleDeleteInvite(invite.id)}
-                      className="px-4 py-2.5 bg-gray-700 hover:bg-red-600 text-white rounded-lg flex items-center justify-center gap-2 text-sm font-medium"
+                      className="px-4 py-2.5 bg-surface-hover hover:bg-red-600 text-white rounded-lg flex items-center justify-center gap-2 text-sm font-medium"
                     >
                       <Trash2 className="w-4 h-4" />
                       <span className="hidden sm:inline">Delete</span>
@@ -2065,7 +2065,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           ))}
 
           {pendingInvites.length === 0 && (
-            <div className="text-center py-12 text-gray-400">
+            <div className="text-center py-12 text-secondary">
               <CheckCircle2 className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>No pending invites to review</p>
             </div>
@@ -2078,17 +2078,17 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           {visiblePending.map(access => (
             <div
               key={access.id}
-              className="bg-gray-800 border border-yellow-700 rounded-lg p-3"
+              className="bg-surface border border-yellow-700 rounded-lg p-3"
             >
               <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
-                    <h4 className="text-sm font-bold text-white truncate">{access.contact?.full_name}</h4>
+                    <h4 className="text-sm font-bold text-primary truncate">{access.contact?.full_name}</h4>
                     <span className="flex items-center gap-1 px-1.5 py-0.5 bg-yellow-900/40 border border-yellow-700 rounded text-xs text-yellow-400 whitespace-nowrap">
                       <Mail className="w-3 h-3" />Invite Sent
                     </span>
                   </div>
-                  <div className="space-y-0.5 text-xs text-gray-400">
+                  <div className="space-y-0.5 text-xs text-secondary">
                     <div className="truncate">{access.contact?.email}</div>
                     {access.project && <div className="truncate">Project: {access.project.name}</div>}
                     <div className="flex items-center gap-1">
@@ -2100,19 +2100,19 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                       <span>Will expire: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Never'}</span>
                     </div>
                     {access.notes && (
-                      <div className="mt-2 p-2 bg-gray-900 rounded border border-gray-700">
-                        <div className="text-xs text-gray-400 mb-0.5">Notes:</div>
-                        <div className="text-xs text-gray-300">{access.notes}</div>
+                      <div className="mt-2 p-2 bg-surface rounded border border-subtle">
+                        <div className="text-xs text-secondary mb-0.5">Notes:</div>
+                        <div className="text-xs text-secondary">{access.notes}</div>
                       </div>
                     )}
                   </div>
                 </div>
                 <div className="flex flex-row flex-wrap sm:flex-col gap-1.5 justify-end items-end">
-                  <div className="text-xs text-gray-400 hidden sm:block mb-0.5">Waiting for customer</div>
+                  <div className="text-xs text-secondary hidden sm:block mb-0.5">Waiting for customer</div>
                   <button
                     onClick={(e) => { e.stopPropagation(); resendWelcomeEmail({ contact_id: access.contact_id, contact_email: access.contact?.email, contact_name: access.contact?.full_name, access_type: access.access_type }); }}
                     disabled={resendingEmailFor === access.contact_id}
-                    className="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded text-xs flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
+                    className="px-3 py-1.5 bg-surface-hover hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-primary rounded text-xs flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
                     title="Resend full invite email"
                   >
                     {resendingEmailFor === access.contact_id ? (
@@ -2124,7 +2124,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   <button
                     onClick={(e) => { e.stopPropagation(); resendMagicLink({ contact_id: access.contact_id, contact_email: access.contact?.email, contact_name: access.contact?.full_name, access_type: access.access_type }); }}
                     disabled={resendingMagicLinkFor === access.contact_id}
-                    className="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded text-xs flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
+                    className="px-3 py-1.5 bg-surface-hover hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-primary rounded text-xs flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
                     title="Resend magic login link only"
                   >
                     {resendingMagicLinkFor === access.contact_id ? (
@@ -2139,7 +2139,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           ))}
 
           {visiblePending.length === 0 && (
-            <div className="text-center py-12 text-gray-400">
+            <div className="text-center py-12 text-secondary">
               <Mail className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>No invites awaiting customer acceptance</p>
               <p className="text-xs mt-2">Sent invites appear here until customers accept them</p>
@@ -2164,7 +2164,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <h4 className="text-sm font-bold text-white truncate">{access.contact?.full_name}</h4>
+                      <h4 className="text-sm font-bold text-primary truncate">{access.contact?.full_name}</h4>
                       {isSuspended ? (
                         <span className="flex items-center gap-1 px-1.5 py-0.5 bg-yellow-900/40 border border-yellow-700 rounded text-xs text-yellow-400 whitespace-nowrap">
                           <PauseCircle className="w-3 h-3" />Suspended
@@ -2175,12 +2175,12 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                         </span>
                       )}
                       {access.expiration_date && !isSuspended && (
-                        <span className="text-xs text-gray-400">
-                          {Math.ceil((new Date(access.expiration_date).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))} days left
+                        <span className="text-xs text-secondary">
+                          {Math.round((Date.parse(access.expiration_date) - Date.parse(accessDate)) / 86_400_000)} days left
                         </span>
                       )}
                     </div>
-                    <div className="space-y-0.5 text-xs text-gray-400">
+                    <div className="space-y-0.5 text-xs text-secondary">
                       <div className="truncate">{access.contact?.email}</div>
                       {access.project && <div className="truncate">Project: {access.project.name}</div>}
                       <div className="flex items-center gap-1">
@@ -2192,7 +2192,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                         <span>Expires: {access.expiration_date ? new Date(access.expiration_date).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'Never'}</span>
                       </div>
                       {access.taskStats && access.taskStats.total > 0 && (
-                        <div className="flex items-center gap-2 mt-2 pt-2 border-t border-gray-700">
+                        <div className="flex items-center gap-2 mt-2 pt-2 border-t border-subtle">
                           <button
                             onClick={(e) => { e.stopPropagation(); onViewCustomerTasks?.(access.contact_id, access.contact?.full_name || access.contact_email, 'all'); }}
                             className="flex items-center gap-1 text-blue-400 hover:text-blue-300 transition-colors"
@@ -2247,7 +2247,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     <button
                       onClick={(e) => { e.stopPropagation(); resendWelcomeEmail({ contact_id: access.contact_id, contact_email: access.contact?.email, contact_name: access.contact?.full_name, access_type: access.access_type }); }}
                       disabled={resendingEmailFor === access.contact_id}
-                      className="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded text-xs flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
+                      className="px-3 py-1.5 bg-surface-hover hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-primary rounded text-xs flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
                       title="Resend full invite email"
                     >
                       {resendingEmailFor === access.contact_id ? (
@@ -2259,7 +2259,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     <button
                       onClick={(e) => { e.stopPropagation(); resendMagicLink({ contact_id: access.contact_id, contact_email: access.contact?.email, contact_name: access.contact?.full_name, access_type: access.access_type }); }}
                       disabled={resendingMagicLinkFor === access.contact_id}
-                      className="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded text-xs flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
+                      className="px-3 py-1.5 bg-surface-hover hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-primary rounded text-xs flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
                       title="Resend magic login link only"
                     >
                       {resendingMagicLinkFor === access.contact_id ? (
@@ -2309,7 +2309,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           })}
 
           {visibleAccessGrants.length === 0 && (selectedTab === 'suspended' || visibleSubscriptions.length === 0) && (
-            <div className="text-center py-12 text-gray-400">
+            <div className="text-center py-12 text-secondary">
               <CheckCircle2 className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>{selectedTab === 'suspended' ? 'No suspended access grants' : 'No active access grants'}</p>
             </div>
@@ -2322,12 +2322,12 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           {visibleExpired.map(access => (
             <div
               key={access.id}
-              className="bg-gray-800 border border-orange-700 rounded-lg p-3"
+              className="bg-surface border border-orange-700 rounded-lg p-3"
             >
               <div className="flex items-start justify-between gap-3 mb-2">
                 <div className="flex-1 min-w-0">
-                  <h4 className="text-sm font-bold text-white mb-1 truncate">{access.contact?.full_name}</h4>
-                  <div className="space-y-0.5 text-xs text-gray-400">
+                  <h4 className="text-sm font-bold text-primary mb-1 truncate">{access.contact?.full_name}</h4>
+                  <div className="space-y-0.5 text-xs text-secondary">
                     <div className="truncate">{access.contact?.email}</div>
                     {access.project && <div className="truncate">Project: {access.project.name}</div>}
                     <div className="flex items-center gap-1">
@@ -2341,8 +2341,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     <AlertCircle className="w-4 h-4" />
                     <span className="font-medium text-xs">Expired</span>
                   </div>
-                  <div className="text-xs text-gray-400">
-                    {Math.abs(Math.ceil((new Date(access.expiration_date).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24)))} days ago
+                  <div className="text-xs text-secondary">
+                    {Math.abs(Math.round((Date.parse(access.expiration_date) - Date.parse(accessDate)) / 86_400_000))} days ago
                   </div>
                 </div>
               </div>
@@ -2357,7 +2357,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           ))}
 
           {visibleExpired.length === 0 && (
-            <div className="text-center py-12 text-gray-400">
+            <div className="text-center py-12 text-secondary">
               <AlertCircle className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>No expired access grants</p>
             </div>
@@ -2370,37 +2370,37 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
           {declinedInvites.map(invite => (
             <div
               key={invite.id}
-              className="bg-gray-800 border border-gray-700 rounded-lg p-3"
+              className="bg-surface border border-subtle rounded-lg p-3"
             >
               <div className="flex items-start justify-between gap-3 mb-2">
                 <div className="flex-1 min-w-0">
-                  <h4 className="text-sm font-bold text-white mb-1 truncate">{invite.contact_name}</h4>
-                  <div className="space-y-0.5 text-xs text-gray-400">
+                  <h4 className="text-sm font-bold text-primary mb-1 truncate">{invite.contact_name}</h4>
+                  <div className="space-y-0.5 text-xs text-secondary">
                     <div className="truncate">{invite.contact_email}</div>
                     <div className="truncate">Project: {invite.project_name}</div>
                   </div>
                 </div>
                 <div className="text-right flex-shrink-0">
-                  <div className="flex items-center gap-1.5 text-gray-400 mb-0.5">
+                  <div className="flex items-center gap-1.5 text-secondary mb-0.5">
                     <X className="w-4 h-4" />
                     <span className="font-medium text-xs">Rejected</span>
                   </div>
-                  <div className="text-xs text-gray-400">
+                  <div className="text-xs text-secondary">
                     {new Date(invite.created_at).toLocaleDateString()}
                   </div>
                 </div>
               </div>
               {invite.decline_reason && (
-                <div className="p-2 bg-gray-900 rounded border border-gray-700">
-                  <div className="text-xs text-gray-400 mb-0.5">Staff Reason:</div>
-                  <div className="text-xs text-gray-300 line-clamp-2">{invite.decline_reason}</div>
+                <div className="p-2 bg-surface rounded border border-subtle">
+                  <div className="text-xs text-secondary mb-0.5">Staff Reason:</div>
+                  <div className="text-xs text-secondary line-clamp-2">{invite.decline_reason}</div>
                 </div>
               )}
             </div>
           ))}
 
           {declinedInvites.length === 0 && (
-            <div className="text-center py-12 text-gray-400">
+            <div className="text-center py-12 text-secondary">
               <AlertCircle className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>No rejected invites</p>
               <p className="text-xs mt-2">Staff can reject pending invites if there's an issue</p>
@@ -2411,20 +2411,20 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
       {emailPreview && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[60] p-4">
-          <div className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl w-full max-w-2xl flex flex-col" style={{ maxHeight: '90vh' }}>
-            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-700 flex-shrink-0">
+          <div className="bg-surface border border-subtle rounded-xl shadow-2xl w-full max-w-2xl flex flex-col" style={{ maxHeight: '90vh' }}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-subtle flex-shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-600/40 flex items-center justify-center flex-shrink-0">
                   <Eye className="w-4 h-4 text-blue-400" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white">Email Preview</div>
-                  <div className="text-xs text-gray-400 truncate">{emailPreview.subject}</div>
+                  <div className="text-sm font-semibold text-primary">Email Preview</div>
+                  <div className="text-xs text-secondary truncate">{emailPreview.subject}</div>
                 </div>
               </div>
               <button
                 onClick={() => setEmailPreview(null)}
-                className="p-2 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition-colors flex-shrink-0 ml-3"
+                className="p-2 text-secondary hover:text-primary rounded-lg hover:bg-surface transition-colors flex-shrink-0 ml-3"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2444,15 +2444,15 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
       {showManualSendConfirmation && selectedContact && manualInviteType && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-800 border border-gray-700 rounded-lg max-w-md w-full p-4 sm:p-6 max-h-[90dvh] overflow-y-auto">
+          <div className="bg-surface border border-subtle rounded-lg max-w-md w-full p-4 sm:p-6 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+              <h3 className="text-lg font-semibold text-primary flex items-center gap-2">
                 <Send className="w-5 h-5" />
                 Confirm Send Invite
               </h3>
               <button
                 onClick={() => setShowManualSendConfirmation(false)}
-                className="p-2 text-gray-400 hover:text-white rounded-lg hover:bg-gray-700"
+                className="p-2 text-secondary hover:text-primary rounded-lg hover:bg-surface-hover"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2463,13 +2463,13 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 <div className="text-sm text-blue-300 mb-2">
                   You are about to send a customer invite to:
                 </div>
-                <div className="font-medium text-white">{selectedContact.full_name}</div>
+                <div className="font-medium text-primary">{selectedContact.full_name}</div>
                 {selectedContact.company_name && (
-                  <div className="text-sm text-gray-400">{selectedContact.company_name}</div>
+                  <div className="text-sm text-secondary">{selectedContact.company_name}</div>
                 )}
                 <div className="flex items-center gap-2 mt-2 pt-2 border-t border-blue-800">
                   <Mail className="w-4 h-4 text-blue-400" />
-                  <span className="text-white font-medium">{manualInviteEmail}</span>
+                  <span className="text-primary font-medium">{manualInviteEmail}</span>
                 </div>
               </div>
 
@@ -2479,7 +2479,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     <TrendingUp className="w-4 h-4 text-cyan-400" />
                     <div className="text-sm font-semibold text-cyan-400">Test &amp; Tune (90 Days Free)</div>
                   </div>
-                  <ul className="text-sm text-gray-300 space-y-1">
+                  <ul className="text-sm text-secondary space-y-1">
                     <li>• Grant VIP access through 90 days after substantial completion</li>
                     <li>• Send personalized welcome email with portal link</li>
                     <li>• Allow customer to submit service requests and adjustments</li>
@@ -2487,8 +2487,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 </div>
               )}
 
-              {manualInviteType === 'vip_signup' && <div className="p-3 border border-yellow-600 rounded-lg text-sm text-gray-300">
-                <p className="font-semibold text-white">{manualVIPPlans.find(plan => plan.id === manualVIPPlanId)?.plan_name} · {manualVIPFunding === 'comped' ? 'Comped VIP' : 'Paid VIP'}</p>
+              {manualInviteType === 'vip_signup' && <div className="p-3 border border-yellow-600 rounded-lg text-sm text-secondary">
+                <p className="font-semibold text-primary">{manualVIPPlans.find(plan => plan.id === manualVIPPlanId)?.plan_name} · {manualVIPFunding === 'comped' ? 'Comped VIP' : 'Paid VIP'}</p>
                 <p className="mt-2">{manualVIPFunding === 'comped' ? `Activate at no charge through ${manualVIPEndDate} and send a portal welcome email.` : 'Send the selected plan’s signup and payment link.'}</p>
               </div>}
 
@@ -2514,7 +2514,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   <button
                     onClick={() => setShowManualSendConfirmation(false)}
                     disabled={sendingManualInvite}
-                    className="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg font-medium"
+                    className="px-4 py-2.5 bg-surface-hover hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed text-primary rounded-lg font-medium"
                   >
                     Cancel
                   </button>
@@ -2527,7 +2527,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                       access_type: manualInviteType,
                     })}
                     disabled={loadingPreview}
-                    className="w-full px-4 py-2 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-gray-300 hover:text-white border border-gray-600 rounded-lg text-sm flex items-center justify-center gap-2 transition-colors"
+                    className="w-full px-4 py-2 bg-surface hover:bg-surface-hover disabled:opacity-50 text-secondary hover:text-primary border border-subtle rounded-lg text-sm flex items-center justify-center gap-2 transition-colors"
                   >
                     {loadingPreview ? (
                       <div className="w-3.5 h-3.5 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
@@ -2545,21 +2545,21 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
 
       {showSendConfirmation && inviteToSend && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl max-w-lg w-full">
+          <div className="bg-surface border border-subtle rounded-xl shadow-2xl max-w-lg w-full">
 
             {/* Header */}
             <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-gray-800">
               <div>
-                <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+                <h3 className="text-lg font-semibold text-primary flex items-center gap-2">
                   <Send className="w-5 h-5 text-blue-400" />
                   {inviteModalStep === 'type' ? 'Choose Invite Type' : 'Confirm & Send'}
                 </h3>
-                <p className="text-sm text-gray-400 mt-0.5">
+                <p className="text-sm text-secondary mt-0.5">
                   {inviteToSend.contact_name}
                   {inviteToSend.project_name ? ` · ${inviteToSend.project_name}` : ''}
                 </p>
               </div>
-              <button onClick={closeSendConfirmation} className="p-2 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800">
+              <button onClick={closeSendConfirmation} className="p-2 text-secondary hover:text-primary rounded-lg hover:bg-surface">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -2570,7 +2570,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 <div className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold ${inviteModalStep === 'type' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-400'}`}>1</div>
                 Select Type
               </div>
-              <div className="flex-1 h-px bg-gray-700" />
+              <div className="flex-1 h-px bg-surface-hover" />
               <div className={`flex items-center gap-1.5 text-xs font-medium ${inviteModalStep === 'confirm' ? 'text-blue-400' : 'text-gray-500'}`}>
                 <div className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold ${inviteModalStep === 'confirm' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-400'}`}>2</div>
                 Confirm
@@ -2593,14 +2593,14 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   >
                     <div className="flex items-start gap-3">
                       <div className={`mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${selectedInviteType === 'test_and_tune' ? 'bg-cyan-600' : 'bg-gray-700'}`}>
-                        <TrendingUp className="w-4 h-4 text-white" />
+                        <TrendingUp className="w-4 h-4 text-primary" />
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-white text-sm">Test & Tune</span>
+                          <span className="font-semibold text-primary text-sm">Test & Tune</span>
                           <span className="text-xs px-2 py-0.5 bg-cyan-900/50 text-cyan-300 rounded-full border border-cyan-700">90 Days Free</span>
                         </div>
-                        <p className="text-xs text-gray-400 mt-1 leading-relaxed">
+                        <p className="text-xs text-secondary mt-1 leading-relaxed">
                           For customers whose project is substantially complete. Grants 90-day free portal access for system fine-tuning, adjustments, and support. Sends a personalized welcome email explaining the program.
                         </p>
                       </div>
@@ -2619,14 +2619,14 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   >
                     <div className="flex items-start gap-3">
                       <div className={`mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${selectedInviteType === 'vip_signup' ? 'bg-yellow-600' : 'bg-gray-700'}`}>
-                        <Star className="w-4 h-4 text-white" />
+                        <Star className="w-4 h-4 text-primary" />
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-white text-sm">VIP Signup</span>
+                          <span className="font-semibold text-primary text-sm">VIP Signup</span>
                           <span className="text-xs px-2 py-0.5 bg-yellow-900/50 text-yellow-300 rounded-full border border-yellow-700">Paid Plan</span>
                         </div>
-                        <p className="text-xs text-gray-400 mt-1 leading-relaxed">
+                        <p className="text-xs text-secondary mt-1 leading-relaxed">
                           Direct the customer to your VIP membership signup page where they can choose a plan and subscribe. Use this when a customer is ready to sign up for ongoing VIP portal access. You will receive a link to share with them.
                         </p>
                       </div>
@@ -2645,14 +2645,14 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   >
                     <div className="flex items-start gap-3">
                       <div className={`mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${selectedInviteType === 'test_and_tune_no_portal' ? 'bg-cyan-700' : 'bg-gray-700'}`}>
-                        <CheckCheck className="w-4 h-4 text-white" />
+                        <CheckCheck className="w-4 h-4 text-primary" />
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-white text-sm">Test &amp; Tune (No Portal)</span>
+                          <span className="font-semibold text-primary text-sm">Test &amp; Tune (No Portal)</span>
                           <span className="text-xs px-2 py-0.5 bg-cyan-900/50 text-cyan-300 rounded-full border border-cyan-800">90 Days · Email Only</span>
                         </div>
-                        <p className="text-xs text-gray-400 mt-1 leading-relaxed">
+                        <p className="text-xs text-secondary mt-1 leading-relaxed">
                           Enrolls the customer in the 90-day Test &amp; Tune program and sends the welcome email — without including a portal link. Portal access is still created silently in the background and can be shared later if needed.
                         </p>
                       </div>
@@ -2669,7 +2669,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                       Continue
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
                     </button>
-                    <button onClick={closeSendConfirmation} className="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 text-white rounded-lg font-medium transition-colors">
+                    <button onClick={closeSendConfirmation} className="px-4 py-2.5 bg-surface-hover hover:bg-gray-600 text-primary rounded-lg font-medium transition-colors">
                       Cancel
                     </button>
                   </div>
@@ -2691,9 +2691,9 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                       selectedInviteType === 'test_and_tune_no_portal' ? 'bg-cyan-700' :
                       'bg-yellow-600'
                     }`}>
-                      {selectedInviteType === 'test_and_tune' && <TrendingUp className="w-4 h-4 text-white" />}
-                      {selectedInviteType === 'test_and_tune_no_portal' && <CheckCheck className="w-4 h-4 text-white" />}
-                      {selectedInviteType === 'vip_signup' && <Star className="w-4 h-4 text-white" />}
+                      {selectedInviteType === 'test_and_tune' && <TrendingUp className="w-4 h-4 text-primary" />}
+                      {selectedInviteType === 'test_and_tune_no_portal' && <CheckCheck className="w-4 h-4 text-primary" />}
+                      {selectedInviteType === 'vip_signup' && <Star className="w-4 h-4 text-primary" />}
                     </div>
                     <div>
                       <div className={`text-xs font-semibold ${
@@ -2705,13 +2705,13 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                          selectedInviteType === 'test_and_tune_no_portal' ? 'Test & Tune (No Portal)' :
                          'VIP Signup'}
                       </div>
-                      <div className="text-xs text-gray-400">
+                      <div className="text-xs text-secondary">
                         {selectedInviteType === 'test_and_tune' && '90-day project support period · Welcome email included'}
                         {selectedInviteType === 'test_and_tune_no_portal' && '90 days · Email only · No portal link sent'}
                         {selectedInviteType === 'vip_signup' && 'Share the signup link with your customer'}
                       </div>
                     </div>
-                    <button onClick={() => setInviteModalStep('type')} className="ml-auto text-xs text-gray-500 hover:text-gray-300 underline underline-offset-2">
+                    <button onClick={() => setInviteModalStep('type')} className="ml-auto text-xs text-gray-500 hover:text-secondary underline underline-offset-2">
                       Change
                     </button>
                   </div>
@@ -2719,11 +2719,11 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                   {/* VIP Signup flow */}
                   {selectedInviteType === 'vip_signup' ? (
                     <div className="space-y-3">
-                      <p className="text-sm text-gray-300">
-                        Share this link with <span className="font-semibold text-white">{inviteToSend.contact_name}</span> so they can choose a VIP plan and sign up for ongoing portal access.
+                      <p className="text-sm text-secondary">
+                        Share this link with <span className="font-semibold text-primary">{inviteToSend.contact_name}</span> so they can choose a VIP plan and sign up for ongoing portal access.
                       </p>
-                      <div className="flex items-center gap-2 p-3 bg-gray-800 border border-gray-700 rounded-lg">
-                        <span className="flex-1 text-sm text-gray-300 font-mono truncate">{getVipSignupUrl()}</span>
+                      <div className="flex items-center gap-2 p-3 bg-surface border border-subtle rounded-lg">
+                        <span className="flex-1 text-sm text-secondary font-mono truncate">{getVipSignupUrl()}</span>
                         <button
                           onClick={copyVipSignupLink}
                           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all flex-shrink-0 ${
@@ -2744,7 +2744,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                           <Star className="w-4 h-4" />
                           Open Signup Page
                         </button>
-                        <button onClick={closeSendConfirmation} className="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 text-white rounded-lg font-medium transition-colors">
+                        <button onClick={closeSendConfirmation} className="px-4 py-2.5 bg-surface-hover hover:bg-gray-600 text-primary rounded-lg font-medium transition-colors">
                           Done
                         </button>
                       </div>
@@ -2753,7 +2753,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                     /* Test & Tune email flow */
                     <>
                       <div>
-                        <label className="block text-sm font-medium text-gray-300 mb-2">
+                        <label className="block text-sm font-medium text-secondary mb-2">
                           Email Address <span className="text-red-400">*</span>
                         </label>
                         <input
@@ -2761,7 +2761,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                           value={editableEmail}
                           onChange={(e) => setEditableEmail(e.target.value)}
                           placeholder="customer@example.com"
-                          className="w-full px-3 py-2.5 bg-gray-800 border border-gray-700 rounded-lg text-white focus:border-blue-500 focus:outline-none"
+                          className="w-full px-3 py-2.5 bg-surface border border-subtle rounded-lg text-primary focus:border-blue-500 focus:outline-none"
                           autoFocus
                         />
                         <p className="text-xs text-gray-500 mt-1.5">Review and update if needed. The invite email will be sent to this address.</p>
@@ -2782,7 +2782,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                           <div className="font-semibold text-cyan-200 mb-1.5">This will:</div>
                           <div>• Grant 90-day Test &amp; Tune program access (silently, in the background)</div>
                           <div>• Send a personalized welcome email explaining the program</div>
-                          <div>• <span className="text-gray-400">No portal link will be included in the email</span></div>
+                          <div>• <span className="text-secondary">No portal link will be included in the email</span></div>
                           <div>• Portal access is ready and can be shared with the customer later if needed</div>
                           <div>• <span className="text-yellow-400">Access expires after 90 days</span> unless customer subscribes</div>
                         </div>
@@ -2807,7 +2807,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                               </>
                             )}
                           </button>
-                          <button onClick={closeSendConfirmation} disabled={sendingInvite} className="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-white rounded-lg font-medium transition-colors">
+                          <button onClick={closeSendConfirmation} disabled={sendingInvite} className="px-4 py-2.5 bg-surface-hover hover:bg-gray-600 disabled:opacity-50 text-primary rounded-lg font-medium transition-colors">
                             Cancel
                           </button>
                         </div>
@@ -2820,7 +2820,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                             expiration_date: undefined,
                           })}
                           disabled={loadingPreview || !editableEmail.trim()}
-                          className="w-full px-4 py-2 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-gray-300 hover:text-white border border-gray-600 rounded-lg text-sm flex items-center justify-center gap-2 transition-colors"
+                          className="w-full px-4 py-2 bg-surface hover:bg-surface-hover disabled:opacity-50 text-secondary hover:text-primary border border-subtle rounded-lg text-sm flex items-center justify-center gap-2 transition-colors"
                         >
                           {loadingPreview ? (
                             <div className="w-3.5 h-3.5 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
@@ -2936,7 +2936,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       {suspendConfirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
           <div role="dialog" aria-modal="true" aria-labelledby="suspend-access-title"
-            className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl max-w-sm w-full p-6">
+            className="bg-surface border border-subtle rounded-xl shadow-2xl max-w-sm w-full p-6">
             <div className="flex items-start gap-3 mb-4">
               <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
                 suspendConfirm.currentStatus === 'suspended'
@@ -2949,10 +2949,10 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                 }
               </div>
               <div>
-                <h3 id="suspend-access-title" className="text-base font-semibold text-white">
+                <h3 id="suspend-access-title" className="text-base font-semibold text-primary">
                   {suspendConfirm.currentStatus === 'suspended' ? 'Restore Access' : 'Suspend Access'}
                 </h3>
-                <p className="text-sm text-gray-400 mt-1">
+                <p className="text-sm text-secondary mt-1">
                   {suspendConfirm.currentStatus === 'suspended'
                     ? `Restore this access grant for ${suspendConfirm.contactName}?`
                     : `Suspend this access grant for ${suspendConfirm.contactName}? No notification will be sent.`
@@ -2987,7 +2987,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               <button
                 onClick={() => setSuspendConfirm(null)}
                 disabled={actionInProgress}
-                className="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-white rounded-lg font-medium transition-colors"
+                className="px-4 py-2.5 bg-surface-hover hover:bg-gray-600 disabled:opacity-50 text-primary rounded-lg font-medium transition-colors"
               >
                 Cancel
               </button>
@@ -3000,18 +3000,18 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
       {deleteConfirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
           <div role="dialog" aria-modal="true" aria-labelledby="remove-access-title"
-            className="bg-gray-900 border border-red-900/60 rounded-xl shadow-2xl max-w-sm w-full p-6">
+            className="bg-surface border border-red-900/60 rounded-xl shadow-2xl max-w-sm w-full p-6">
             <div className="flex items-start gap-3 mb-4">
               <div className="w-10 h-10 rounded-full bg-red-900/40 border border-red-700 flex items-center justify-center flex-shrink-0">
                 <Trash2 className="w-5 h-5 text-red-400" />
               </div>
               <div>
-                <h3 id="remove-access-title" className="text-base font-semibold text-white">Remove Access Grant</h3>
-                <p className="text-sm text-gray-400 mt-1">
-                  Remove this access grant for <span className="text-white font-medium">{deleteConfirm.contactName}</span>
-                  {deleteConfirm.projectName ? <> on <span className="text-white font-medium">{deleteConfirm.projectName}</span></> : null}?
+                <h3 id="remove-access-title" className="text-base font-semibold text-primary">Remove Access Grant</h3>
+                <p className="text-sm text-secondary mt-1">
+                  Remove this access grant for <span className="text-primary font-medium">{deleteConfirm.contactName}</span>
+                  {deleteConfirm.projectName ? <> on <span className="text-primary font-medium">{deleteConfirm.projectName}</span></> : null}?
                 </p>
-                <p className="text-sm text-gray-400 mt-2">Punchlist tasks and project history will be kept.</p>
+                <p className="text-sm text-secondary mt-2">Punchlist tasks and project history will be kept.</p>
               </div>
             </div>
             <div className="flex gap-3">
@@ -3032,7 +3032,7 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               <button
                 onClick={() => setDeleteConfirm(null)}
                 disabled={actionInProgress}
-                className="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-white rounded-lg font-medium transition-colors"
+                className="px-4 py-2.5 bg-surface-hover hover:bg-gray-600 disabled:opacity-50 text-primary rounded-lg font-medium transition-colors"
               >
                 Cancel
               </button>
@@ -3087,12 +3087,12 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
               ))}
 
               <div
-                className="relative bg-gray-900 border border-gray-700 rounded-3xl shadow-2xl px-10 py-8 text-center pointer-events-auto"
+                className="relative bg-surface border border-subtle rounded-3xl shadow-2xl px-10 py-8 text-center pointer-events-auto"
                 style={{ animation: 'popInPI 0.4s cubic-bezier(0.34,1.56,0.64,1) both', minWidth: 300 }}
               >
                 <button
                   onClick={() => setSendSuccessOverlay(null)}
-                  className="absolute top-3 right-3 text-gray-600 hover:text-gray-400 transition-colors"
+                  className="absolute top-3 right-3 text-gray-600 hover:text-secondary transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -3127,8 +3127,8 @@ export function PunchlistInviteManager({ openInviteCount = 0, onViewCustomerTask
                       </div>
 
                       <div style={{ animation: 'slideUpPI 0.35s ease 0.3s both' }}>
-                        <p className="text-2xl font-bold text-white mb-1">{headline}</p>
-                        <p className="text-gray-300 text-base font-medium mb-1">
+                        <p className="text-2xl font-bold text-primary mb-1">{headline}</p>
+                        <p className="text-secondary text-base font-medium mb-1">
                           {sendSuccessOverlay.name}
                         </p>
                         <p className="text-gray-500 text-sm">{subtitle}</p>

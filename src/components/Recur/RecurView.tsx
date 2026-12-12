@@ -53,7 +53,7 @@ export default function RecurView() {
       </div>
 
       <div className="min-w-0">
-        {activeTab === 'dashboard' && <RecurringDashboard />}
+        {activeTab === 'dashboard' && <RecurringDashboard onNavigate={setActiveTab} />}
         {activeTab === 'vip' && <RecurringPlans planType="vip_plan" />}
         {activeTab === 'security' && <SubscriptionsList planType="security_contract" />}
         {activeTab === 'history' && <RecurringInvoiceHistory />}

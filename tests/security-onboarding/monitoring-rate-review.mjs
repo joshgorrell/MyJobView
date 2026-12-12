@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const sql=readFileSync(new URL('../../supabase/migrations/20261211151000_monitoring_rate_review.sql',import.meta.url),'utf8');
+assert.match(sql,/ENABLE ROW LEVEL SECURITY/);
+assert.match(sql,/REVOKE ALL ON public.security_monitoring_rate_reviews FROM PUBLIC,anon,authenticated/);
+assert.match(sql,/p.organization_id=p_organization_id AND p.role='admin' AND p.is_active/);
+assert.match(sql,/id=proposal.contract_id AND organization_id=p_organization_id FOR UPDATE/);
+assert.match(sql,/IS DISTINCT FROM proposal.original_monthly_cents/);
+assert.match(sql,/proposal.effective_date <= CURRENT_DATE/);
+assert.match(sql,/p_notice_required AND p_notice_delivered_on IS NULL/);
+assert.match(sql,/p_prepaid_through >= proposal.effective_date/);
+assert.doesNotMatch(sql,/UPDATE public\.(security_contracts|recurring_subscriptions)/i);
+console.log('Rate review migration source guards passed (not a database integration test)');

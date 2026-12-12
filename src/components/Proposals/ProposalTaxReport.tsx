@@ -71,7 +71,6 @@ export default function ProposalTaxReport({ proposalId, onClose }: ProposalTaxRe
       let projectMgmtPercent = settingsData?.project_management_percent || 0;
       let projectDesignPercent = settingsData?.project_design_percent || 0;
       const systemDesignPercent = settingsData?.system_design_percent || 0;
-      const creditCardFeePercent = settingsData?.credit_card_fee_percent || 0;
       const miscPartsPercent = settingsData?.misc_parts_percent || 0;
       const customMod1Percent = settingsData?.custom_modifier_1_percent || 0;
       const customMod2Percent = settingsData?.custom_modifier_2_percent || 0;
@@ -91,7 +90,6 @@ export default function ProposalTaxReport({ proposalId, onClose }: ProposalTaxRe
         projectMgmtPercent +
         projectDesignPercent +
         systemDesignPercent +
-        creditCardFeePercent +
         miscPartsPercent +
         customMod1Percent +
         customMod2Percent;

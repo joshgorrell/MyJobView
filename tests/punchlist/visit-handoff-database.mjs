@@ -37,6 +37,9 @@ await db.exec(await readFile('supabase/migrations/20261001001456_compact_punchli
 await db.exec(await readFile('tests/punchlist/production-triggers.sql','utf8'));
 await db.exec(`INSERT INTO punchlist_tasks(id,organization_id,contact_id,title,status,installer_notes) VALUES('${id(199)}','${id(1)}','${id(30)}','Earlier completed item','completed','PRIVATE LEGACY COMPLETION');`);
 await db.exec(await readFile('supabase/migrations/20261012181950_punchlist_visit_handoff_and_access.sql','utf8'));
+// Minimal canonical task fixture for the unified legacy completion migration.
+await db.exec(`CREATE TABLE public.project_tasks(id uuid PRIMARY KEY, legacy_punchlist_id uuid, organization_id uuid, status text, progress_status text, completed_at timestamptz);`);
+await db.exec(await readFile('supabase/migrations/20261211173000_test_tune_legacy_visit_completion.sql','utf8'));
 async function as(n,contact,org=1){await db.exec(`RESET ROLE;SELECT set_config('test.uid','${id(n)}',false);SELECT set_config('test.jwt','${JSON.stringify(contact?{app_metadata:{is_portal_user:true,contact_id:id(contact),organization_id:id(org)}}:{})}',false);SET ROLE authenticated;`);}
 async function owner(sql){await db.exec('RESET ROLE');if(sql.replace(/;\s*$/, '').includes(';')){await db.exec(sql);return [];}return (await db.query(sql)).rows;}
 assert.equal((await owner(`SELECT notes FROM punchlist_staff_notes WHERE task_id='${id(199)}'`))[0].notes,'PRIVATE LEGACY COMPLETION');
@@ -71,17 +74,18 @@ await as(12);const shared=(await db.query(`SELECT get_work_order_punchlist('${id
 await assert.rejects(db.query(`SELECT report_work_order_punchlist('${id(501)}','${id(100)}','completed','Overwrite','${originalTimestamp}')`),/Another person/);
 await as(20);await assert.rejects(db.query(`SELECT get_work_order_punchlist('${id(500)}')`),/access denied/);
 await as(90,30);await assert.rejects(db.query(`SELECT get_work_order_punchlist('${id(500)}')`),/access denied/);
-await as(11);await assert.rejects(db.query(`UPDATE work_orders SET status='completed' WHERE id='${id(500)}'`),/remaining work/);
-for(let n=101;n<106;n++){packet=(await db.query(`SELECT get_work_order_punchlist('${id(500)}') items`)).rows[0].items;const t=packet.find(t=>t.id===id(n));await db.query(`SELECT report_work_order_punchlist('${id(500)}','${id(n)}','unfinished','Return with replacement parts','${t.updated_at}')`);}
+await as(11); // No individual punchlist outcome is required to close a visit.
+for(let n=101;n<105;n++){packet=(await db.query(`SELECT get_work_order_punchlist('${id(500)}') items`)).rows[0].items;const t=packet.find(t=>t.id===id(n));await db.query(`SELECT report_work_order_punchlist('${id(500)}','${id(n)}','unfinished','Return with replacement parts','${t.updated_at}')`);}
 await owner(`INSERT INTO work_order_tasks(id,organization_id,work_order_id,status) VALUES('${id(700)}','${id(1)}','${id(500)}','pending')`);
 await as(11);await assert.rejects(db.query(`UPDATE work_orders SET status='completed' WHERE id='${id(500)}'`),/every assigned task/);
 await owner(`UPDATE work_order_tasks SET status='completed' WHERE id='${id(700)}'`);
 await as(11);await db.query(`UPDATE work_orders SET status='completed' WHERE id='${id(500)}'`);
 assert.equal((await owner(`SELECT status FROM punchlist_tasks WHERE id='${id(101)}'`))[0].status,'scheduled','Another technician is still on the visit');
-await as(12);for(let n=101;n<106;n++){packet=(await db.query(`SELECT get_work_order_punchlist('${id(501)}') items`)).rows[0].items;const t=packet.find(t=>t.id===id(n));await db.query(`SELECT report_work_order_punchlist('${id(501)}','${id(n)}','unfinished','Needs another visit','${t.updated_at}')`);}
+await as(12);for(let n=101;n<105;n++){packet=(await db.query(`SELECT get_work_order_punchlist('${id(501)}') items`)).rows[0].items;const t=packet.find(t=>t.id===id(n));await db.query(`SELECT report_work_order_punchlist('${id(501)}','${id(n)}','unfinished','Needs another visit','${t.updated_at}')`);}
 await db.query(`UPDATE work_orders SET status='completed' WHERE id='${id(501)}'`);
 assert.equal((await owner(`SELECT status FROM punchlist_tasks WHERE id='${id(100)}'`))[0].status,'completed');
-assert.equal((await owner(`SELECT count(*)::int n FROM punchlist_tasks WHERE status='draft' AND work_order_id IS NULL AND service_request_id IS NULL`))[0].n,5,'Unfinished originals stay open and can be scheduled again');
+assert.equal((await owner(`SELECT count(*)::int n FROM punchlist_tasks WHERE status='draft' AND work_order_id IS NULL AND service_request_id IS NULL`))[0].n,4,'Unfinished originals stay open and can be scheduled again');
+assert.equal((await owner(`SELECT status FROM punchlist_tasks WHERE id='${id(105)}'`))[0].status,'completed','Final visit completes an item without manual reporting');
 await as(90,30);const followup=(await db.query(`SELECT request_punchlist_service(ARRAY['${id(101)}'::uuid],'${id(30)}') id`)).rows[0].id;
 await owner(`INSERT INTO work_orders(id,organization_id,contact_id,assigned_to,status) VALUES('${id(503)}','${id(1)}','${id(30)}','${id(11)}','assigned');UPDATE service_requests SET work_order_id='${id(503)}' WHERE id='${followup}'`);
 await as(11);assert.equal((await db.query(`SELECT get_work_order_punchlist('${id(503)}') items`)).rows[0].items[0].previous_visit_notes,'Needs another visit');

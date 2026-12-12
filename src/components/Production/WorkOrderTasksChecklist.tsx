@@ -101,7 +101,7 @@ export default function WorkOrderTasksChecklist({ workOrderId, projectId, curren
     {error && <p role="alert" className="text-sm text-red-600">{error} <button type="button" onClick={load} className="underline min-h-11">Retry</button></p>}
     {loading && !assignments.length && <p className="text-muted">Loading task instructions...</p>}
     {view === 'today' && <>
-      <p className="text-sm text-secondary">Assigned work for this visit. Completing your portion leaves the project task open until the entire task is explicitly completed.</p>
+      <p className="text-sm text-secondary">For Test &amp; Tune adjustments, completing the work order resolves eligible items automatically. Mark partial or blocked work when follow-up is needed. Ordinary project tasks still require an outcome.</p>
       {!loading && !assignments.length && <p className="text-muted">No checklist tasks assigned. Follow the work order instructions.</p>}
       {assignments.map(task => {
         const master = context?.tasks.find(value => value.id === task.project_task_id);

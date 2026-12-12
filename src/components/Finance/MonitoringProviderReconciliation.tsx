@@ -37,7 +37,7 @@ export default function MonitoringProviderReconciliation({ providers, links, con
     </button>
     {showUnlinked && <div className="max-h-64 overflow-auto rounded-lg border border-gray-200">
       {unlinked.length ? unlinked.map(agreement => <div key={agreement.id} className="flex justify-between gap-2 p-2 border-b text-sm">
-        <span>{agreement.contact?.full_name || 'Customer'}</span><span>{agreement.contract_number || 'Agreement number unavailable'}</span>
+        <span>{agreement.contact?.full_name || 'Monitoring agreement'}</span><span>{agreement.contract_number || agreement.id}</span>
       </div>) : <p className="p-3 text-sm text-gray-600">All active agreements have a provider link.</p>}
     </div>}
     <div className="grid sm:grid-cols-2 gap-3">
@@ -64,7 +64,7 @@ export default function MonitoringProviderReconciliation({ providers, links, con
     <p className="text-xs text-gray-500 flex gap-2"><FileUp className="w-4 h-4 shrink-0" /> Use a complete, current export of active accounts with one column headed Account Number. Preserve leading zeros. File stays in this browser; no information is uploaded or changed.</p>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {report && <div className="space-y-3">
-      <div className="grid grid-cols-3 gap-2 text-sm">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
         <div className="border rounded-lg p-3"><p className="text-gray-500">Unique roster IDs</p><strong>{report.rosterCount}</strong></div>
         <div className="border rounded-lg p-3"><p className="text-gray-500">Clean matches</p><strong className="text-emerald-700">{report.matched}</strong></div>
         <div className="border rounded-lg p-3"><p className="text-gray-500">Exceptions</p><strong className="text-amber-700">{report.exceptions.length}</strong></div>

@@ -224,4 +224,19 @@ feed=(await db.query('SELECT get_test_tune_workspace() AS data')).rows[0].data;
 assert.equal(feed.flatMap(p=>p.tasks).find(t=>t.id===id(320)).service_status,'completed','All linked work orders completed');
 console.log('PASS: eight Test & Tune migrations executed in isolated fixture; edits, photos, visibility, removal, and submitted-item guards.');
 
+// Apply the actual completion migrations and exercise the canonical guard.
+await owner("ALTER TABLE punchlist_tasks ADD COLUMN IF NOT EXISTS completed_by_customer boolean DEFAULT false");
+await owner("ALTER TABLE punchlist_tasks ADD COLUMN IF NOT EXISTS completed_by uuid");
+await owner("ALTER TABLE punchlist_tasks ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now()");
+await owner("CREATE TABLE IF NOT EXISTS work_order_punchlist_items(work_order_id uuid,punchlist_task_id uuid,organization_id uuid,visit_result text)");
+for(const name of ['20261211173500_test_tune_request_completion.sql','20261211174000_test_tune_canonical_visit_completion.sql','20261211195500_test_tune_final_completion_guard.sql']) await db.exec(await readFile('supabase/migrations/'+name,'utf8'));
+await owner("DROP TRIGGER IF EXISTS require_visit_task_outcomes ON work_orders");
+await owner("CREATE TRIGGER require_visit_task_outcomes BEFORE UPDATE OF status ON work_orders FOR EACH ROW EXECUTE FUNCTION public.require_visit_task_outcomes()");
+await owner(`INSERT INTO work_orders(id,organization_id,contact_id,project_id,status) VALUES ('${id(340)}','${id(1)}','${id(31)}','${id(52)}','pending')`);
+await owner(`INSERT INTO work_order_tasks(work_order_id,organization_id,project_task_id,title,status) VALUES ('${id(340)}','${id(1)}','${adjustmentIds[3]}','Auto resolve','pending'),('${id(340)}','${id(1)}','${adjustmentIds[4]}','Follow-up','partial'),('${id(340)}','${id(1)}',NULL,'Ordinary','pending');`);
+await assert.rejects(owner(`UPDATE work_orders SET status='completed' WHERE id='${id(340)}'`),/Record an outcome/);
+await owner(`UPDATE work_order_tasks SET status='completed' WHERE work_order_id='${id(340)}' AND project_task_id IS NULL`);
+await owner(`UPDATE work_orders SET status='completed' WHERE id='${id(340)}'`);
+assert.equal((await owner(`SELECT status FROM project_tasks WHERE id='${adjustmentIds[3]}'`))[0].status,'completed');
+assert.equal((await owner(`SELECT status FROM project_tasks WHERE id='${adjustmentIds[4]}'`))[0].status,'open');
 await db.close();

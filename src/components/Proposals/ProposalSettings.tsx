@@ -668,7 +668,7 @@ export default function ProposalSettings({
 
         const { data: companySettings } = await supabase
           .from('company_settings')
-          .select('default_deposit_percent, default_project_mgmt_percent, default_system_design_percent, default_cc_fee_percent, default_misc_parts_percent')
+          .select('default_deposit_percent, default_project_mgmt_percent, default_system_design_percent, default_misc_parts_percent')
           .eq('id', authCompanySettings?.id)
           .single();
 
@@ -680,7 +680,7 @@ export default function ProposalSettings({
             deposit_percent: companySettings?.default_deposit_percent || 50,
             project_management_percent: companySettings?.default_project_mgmt_percent || 0,
             system_design_percent: companySettings?.default_system_design_percent || 0,
-            credit_card_fee_percent: companySettings?.default_cc_fee_percent || 3,
+            credit_card_fee_percent: 0,
             misc_parts_percent: companySettings?.default_misc_parts_percent || 0
           })
           .select()
@@ -2943,25 +2943,6 @@ Phase 3: Programming and Testing (1 week)"
                     <span className="text-gray-600">%</span>
                   </div>
                   <p className="text-xs text-gray-500 mt-1">System design fee</p>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Credit Card Fee %
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.1"
-                      value={settings.credit_card_fee_percent}
-                      onChange={(e) => setSettings({ ...settings, credit_card_fee_percent: parseFloat(e.target.value) || 0 })}
-                      className="w-32 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    <span className="text-gray-600">%</span>
-                  </div>
-                  <p className="text-xs text-gray-500 mt-1">CC processing fee</p>
                 </div>
 
                 <div>

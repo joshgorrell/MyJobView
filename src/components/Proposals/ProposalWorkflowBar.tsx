@@ -92,9 +92,10 @@ export default function ProposalWorkflowBar({ proposalId }: { proposalId: string
   }, [load]);
 
   async function selectTemplate(templateId: string) {
+    if (templateId === proposal?.report_template_id) { setShowTemplateMenu(false); return; }
     setWorking(true);
     try {
-      const { error } = await supabase.from('proposals').update({ report_template_id: templateId }).eq('id', proposalId);
+      const { error } = await supabase.from('proposals').update({ report_template_id: templateId, report_display_overrides: {} }).eq('id', proposalId);
       if (error) throw error;
       setProposal(prev => prev ? { ...prev, report_template_id: templateId } : prev);
       setShowTemplateMenu(false);

@@ -27,6 +27,7 @@ try {
   await page.setViewportSize({width,height:844});await page.goto(`http://127.0.0.1:${server.address().port}?theme=${theme}`);
   await page.getByRole('heading',{name:'Customer Punchlist',exact:true}).waitFor();
   assert.equal(await page.getByText(/^Customer issue [1-6]$/).count(),6);
+   assert.equal(await page.getByText(/Individual completion and notes are optional/).isVisible(),true);
   assert.equal(await page.getByRole('heading',{name:'Service Address',exact:true}).isVisible(),true);
   assert.equal(await page.getByRole('heading',{name:'Work Order Description',exact:true}).isVisible(),true);
   assert.equal(await page.getByRole('heading',{name:'Internal Tasks',exact:true}).count(),0);
