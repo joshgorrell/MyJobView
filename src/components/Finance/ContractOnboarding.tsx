@@ -3,6 +3,7 @@ import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { staffSecurityOnboarding } from '../../lib/securityOnboarding';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
 import { Search, CheckCircle, AlertCircle, FileText, Calendar, User, DollarSign, XCircle, MessageSquare, BarChart2, List, Upload, Shield, ArrowRight } from 'lucide-react';
 import SecurityContractDetail from './SecurityContractDetail';
 import SecurityAccountStats from './SecurityAccountStats';
@@ -40,6 +41,8 @@ interface StatusColumn {
 }
 
 export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnboarding }: { onNavigateToImport?: () => void; onNavigateToOnboarding?: () => void }) {
+  const {profile}=useAuth();
+  const [openingAgreement,setOpeningAgreement]=useState(false);
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -89,6 +92,22 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
     } finally {
       setLoading(false);
     }
+  }
+
+  // Open the same existing detail view from the acquisition exception list.
+  // Fetch by tenant and ID so older agreements outside the list's page still work.
+  async function openAgreement(id: string) {
+    if(openingAgreement||!profile?.organization_id) return;
+    setOpeningAgreement(true);
+    try {
+      const {data,error}=await supabase.from('security_contracts')
+        .select('*,contact:contacts(*),template:security_contract_templates(*),cancelled_by_profile:profiles!cancelled_by_user_id(full_name, first_name, last_name)')
+        .eq('organization_id',profile.organization_id).eq('id',id).maybeSingle();
+      if(error||!data) throw new Error('Agreement unavailable');
+      setSelectedContract(data);
+    } catch {
+      notify('Could not open the agreement. Refresh and retry.',{theme:'emerald',tone:'error'});
+    } finally {setOpeningAgreement(false);}
   }
 
   function getContractsByStatus(status: string) {
@@ -244,7 +263,7 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
         </button>
       </div>
 
-      {activeTab === 'stats' && <SecurityAccountStats onReviewCancellations={() => setActiveTab('cancellations')} />}
+      {activeTab === 'stats' && <SecurityAccountStats onReviewCancellations={() => setActiveTab('cancellations')} onOpenAgreement={openingAgreement?undefined:openAgreement} />}
       {activeTab === 'cancellations' && <ContractCancellationQueue />}
 
       {activeTab === 'contracts' && <>

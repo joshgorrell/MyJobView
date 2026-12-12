@@ -24,6 +24,40 @@ export interface ReadinessRow extends DocumentationFlags {
   contract_number: string | null;
   signature_evidence: Evidence;
 }
+
+// These are recorded reviewer findings, not legal certifications. Unknowns are
+// intentionally preserved; a missing or stale review never implies transfer rights.
+export const HOLDER_LABELS = {dealer:'Dealer',third_party:'Third party',shared:'Shared / other',unknown:'Not established'} as const;
+export const ASSIGNMENT_LABELS = {permitted:'Permission recorded',consent_required:'Consent required',restricted:'Restricted',unknown:'Not established'} as const;
+export const EQUIPMENT_LABELS = {customer:'Customer',dealer:'Dealer',third_party:'Third party',mixed:'Mixed ownership',unknown:'Not established'} as const;
+export const REVIEW_LABELS = {current:'Current recorded review',stale:'Evidence changed — review again',unreviewed:'Not reviewed',missing_evidence:'Signed evidence missing',unavailable:'Review data unavailable'} as const;
+export type ReviewState = Exclude<keyof typeof REVIEW_LABELS,'unavailable'>;
+export interface AcquisitionReviewRow {
+  contract_id:string;
+  evidence_token:string|null;
+  review_revision:string|null;
+  review_status:ReviewState;
+  holder_status:keyof typeof HOLDER_LABELS|null;
+  assignment_status:keyof typeof ASSIGNMENT_LABELS|null;
+  equipment_status:keyof typeof EQUIPMENT_LABELS|null;
+  reviewed_at:string|null;
+  evidence_reference:string|null;
+}
+const owns=(labels:object,value:unknown)=>typeof value==='string'&&Object.prototype.hasOwnProperty.call(labels,value);
+export function reconcileAcquisitionReviews(readiness:ReadinessRow[],reviews:AcquisitionReviewRow[]) {
+  const byId=new Map(reviews.map(row=>[row.contract_id,row]));
+  if(byId.size!==reviews.length || reviews.length!==readiness.length || new Set(readiness.map(r=>r.contract_id)).size!==readiness.length ||
+    readiness.some(doc=>{
+      const review=byId.get(doc.contract_id);
+      if(!review||!owns(REVIEW_LABELS,review.review_status)||String(review.review_status)==='unavailable') return true;
+      if(review.review_status==='current') return !hasDocument(doc)||!owns(HOLDER_LABELS,review.holder_status)||
+        !owns(ASSIGNMENT_LABELS,review.assignment_status)||!owns(EQUIPMENT_LABELS,review.equipment_status);
+      if(review.holder_status!==null||review.assignment_status!==null||review.equipment_status!==null) return true;
+      return (review.review_status==='missing_evidence'&&hasDocument(doc))||(review.review_status==='unreviewed'&&!hasDocument(doc));
+    })) throw new Error('Portfolio and ownership review records do not match');
+  return byId;
+}
+
 export interface AcquisitionAgreement {
   id:string;
   accountType:string|null;
@@ -59,13 +93,17 @@ function knownAmount(values:(number|null)[]):number|null {
 }
 
 /** Explicit field allowlist. No internal IDs, contract numbers, provider identifiers, names or raw evidence survive this projection. */
-export function buildAcquisitionReport(agreements:AcquisitionAgreement[],readiness:ReadinessRow[],asOf=new Date()) {
+export function buildAcquisitionReport(agreements:AcquisitionAgreement[],readiness:ReadinessRow[],asOf=new Date(),reviews:AcquisitionReviewRow[]|null=null) {
+  const ownership=reviews===null?null:reconcileAcquisitionReviews(readiness,reviews);
   const evidence=new Map(readiness.map(row=>[row.contract_id,row]));
   if(evidence.size!==readiness.length || agreements.length!==readiness.length || new Set(agreements.map(row=>row.id)).size!==agreements.length ||
     agreements.some(row=>!evidence.has(row.id))) throw new Error('Portfolio and documentation records do not match');
   const rows=[...agreements].sort((a,b)=>a.id.localeCompare(b.id)).map((agreement,index)=>{
     const doc=evidence.get(agreement.id)!;
     if(!Object.prototype.hasOwnProperty.call(EVIDENCE_LABELS,doc.signature_evidence)) throw new Error('Unknown documentation evidence');
+    const review=ownership?.get(agreement.id);
+    const reviewStatus=review?.review_status??'unavailable';
+    const current=reviewStatus==='current';
     const revenueCents=cents(agreement.revenueCents);
     const grossProfitCents=profit(agreement.grossProfitCents,revenueCents);
     return {
@@ -80,6 +118,8 @@ export function buildAcquisitionReport(agreements:AcquisitionAgreement[],readine
       providerLinked:doc.provider_linked===true,
       financingRecorded:doc.financing_recorded===true,
       reviewGap:!hasDocument(doc)||missingFields(doc).length>0,
+      reviewStatus,holder:current?review!.holder_status:null,assignment:current?review!.assignment_status:null,equipment:current?review!.equipment_status:null,
+      ownershipReviewGap:!current||review!.holder_status==='unknown'||review!.assignment_status==='unknown'||review!.equipment_status==='unknown',
     };
   });
   const knownRmr=knownAmount(rows.map(row=>row.revenueCents));
@@ -87,6 +127,8 @@ export function buildAcquisitionReport(agreements:AcquisitionAgreement[],readine
   const documentRows=rows.filter(row=>hasDocument({signature_evidence:row.signatureEvidence}));
   const providerRows=rows.filter(row=>row.providerLinked);
   const gapRows=rows.filter(row=>row.reviewGap);
+  const ownershipGaps=rows.filter(row=>row.ownershipReviewGap);
+  const restrictedRows=rows.filter(row=>row.assignment==='consent_required'||row.assignment==='restricted');
   const completeCost=rows.filter(row=>row.grossProfitCents!==null);
   const costCoveredRevenue=knownAmount(completeCost.map(row=>row.revenueCents));
   const grossProfit=completeCost.length||!rows.length?knownAmount(completeCost.map(row=>row.grossProfitCents)):null;
@@ -103,6 +145,13 @@ export function buildAcquisitionReport(agreements:AcquisitionAgreement[],readine
     completeCostCount:completeCost.length,costCoveredRevenue,grossProfit,
     grossMargin:costCoveredRevenue!==null&&costCoveredRevenue>0&&grossProfit!==null?grossProfit/costCoveredRevenue*100:null,
     top10Share,
+    ownershipAvailable:ownership!==null,
+    ownershipGapCount:ownership===null?null:ownershipGaps.length,
+    ownershipGapKnownRmr:ownership===null?null:knownAmount(ownershipGaps.map(r=>r.revenueCents)),
+    ownershipGapKnownRates:ownership===null?null:ownershipGaps.filter(r=>r.revenueCents!==null).length,
+    restrictedCount:ownership===null?null:restrictedRows.length,
+    restrictedKnownRmr:ownership===null?null:knownAmount(restrictedRows.map(r=>r.revenueCents)),
+    restrictedKnownRates:ownership===null?null:restrictedRows.filter(r=>r.revenueCents!==null).length,
   };
 }
 export type AcquisitionReport=ReturnType<typeof buildAcquisitionReport>;
@@ -119,11 +168,12 @@ function csv(rows:Cell[][]) {
 const recorded=(value:boolean)=>value?'recorded':'not recorded';
 export function acquisitionAgreementCsv(report:AcquisitionReport):string {
   return csv([
-    ['Snapshot UTC','Agreement reference (snapshot only)','Account type','Monthly RMR USD','Monthly gross profit USD','Signature evidence','Customer link','Property','Term','Activation','Provider link','Financing record','Documentation review gap','Transfer rights','Equipment ownership'],
+    ['Snapshot UTC','Agreement reference (snapshot only)','Account type','Monthly RMR USD','Monthly gross profit USD','Signature evidence','Customer link','Property','Term','Activation','Provider link','Financing record','Documentation review gap','Review status','Recorded contract holder','Recorded transfer terms','Recorded equipment ownership'],
     ...report.rows.map(row=>[
       report.asOf,row.reference,row.accountType,money(row.revenueCents),money(row.grossProfitCents),EVIDENCE_LABELS[row.signatureEvidence],
       recorded(row.customerLinked),recorded(row.propertyRecorded),recorded(row.termRecorded),recorded(row.activationRecorded),recorded(row.providerLinked),recorded(row.financingRecorded),
-      row.reviewGap?'review required':'no recorded documentation gap','not verified','not verified',
+      row.reviewGap?'review required':'no recorded documentation gap',REVIEW_LABELS[row.reviewStatus],
+      row.holder===null?'not verified':HOLDER_LABELS[row.holder],row.assignment===null?'not verified':ASSIGNMENT_LABELS[row.assignment],row.equipment===null?'not verified':EQUIPMENT_LABELS[row.equipment],
     ]),
   ]);
 }
@@ -152,8 +202,21 @@ export function acquisitionSummaryCsv(report:AcquisitionReport,history:Acquisiti
   add(current,'RMR on complete-cost agreements',money(report.costCoveredRevenue),'USD/month','Same cohort as gross profit');
   add(current,'Gross margin on complete agreements',pct(report.grossMargin),'percent','Not portfolio-wide margin when inputs are incomplete');
   add(current,'Top 10 agreement RMR share',pct(report.top10Share),'percent','All rates required; not unique-customer concentration');
-  add(current,'Transfer rights verified',null,'','Not assessed by this report');
-  add(current,'Equipment ownership verified',null,'','Not assessed by this report');
+  if(report.ownershipAvailable) {
+    for(const [state,label] of Object.entries(REVIEW_LABELS)) {
+      if(state==='unavailable') continue;
+      add(current,label,report.rows.filter(r=>r.reviewStatus===state).length,'agreements','Internal recorded review; not legal certification');
+    }
+    add(current,'Ownership review gaps',report.ownershipGapCount,'agreements','No current recorded review or at least one finding not established');
+    add(current,'Known RMR with ownership review gaps',money(report.ownershipGapKnownRmr),'USD/month',report.ownershipGapKnownRates+' of '+report.ownershipGapCount+' affected rates known');
+    add(current,'Transfer consent or restriction recorded',report.restrictedCount,'agreements','Recorded reviewer findings only; not legal certification');
+    add(current,'Known RMR with recorded transfer consent or restriction',money(report.restrictedKnownRmr),'USD/month',report.restrictedKnownRates+' of '+report.restrictedCount+' affected rates known');
+    for(const [field,labels] of [['holder',HOLDER_LABELS],['assignment',ASSIGNMENT_LABELS],['equipment',EQUIPMENT_LABELS]] as const) {
+      for(const [value,label] of Object.entries(labels)) add(current,field+': '+label,report.rows.filter(r=>r[field]===value).length,'agreements','Current recorded findings only; other agreements excluded');
+    }
+  } else {
+    add(current,'Ownership and transfer review',null,'','Unavailable; no findings inferred');
+  }
   const movement=history.movement;
   add('Last 12 complete months','Recorded opening cohort loss',pct(movement.openingCohortLossPercent),'percent','Agreement cohort; unavailable for incomplete history');
   const movementReportable=movement.verified>0||movement.unverified===0;
