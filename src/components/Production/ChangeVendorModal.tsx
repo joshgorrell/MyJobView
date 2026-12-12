@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { X, Plus, Building2 } from 'lucide-react';
@@ -245,10 +246,10 @@ export function ChangeVendorModal({ selectedItemIds, onClose, onSuccess }: Chang
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Address
                   </label>
-                  <input
-                    type="text"
+                  <AddressAutocomplete
                     value={newVendor.address}
-                    onChange={(e) => setNewVendor({ ...newVendor, address: e.target.value })}
+                    onChange={(address, parts) => setNewVendor(p => ({ ...p, address: address, ...(parts ? { city: parts.city || '', state: parts.state || '', zip: parts.zip || '' } : {}) }))}
+                    mapAddress={{ city: newVendor.city, state: newVendor.state, zip: newVendor.zip }}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   />
                 </div>

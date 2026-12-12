@@ -1,3 +1,4 @@
+import { AddressAutocomplete, AddressMapLink } from '../Shared/AddressAutocomplete';
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { missingDealerTaxRate, useDealerTaxFallback } from '../../lib/dealerTax';
 import { snapshotDocumentLine } from '../../lib/documentPriceSnapshot';
@@ -1123,7 +1124,10 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                       <div className="min-w-0 flex-1 ml-1">
                         <span className="text-sm font-medium text-white truncate block">{billing.billing_name}</span>
                         {billingOneLine && (
-                          <span className="text-xs text-gray-400 truncate block">{billingOneLine}</span>
+                          <span className="flex items-center gap-1">
+                            <span className="text-xs text-gray-400 truncate block">{billingOneLine}</span>
+                            <AddressMapLink address={billing.billing_address_line1} city={billing.billing_city} state={billing.billing_state} zip={billing.billing_zip} />
+                          </span>
                         )}
                       </div>
                     )}
@@ -1171,10 +1175,10 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                       </div>
                       <div className="sm:col-span-2">
                         <label className="block text-[11px] text-gray-400 mb-1">Address Line 1</label>
-                        <input
-                          type="text"
+                        <AddressAutocomplete
                           value={billing.billing_address_line1}
-                          onChange={e => setBilling(b => ({ ...b, billing_address_line1: e.target.value }))}
+                          onChange={(address, parts) => setBilling(b => ({ ...b, billing_address_line1: address, ...(parts ? { billing_city: parts.city || '', billing_state: parts.state || '', billing_zip: parts.zip || '' } : {}) }))}
+                          mapAddress={{ city: billing.billing_city, state: billing.billing_state, zip: billing.billing_zip }}
                           placeholder="Street address..."
                           className="w-full px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                         />
@@ -1255,6 +1259,7 @@ export function CreateInvoiceModal({ projectId, contactId, salesOrderId, proposa
                     [jobsiteAddress, jobsiteCity, jobsiteState, jobsiteZip].filter(Boolean).join(', ') || 'Add customer address'}
                   {transactionLocation === 'custom' && <span className="text-xs text-gray-400">(invoice only)</span>}
                 </button>
+                <AddressMapLink address={jobsiteAddress} city={jobsiteCity} state={jobsiteState} zip={jobsiteZip} />
                 <button
                   type="button"
                   aria-pressed={transactionLocation === 'dealer'}

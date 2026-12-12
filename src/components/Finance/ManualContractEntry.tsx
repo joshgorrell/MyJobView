@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { requestConfirmation, notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { staffSecurityOnboarding, securityPaymentRequest } from '../../lib/securityOnboarding';
@@ -398,10 +399,10 @@ export default function ManualContractEntry({ contract, onClose, onComplete }: M
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Street Address <span className="text-red-500">*</span>
                   </label>
-                  <input
-                    type="text"
+                  <AddressAutocomplete
                     value={formData.propertyAddress}
-                    onChange={(e) => setFormData({ ...formData, propertyAddress: e.target.value })}
+                    onChange={(address, parts) => setFormData(p => ({ ...p, propertyAddress: address, ...(parts ? { propertyCity: parts.city || '', propertyState: parts.state || '', propertyZip: parts.zip || '' } : {}) }))}
+                    mapAddress={{ city: formData.propertyCity, state: formData.propertyState, zip: formData.propertyZip }}
                     placeholder="123 Main St"
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                   />

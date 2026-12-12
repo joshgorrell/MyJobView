@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../../contexts/AuthContext";
 import { supabase } from "../../lib/supabase";
@@ -638,17 +639,20 @@ export function PortalPunchlist({
               />
             </label>
             {view === "service" && (
-              <label className="block text-sm">
-                Service address
-                <input
+              <div className="block text-sm">
+                <label htmlFor="punchlist-service-address">Service address</label>
+                <AddressAutocomplete
+                  id="punchlist-service-address"
                   required
                   maxLength={1000}
                   disabled={busy}
                   value={address}
-                  onChange={(event) => setAddress(event.target.value)}
+                  onChange={(address) => setAddress(address)}
+                  mapAddress={{}}
+                  fullAddress
                   className="block w-full mt-1 rounded-lg border p-3 text-base"
                 />
-              </label>
+              </div>
             )}
             <label className="block text-sm">
               Photos (optional, up to 10)

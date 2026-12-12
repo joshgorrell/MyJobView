@@ -1,3 +1,4 @@
+import { AddressAutocomplete, AddressMapLink } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -317,9 +318,10 @@ export default function BillToSection({
                     <div className="text-xs text-gray-500">{selectedContact.email}</div>
                   )}
                   {(selectedContact.street_address || selectedContact.city) && (
-                    <div className="text-xs text-gray-500 mt-1">
-                      {[selectedContact.street_address, selectedContact.city, selectedContact.state, selectedContact.zip]
-                        .filter(Boolean).join(', ')}
+                    <div className="text-xs text-gray-500 mt-1 flex items-center gap-1">
+                      <span>{[selectedContact.street_address, selectedContact.city, selectedContact.state, selectedContact.zip]
+                        .filter(Boolean).join(', ')}</span>
+                      <AddressMapLink address={selectedContact.street_address} city={selectedContact.city} state={selectedContact.state} zip={selectedContact.zip} />
                     </div>
                   )}
                 </div>
@@ -478,10 +480,10 @@ export default function BillToSection({
               <div className="border-t border-gray-100 pt-3">
                 <label className="block text-xs font-medium text-gray-700 mb-2">Billing Address</label>
                 <div className="space-y-2">
-                  <input
-                    type="text"
+                  <AddressAutocomplete
                     value={quickAddForm.street_address}
-                    onChange={e => setQuickAddForm(f => ({ ...f, street_address: e.target.value }))}
+                    onChange={(address, parts) => setQuickAddForm(f => ({ ...f, street_address: address, ...(parts ? { city: parts.city || '', state: parts.state || '', zip_code: parts.zip || '' } : {}) }))}
+                    mapAddress={{ city: quickAddForm.city, state: quickAddForm.state, zip: quickAddForm.zip_code }}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                     placeholder="Street Address"
                   />

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { MapPin } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 // Declare google maps types
@@ -6,6 +7,25 @@ declare global {
   interface Window {
     google: any;
   }
+}
+
+type AddressParts = { city?: string | null; state?: string | null; zip?: string | null };
+
+export function AddressMapLink({ address, city, state, zip }: AddressParts & { address?: string | null }) {
+  if (!address?.trim()) return null;
+  const query = [address, city, state, zip].map(part => part?.trim()).filter(Boolean).join(', ');
+  return (
+    <a
+      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="Open address in Google Maps"
+      aria-label="Open address in Google Maps"
+      className="inline-flex shrink-0 items-center justify-center rounded p-2 text-blue-500 hover:bg-blue-500/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+    >
+      <MapPin className="h-5 w-5" aria-hidden="true" />
+    </a>
+  );
 }
 
 interface AddressAutocompleteProps {
@@ -19,6 +39,12 @@ interface AddressAutocompleteProps {
   className?: string;
   required?: boolean;
   maxLength?: number;
+  id?: string;
+  disabled?: boolean;
+  /** Full formatted address for forms that store a single address field. */
+  fullAddress?: boolean;
+  /** Companion address fields for the optional Google Maps link. */
+  mapAddress?: AddressParts;
 }
 
 export function AddressAutocomplete({
@@ -27,11 +53,17 @@ export function AddressAutocomplete({
   placeholder = 'Enter address',
   className = '',
   required = false,
-  maxLength
+  maxLength,
+  id,
+  disabled = false,
+  fullAddress = false,
+  mapAddress
 }: AddressAutocompleteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const fullAddressRef = useRef(fullAddress);
+  fullAddressRef.current = fullAddress;
   const [isScriptLoaded, setIsScriptLoaded] = useState(false);
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [hasError, setHasError] = useState(false);
@@ -153,6 +185,8 @@ export function AddressAutocomplete({
         let city = '';
         let state = '';
         let zip = '';
+        let zipSuffix = '';
+        let fallbackCity = '';
 
         place.address_components.forEach((component: { long_name: string; short_name: string; types: string[] }) => {
           const types = component.types;
@@ -166,8 +200,8 @@ export function AddressAutocomplete({
           if (types.includes('locality')) {
             city = component.long_name;
           }
-          if (types.includes('sublocality_level_1') && !city) {
-            city = component.long_name;
+          if (types.includes('sublocality_level_1') || types.includes('postal_town')) {
+            fallbackCity = component.long_name;
           }
           if (types.includes('administrative_area_level_1')) {
             state = component.short_name;
@@ -176,12 +210,17 @@ export function AddressAutocomplete({
             zip = component.long_name;
           }
           if (types.includes('postal_code_suffix')) {
-            zip = zip ? `${zip}-${component.long_name}` : component.long_name;
+            zipSuffix = component.long_name;
           }
         });
 
+        city ||= fallbackCity;
+        if (zip && zipSuffix) zip = `${zip}-${zipSuffix}`;
         const streetAddress = `${streetNumber} ${route}`.trim();
-        const finalAddress = streetAddress || (place.formatted_address?.split(',')[0] || '');
+        const street = streetAddress || (place.formatted_address?.split(',')[0] || '');
+        const finalAddress = fullAddressRef.current
+          ? (place.formatted_address || [street, city, state, zip].filter(Boolean).join(', '))
+          : street;
 
 
 
@@ -205,9 +244,11 @@ export function AddressAutocomplete({
     }
   }, [isScriptLoaded, hasError]);
 
-  return (
+  const input = (
     <input
       ref={inputRef}
+      id={id}
+      disabled={disabled}
       type="text"
       value={value || ''}
       onChange={e => onChange(e.target.value)}
@@ -218,4 +259,10 @@ export function AddressAutocomplete({
       autoComplete="street-address"
     />
   );
+  return mapAddress !== undefined ? (
+    <div className="flex min-w-0 items-center gap-1">
+      <div className="min-w-0 flex-1">{input}</div>
+      <AddressMapLink address={value} {...mapAddress} />
+    </div>
+  ) : input;
 }

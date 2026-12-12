@@ -1,3 +1,4 @@
+import { AddressAutocomplete, AddressMapLink } from '../Shared/AddressAutocomplete';
 import { SalesTaxLabel } from '../Shared/SalesTaxLabel';
 import { InvoiceRefundControl, useInvoiceRefunds } from './InvoiceRefundControl';
 import { notify, requestText } from '../../lib/feedback';
@@ -999,10 +1000,10 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
                       placeholder="Name"
                       className="w-full px-2 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                     />
-                    <input
-                      type="text"
+                    <AddressAutocomplete
                       value={billingDraft.line1}
-                      onChange={e => setBillingDraft(d => ({ ...d, line1: e.target.value }))}
+                      onChange={(address, parts) => setBillingDraft(d => ({ ...d, line1: address, ...(parts ? { city: parts.city || '', state: parts.state || '', zip: parts.zip || '' } : {}) }))}
+                      mapAddress={{ city: billingDraft.city, state: billingDraft.state, zip: billingDraft.zip }}
                       placeholder="Address line 1"
                       className="w-full px-2 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                     />
@@ -1068,10 +1069,13 @@ export function InvoiceDetailModal({ invoiceId, onClose, onPaymentRecorded, onVo
                         <>
                           <p className="font-semibold text-gray-900 text-base">{billName}</p>
                           {line1 && (
-                            <p className="text-sm text-gray-500 mt-1">
-                              {line1}{line2 ? <><br />{line2}</> : null}
-                              {cityLine ? <><br />{cityLine}</> : null}
-                            </p>
+                            <div className="flex items-start gap-1">
+                              <p className="text-sm text-gray-500 mt-1 flex-1">
+                                {line1}{line2 ? <><br />{line2}</> : null}
+                                {cityLine ? <><br />{cityLine}</> : null}
+                              </p>
+                              <AddressMapLink address={line1} city={city} state={state} zip={zip} />
+                            </div>
                           )}
                           {invoice.contacts?.email && (
                             <p className="text-sm text-gray-500 mt-1">{invoice.contacts.email}</p>

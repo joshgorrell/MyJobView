@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Inbox, Mail, MessageSquare, RefreshCw, Search, ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -280,7 +281,7 @@ export function SmartIntakeHistory() {
           {selected.item.contact_id && selected.item.classification === 'service' && selected.item.status !== 'processed' && <div className="space-y-2 rounded-lg border border-gray-700 p-3">
             <h4 className="font-semibold">Verify service request details</h4>
             <p className="text-xs text-gray-400">Confirm the job location and billing owner before routing. This does not create a service request.</p>
-            <label className="block">Job street address<input value={serviceAddress} maxLength={500} onChange={e => setServiceAddress(e.target.value)} className="mt-1 w-full rounded border border-gray-600 bg-gray-800 p-2" /></label>
+            <div><label htmlFor="intake-service-address" className="block">Job street address</label><AddressAutocomplete id="intake-service-address" value={serviceAddress} maxLength={500} mapAddress={{ city: serviceCity, state: serviceState, zip: serviceZip }} onChange={(address, parts) => { setServiceAddress(address); if (parts) { setServiceCity(parts.city || ''); setServiceState(parts.state || ''); setServiceZip(parts.zip || ''); } }} className="mt-1 w-full rounded border border-gray-600 bg-gray-800 p-2" /></div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <label>City<input value={serviceCity} maxLength={120} onChange={e => setServiceCity(e.target.value)} className="w-full rounded border border-gray-600 bg-gray-800 p-2" /></label>
               <label>State<input value={serviceState} maxLength={80} onChange={e => setServiceState(e.target.value)} className="w-full rounded border border-gray-600 bg-gray-800 p-2" /></label>

@@ -1,3 +1,4 @@
+import { AddressAutocomplete, AddressMapLink } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -2508,7 +2509,10 @@ export default function ProposalSettings({
                         </div>
                         {(proposal.contacts.street_address || proposal.contacts.city) && (
                           <div className="pt-2 border-t border-blue-200">
-                            <span className="text-gray-600">Billing Address:</span>
+                            <div className="flex items-center justify-between">
+                              <span className="text-gray-600">Billing Address:</span>
+                              <AddressMapLink address={proposal.contacts.street_address} city={proposal.contacts.city} state={proposal.contacts.state} zip={proposal.contacts.zip_code} />
+                            </div>
                             <div className="text-gray-900 ml-2">
                               {proposal.contacts.street_address && <div>{proposal.contacts.street_address}</div>}
                               {(proposal.contacts.city || proposal.contacts.state || proposal.contacts.zip_code) && (
@@ -2569,11 +2573,14 @@ export default function ProposalSettings({
                         <label className="block text-sm font-medium text-gray-700 mb-2">
                           Street Address
                         </label>
-                        <input
-                          type="text"
+                        <AddressAutocomplete
                           value={proposal.jobsite_address || ''}
-                          onChange={(e) => {
-                            setProposal({ ...proposal, jobsite_address: e.target.value });
+                          mapAddress={{ city: proposal.jobsite_city, state: proposal.jobsite_state, zip: proposal.jobsite_zip }}
+                          onChange={(address, parts) => {
+                            setProposal((previous: typeof proposal) => ({
+                              ...previous, jobsite_address: address,
+                              ...(parts ? { jobsite_city: parts.city || '', jobsite_state: parts.state || '', jobsite_zip: parts.zip || '' } : {}),
+                            }));
                             setHasUnsavedChanges(true);
                           }}
                           className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
