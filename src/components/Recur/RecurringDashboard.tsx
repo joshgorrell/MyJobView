@@ -95,7 +95,7 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
       let applications: AppliedMonitoringRate[] | null = null;
       try {
         applications = await loadAppliedMonitoringRates<AppliedMonitoringRate>(offset=>supabase.rpc('monitoring_rate_application_history',{p_organization_id:organizationId})
-          .order('period_start').order('proposal_id').range(offset,offset+499).returns<AppliedMonitoringRate[]>());
+          .order('period_start').order('proposal_id').range(offset,offset+499));
       } catch {
         setRateError(true);
       }
