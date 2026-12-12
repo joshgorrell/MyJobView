@@ -1,3 +1,4 @@
+import MonitoringProviderReconciliation from './MonitoringProviderReconciliation';
 import { summarizeMonitoringMovement } from '../../lib/monitoringMovement';
 import { estimateInitialTermEnd } from '../../lib/monitoringRateAdjustments';
 import MonitoringRatePreview from './MonitoringRatePreview';
@@ -13,6 +14,7 @@ import { Shield, Home, Building2, DollarSign, Clock, TrendingUp, RefreshCw, XCir
 
 interface ContractRow {
   id: string;
+  contract_number: string | null;
   other_monthly_cost_cents: number | null;
   financing_monthly_cost_cents: number | null;
   account_type: 'residential' | 'commercial' | null;
@@ -168,6 +170,9 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
     finally {setSaving(false);}
   }
   const [profitFilter, setProfitFilter] = useState('all');
+  const [providerDirectory,setProviderDirectory]=useState<{id:string;name:string}[]>([]);
+  const [directoryError,setDirectoryError]=useState(false);
+  const [accountSearch,setAccountSearch]=useState('');
   const [providerFilter, setProviderFilter] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
   const [reportError, setReportError] = useState(false);
@@ -179,6 +184,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
   async function load() {
     setLoading(true);
     setReportError(false);
+    setDirectoryError(false); setProviderDirectory([]);
     setContractError(false);
     setRateError(false); setCostSchemaAvailable(false); setEdit(null); setRevenueMovement(null); setRetention(null);
     setContracts([]);
@@ -186,7 +192,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
     // Explicit dealer scope, stable ordering and pagination prevent silently
     // dropping contracts when the portfolio exceeds the API row limit.
     async function loadContracts() {
-      const base='id,account_type,account_services,monthly_price,mail_invoice_fee,agreement_type,term_months,renewal_term_months,status,activated_at,cancelled_at';
+      const base='id,contract_number,account_type,account_services,monthly_price,mail_invoice_fee,agreement_type,term_months,renewal_term_months,status,activated_at,cancelled_at';
       const result=await loadMonitoringProjection<ContractRow>((extended,offset)=>supabase.from('security_contracts')
         .select(extended?base+',other_monthly_cost_cents,financing_monthly_cost_cents,monitoring_start_date':base)
         .eq('organization_id',organizationId)
@@ -247,7 +253,19 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
       const [details,forms]=await Promise.all([readDetails(),readForms()]);
       return {details,forms};
     }
-    const [contractsResult, providersResult, applicationsResult, cancellationResult] = await Promise.allSettled([loadContracts(), loadProviderAccounts(), loadApplications(), loadCancellationDetails()]);
+    async function loadProviderDirectory() {
+      const rows:{id:string;name:string}[]=[];
+      for(let offset=0;;offset+=500) {
+        const {data,error}=await supabase.from('security_monitoring_providers').select('id,name')
+          .eq('organization_id',organizationId).order('name').order('id').range(offset,offset+499);
+        if(error) throw error;
+        rows.push(...(data??[]));
+        if((data??[]).length<500) return rows;
+      }
+    }
+    const [contractsResult, providersResult, applicationsResult, cancellationResult, directoryResult] = await Promise.allSettled([loadContracts(), loadProviderAccounts(), loadApplications(), loadCancellationDetails(), loadProviderDirectory()]);
+    if(directoryResult.status==='fulfilled') setProviderDirectory(directoryResult.value);
+    else setDirectoryError(true);
     if (applicationsResult.status === 'rejected') setRateError(true);
     if (contractsResult.status === 'fulfilled') {
       const current=withAppliedMonitoringRates(contractsResult.value.rows, applicationsResult.status==='fulfilled'?applicationsResult.value:null);
@@ -281,7 +299,11 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
   const providers = [...new Map(monitoringAccounts.map(account => [account.provider.id, account.provider])).values()]
     .sort((a, b) => a.name.localeCompare(b.name));
   const filteredAccounts = monitoringAccounts.filter(account =>
-    (!providerFilter || account.provider.id === providerFilter) && (!serviceFilter || account.services.includes(serviceFilter)));
+    (!providerFilter || account.provider.id === providerFilter) && (!serviceFilter || (account.services??[]).includes(serviceFilter)) &&
+    (!accountSearch.trim() || [account.account_number,account.contract.contact?.full_name??''].some(value=>value.toLowerCase().includes(accountSearch.trim().toLowerCase()))));
+  const currentContractStatus=new Map(contracts.map(c=>[c.id,c.status]));
+  const reconciliationStale=monitoringAccounts.some(a=>currentContractStatus.has(a.contract_id)
+    ? currentContractStatus.get(a.contract_id)!==a.contract.status : a.contract.status==='active');
 
   const cancelled = contracts.filter(c => c.status === 'cancelled');
   const movement = summarizeMonitoringMovement(contracts);
@@ -379,6 +401,11 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
         </button>
       </div>
 
+      {!contractError && !reportError && !directoryError && !reconciliationStale && <MonitoringProviderReconciliation
+        providers={providerDirectory}
+        links={monitoringAccounts.map(a=>({...a,contract:{...a.contract,id:a.contract_id}}))}
+        contracts={contracts.map(c=>({id:c.id,status:c.status,contract_number:c.contract_number,contact:null}))} />}
+      {(directoryError || reconciliationStale) && <p role="alert" className="text-sm text-amber-700">Provider reconciliation is unavailable: {directoryError?'the provider directory could not be loaded.':'agreement links changed during loading. Refresh to compare a consistent roster.'}</p>}
       <section className="rounded-lg border border-gray-200 bg-white p-4">
         <h3 className="font-semibold text-gray-900">Monitoring Accounts by Provider and Service</h3>
         <div className="my-3 flex flex-wrap gap-3 text-sm">
@@ -394,10 +421,14 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
               {Object.entries(SERVICE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>
+          <label className="flex items-center gap-2">Search
+            <input type="search" placeholder="Account or customer" value={accountSearch} onChange={e=>setAccountSearch(e.target.value)} className="rounded border p-1.5" />
+          </label>
         </div>
         {reportError ? <p role="alert" className="text-sm text-red-700">Could not load the monitoring account report.</p> :
           filteredAccounts.length ? (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-96">
+              <p className="text-xs text-gray-500 p-2">{filteredAccounts.length} matching provider records</p>
               <table className="w-full text-left text-sm">
                 <thead className="bg-gray-50"><tr>
                   {['Customer', 'Provider', 'Account Number', 'Services', 'Agreement Status'].map(label => <th key={label} className="p-2">{label}</th>)}
@@ -407,7 +438,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
                     <td className="p-2">{account.contract.contact?.full_name || 'Customer'}</td>
                     <td className="p-2">{account.provider.name}</td>
                     <td className="p-2">{account.account_number}</td>
-                    <td className="p-2">{account.services.map(service => SERVICE_LABELS[service] ?? service).join(', ') || '—'}</td>
+                    <td className="p-2">{(account.services??[]).map(service => SERVICE_LABELS[service] ?? service).join(', ') || '—'}</td>
                     <td className="p-2 capitalize">{account.contract.status.replace(/_/g, ' ')}</td>
                   </tr>
                 ))}</tbody>

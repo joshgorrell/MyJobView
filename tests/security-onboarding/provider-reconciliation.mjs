@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {parseActiveRoster,reconcileActiveRoster,findUnlinkedActiveAgreements} from '../../src/lib/monitoringReconciliation.ts';
+assert.deepEqual(parseActiveRoster('\uFEFFAccount Number\r\n"0012"\r\nAB-12\r\n'),['0012','AB-12']);
+for (const file of ['', 'Account Number\n', 'Name,Account Number\nJane,12', 'Account Number\n12,secret','Account Number\n"bad']) assert.throws(()=>parseActiveRoster(file));
+const link=(id,account_number,status,provider='A')=>({id,account_number,provider:{id:provider,name:provider},contract:{id,status,contact:null}});
+const links=[link('1','0012','active'),link('2','C','cancelled'),link('3','M','active'),link('4','D','active'),link('5','D','active'),link('6','B','active','B')];
+const result=reconcileActiveRoster('A',['0012','12','C','D','D','B'],links);
+assert.equal(result.matched,1);
+assert.equal(result.rosterCount,5);
+assert.deepEqual(result.exceptions.map(x=>[x.accountNumber,x.issue]),[['12','provider_only'],['C','inactive_agreement'],['D','duplicate_roster'],['D','duplicate_mjv'],['B','provider_only'],['M','mjv_only']]);
+assert.deepEqual(findUnlinkedActiveAgreements([{id:'1',status:'active'},{id:'7',status:'active'},{id:'8',status:'cancelled'}],links),[{id:'7',status:'active'}]);
+assert.equal(reconcileActiveRoster('A',Array.from({length:1200},(_,i)=>String(i)),Array.from({length:1200},(_,i)=>link(String(i),String(i),'active'))).matched,1200);
+console.log('Provider reconciliation tests passed');
