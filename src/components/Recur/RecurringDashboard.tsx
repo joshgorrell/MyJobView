@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
-import { summarizeMonitoringRates } from '../../lib/monitoringPortfolio';
-import { subscriptionEstimate } from '../../lib/recurringDashboardMetrics';
+import { summarizeMonitoringRates, withAppliedMonitoringRates, loadAppliedMonitoringRates, type AppliedMonitoringRate } from '../../lib/monitoringPortfolio';
+import { subscriptionEstimate, summarizeMonitoringBillingLinks } from '../../lib/recurringDashboardMetrics';
 import { formatCurrency } from '../../lib/utils';
 import { DollarSign, Users, TrendingUp, Calendar, Shield, Award, Receipt } from 'lucide-react';
 
@@ -37,6 +37,8 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
   const [unknown, setUnknown] = useState(0);
   const [error, setError] = useState(false);
   const [contracted, setContracted] = useState({ cents: 0, count: 0, unknownCount: 0 });
+  const [rateError, setRateError] = useState(false);
+  const [billingLinks, setBillingLinks] = useState({ linked: 0, unverified: 0 });
   const [stats, setStats] = useState<DashboardStats>({
     totalActiveSubscriptions: 0,
     monthlyRecurringRevenue: 0,
@@ -67,6 +69,7 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
     try {
       setLoading(true);
       setError(false);
+      setRateError(false);
       const subscriptions = [];
       const contracts = [];
       for (let offset = 0; ; offset += 500) {
@@ -80,14 +83,24 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
       }
       for (let offset = 0; ; offset += 500) {
         const { data, error } = await supabase.from('security_contracts')
-          .select('agreement_type,monthly_price,mail_invoice_fee')
+          .select('id,contact_id,subscription_id,agreement_type,monthly_price,mail_invoice_fee')
           .eq('organization_id', organizationId).eq('status', 'active')
           .order('id').range(offset, offset + 499);
         if (error) throw error;
         contracts.push(...(data ?? []));
         if (!data || data.length < 500) break;
       }
-      setContracted(summarizeMonitoringRates(contracts));
+      // Match Account Stats: count applied changes, not pending proposals or
+      // original signed rates after an increase has taken effect.
+      let applications: AppliedMonitoringRate[] | null = null;
+      try {
+        applications = await loadAppliedMonitoringRates<AppliedMonitoringRate>(offset=>supabase.rpc('monitoring_rate_application_history',{p_organization_id:organizationId})
+          .order('period_start').order('proposal_id').range(offset,offset+499));
+      } catch {
+        setRateError(true);
+      }
+      setContracted(summarizeMonitoringRates(withAppliedMonitoringRates(contracts,applications)));
+      setBillingLinks(summarizeMonitoringBillingLinks(contracts,subscriptions));
 
       const totalActive = subscriptions?.length || 0;
 
@@ -286,20 +299,28 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
             </div>
             <h3 className="text-xl font-bold text-white">Security Monitoring</h3>
           </div>
-          {contracted.unknownCount > 0 && <p role="status" className="text-amber-300 text-sm mb-3">{contracted.unknownCount} agreements have missing rates; contracted RMR is partial.</p>}
+          {rateError ? <p role="alert" className="text-amber-300 text-sm mb-3">Current rate history unavailable. Signed rates are not substituted. <button type="button" onClick={loadDashboardStats} className="underline">Retry</button></p> :
+            contracted.unknownCount > 0 && <p role="status" className="text-amber-300 text-sm mb-3">{contracted.unknownCount} agreements have unresolved rates; {contracted.unknownCount===contracted.count?'monitoring RMR is unavailable.':'known monitoring RMR is partial.'}</p>}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-gray-300">Active Monitoring Agreements</span>
               <span className="text-2xl font-bold text-white">{contracted.count}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-gray-300">Contracted Monitoring RMR</span>
-              <span className="text-2xl font-bold text-green-400">{formatCurrency(contracted.cents / 100)}</span>
+              <span className="text-gray-300">{contracted.unknownCount?'Known Monitoring RMR':'Current Monitoring RMR'}</span>
+              <span className="text-2xl font-bold text-green-400">{rateError || (contracted.count>0 && contracted.unknownCount===contracted.count)?'—':formatCurrency(contracted.cents / 100)}</span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-gray-300">Estimated Security Subscription MRR</span>
               <span className="text-xl font-semibold text-blue-300">{formatCurrency(securityStats.monthlyRecurringRevenue)}</span>
             </div>
+          </div>
+          <div className="mt-4 pt-4 border-t border-blue-700/50 space-y-2 text-sm">
+            <p className="text-gray-300 font-medium">Active agreement billing links</p>
+            <div className="flex items-center justify-between gap-3"><span className="text-gray-300">Linked to an active security subscription</span><span className="text-white font-semibold">{billingLinks.linked}</span></div>
+            <div className="flex items-center justify-between gap-3"><span className="text-gray-300">No verified active security subscription link</span><span className={billingLinks.unverified?'text-amber-300 font-semibold':'text-white font-semibold'}>{billingLinks.unverified}</span></div>
+            <p className="text-gray-400 text-xs">Based on visible active subscriptions with matching customer and unique agreement links. Legacy, external or paused billing may be included in the unverified count; this is not a measure of unpaid bills.</p>
+            {onNavigate && <button type="button" onClick={()=>onNavigate('security')} className="text-blue-300 underline">Review security subscriptions</button>}
           </div>
         </div>
 
@@ -346,7 +367,7 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
             <button key={tab} type="button" onClick={() => onNavigate(tab)} className="rounded-lg border border-gray-600 px-4 py-3 text-white hover:bg-gray-700">{label}</button>)}
         </div>
       </section>}
-      <p className="text-sm text-gray-400">Contracted monitoring RMR and estimated subscription MRR overlap and must not be added together. Neither represents collected revenue.</p>
+      <p className="text-sm text-gray-400">Current monitoring RMR reflects applied rate changes and excludes paper statement fees. It and estimated subscription MRR overlap and must not be added together. Neither represents collected revenue.</p>
     </div>
   );
 }

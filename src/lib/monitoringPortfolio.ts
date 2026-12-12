@@ -63,6 +63,25 @@ export function withAppliedMonitoringRates<T extends MonitoringContractRate & {i
 
 type ProjectionPage<T> = {data:T[] | null; error:unknown};
 
+/** Load every page, or fail the entire lookup so no signed-rate fallback is
+ * inferred from a truncated history. The caller supplies dealer scope and order. */
+export async function loadAppliedMonitoringRates<T extends AppliedMonitoringRate>(
+  readPage: (offset:number)=>PromiseLike<{data:unknown;error:unknown}>,
+):Promise<T[]> {
+  const rows:T[]=[];
+  for(let offset=0;;offset+=500) {
+    const {data,error}=await readPage(offset);
+    if(error) throw error;
+    // A successful table-valued RPC returns an array, including when empty.
+    // Do not interpret any unexpected response shape as "no applied changes".
+    if(!Array.isArray(data)) throw new Error('Unexpected applied monitoring rate history');
+    const page=data as T[];
+    rows.push(...page);
+    if(page.length<500) return rows;
+  }
+}
+
+
 /** Retry only missing optional schema columns, never authorization or transport errors. */
 export async function loadMonitoringProjection<T>(
   readPage:(extended:boolean,offset:number)=>PromiseLike<ProjectionPage<T>>,
