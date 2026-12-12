@@ -8,6 +8,7 @@ import { formatCurrency } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { monitoringProfitability } from '../../lib/monitoringProfitability';
 import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, loadMonitoringProjection } from '../../lib/monitoringPortfolio';
+import MonitoringDocumentationReadiness from './MonitoringDocumentationReadiness';
 import { summarizeRevenueMovement, type RevenueApplication, type RevenueProposal } from '../../lib/monitoringRevenueMovement';
 import { summarizeCancellationRetention, CANCELLATION_REASON_LABELS, type CancellationDetails, type CancellationForm } from '../../lib/monitoringCancellationRetention';
 import { Shield, Home, Building2, DollarSign, Clock, TrendingUp, RefreshCw, XCircle, Calendar } from 'lucide-react';
@@ -224,6 +225,8 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
       }
     }
     async function loadCancellationDetails() {
+      const access=await supabase.rpc('security_staff_access',{p_org:organizationId,p_manage:true});
+      if(access.error || access.data!==true) throw new Error('Contract Management permission required');
       // Separate optional data reads: schema drift or permissions affecting
       // cancellation reporting must not hide the existing Account Stats.
       async function readDetails() {
@@ -594,6 +597,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
           <p className="text-xs text-gray-500">Based on {revenueMovement.verified} reconciled retained agreements. Only recorded applications count as rate increases, at their effective billing period. Unapplied proposals, unrecorded rate changes, deleted agreements, reactivations and collections are not inferred.</p>
         </>}
       </section>
+      <MonitoringDocumentationReadiness organizationId={organizationId} activeIds={active.map(c=>c.id).sort().join(',')} />
       {/* Residential vs Commercial breakdown */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h3 className="text-base font-semibold text-gray-900 mb-4">Residential vs. Commercial</h3>
