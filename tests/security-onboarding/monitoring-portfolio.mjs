@@ -24,6 +24,55 @@ assert.equal(monitoringProfitability(monitoringRmrCents(current[0]),[{monthlyDef
 assert.equal(monitoringProfitability(monitoringRmrCents(current[2]),[{monthlyDefaultCents:1000,monthlyOverrideCents:null}],200,300).grossProfitCents,null);
 console.log('Monitoring portfolio rate tests passed');
 
+const {summarizeRevenueMovement}=await import('../../src/lib/monitoringRevenueMovement.ts');
+const rNow=new Date('2026-12-11T16:00:00Z');
+const rc=(id,start,price=50,end=null)=>({id,activated_at:start,cancelled_at:end,status:end?'cancelled':'active',...rate(price,5)});
+const ra=(id,contract_id,period_start,current_monthly_cents)=>({proposal_id:id,contract_id,period_start,applied_at:period_start+'T16:00:00Z',current_monthly_cents});
+const rp=(id,contract_id,original_monthly_cents,proposed_monthly_cents)=>({id,contract_id,original_monthly_cents,proposed_monthly_cents});
+const rContracts=[rc('old','2024-01-01',55),rc('lost','2025-01-01',45,'2026-07-10'),rc('new','2026-03-02',35),rc('new-lost','2026-05-02',25,'2026-08-03'),rc('mtd','2026-12-01',65),rc('old-cancelled','2024-01-01',40,'2025-11-30'),{...rc('other','2026-01-01'),agreement_type:'maintenance'},{...rc('pending','2026-01-01'),status:'approved'}];
+const rApps=[ra('a','old','2025-10-01',6500),ra('b','old','2026-02-01',6500),ra('c','lost','2026-04-01',4500),ra('d','old','2026-12-01',6500)];
+const rProposals=[rp('a','old',5000,5500),rp('b','old',5500,6000),rp('c','lost',4000,4500),rp('d','old',6000,6500),rp('unapplied','new',3000,5000)];
+const revenue=summarizeRevenueMovement(rContracts,rApps,rProposals,rNow);
+assert.deepEqual(revenue.totals,{newRmr:5000,lostRmr:6500,rateIncrease:1000});
+assert.equal(revenue.opening,9500);
+assert.equal(revenue.closing,9000);
+assert.equal(revenue.net,-500);
+assert.equal(revenue.current.newRmr,6000);
+assert.equal(revenue.current.rateIncrease,500);
+assert.equal(revenue.current.closing,15500);
+assert.equal(revenue.verified,6);
+assert.equal(revenue.unverified,0);
+for(const m of [...revenue.months,revenue.current]) assert.equal(m.opening+m.newRmr+m.rateIncrease-m.lostRmr,m.closing);
+assert.equal(revenue.months.length,12);
+assert.equal(revenue.months[0].month,'2025-12');
+assert.equal(summarizeRevenueMovement([rc('boundary','2026-12-01T02:00:00Z')],[],[],rNow).months.at(-1).newRmr,4500);
+assert.equal(summarizeRevenueMovement([rc('zero','2026-04-01',5)],[],[],rNow).verified,1);
+for(const [contracts,apps,proposals] of [
+  [[rc('bad',null)],[],[]],
+  [[rc('bad','2026-02-30')],[],[]],
+  [[rc('bad','2026-02-30T15:00:00Z')],[],[]],
+  [[rc('bad','2026-12-20')],[],[]],
+  [[rc('bad','2026-04-01',null)],[],[]],
+  [[rc('bad','2026-04-01',3)],[],[]],
+  [[rc('bad','2026-04-01'),rc('bad','2026-08-01')],[],[]],
+  [[rc('bad','2026-01-01')],[ra('a','bad','2026-02-01',5000)],[]],
+  [[rc('bad','2026-01-01')],[ra('a','bad','2026-02-01',5000)],[rp('a','other',4500,5000)]],
+  [[rc('bad','2026-01-01')],[ra('a','bad','2026-02-01',5000)],[rp('a','bad',4000,5000)]],
+  [[rc('bad','2026-01-01')],[ra('a','bad','2026-02-01',null)],[rp('a','bad',4500,5000)]],
+  [[rc('bad','2026-01-01')],[ra('a','bad','2026-02-01',5000),ra('a','bad','2026-02-01',5000)],[rp('a','bad',4500,5000)]],
+  [[rc('bad','2026-01-01',50,'2026-02-01')],[ra('a','bad','2026-02-01',5000)],[rp('a','bad',4500,5000)]],
+  [[rc('bad','2026-01-01')],[ra('a','bad','2027-01-01',5000)],[rp('a','bad',4500,5000)]],
+  [[],[ra('a','unknown','2026-01-01',5000)],[rp('a','unknown',4500,5000)]],
+]) {
+  const result=summarizeRevenueMovement(contracts,apps,proposals,rNow);
+  assert.equal(result.unverified,1);
+  assert.equal(result.verified,0);
+  assert.deepEqual(result.totals,{newRmr:0,lostRmr:0,rateIncrease:0});
+}
+console.log('Monitoring recurring revenue movement regression passed');
+
+
+
 const optional=['monthly_default_cost_cents'];
 const normalize=row=>({...row,cost:null});
 let calls=[];

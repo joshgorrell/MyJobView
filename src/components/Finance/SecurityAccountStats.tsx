@@ -6,7 +6,8 @@ import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
 import { monitoringProfitability } from '../../lib/monitoringProfitability';
-import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, loadMonitoringProjection, type AppliedMonitoringRate } from '../../lib/monitoringPortfolio';
+import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, loadMonitoringProjection } from '../../lib/monitoringPortfolio';
+import { summarizeRevenueMovement, type RevenueApplication, type RevenueProposal } from '../../lib/monitoringRevenueMovement';
 import { Shield, Home, Building2, DollarSign, Clock, TrendingUp, RefreshCw, XCircle, Calendar } from 'lucide-react';
 
 interface ContractRow {
@@ -136,6 +137,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
   const [contractError, setContractError] = useState(false);
   const [costSchemaAvailable,setCostSchemaAvailable]=useState(false);
   const [rateError, setRateError] = useState(false);
+  const [revenueMovement, setRevenueMovement] = useState<ReturnType<typeof summarizeRevenueMovement> | null>(null);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [monitoringAccounts, setMonitoringAccounts] = useState<MonitoringReportRow[]>([]);
@@ -176,7 +178,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
     setLoading(true);
     setReportError(false);
     setContractError(false);
-    setRateError(false); setCostSchemaAvailable(false); setEdit(null);
+    setRateError(false); setCostSchemaAvailable(false); setEdit(null); setRevenueMovement(null);
     setContracts([]);
     setMonitoringAccounts([]);
     // Explicit dealer scope, stable ordering and pagination prevent silently
@@ -203,12 +205,12 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
       return {...result,rows:result.rows.filter(row=>(row.contract.agreement_type??'monitoring')==='monitoring')};
     }
     async function loadApplications() {
-      const rows: AppliedMonitoringRate[] = [];
+      const rows: RevenueApplication[] = [];
       for (let offset=0;;offset+=500) {
         const {data,error}=await supabase.rpc('monitoring_rate_application_history',{p_organization_id:organizationId})
           .order('period_start').order('proposal_id').range(offset,offset+499);
         if(error) throw error;
-        const page=(data??[]) as AppliedMonitoringRate[];
+        const page=(data??[]) as RevenueApplication[];
         rows.push(...page);
         if(page.length<500) return rows;
       }
@@ -220,6 +222,22 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
     if (providersResult.status === 'fulfilled') setMonitoringAccounts(providersResult.value.rows);
     else setReportError(true);
     setCostSchemaAvailable(contractsResult.status==='fulfilled' && providersResult.status==='fulfilled' && contractsResult.value.extended && providersResult.value.extended);
+    // This optional report uses the already-loaded applied history. Only fetch
+    // the immutable monthly amounts for actual applied proposal IDs.
+    if (contractsResult.status==='fulfilled' && applicationsResult.status==='fulfilled') {
+      try {
+        const ids=[...new Set(applicationsResult.value.map(row=>row.proposal_id))];
+        const proposals: RevenueProposal[]=[];
+        for(let i=0;i<ids.length;i+=100) {
+          const {data,error}=await supabase.from('security_monitoring_rate_proposals')
+            .select('id,contract_id,original_monthly_cents,proposed_monthly_cents')
+            .eq('organization_id',organizationId).in('id',ids.slice(i,i+100)).returns<RevenueProposal[]>();
+          if(error) throw error;
+          proposals.push(...(data??[]));
+        }
+        setRevenueMovement(summarizeRevenueMovement(contractsResult.value.rows,applicationsResult.value,proposals));
+      } catch { setRevenueMovement(null); }
+    }
     setLoading(false);
   }
 
@@ -454,6 +472,31 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
         monthlyRateCents:row.revenue,status:row.contract.status,initialTermEnd:estimateInitialTermEnd(row.contract.monitoring_start_date,row.contract.term_months),
         eligibility:'unknown',earliestAllowedDate:null,paidThrough:null,excluded:false,
       }))}/>}
+      <section className="rounded-xl border border-gray-200 bg-white p-5 space-y-3">
+        <div>
+          <h3 className="font-semibold text-gray-900">Recurring revenue movement</h3>
+          <p className="text-sm text-gray-600">Recorded monitoring RMR movement over the last 12 complete Central-time calendar months, excluding statement fees. Monthly service revenue, not invoices or cash collected.</p>
+        </div>
+        {!revenueMovement ? <p role="status" className="text-sm text-amber-700">Revenue movement unavailable. Refresh to verify applied rate history; current account statistics are unaffected.</p> : revenueMovement.unverified>0 && revenueMovement.verified===0 ? <p role="status" className="text-sm text-amber-700">No agreements have reconcilable revenue history. {revenueMovement.unverified} require date or rate verification; no revenue totals are shown.</p> : <>
+          {revenueMovement.unverified>0 && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{revenueMovement.unverified} agreements have incomplete or inconsistent dates or rates. The amounts below cover verified retained records only; they are not complete portfolio totals.</p>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <StatCard icon={TrendingUp} label="New agreement RMR" value={formatCurrency(revenueMovement.totals.newRmr/100)} color="emerald" />
+            <StatCard icon={TrendingUp} label="Applied rate increases" value={formatCurrency(revenueMovement.totals.rateIncrease/100)} color="emerald" />
+            <StatCard icon={XCircle} label="Cancelled agreement RMR" value={formatCurrency(revenueMovement.totals.lostRmr/100)} color="rose" />
+            <StatCard icon={DollarSign} label="Net recorded RMR change" value={formatCurrency(revenueMovement.net/100)} color={revenueMovement.net<0?'rose':'blue'} />
+          </div>
+          <p className="text-sm"><strong>Opening RMR:</strong> {formatCurrency(revenueMovement.opening/100)} · <strong>Closing RMR:</strong> {formatCurrency(revenueMovement.closing/100)}</p>
+          <p className="text-sm"><strong>This month to date:</strong> {formatCurrency((revenueMovement.current.newRmr+revenueMovement.current.rateIncrease-revenueMovement.current.lostRmr)/100)} net recorded change</p>
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium text-primary">View monthly RMR movement</summary>
+            <div className="overflow-x-auto mt-2"><table className="w-full text-left">
+              <thead><tr>{['Month','Opening','New','Applied increases','Lost','Closing'].map(label=><th key={label} className="p-2 whitespace-nowrap">{label}</th>)}</tr></thead>
+              <tbody>{[...revenueMovement.months,revenueMovement.current].map((row,index)=><tr key={row.month} className="border-t"><td className="p-2 whitespace-nowrap">{row.month}{index===12?' (MTD)':''}</td>{[row.opening,row.newRmr,row.rateIncrease,row.lostRmr,row.closing].map((cents,i)=><td key={i} className="p-2 whitespace-nowrap">{formatCurrency(cents/100)}</td>)}</tr>)}</tbody>
+            </table></div>
+          </details>
+          <p className="text-xs text-gray-500">Based on {revenueMovement.verified} reconciled retained agreements. Only recorded applications count as rate increases, at their effective billing period. Unapplied proposals, unrecorded rate changes, deleted agreements, reactivations and collections are not inferred.</p>
+        </>}
+      </section>
       {/* Residential vs Commercial breakdown */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h3 className="text-base font-semibold text-gray-900 mb-4">Residential vs. Commercial</h3>
