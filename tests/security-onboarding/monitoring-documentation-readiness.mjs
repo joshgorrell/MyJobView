@@ -12,7 +12,7 @@ try {
     CREATE TABLE profiles(id uuid,organization_id uuid,is_active boolean,role text);
     CREATE TABLE department_modules(id uuid,organization_id uuid,is_active boolean,module_key text);
     CREATE TABLE test_module_access(user_id uuid,module_id uuid);
-    CREATE FUNCTION public.get_user_module_access(uuid,uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS(SELECT 1 FROM test_module_access a WHERE a.user_id=$1 AND a.module_id=$2) $$;
+    CREATE FUNCTION public.get_user_module_access(uuid,uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS(SELECT 1 FROM public.test_module_access a WHERE a.user_id=$1 AND a.module_id=$2) $$;
     CREATE TABLE contacts(id uuid,organization_id uuid);
     CREATE TABLE security_contracts(id uuid,organization_id uuid,contact_id uuid,contract_number varchar,status text,agreement_type text,
       onboarding_agreement_snapshot jsonb,onboarding_original_snapshot jsonb,customer_signature text,customer_signature_date timestamptz,
