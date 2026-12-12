@@ -1,3 +1,4 @@
+import { AddressAutocomplete } from '../Shared/AddressAutocomplete';
 import { notify } from '../../lib/feedback';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
@@ -949,11 +950,11 @@ export function PortalVIPMembership({ contactId: propContactId }: PortalVIPMembe
                 <label htmlFor="street_address" className="block text-sm font-medium text-gray-700 mb-2">
                   Street Address *
                 </label>
-                <input
+                <AddressAutocomplete
                   id="street_address"
-                  type="text"
                   value={addressData.street_address}
-                  onChange={(e) => setAddressData({ ...addressData, street_address: e.target.value })}
+                  onChange={(address, parts) => setAddressData(p => ({ ...p, street_address: address, ...(parts ? { city: parts.city || '', state: parts.state || '', zip_code: parts.zip || '' } : {}) }))}
+                  mapAddress={{ city: addressData.city, state: addressData.state, zip: addressData.zip_code }}
                   required
                   className="w-full px-4 py-2 bg-white border border-gray-300 rounded-lg text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   placeholder="123 Main St"
