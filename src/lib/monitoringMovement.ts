@@ -8,19 +8,20 @@ export interface MonitoringMovementRecord {
 }
 
 const businessDate = new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'});
-function dateKey(value:string|null):string|null {
+export function dateKey(value:string|null):string|null {
   if(!value) return null;
   if(/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     const parsed=new Date(value+'T00:00:00Z');
     return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===value?value:null;
   }
+  if(!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(value) || !dateKey(value.slice(0,10))) return null;
   const parsed=new Date(value);
   if(!Number.isFinite(parsed.getTime())) return null;
   const parts=businessDate.formatToParts(parsed);
   const get=(name:string)=>parts.find(part=>part.type===name)?.value??'';
   return get('year')+'-'+get('month')+'-'+get('day');
 }
-function shiftMonth(month:string,delta:number) {
+export function shiftMonth(month:string,delta:number) {
   const [year,m]=month.split('-').map(Number);
   return new Date(Date.UTC(year,m-1+delta,1)).toISOString().slice(0,7);
 }

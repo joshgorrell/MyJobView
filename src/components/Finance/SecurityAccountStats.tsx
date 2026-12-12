@@ -8,6 +8,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { monitoringProfitability } from '../../lib/monitoringProfitability';
 import { isMonitoringAgreement, summarizeMonitoringRates, monitoringRmrCents, withAppliedMonitoringRates, loadMonitoringProjection } from '../../lib/monitoringPortfolio';
 import { summarizeRevenueMovement, type RevenueApplication, type RevenueProposal } from '../../lib/monitoringRevenueMovement';
+import { summarizeCancellationRetention, CANCELLATION_REASON_LABELS, type CancellationDetails, type CancellationForm } from '../../lib/monitoringCancellationRetention';
 import { Shield, Home, Building2, DollarSign, Clock, TrendingUp, RefreshCw, XCircle, Calendar } from 'lucide-react';
 
 interface ContractRow {
@@ -126,18 +127,19 @@ function HBar({ leftLabel, leftCount, rightLabel, rightCount, leftColor, rightCo
   );
 }
 
-export default function SecurityAccountStats() {
+export default function SecurityAccountStats({ onReviewCancellations }: { onReviewCancellations?: () => void } = {}) {
   const { profile } = useAuth();
   const organizationId = profile?.organization_id;
   if (!organizationId) return null;
-  return <DealerSecurityAccountStats key={organizationId} organizationId={organizationId} canEditCosts={profile?.role === 'admin'} />;
+  return <DealerSecurityAccountStats key={organizationId} organizationId={organizationId} canEditCosts={profile?.role === 'admin'} onReviewCancellations={onReviewCancellations} />;
 }
 
-function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organizationId: string; canEditCosts: boolean }) {
+function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCancellations }: { organizationId: string; canEditCosts: boolean; onReviewCancellations?: () => void }) {
   const [contractError, setContractError] = useState(false);
   const [costSchemaAvailable,setCostSchemaAvailable]=useState(false);
   const [rateError, setRateError] = useState(false);
   const [revenueMovement, setRevenueMovement] = useState<ReturnType<typeof summarizeRevenueMovement> | null>(null);
+  const [retention, setRetention] = useState<ReturnType<typeof summarizeCancellationRetention> | null>(null);
   const [contracts, setContracts] = useState<ContractRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [monitoringAccounts, setMonitoringAccounts] = useState<MonitoringReportRow[]>([]);
@@ -178,7 +180,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
     setLoading(true);
     setReportError(false);
     setContractError(false);
-    setRateError(false); setCostSchemaAvailable(false); setEdit(null); setRevenueMovement(null);
+    setRateError(false); setCostSchemaAvailable(false); setEdit(null); setRevenueMovement(null); setRetention(null);
     setContracts([]);
     setMonitoringAccounts([]);
     // Explicit dealer scope, stable ordering and pagination prevent silently
@@ -215,10 +217,45 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
         if(page.length<500) return rows;
       }
     }
-    const [contractsResult, providersResult, applicationsResult] = await Promise.allSettled([loadContracts(), loadProviderAccounts(), loadApplications()]);
+    async function loadCancellationDetails() {
+      // Separate optional data reads: schema drift or permissions affecting
+      // cancellation reporting must not hide the existing Account Stats.
+      async function readDetails() {
+        const rows: CancellationDetails[]=[];
+        for(let offset=0;;offset+=500) {
+          const {data,error}=await supabase.from('security_contracts')
+            .select('id,status,final_billing_date,cancellation_reason')
+            .eq('organization_id',organizationId).in('status',['active','cancelled'])
+            .order('id').range(offset,offset+499).returns<CancellationDetails[]>();
+          if(error) throw error;
+          rows.push(...(data??[]));
+          if((data??[]).length<500) return rows;
+        }
+      }
+      async function readForms() {
+        const rows: CancellationForm[]=[];
+        for(let offset=0;;offset+=500) {
+          const {data,error}=await supabase.from('security_contract_cancellations')
+            .select('id,contract_id,status,cancellation_reason,requested_end_date,contract_end_date')
+            .eq('organization_id',organizationId).in('status',['pending','approved','completed'])
+            .order('id').range(offset,offset+499).returns<CancellationForm[]>();
+          if(error) throw error;
+          rows.push(...(data??[]));
+          if((data??[]).length<500) return rows;
+        }
+      }
+      const [details,forms]=await Promise.all([readDetails(),readForms()]);
+      return {details,forms};
+    }
+    const [contractsResult, providersResult, applicationsResult, cancellationResult] = await Promise.allSettled([loadContracts(), loadProviderAccounts(), loadApplications(), loadCancellationDetails()]);
     if (applicationsResult.status === 'rejected') setRateError(true);
-    if (contractsResult.status === 'fulfilled') setContracts(withAppliedMonitoringRates(contractsResult.value.rows, applicationsResult.status==='fulfilled'?applicationsResult.value:null));
-    else setContractError(true);
+    if (contractsResult.status === 'fulfilled') {
+      const current=withAppliedMonitoringRates(contractsResult.value.rows, applicationsResult.status==='fulfilled'?applicationsResult.value:null);
+      setContracts(current);
+      if(cancellationResult.status==='fulfilled') {
+        setRetention(summarizeCancellationRetention(current,cancellationResult.value.details,cancellationResult.value.forms));
+      }
+    } else setContractError(true);
     if (providersResult.status === 'fulfilled') setMonitoringAccounts(providersResult.value.rows);
     else setReportError(true);
     setCostSchemaAvailable(contractsResult.status==='fulfilled' && providersResult.status==='fulfilled' && contractsResult.value.extended && providersResult.value.extended);
@@ -429,6 +466,35 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts }: { organiza
           </table></div>
         </details>
         <p className="text-xs text-gray-500">Historical view is reconstructed from retained agreement records, not a complete event ledger. Scheduled requests do not count as completed cancellations. Opening-cohort loss counts only recorded agreements active before the 12-month window. Deleted agreements, reactivation history, and payment-related losses are not inferred.</p>
+      </section>
+
+      <section className="rounded-xl border border-gray-200 bg-white p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="font-semibold text-gray-900">Cancellation trends and retention</h3>
+            <p className="text-sm text-gray-600">Recorded open cancellation requests, scheduled service ends, and reasons for completed monitoring agreement losses.</p>
+          </div>
+          {onReviewCancellations && <button type="button" onClick={onReviewCancellations} className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-primary hover:bg-gray-50">Review cancellation requests</button>}
+        </div>
+        {!retention ? <p role="status" className="text-sm text-amber-700">Cancellation analytics unavailable. Refresh to retry; existing account statistics are unaffected.</p> : retention.unverified>0 && retention.verified===0 ? <p role="status" className="text-sm text-amber-700">No monitoring agreements have reconcilable cancellation information. {retention.unverified} require review; totals are unavailable.</p> : <>
+          {retention.unverified>0 && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{retention.unverified} agreements have missing or conflicting cancellation information. Counts and revenue may be incomplete.</p>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <StatCard icon={Shield} label="Active agreements with cancellation activity" value={retention.atRisk} color="amber" />
+            <StatCard icon={Clock} label="Open requests" value={retention.stages.pending+retention.stages.approved} sub={retention.stages.pending+' pending · '+retention.stages.approved+' approved'} color="blue" />
+            <StatCard icon={Calendar} label="Scheduled service ends" value={retention.stages.scheduled} sub={retention.dueNext30+' due in next 30 days · '+retention.pastDue+' past scheduled date'} color="rose" />
+            <StatCard icon={DollarSign} label="Current RMR at risk" value={retention.atRisk>0 && retention.unknownRiskRates===retention.atRisk?'—':formatCurrency(retention.knownRiskRmr/100)} sub={retention.unknownRiskRates?retention.unknownRiskRates+' rates unavailable; known amounts only':'Not yet lost revenue'} color="amber" />
+          </div>
+          {retention.stages.review>0 && <p className="text-sm text-amber-700">{retention.stages.review} active agreements need cancellation-record reconciliation.</p>}
+          <p className="text-sm"><strong>Opening-cohort retention:</strong> {movement.openingCohortLossPercent===null?'Unavailable':(100-movement.openingCohortLossPercent).toFixed(1)+'%'} of agreements recorded at the start of the last 12 complete months.</p>
+          <div className="overflow-x-auto"><table className="w-full text-sm text-left">
+            <caption className="text-left font-medium py-2">Completed cancellation reasons by recorded cancellation date</caption>
+            <thead><tr>{['Reason','Last 12 complete months','Month to date'].map(label=><th key={label} className="p-2 whitespace-nowrap">{label}</th>)}</tr></thead>
+            <tbody>{(Object.entries(CANCELLATION_REASON_LABELS) as [keyof typeof CANCELLATION_REASON_LABELS,string][]).map(([key,label])=><tr key={key} className="border-t"><td className="p-2">{label}</td><td className="p-2">{retention.breakdown[key].last12}</td><td className="p-2">{retention.breakdown[key].mtd}</td></tr>)}
+            <tr className="border-t font-semibold"><td className="p-2">Total recorded</td><td className="p-2">{retention.completed}</td><td className="p-2">{retention.currentCompleted}</td></tr></tbody>
+          </table></div>
+          <p className="text-sm"><strong>Initial term at cancellation (last 12 complete months):</strong> {retention.term.early} before term end · {retention.term.atOrAfter} at or after term end · {retention.term.unknown} unverified.</p>
+          <p className="text-xs text-gray-500">Free-text cancellation reasons are grouped as other recorded reasons, not guessed. Requests, approvals and scheduled ends are not counted as losses until the agreement is cancelled. Rejected requests are not assumed to represent saved customers. Risk totals use current monthly service rates, exclude statement fees, and count each active agreement once.</p>
+        </>}
       </section>
 
       <section className="rounded-xl border border-gray-200 bg-white p-5">

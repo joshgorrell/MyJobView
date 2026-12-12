@@ -244,7 +244,7 @@ export default function ContractOnboarding({ onNavigateToImport, onNavigateToOnb
         </button>
       </div>
 
-      {activeTab === 'stats' && <SecurityAccountStats />}
+      {activeTab === 'stats' && <SecurityAccountStats onReviewCancellations={() => setActiveTab('cancellations')} />}
       {activeTab === 'cancellations' && <ContractCancellationQueue />}
 
       {activeTab === 'contracts' && <>
