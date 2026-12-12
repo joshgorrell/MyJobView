@@ -118,7 +118,7 @@ export function buildAcquisitionReport(agreements:AcquisitionAgreement[],readine
       providerLinked:doc.provider_linked===true,
       financingRecorded:doc.financing_recorded===true,
       reviewGap:!hasDocument(doc)||missingFields(doc).length>0,
-      reviewStatus,holder:current?review!.holder_status:null,assignment:current?review!.assignment_status:null,equipment:current?review!.equipment_status:null,
+      reviewStatus:reviewStatus as keyof typeof REVIEW_LABELS,holder:current?review!.holder_status:null,assignment:current?review!.assignment_status:null,equipment:current?review!.equipment_status:null,
       ownershipReviewGap:!current||review!.holder_status==='unknown'||review!.assignment_status==='unknown'||review!.equipment_status==='unknown',
     };
   });
