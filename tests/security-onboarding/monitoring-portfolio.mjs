@@ -287,3 +287,19 @@ assert.ok(reviewSummary.includes('"Known RMR with ownership review gaps","75.00"
 assert.ok(reviewSummary.includes('"Known RMR with recorded transfer consent or restriction","125.00","USD/month"'));
 assert.ok(expSummaryCsv.includes('"Ownership and transfer review",,"","Unavailable; no findings inferred"'));
 console.log('Monitoring acquisition ownership review and redacted export regression passed');
+
+const {valuationCohort,calculateMonitoringScenario}=await import('../../src/lib/monitoringValuation.ts');
+assert.deepEqual(valuationCohort(expReport,'known'),{count:4,knownRates:3,unknownRates:1,rmr:12500,completeCosts:2,costCoveredRmr:5000,grossProfit:3100,outsideCohort:0});
+assert.equal(valuationCohort(expReport,'reviewed'),null);
+assert.deepEqual(valuationCohort(reviewedReport,'reviewed'),{count:0,knownRates:0,unknownRates:0,rmr:0,completeCosts:0,costCoveredRmr:null,grossProfit:null,outsideCohort:4});
+const transferable=buildAcquisitionReport(expInput,expEvidence,expNow,[{...ownership[0],assignment_status:'permitted'},...ownership.slice(1)]);
+assert.deepEqual(valuationCohort(transferable,'reviewed'),{count:1,knownRates:1,unknownRates:0,rmr:5000,completeCosts:1,costCoveredRmr:5000,grossProfit:3200,outsideCohort:3});
+assert.equal(valuationCohort(buildAcquisitionReport([expAgreement('x',null,null)],[expDoc('x')],expNow),'known').rmr,null);
+assert.deepEqual(calculateMonitoringScenario(3500000,'30','5'),{adjustedRmr:3325000,value:99750000,baseline:105000000,reductionImpact:5250000});
+assert.deepEqual(calculateMonitoringScenario(1,'1.5','50'),{adjustedRmr:1,value:1,baseline:2,reductionImpact:1});
+assert.deepEqual(calculateMonitoringScenario(100,'0','100'),{adjustedRmr:0,value:0,baseline:0,reductionImpact:0});
+for(const input of ['', 'NaN','Infinity','1e3','-1','1.001','1001','35abc']) assert.equal(calculateMonitoringScenario(100,input,'0'),null);
+for(const input of ['', 'NaN','-1','101','5.001']) assert.equal(calculateMonitoringScenario(100,'30',input),null);
+assert.equal(calculateMonitoringScenario(null,'30','0'),null);
+assert.equal(calculateMonitoringScenario(Number.MAX_SAFE_INTEGER,'1000','0'),null);
+console.log('Monitoring valuation scenario regression passed');
