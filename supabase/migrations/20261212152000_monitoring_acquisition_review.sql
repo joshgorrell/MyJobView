@@ -24,7 +24,7 @@ REVOKE ALL ON SEQUENCE private.monitoring_acquisition_reviews_revision_seq FROM 
 -- and the paper object's metadata if applicable. Return only a revision token.
 CREATE FUNCTION private.monitoring_acquisition_review_evidence(p_organization_id uuid)
 RETURNS TABLE(contract_id uuid,evidence_token text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' SET timezone='UTC' AS $
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' SET timezone='UTC' AS $$
  SELECT r.contract_id,
    CASE WHEN r.signature_evidence IN ('electronic_document_recorded','paper_attachment_recorded')
    THEN encode(sha256(convert_to(jsonb_build_array(
