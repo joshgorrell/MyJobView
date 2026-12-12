@@ -238,7 +238,7 @@ for(const csv of [expDetailCsv,expSummaryCsv,JSON.stringify(expReport)]) {
   for(const secret of ['SECRET-','SECRET_PROVIDER_ID','SECRET_SIGNATURE','PRIVATE_NAME','PRIVATE_CONTRACT','PRIVATE_FORMULA','PRIVATE_PATH']) assert.ok(!csv.includes(secret));
 }
 assert.ok(expDetailCsv.includes('"Agreement 0001"'));
-assert.ok(expDetailCsv.includes('"not verified","not verified"'));
+assert.ok(expDetailCsv.includes('"Review data unavailable","not verified","not verified","not verified"'));
 assert.ok(expDetailCsv.includes('"-1.00"'));
 assert.ok(expDetailCsv.includes('"unclassified",,'));
 assert.ok(expSummaryCsv.includes('"Known monitoring RMR","125.00","USD/month"'));
@@ -249,3 +249,41 @@ assert.ok(expSummaryCsv.includes('"2026-12 MTD","Closing RMR"'));
 assert.ok(acquisitionSummaryCsv(expReport,{...expHistory,revenue:null,retention:null}).includes('"Recurring revenue history",,"","Unavailable"'));
 assert.throws(()=>acquisitionSummaryCsv(expReport,{...expHistory,movement:{...expHistory.movement,months:[{...expHistory.movement.months[0],month:'=PRIVATE_FORMULA'}]}}),/Invalid reporting month/);
 console.log('Monitoring acquisition snapshot and redacted export regression passed');
+
+const ownershipReview=(contract_id,review_status,values={})=>({contract_id,review_status,
+  evidence_token:'PRIVATE_REVISION_TOKEN',review_revision:'PRIVATE_REVISION_ID',holder_status:null,assignment_status:null,equipment_status:null,reviewed_at:null,
+  evidence_reference:'PRIVATE_EVIDENCE_REFERENCE',...values});
+const ownership=[ownershipReview('SECRET-A','current',{holder_status:'dealer',assignment_status:'consent_required',equipment_status:'third_party'}),
+  ownershipReview('SECRET-B','current',{holder_status:'unknown',assignment_status:'restricted',equipment_status:'mixed'}),
+  ownershipReview('SECRET-C','stale'),ownershipReview('SECRET-D','missing_evidence')];
+const reviewedReport=buildAcquisitionReport(expInput,expEvidence,expNow,ownership);
+assert.equal(reviewedReport.ownershipAvailable,true);
+assert.equal(reviewedReport.ownershipGapCount,3);
+assert.equal(reviewedReport.ownershipGapKnownRmr,7500);
+assert.equal(reviewedReport.ownershipGapKnownRates,2);
+assert.equal(reviewedReport.restrictedCount,2);
+assert.equal(reviewedReport.restrictedKnownRmr,12500);
+assert.equal(reviewedReport.restrictedKnownRates,2);
+assert.equal(reviewedReport.rows[2].holder,null);
+assert.equal(expReport.ownershipAvailable,false);
+assert.equal(expReport.ownershipGapCount,null);
+assert.equal(buildAcquisitionReport([],[],expNow,[]).ownershipGapCount,0);
+assert.equal(buildAcquisitionReport([expAgreement('x',null,null)],[expDoc('x')],expNow,[ownershipReview('x','unreviewed')]).ownershipGapKnownRmr,null);
+assert.throws(()=>buildAcquisitionReport(expInput,expEvidence,expNow,ownership.slice(1)),/do not match/);
+assert.throws(()=>buildAcquisitionReport(expInput,expEvidence,expNow,[ownership[0],ownership[0],...ownership.slice(2)]),/do not match/);
+assert.throws(()=>buildAcquisitionReport(expInput,expEvidence,expNow,[{...ownership[0],holder_status:'=PRIVATE_FORMULA'},...ownership.slice(1)]),/do not match/);
+assert.throws(()=>buildAcquisitionReport(expInput,expEvidence,expNow,[...ownership.slice(0,2),{...ownership[0],contract_id:'SECRET-C'},ownership[3]]),/do not match/);
+assert.throws(()=>buildAcquisitionReport(expInput,expEvidence,expNow,[...ownership.slice(0,2),{...ownership[2],assignment_status:'permitted'},ownership[3]]),/do not match/);
+assert.throws(()=>buildAcquisitionReport(expInput,expEvidence,expNow,[{...ownership[0],review_status:'unavailable'},...ownership.slice(1)]),/do not match/);
+const reviewDetail=acquisitionAgreementCsv(reviewedReport);
+const reviewSummary=acquisitionSummaryCsv(reviewedReport,expHistory);
+for(const report of [reviewDetail,reviewSummary,JSON.stringify(reviewedReport)]) {
+  for(const secret of ['PRIVATE_REVISION_TOKEN','PRIVATE_REVISION_ID','PRIVATE_EVIDENCE_REFERENCE','SECRET-','PRIVATE_NAME','PRIVATE_CONTRACT','PRIVATE_PATH']) assert.ok(!report.includes(secret));
+}
+assert.ok(reviewDetail.includes('"Current recorded review","Dealer","Consent required","Third party"'));
+assert.ok(reviewDetail.includes('"Current recorded review","Not established","Restricted","Mixed ownership"'));
+assert.ok(reviewDetail.includes('"Evidence changed — review again","not verified","not verified","not verified"'));
+assert.ok(reviewSummary.includes('"Known RMR with ownership review gaps","75.00","USD/month"'));
+assert.ok(reviewSummary.includes('"Known RMR with recorded transfer consent or restriction","125.00","USD/month"'));
+assert.ok(expSummaryCsv.includes('"Ownership and transfer review",,"","Unavailable; no findings inferred"'));
+console.log('Monitoring acquisition ownership review and redacted export regression passed');

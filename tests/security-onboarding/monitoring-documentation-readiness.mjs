@@ -14,13 +14,13 @@ try {
     CREATE TABLE test_module_access(user_id uuid,module_id uuid);
     CREATE FUNCTION public.get_user_module_access(uuid,uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS(SELECT 1 FROM public.test_module_access a WHERE a.user_id=$1 AND a.module_id=$2) $$;
     CREATE TABLE contacts(id uuid,organization_id uuid);
-    CREATE TABLE security_contracts(id uuid,organization_id uuid,contact_id uuid,contract_number varchar,status text,agreement_type text,
+    CREATE TABLE security_contracts(id uuid PRIMARY KEY,organization_id uuid,contact_id uuid,contract_number varchar,status text,agreement_type text,
       onboarding_agreement_snapshot jsonb,onboarding_original_snapshot jsonb,customer_signature text,customer_signature_date timestamptz,
       property_address text,property_city text,property_state text,property_zip text,term_months integer,renewal_term_months integer,activated_at timestamptz,
       financing_monthly_cost_cents integer,payment_token text);
     CREATE TABLE security_monitoring_providers(id uuid,organization_id uuid);
     CREATE TABLE security_monitoring_accounts(id uuid,organization_id uuid,contract_id uuid,provider_id uuid,account_number text);
-    CREATE TABLE storage.objects(bucket_id text,name text);
+    CREATE TABLE storage.objects(bucket_id text,name text,id uuid DEFAULT gen_random_uuid(),version text DEFAULT 'v1',updated_at timestamptz DEFAULT now());
   `);
   const staff=readFileSync(new URL('../../supabase/migrations/20261002142729_security_onboarding_staff_workflows.sql',import.meta.url),'utf8');
   await db.exec(staff.slice(staff.indexOf('CREATE FUNCTION private.security_staff_access'),staff.indexOf('CREATE FUNCTION public.security_staff_access')));
@@ -50,7 +50,7 @@ try {
   await insert(29,{snapshot:doc,type:'maintenance'});
   await insert(30,{tenant:other,snapshot:doc});
   await insert(31,{snapshot:{...paper,signed_agreement_path:path}});
-  await db.query("INSERT INTO storage.objects VALUES ('security-signed-agreements',$1)",[path]);
+  await db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('security-signed-agreements',$1)",[path]);
   await db.query("INSERT INTO security_monitoring_providers VALUES ($1,$2),($3,$4)",[id(40),org,id(41),other]);
   await db.query("INSERT INTO security_monitoring_accounts VALUES ($1,$2,$3,$4,'private-provider-id'),($5,$6,$7,$8,'cross-org')",[id(50),org,id(21),id(40),id(51),other,id(24),id(41)]);
   const actor=async n=>db.query("SELECT set_config('test.actor',$1,false)",[id(n)]);
@@ -72,4 +72,94 @@ try {
   await db.exec('RESET ROLE');
   assert.equal((await db.query("SELECT has_function_privilege('anon','public.monitoring_documentation_readiness(uuid)','execute') AS can")).rows[0].can,false);
   console.log('Monitoring documentation readiness database regression passed');
+
+  await db.exec(readFileSync(new URL('../../supabase/migrations/20261212152000_monitoring_acquisition_review.sql',import.meta.url),'utf8'));
+  await db.query("SELECT set_config('test.jwt','{}',false)");
+  await actor(1);
+  const before=(await db.query('SELECT * FROM public.security_contracts WHERE id=$1',[id(21)])).rows[0];
+  await db.exec('SET ROLE authenticated');
+  const status=async tenant=>(await db.query('SELECT * FROM public.monitoring_acquisition_review_status($1)',[tenant])).rows;
+  const one=async n=>(await status(org)).find(r=>r.contract_id===id(n));
+  const record=async (n,token,revision=null,holder='dealer',assignment='consent_required',equipment='customer',reference='Clause 9, equipment schedule',tenant=org)=>
+    db.query('SELECT public.record_monitoring_acquisition_review($1,$2,$3,$4,$5,$6,$7,$8)',[tenant,id(n),token,revision,holder,assignment,equipment,reference]);
+  const first=await status(org);
+  assert.deepEqual(first.map(r=>r.contract_id),[21,22,23,24,25,26,27,31].map(id));
+  assert.deepEqual(first.map(r=>r.review_status),['unreviewed','unreviewed','missing_evidence','missing_evidence','missing_evidence','unreviewed','missing_evidence','missing_evidence']);
+  const token=first[0].evidence_token, paperToken=first[1].evidence_token,originalToken=first[5].evidence_token;
+  assert.match(token,/^[a-f0-9]{64}$/);
+  assert.equal(first[2].evidence_token,null);
+  assert.ok(!JSON.stringify(first).includes('private address')&&!JSON.stringify(first).includes('secret')&&!JSON.stringify(first).includes(sign)&&!JSON.stringify(first).includes(path));
+  await assert.rejects(status(other),/Contract Management permission/);
+  await assert.rejects(record(30,token,null,'dealer','permitted','customer','Clause 9',other),/Admin permission/);
+  await assert.rejects(record(30,token),/Active monitoring agreement unavailable/);
+  await assert.rejects(record(28,token),/Active monitoring agreement unavailable/);
+  await assert.rejects(record(29,token),/Active monitoring agreement unavailable/);
+  await assert.rejects(record(23,token),/Signed evidence changed/);
+  await assert.rejects(record(21,'wrong'),/Signed evidence changed/);
+  await assert.rejects(record(21,token,null,'invalid'),/Valid review findings/);
+  await assert.rejects(record(21,token,null,'dealer','permitted','customer','   '),/Valid review findings/);
+  await assert.rejects(record(21,token,null,'dealer','permitted','customer','x'.repeat(301)),/Valid review findings/);
+  await assert.rejects(db.query('SELECT * FROM private.monitoring_acquisition_reviews'),/permission denied/i);
+  await actor(2);
+  const staffView=await status(org);
+  assert.equal(staffView[0].evidence_token,null);
+  await assert.rejects(record(21,token),/Admin permission/);
+  await actor(3);await assert.rejects(status(org),/Contract Management permission/);
+  await actor(4);await assert.rejects(record(21,token),/Admin permission/);
+  await actor(1);
+  await db.query("SELECT set_config('test.jwt',$1,false)",['{"app_metadata":{"is_portal_user":true}}']);
+  await assert.rejects(status(org),/Contract Management permission/);
+  await assert.rejects(record(21,token),/Admin permission/);
+  await db.query("SELECT set_config('test.jwt','{}',false)");
+  await record(21,token);
+  let current=await one(21);
+  assert.equal(current.review_status,'current');
+  assert.equal(current.holder_status,'dealer');assert.equal(current.assignment_status,'consent_required');assert.equal(current.equipment_status,'customer');
+  assert.equal(current.evidence_reference,'Clause 9, equipment schedule');assert.ok(current.reviewed_at);
+  await assert.rejects(record(21,token),/Another review was recorded/);
+  await record(21,token,current.review_revision,'unknown','unknown','unknown','Correction: unresolved findings');
+  current=await one(21);
+  assert.equal(current.review_status,'current');assert.equal(current.assignment_status,'unknown');
+  await record(22,paperToken);
+  await record(26,originalToken);
+  await actor(2);
+  const staffCurrent=await one(21);
+  assert.equal(staffCurrent.review_status,'current');assert.equal(staffCurrent.equipment_status,'unknown');
+  assert.equal(staffCurrent.evidence_reference,null);assert.equal(staffCurrent.review_revision,null);
+  await db.exec('RESET ROLE');
+  assert.deepEqual((await db.query('SELECT * FROM public.security_contracts WHERE id=$1',[id(21)])).rows[0],before);
+  const audit=(await db.query("SELECT holder_status,assignment_status,reviewed_by,evidence_reference FROM private.monitoring_acquisition_reviews WHERE contract_id=$1 ORDER BY revision",[id(21)])).rows;
+  assert.deepEqual(audit.map(r=>r.assignment_status),['consent_required','unknown']);
+  assert.ok(audit.every(r=>r.reviewed_by===id(1)));
+  // Mutable working copy must not invalidate a review bound to an archived original.
+  await db.query("UPDATE public.security_contracts SET onboarding_agreement_snapshot=$2 WHERE id=$1",[id(26),JSON.stringify({altered:true})]);
+  // A changed actual original or replaced/removed paper attachment must invalidate it.
+  await db.query("UPDATE public.security_contracts SET onboarding_agreement_snapshot=$2 WHERE id=$1",[id(21),JSON.stringify({...doc,template:{contract_terms:'replacement terms'}})]);
+  await db.query("UPDATE storage.objects SET version='v2' WHERE name=$1",[path]);
+  await actor(1);await db.exec('SET ROLE authenticated');
+  assert.equal((await one(26)).review_status,'current');
+  assert.equal((await one(21)).review_status,'stale');
+  assert.equal((await one(21)).assignment_status,null);
+  assert.equal((await one(21)).evidence_reference,null);
+  assert.equal((await one(22)).review_status,'stale');
+  await assert.rejects(record(21,token,current.review_revision),/Signed evidence changed/);
+  const replacement=await one(21);
+  await record(21,replacement.evidence_token,replacement.review_revision,'dealer','restricted','third_party','New signed terms');
+  assert.equal((await one(21)).assignment_status,'restricted');
+  await db.exec('RESET ROLE');
+  await db.query("DELETE FROM storage.objects WHERE name=$1",[path]);
+  await db.query("UPDATE public.security_contracts SET onboarding_original_snapshot=$2 WHERE id=$1",[id(26),JSON.stringify({document:{...doc,template:{contract_terms:'changed original'}},signature:sign,signed_at:'2026-01-01'})]);
+  await db.exec('SET ROLE authenticated');
+  assert.equal((await one(22)).review_status,'stale');assert.equal((await one(22)).evidence_token,null);
+  assert.equal((await one(26)).review_status,'stale');assert.equal((await one(26)).equipment_status,null);
+  await db.exec('RESET ROLE');
+  assert.equal((await db.query("SELECT has_function_privilege('anon','public.monitoring_acquisition_review_status(uuid)','execute') AS can")).rows[0].can,false);
+  assert.equal((await db.query("SELECT has_function_privilege('anon','public.record_monitoring_acquisition_review(uuid,uuid,text,text,text,text,text,text)','execute') AS can")).rows[0].can,false);
+  await db.exec('BEGIN');
+  await db.query('DELETE FROM public.security_contracts WHERE id=$1',[id(21)]);
+  assert.equal((await db.query('SELECT * FROM private.monitoring_acquisition_reviews WHERE contract_id=$1',[id(21)])).rows.length,0);
+  await db.exec('ROLLBACK');
+  assert.equal((await db.query('SELECT * FROM private.monitoring_acquisition_reviews WHERE contract_id=$1',[id(21)])).rows.length,3);
+  assert.equal((await db.query('SELECT * FROM private.monitoring_acquisition_reviews WHERE contract_id=$1',[id(22)])).rows.length,1);
+  console.log('Monitoring acquisition ownership review database regression passed');
 } finally {await db.close();}

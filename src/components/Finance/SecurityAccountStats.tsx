@@ -130,14 +130,14 @@ function HBar({ leftLabel, leftCount, rightLabel, rightCount, leftColor, rightCo
   );
 }
 
-export default function SecurityAccountStats({ onReviewCancellations }: { onReviewCancellations?: () => void } = {}) {
+export default function SecurityAccountStats({ onReviewCancellations, onOpenAgreement }: { onReviewCancellations?: () => void; onOpenAgreement?: (id:string)=>void } = {}) {
   const { profile } = useAuth();
   const organizationId = profile?.organization_id;
   if (!organizationId) return null;
-  return <DealerSecurityAccountStats key={organizationId} organizationId={organizationId} canEditCosts={profile?.role === 'admin'} onReviewCancellations={onReviewCancellations} />;
+  return <DealerSecurityAccountStats key={organizationId} organizationId={organizationId} canEditCosts={profile?.role === 'admin'} onReviewCancellations={onReviewCancellations} onOpenAgreement={onOpenAgreement} />;
 }
 
-function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCancellations }: { organizationId: string; canEditCosts: boolean; onReviewCancellations?: () => void }) {
+function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCancellations, onOpenAgreement }: { organizationId: string; canEditCosts: boolean; onReviewCancellations?: () => void; onOpenAgreement?: (id:string)=>void }) {
   const [contractError, setContractError] = useState(false);
   const [costSchemaAvailable,setCostSchemaAvailable]=useState(false);
   const [rateError, setRateError] = useState(false);
@@ -597,10 +597,10 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
           <p className="text-xs text-gray-500">Based on {revenueMovement.verified} reconciled retained agreements. Only recorded applications count as rate increases, at their effective billing period. Unapplied proposals, unrecorded rate changes, deleted agreements, reactivations and collections are not inferred.</p>
         </>}
       </section>
-      <MonitoringDocumentationReadiness organizationId={organizationId} activeIds={active.map(c=>c.id).sort().join(',')}
+      <MonitoringDocumentationReadiness key={active.map(c=>c.id).sort().join(',')} organizationId={organizationId} activeIds={active.map(c=>c.id).sort().join(',')}
         agreements={profitRows.map(row=>({id:row.contract.id,accountType:row.contract.account_type,
           revenueCents:rateError?null:row.revenue,grossProfitCents:costSchemaAvailable&&!reportError&&!rateError&&!reconciliationStale?row.grossProfitCents:null}))}
-        history={{movement,revenue:revenueMovement,retention}} canExport={canEditCosts} />
+        history={{movement,revenue:revenueMovement,retention}} canExport={canEditCosts} onOpenAgreement={onOpenAgreement} />
       {/* Residential vs Commercial breakdown */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h3 className="text-base font-semibold text-gray-900 mb-4">Residential vs. Commercial</h3>
