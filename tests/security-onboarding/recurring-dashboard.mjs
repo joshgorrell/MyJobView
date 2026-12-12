@@ -32,4 +32,5 @@ assert.deepEqual(await loadMonitoringApplications(offset=>{offsets.push(offset);
 assert.deepEqual(offsets,[0,500,1000]);
 await assert.rejects(loadMonitoringApplications(offset=>Promise.resolve(offset===0?{data:history.slice(0,500),error:null}:{data:null,error:new Error('denied')})),/denied/);
 await assert.rejects(loadMonitoringApplications(()=>Promise.resolve({data:null,error:null})),/unavailable/);
+await assert.rejects(loadMonitoringApplications(()=>Promise.resolve({data:{unexpected:true},error:null})),/unavailable/);
 console.log('Current monitoring RMR and paginated history tests passed');

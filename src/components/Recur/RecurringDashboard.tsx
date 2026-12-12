@@ -84,8 +84,7 @@ function DealerRecurringDashboard({ organizationId, onNavigate }: { organization
       try {
         const applications = await loadMonitoringApplications<AppliedMonitoringRate>(offset =>
           supabase.rpc('monitoring_rate_application_history', { p_organization_id: organizationId })
-            .order('period_start').order('proposal_id').range(offset, offset + 499)
-            .returns<AppliedMonitoringRate[]>());
+            .order('period_start').order('proposal_id').range(offset, offset + 499));
         const contracts: (MonitoringContractRate & { id: string })[] = [];
         for (let offset = 0; ; offset += 500) {
           const { data, error } = await supabase.from('security_contracts')

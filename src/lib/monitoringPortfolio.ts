@@ -65,14 +65,14 @@ type ProjectionPage<T> = {data:T[] | null; error:unknown};
 
 /** Read the authorized history in stable pages. A failed page invalidates the entire lookup. */
 export async function loadMonitoringApplications<T extends AppliedMonitoringRate>(
-  readPage: (offset: number) => PromiseLike<ProjectionPage<T>>,
+  readPage: (offset: number) => PromiseLike<{data: unknown; error: unknown}>,
 ): Promise<T[]> {
   const rows: T[] = [];
   for (let offset = 0; ; offset += 500) {
     const { data, error } = await readPage(offset);
     if (error) throw error;
-    if (data === null) throw new Error('Monitoring rate history unavailable');
-    rows.push(...data);
+    if (!Array.isArray(data)) throw new Error('Monitoring rate history unavailable');
+    rows.push(...data as T[]);
     if (data.length < 500) return rows;
   }
 }

@@ -216,7 +216,7 @@ function DealerSecurityAccountStats({ organizationId, canEditCosts, onReviewCanc
     function loadApplications() {
       return loadMonitoringApplications<RevenueApplication>(offset =>
         supabase.rpc('monitoring_rate_application_history',{p_organization_id:organizationId})
-          .order('period_start').order('proposal_id').range(offset,offset+499).returns<RevenueApplication[]>());
+          .order('period_start').order('proposal_id').range(offset,offset+499));
     }
     async function loadCancellationDetails() {
       const access=await supabase.rpc('security_staff_access',{p_org:organizationId,p_manage:true});
